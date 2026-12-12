@@ -555,9 +555,19 @@ fn annotations_and_portals_follow_the_file_across_primary_swaps() {
         )
     };
     save(&mut engine).unwrap();
-    engine
-        .pin_document_portal(&lib, &id, 1, 2, "see appendix".into())
-        .unwrap();
+    let pin = |engine: &mut StudioEngine, target| {
+        engine.pin_document_portal(
+            &lib,
+            &id,
+            1,
+            target,
+            "see appendix".into(),
+            first.content_blake3.as_deref().unwrap(),
+            "Figure 2. Study design.".into(),
+        )
+    };
+    assert!(pin(&mut engine, 0).is_err());
+    let portal = pin(&mut engine, 2).unwrap();
     let extra = engine
         .add_attachment_bytes(&id, "second.pdf", PDF_B, None, None)
         .unwrap();
@@ -566,8 +576,10 @@ fn annotations_and_portals_follow_the_file_across_primary_swaps() {
         save(&mut engine).is_err(),
         "reject a delayed save against the old file"
     );
+    assert!(pin(&mut engine, 2).is_err(), "reject a stale preview");
     let second = engine.get_document_detail(&id).unwrap().unwrap();
     assert!(second.portals.is_empty());
+    assert!(second.portal_targets.is_empty());
     assert_eq!(second.annotations.len(), 1);
     let old = &second.annotations[0].1.locator;
     assert!(old.matches_document_file(&first));
@@ -603,6 +615,36 @@ fn annotations_and_portals_follow_the_file_across_primary_swaps() {
         .unwrap();
     let restored = engine.get_document_detail(&id).unwrap().unwrap();
     assert_eq!(restored.portals.len(), 1);
+    assert_eq!(restored.portal_targets.len(), 1);
+    let target = &restored.portal_targets[0];
+    assert_eq!(target.id, portal.target_anchor_id);
+    assert_eq!(
+        target.quote.as_ref().unwrap().exact,
+        "Figure 2. Study design."
+    );
+    assert!(matches!(
+        target.locator,
+        AnchorLocator::PdfRegion { page: 2, .. }
+    ));
+    assert!(target.locator.matches_document_file(&first));
+    // The desktop bridge resolves the real target by ID from this payload.
+    let wire = serde_json::to_value(&restored).unwrap();
+    let visible_target = &wire["portal_targets"][0];
+    assert_eq!(visible_target["id"], wire["portals"][0]["target_anchor_id"]);
+    assert_eq!(visible_target["target_id"], id);
+    assert_eq!(visible_target["library_id"], lib);
+    assert_eq!(visible_target["locator"]["kind"], "pdf_region");
+    assert_eq!(visible_target["locator"]["page"], 2);
+    assert_eq!(
+        visible_target["locator"]["content_blake3"],
+        first.content_blake3.as_deref().unwrap()
+    );
+    assert_eq!(visible_target["quote"]["exact"], "Figure 2. Study design.");
+    assert!(
+        peer_anchors
+            .iter()
+            .any(|a| a.id == target.id && a.locator == target.locator && a.quote == target.quote)
+    );
     let (report, _) = engine
         .generate_annotation_report("Restored", &[id])
         .unwrap();

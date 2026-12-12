@@ -83,6 +83,26 @@ test('an equal-size different PDF owns its own OCR, marks, password, name and ou
   assert.equal(readableDocExtra({ otherPdfFiles: { constructor: {} } }), false);
 });
 
+test('Research Bus snapshots see only committed marks for the newly selected file', () => {
+  const store = new DocExtraStore(key);
+  store.selectFile('a', 'first', true);
+  store.records.a.highlights!.push(highlight('original'));
+  assert.deepEqual(store.savedAnnotations('a').highlights, []);
+  assert.equal(store.save().saved, true);
+  assert.deepEqual(store.savedAnnotations('a').highlights, [highlight('original')]);
+  store.selectFile('a', 'second', true);
+  assert.deepEqual(store.savedAnnotations('a').highlights, []);
+  store.records.a.highlights!.push(highlight('new'));
+  failWrites = true;
+  assert.equal(store.save().saved, false);
+  assert.deepEqual(store.savedAnnotations('a').highlights, []);
+  failWrites = false;
+  assert.equal(store.save().saved, true);
+  assert.deepEqual(store.savedAnnotations('a').highlights, [highlight('new')]);
+  store.selectFile('a', 'first', true);
+  assert.deepEqual(store.savedAnnotations('a').highlights, [highlight('original')]);
+});
+
 test('a delayed mark from a window viewing the former primary cannot relabel the current file', () => {
   records.set(key, JSON.stringify({ a: extra({
     browserPdfId: 'first', primaryFileName: 'first.pdf', comments: 'Shared review', highlights: [highlight('one')],

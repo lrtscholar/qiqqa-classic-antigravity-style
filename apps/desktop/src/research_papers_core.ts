@@ -4,7 +4,8 @@ import type { DocRecord } from './bridge';
 import { parseAuthors } from './citation_format';
 import { isPlaceholder } from './metadata_resolve_core';
 import type { DocExtraUserMeta } from './qiqqa_doc_extra';
-import { withHighlightSource } from './matrix_highlights';
+import { matrixParts } from './matrix_highlights';
+import type { MatrixEntry } from './matrix_store';
 import { NO_PDF, ORIGINAL_PDF, activePdfId } from './pdf_file_details';
 import { isSampleDoc } from './sample_library';
 import type { SynthesisMatrixPersistedState } from './synthesis_matrix';
@@ -255,34 +256,38 @@ export function savedMatrixCells(doc: DocRecord, matrix: SynthesisMatrixPersiste
     if (!column || typeof column.id !== 'string') continue;
     const saved = row[column.id];
     if (typeof saved?.value !== 'string' || placeholder(saved.value)) continue;
-    const cell = withHighlightSource(saved);
-    const status = cell.verified === true ? 'Verified matrix'
-      : cell.autoExtracted === false ? 'Unchecked matrix' : 'Matrix suggestion';
-    const fromModel = cell.fillMethod === 'local-model' || cell.unverifiedModelAnswer;
-    const kind = fromModel ? `${status} · Local model answer` : status;
-    // The matrix stores a synthetic page 1 on abstracts and unpaged notes.
-    const sourceKind = matrixSourceKind(doc, cell.sourceKind);
-    const page = /^(abstract|your notes)$/i.test(sourceKind ?? '') ? undefined : cell.sourcePage;
-    const quote = typeof cell.sourceQuote === 'string' && !placeholder(cell.sourceQuote) ? cell.sourceQuote : undefined;
-    const missingQuote = cell.unverifiedModelAnswer || (cell.fillMethod === 'local-model' && !quote);
-    // A matrix can cite a reader's notes, a box or OCR. Preserve the recorded origin without
-    // presenting every saved passage as a verified quotation from the published article.
-    const origin = sourceKind ? `Saved matrix text · ${sourceKind}` : 'Saved matrix text';
-    const linked = (text: string, label: string) => {
-      const source = paperSource(doc, text, label, page);
-      // Old matrix rows without a file key refer to the pre-swap original.
-      if (source.page && cell.sourcePdfId) source.pdfId = cell.sourcePdfId;
-      else delete source.pdfId;
-      return source;
-    };
-    cells.push({
-      columnId: column.id,
-      label: column.label || column.id,
-      source: linked(cell.value, kind),
-      unsupported: missingQuote && cell.verified !== true,
-      quote: quote && !missingQuote ? linked(quote, origin) : undefined,
-      sourceKind,
-    });
+    for (const cell of matrixParts(saved)) {
+      if (!placeholder(cell.value)) cells.push(paperMatrixEntry(doc, column.id, column.label || column.id, cell));
+    }
   }
   return cells;
+}
+
+function paperMatrixEntry(doc: DocRecord, columnId: string, label: string, cell: MatrixEntry): PaperMatrixCell {
+  const status = cell.verified === true ? 'Verified matrix'
+    : cell.autoExtracted === false ? 'Unchecked matrix' : 'Matrix suggestion';
+  const fromModel = cell.fillMethod === 'local-model' || cell.unverifiedModelAnswer;
+  const kind = fromModel ? `${status} · Local model answer` : status;
+  // The matrix stores a synthetic page 1 on abstracts and unpaged notes.
+  const sourceKind = matrixSourceKind(doc, cell.sourceKind);
+  const page = /^(abstract|your notes)$/i.test(sourceKind ?? '') ? undefined : cell.sourcePage;
+  const quote = typeof cell.sourceQuote === 'string' && !placeholder(cell.sourceQuote) ? cell.sourceQuote : undefined;
+  const missingQuote = cell.unverifiedModelAnswer || (cell.fillMethod === 'local-model' && !quote);
+  // A matrix can cite a reader's notes, a box or OCR. Preserve the recorded origin without
+  // presenting every saved passage as a verified quotation from the published article.
+  const origin = sourceKind ? `Saved matrix text · ${sourceKind}` : 'Saved matrix text';
+  const linked = (text: string, label: string) => {
+    const source = paperSource(doc, text, label, page);
+    // Old matrix rows without a file key refer to the pre-swap original.
+    if (source.page && cell.sourcePdfId) source.pdfId = cell.sourcePdfId;
+    else delete source.pdfId;
+    return source;
+  };
+  return {
+    columnId, label,
+    source: linked(cell.value, kind),
+    unsupported: missingQuote && cell.verified !== true,
+    quote: quote && !missingQuote ? linked(quote, origin) : undefined,
+    sourceKind,
+  };
 }

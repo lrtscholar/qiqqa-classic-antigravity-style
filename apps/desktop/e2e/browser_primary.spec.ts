@@ -1,165 +1,11 @@
-import type { Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
-import { boot, clickToolbarButton, expect, runPaletteAction, test } from './fixtures';
+import { boot, expect, runPaletteAction, test } from './fixtures';
 import { pdfWithText } from './native_library_fixture';
 
-/** Builds a one-page PDF whose text layer must contain `text`. Offsets are computed so PDF.js parses the xref cleanly. */
-function makePdf(text: string): Buffer {
-  const objs = [
-    '<< /Type /Catalog /Pages 2 0 R >>',
-    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
-    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>',
-    '',
-    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
-  ];
-  const stream = `BT /F1 24 Tf 72 700 Td (${text}) Tj ET`;
-  objs[3] = `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`;
-  let out = '%PDF-1.4\n';
-  const offsets: number[] = [];
-  objs.forEach((o, i) => {
-    offsets.push(out.length);
-    out += `${i + 1} 0 obj\n${o}\nendobj\n`;
-  });
-  const xref = out.length;
-  out += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n`;
-  for (const off of offsets) out += `${String(off).padStart(10, '0')} 00000 n \n`;
-  out += `trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
-  return Buffer.from(out, 'latin1');
-}
-
-const originalText = 'Original paper A';
-const supplementText = 'Replaced paper B';
-const original = makePdf(originalText);
-const supplement = makePdf(supplementText);
-const title = 'Distinct files under the same paper';
-const file = (name: string, buffer: Buffer) => ({ name, mimeType: 'application/pdf', buffer });
-const layer = (p: Page) => p.locator('[data-pdf-text-layer="1"]').first();
-
-async function inspect(page: Page) {
-  await runPaletteAction(page, 'Open Active Research Library');
-  await page.locator('#lc-listview').getByText(title, { exact: true }).first().click();
-  await expect(page.locator('#att-add')).toBeAttached();
-}
-
-async function setup(page: Page, replacement = supplement) {
-  await page.context().addInitScript(() => Object.defineProperty(navigator, 'locks', { value: undefined }));
-  await boot(page);
-  await page.locator('#hidden-file-picker').setInputFiles({
-    name: 'paper.bib', mimeType: 'text/plain',
-    buffer: Buffer.from('@article{test, title={' + title + '}, author={Example, Anne}, year={2000}}'),
-  });
-  await expect(page.locator('#status-toast')).toContainText('Imported 1 reference');
-  await inspect(page);
-  const [picker] = await Promise.all([page.waitForEvent('filechooser'), page.locator('#att-add').click()]);
-  expect(original.length).toBe(supplement.length);
-  await picker.setFiles([file('original.pdf', original), file('supplement.pdf', replacement)]);
-  await expect(page.locator('#status-toast')).toContainText('Added 2 files');
-  await expect(page.locator('[data-att-primary]')).toHaveCount(1);
-}
-
-async function saved(page: Page) {
-  return page.evaluate(async () => {
-    const request = <T>(req: IDBRequest<T>) => new Promise<T>((resolve, reject) => {
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = () => reject(req.error);
-    });
-    const library = await request(indexedDB.open('folio-studio-browser-library'));
-    const attachments = await request(indexedDB.open('folio-studio-browser-attachments'));
-    try {
-      const [row] = await request(library.transaction('docs').objectStore('docs').getAll());
-      const bytes = await request(library.transaction('pdfs').objectStore('pdfs').get(row.id));
-      const records = await request(attachments.transaction('meta').objectStore('meta').getAll());
-      const files = await request(attachments.transaction('files').objectStore('files').getAll());
-      return {
-        id: row.id, revision: row.browserPdfRevision, fileId: row.browserPdfId, name: row.browserPdfName, title: row.title,
-        primary: bytes && Array.from(bytes), files: files.map((f: Uint8Array) => Array.from(f)),
-        records: records.map((r) => ({ id: r.id, owner: r.doc_id, name: r.file_name, fileId: r.browserPdfId,
-          displayName: r.browserPrimaryName, size: r.size_bytes })),
-      };
-    } finally { library.close(); attachments.close(); }
-  });
-}
-
-async function promote(page: Page) {
-  const button = page.locator('[data-att-primary]').first();
-  await page.locator('.att-more').filter({ has: button }).first().locator('summary').click();
-  await button.click();
-}
-
-async function checkSwap(page: Page, prior: Awaited<ReturnType<typeof saved>>) {
-  await expect(page.locator('#status-toast')).toContainText('now the primary file');
-  const after = await saved(page);
-  expect(after.revision).toBeTruthy();
-  expect(after.revision).not.toBe(prior.revision);
-  expect(after.fileId).not.toBe(prior.fileId);
-  expect(after.records[0].fileId).toBe(prior.fileId);
-  expect(after.primary).toEqual([...supplement]);
-  expect(after.files).toEqual([[...original]]);
-  expect(after.records).toHaveLength(1);
-  expect(after.records[0]).toMatchObject({ name: 'original.pdf', size: original.length, owner: prior.id });
-  await page.reload();
-  await expect(page.locator('#status-toast')).toContainText('Loaded 1 reference');
-  expect(await saved(page)).toEqual(after);
-  await inspect(page);
-  await expect(page.locator('.att-row.is-primary')).toContainText('supplement.pdf');
-  await expect(page.locator('.att-row:not(.is-primary)')).toContainText('original.pdf');
-}
-
-const details = (page: Page, id: string) =>
-  page.evaluate((id) => JSON.parse(localStorage.getItem('folio_qiqqa_doc_extra_v5') ?? '{}')[id], id);
-
-async function otherWindow(page: Page, errors: string[]) {
-  const peer = await page.context().newPage();
-  peer.on('pageerror', (error) => errors.push(error.message));
-  await peer.route(/^https?:\/\/(?!127\.0\.0\.1|localhost)/, (route) => route.abort('internetdisconnected'));
-  await boot(peer);
-  await expect(peer.locator('#status-toast')).toContainText('Loaded');
-  await inspect(peer);
-  return peer;
-}
-
-async function papers(page: Page) {
-  await page.keyboard.press('Escape');
-  await page.keyboard.press('Control+k');
-  await page.locator('#qcp-input').fill('Research Studio');
-  await page.locator('[data-qcp-id="research:studio"]').click();
-  await page.locator('[data-section-nav=papers]').click();
-  await page.locator('[data-rp-search]').fill(title);
-  await expect(page.locator('[data-rp-open]').first()).toBeVisible();
-}
-
-async function copyReaderText(page: Page) {
-  // Exercise Reader's copy listener without writing to the system clipboard.
-  await layer(page).locator('span').first().evaluate((span) => {
-    const range = document.createRange();
-    range.selectNodeContents(span);
-    const selection = getSelection()!;
-    selection.removeAllRanges();
-    selection.addRange(range);
-    span.dispatchEvent(new ClipboardEvent('copy', { bubbles: true, cancelable: true }));
-    selection.removeAllRanges();
-  });
-}
-
-async function underline(page: Page, id: string, n: number) {
-  const button = page.locator('[data-markup-style=underline]');
-  // The tool persists between files. Clicking an active highlighter opens its colour menu.
-  if (!await button.isVisible()) await clickToolbarButton(page, '#pr-tool-hl');
-  await button.click();
-  const span = page.locator('[data-pdf-text-layer="' + n + '"] span').first();
-  await page.locator('#pr-stage [data-page-sheet="' + n + '"]').scrollIntoViewIfNeeded();
-  await expect(span).toBeVisible();
-  await span.scrollIntoViewIfNeeded();
-  // A trial click waits for PDF.js and the fit-width observer to finish laying out the text.
-  await span.click({ trial: true, force: false });
-  const b = (await span.boundingBox())!;
-  await page.mouse.move(b.x + 2, b.y + b.height / 2);
-  await page.mouse.down();
-  await page.mouse.move(b.x + b.width - 2, b.y + b.height / 2, { steps: 8 });
-  await page.mouse.up();
-  await expect(page.locator('[data-pdf-hl-layer="' + n + '"] .pdf-mark-underline').first()).toBeVisible();
-  await expect.poll(async () => (await details(page, id))?.highlights?.[0]?.page).toBe(n);
-}
+import {
+  originalText, supplementText, original, supplement, file, layer, inspect,
+  setup, saved, promote, checkSwap, details, otherWindow, papers, copyReaderText, underline, nativePdfPair,
+} from './browser_primary_fixture';
 
 test('a page-three underline opens its real page in both warm and cold Readers', async ({ page, pageErrors }) => {
   await setup(page);
@@ -764,65 +610,7 @@ test('repeated words retain the other PDF’s Matrix line when a highlight is er
 });
 
 test('native primary replacement opens its actual bytes and restores only that file’s marks', async ({ page, pageErrors }) => {
-  const id = 'paper-native';
-  const hashA = 'a'.repeat(64), hashB = 'b'.repeat(64);
-  const pdfId = 'blake3-' + hashA;
-  const files = { [hashA]: original.toString('base64'), [hashB]: supplement.toString('base64') };
-  await page.route('http://studio-pdf.localhost/**', (route) => {
-    const hash = new URL(route.request().url()).pathname.slice(1, -4);
-    return route.fulfill({
-      headers: { 'access-control-allow-origin': '*' }, contentType: 'application/pdf',
-      body: Buffer.from(files[hash], 'base64'),
-    });
-  });
-  // Simulate only the local commands used by the Reader and Attachments. Boot and
-  // reopen keep the document ID, while Get PDF and Set primary use the actual hash.
-  await page.addInitScript(({ id, title, files, hashA, hashB }) => {
-    const library = { id: 'library-native', title: 'Desktop library', watch_folders: [] };
-    const doc = {
-      id, title, library_id: library.id, doc_kind: 'pdf', content_blake3: sessionStorage.getItem('primary') || hashA,
-      authors_display: 'Example', year: 2000, venue: '', citekey: 'Example2000', rating: 0, reading_stage: 'Unread',
-      page_or_spine_cnt: 1, abstract_text: '',
-    };
-    const attachment = () => {
-      const content_blake3 = doc.content_blake3 === hashA ? hashB : hashA;
-      const name = content_blake3 === hashA ? 'original' : 'supplement';
-      return {
-        id: name, kind: 'stored', doc_id: id, library_id: library.id, content_blake3, title: name,
-        file_name: name + '.pdf', ext: 'pdf', size_bytes: 600, mime: 'application/pdf', highlights: [],
-      };
-    };
-    Object.defineProperty(window, '__TAURI_EVENT_PLUGIN_INTERNALS__', { value: { unregisterListener() {} } });
-    Object.defineProperty(window, '__TAURI_INTERNALS__', { value: {
-      metadata: { currentWindow: { label: 'main' }, currentWebview: { label: 'main', windowLabel: 'main' } },
-      transformCallback: () => 1,
-      invoke: async (cmd: string, args: {
-        attachmentId?: string;
-        blake3: string;
-        expected?: { doc_id: string; library_id: string; previous_blake3: string; next_blake3: string };
-      }) => {
-        if (cmd === 'bootstrap_library_state') return {
-          active_library_id: library.id, libraries: [library], documents: [{ document: { ...doc }, tags: [] }],
-          notebooks: [], default_notebook_id: 'notes', due_cards: [],
-        };
-        if (cmd === 'get_attachment_index') return { attachments: [attachment()], primary_bytes: { [id]: 600 } };
-        if (cmd === 'list_doc_attachments') return [{ attachment: attachment(), exists: true }];
-        if (cmd === 'set_attachment_primary' && args.attachmentId === attachment().id) {
-          const expected = args.expected;
-          if (!expected || expected.library_id !== library.id || expected.doc_id !== id ||
-              expected.previous_blake3 !== doc.content_blake3 || expected.next_blake3 !== attachment().content_blake3) {
-            throw new Error('The files changed.');
-          }
-          doc.content_blake3 = attachment().content_blake3;
-          sessionStorage.setItem('primary', doc.content_blake3);
-          return { ...doc };
-        }
-        if (cmd === 'read_cas_blob_base64') return files[args.blake3];
-        if (cmd === 'add_document_annotation') sessionStorage.setItem('annotation', JSON.stringify(args));
-        return null;
-      },
-    } });
-  }, { id, title, files, hashA, hashB });
+  const { id, hashA, pdfId } = await nativePdfPair(page);
   await boot(page);
   await expect(page.locator('#status-toast')).toContainText('Vault hydrated');
   await inspect(page);
@@ -833,7 +621,12 @@ test('native primary replacement opens its actual bytes and restores only that f
   await expect.poll(clips).toEqual([expect.objectContaining({
     sourceDocId: id, sourceLibraryId: 'library-native', sourcePdfId: pdfId, text: originalText,
   })]);
+  const copied = (await clips())[0];
   await underline(page, id, 1);
+  await expect.poll(clips).toHaveLength(2);
+  const marked = (await clips()).find((clip: { id: string }) => clip.id !== copied.id);
+  expect(marked).toMatchObject({ sourceDocId: id, sourceLibraryId: 'library-native', sourcePdfId: pdfId, text: originalText });
+  expect(marked.provenanceUrl).not.toBe(copied.provenanceUrl);
   const annotation = await page.evaluate(() => JSON.parse(sessionStorage.getItem('annotation') || '{}'));
   expect(annotation).toMatchObject({ expectedBlake3: hashA, quote: originalText, page: 1 });
   expect(annotation.quads[0].w).toBeGreaterThan(0);
@@ -857,12 +650,21 @@ test('native primary replacement opens its actual bytes and restores only that f
   await papers(page);
   await page.locator('[data-section-nav=evidence]').click();
   await page.locator('[data-clip-import]').click();
-  await expect(page.locator('#rs-clip-picker [data-clip]').filter({ hasText: originalText })).toBeDisabled();
+  const pickerItem = (clip: { id: string }) => page.locator(`#rs-clip-picker [data-clip="${clip.id}"]`);
+  for (const clip of [copied, marked]) {
+    await expect(pickerItem(clip)).toContainText(originalText);
+    await expect(pickerItem(clip)).toBeDisabled();
+  }
   await page.keyboard.press('Escape');
   await inspect(page);
   await promote(page);
   await expect(page.locator('.att-row.is-primary')).toContainText('original.pdf');
   await papers(page);
+  await page.locator('[data-section-nav=evidence]').click();
+  await page.locator('[data-clip-import]').click();
+  for (const clip of [copied, marked]) await expect(pickerItem(clip)).toBeEnabled();
+  await page.keyboard.press('Escape');
+  await page.locator('[data-section-nav=papers]').click();
   await page.locator('[data-rp-section=annotations]').click();
   await page.locator('[data-rp-page="1"]').click();
   await expect(layer(page)).toContainText(originalText);

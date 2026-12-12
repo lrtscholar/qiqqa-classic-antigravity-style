@@ -168,7 +168,9 @@ export interface QiqqaReaderCtx {
 
   onRerender: () => void;
   onMutateDoc: (doc: DocRecord, addTags?: string[]) => void;
-  onSaveHighlight: (doc: DocRecord, quote: string, colorHex: string, pageOrCfi: string, rects?: NormalizedPageRect[]) => void;
+  onPinPortal: (sourcePage: number, targetPage: number, label: string, caption: string) => Promise<boolean>;
+  onSaveHighlight: (doc: DocRecord, quote: string, colorHex: string, pageOrCfi: string, rects?: NormalizedPageRect[],
+    otherPages?: { page: number; text: string; rects: NormalizedPageRect[] }[]) => void;
   onCreateFlashcard: (doc: DocRecord, front: string, back: string) => void;
   /** True only after the destination note was saved. A failed transfer must leave the draft editable. */
   onClipToNote: (doc: DocRecord, passage: string, loc: string) => Promise<boolean>;

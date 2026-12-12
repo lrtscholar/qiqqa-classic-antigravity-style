@@ -124,7 +124,6 @@ export interface ResearchBusCtx {
 let ctxRef: ResearchBusCtx | null = null;
 let lastSnapshot: ResearchSnapshot | null = null;
 let baselineLibrary: string | undefined;
-let observeTimer: number | null = null;
 let propagation = Promise.resolve();
 const listeners = new Set<(events: ResearchEvent[]) => void>();
 
@@ -164,29 +163,21 @@ export function rebaselineResearchGraph() {
   baselineLibrary = ctxRef.getLibraryId();
 }
 
-/** Schedules a diff of the research graph; call after any persisted mutation. */
+/** Capture each committed state before yielding. A file promotion establishes
+ * the next annotation baseline even if the user immediately adds a mark.
+ * Only downstream writes are queued, in commit order. */
 export function observeResearchGraph() {
-  if (!ctxRef) return;
-  if (observeTimer !== null) window.clearTimeout(observeTimer);
-  observeTimer = window.setTimeout(() => {
-    observeTimer = null;
-    // A committed browser retry schedules another observation. Leave the
-    // original snapshot intact until the write has actually succeeded.
-    if (ctxRef?.catalogWriteBlocked()) return;
-    const next = snapshotNow();
-    const previous = lastSnapshot;
-    const libraryId = ctxRef?.getLibraryId();
-    const events = previous && libraryId && baselineLibrary === libraryId ? diffResearchSnapshots(previous, next) : [];
-    lastSnapshot = next;
-    baselineLibrary = libraryId;
-    if (previous && libraryId && events.length > 0) {
-      // Serialize batches from rapid commits. Compare each with its own
-      // committed catalog even if another write finishes while waiting.
-      propagation = propagation.then(() => propagate(events, previous, next, libraryId)).catch(() => {
-        ctxRef?.onToast('Could not update every linked entry. Review your citations before exporting.');
-      });
-    }
-  }, 350);
+  if (!ctxRef || ctxRef.catalogWriteBlocked()) return;
+  const next = snapshotNow();
+  const previous = lastSnapshot;
+  const libraryId = ctxRef.getLibraryId();
+  const events = previous && libraryId && baselineLibrary === libraryId ? diffResearchSnapshots(previous, next) : [];
+  lastSnapshot = next;
+  baselineLibrary = libraryId;
+  if (!previous || !libraryId || !events.length) return;
+  propagation = propagation.then(() => propagate(events, previous, next, libraryId)).catch(() => {
+    ctxRef?.onToast('Could not update every linked entry. Review your citations before exporting.');
+  });
 }
 
 async function propagate(events: ResearchEvent[], previous: ResearchSnapshot, next: ResearchSnapshot, libraryId: string) {

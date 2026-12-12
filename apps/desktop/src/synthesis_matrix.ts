@@ -2,14 +2,15 @@
 
 import { autoFitTextareas } from './fit_textarea';
 import type { DocRecord } from './bridge';
-import { activePdfId, pdfSourceAvailable } from './pdf_file_details';
+import { activePdfId, pdfPageWarning, pdfSourceAvailable } from './pdf_file_details';
 import {
   acceptMatrixBase, discardMatrixDraft, earlierMatrixCells, loadSynthesisMatrixState, saveMatrixCell,
   saveSynthesisMatrixState, unresolvedMatrixCells, writeMatrixCell,
   type MatrixCellData, type MatrixColumnDef, type MatrixResult,
 } from './matrix_store';
 import { newId } from './new_id';
-import { withHighlightSource } from './matrix_highlights';
+import { matrixParts } from './matrix_highlights';
+import { isChapterSource } from './source_metadata';
 import { changedMatrixCell } from './matrix_authorship';
 import { openStudioModal } from './ui_modal';
 import { icon } from './icons';
@@ -50,7 +51,7 @@ function sentenceFillCell(col: MatrixColumnDef, doc: DocRecord, extra: DocExtraU
 // ============================================================================
 
 export {
-  loadSynthesisMatrixState, saveSynthesisMatrixState, setSynthesisCellValue, writeMatrixCell,
+  addMatrixSelections, loadSynthesisMatrixState, saveSynthesisMatrixState, setSynthesisCellValue, writeMatrixCell,
   type MatrixColumnDef, type MatrixCellData, type SynthesisMatrixPersistedState,
 } from './matrix_store';
 
@@ -124,13 +125,37 @@ let activeModelFill: { colId: string; ctrl: AbortController } | null = null;
 
 
 function cellStatusText(cell: MatrixCellData): string {
-  if (cell.verified) return '✓ Checked by you';
+  if (cell.entries?.length) {
+    const parts = matrixParts(cell);
+    if (parts.length === 1) return cellStatusText(parts[0]);
+    return cell.verified ? '✓ Checked by you' : 'Some entries need checking';
+  }
+  if (cell.verified) return cell.fillMethod === 'local-model' ? '✓ Checked by you · Local model answer' : '✓ Checked by you';
   if (!cell.value.trim()) return 'No matching sentence found';
   if (cell.fillMethod === 'local-model') {
     return cell.unverifiedModelAnswer ? '⚠ Local model answer, quote not found in the paper' : 'Local model answer with a quote from the paper, check it';
   }
   if (cell.fillMethod === 'sentence-match') return `Best-matching sentence${cell.sourceKind ? ` (${cell.sourceKind})` : ''}, check it`;
+  if (!cell.autoExtracted) return 'Needs checking';
   return 'Suggested by keyword match, check it';
+}
+
+function matrixSourceLinks(doc: DocRecord, cell: MatrixCellData) {
+  const parts = matrixParts(cell);
+  return html`${parts.map((entry, i) => {
+    const { sourcePage: page, sourceQuote: quote, sourcePdfId: pdfId, sourceKind: kind } = entry;
+    const label = isChapterSource(doc) ? 'Chapter' : 'p.';
+    const model = entry.fillMethod === 'local-model';
+    const link = typeof quote === 'string' && quote.trim() && typeof page === 'number' && Number.isSafeInteger(page)
+      && page > 0 && page <= 10_000_000 && !entry.unverifiedModelAnswer && !/^(abstract|your notes)$/i.test(kind ?? '');
+    if (!link && !model) return '';
+    return html`<span>
+      ${parts.length > 1 && html`<span>Source ${i + 1} · ${model ? 'Local model answer' : kind ?? 'Saved text'} · ${entry.verified ? 'Checked' : 'Needs checking'} </span>`}
+      ${link && (pdfSourceAvailable(doc, { page, pdfId })
+        ? html`<button class="aug-small-btn" data-sm-src-doc="${doc.id}" data-sm-src-page="${page}" data-sm-src-file="${pdfId}" data-sm-src-quote="${quote}" title="${`Source (${kind ?? 'paper'}): “${quote}”`}">${label} ${page}</button>`
+        : html`<span data-sm-src-unavailable>${label} ${page} · ${pdfPageWarning(doc, { page, pdfId }) ?? 'Original PDF unavailable'}</span>`)}
+    </span>`;
+  })}`;
 }
 
 export interface SynthesisMatrixCallbacks {
@@ -402,7 +427,9 @@ export function renderSynthesisMatrixTab(
         ...st.columns.map((c) => {
           const cell = st.cells[d.id]?.[c.id];
           if (!cell) return '';
-          return cell.unverifiedModelAnswer && !cell.verified && cell.value ? `${cell.value} [unverified model answer]` : cell.value;
+          const unsupported = matrixParts(cell).some((part) => !part.verified && (part.unverifiedModelAnswer ||
+            (part.fillMethod === 'local-model' && !part.sourceQuote)));
+          return unsupported && cell.value ? `${cell.value} [unverified model answer]` : cell.value;
         }),
       ]);
       return { headers, rows };
@@ -484,11 +511,11 @@ export function renderSynthesisMatrixTab(
                   </td>
                   ${st.columns
                     .map((col) => {
-                      const cell = withHighlightSource(st.cells[d.id]?.[col.id] ?? {
+                      const cell = st.cells[d.id]?.[col.id] ?? {
                         value: '',
                         verified: false,
                         autoExtracted: false,
-                      });
+                      };
                       return html`
                         <td style="vertical-align:top;padding:6px;">
                           <textarea
@@ -500,13 +527,7 @@ export function renderSynthesisMatrixTab(
                           >${cell.value}</textarea>
                           <div class="sm-cell-foot" style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:4px 8px;margin-top:3px;">
                             <span data-sm-status="1" style="font-size:max(11px, calc(10px * var(--q-fs, 1)));color:var(--q-muted);">${cellStatusText(cell)}</span>
-                            ${
-                              cell.sourceQuote && cell.sourcePage && !pdfSourceAvailable(d, { page: cell.sourcePage, pdfId: cell.sourcePdfId })
-                                ? html`<span data-sm-src-unavailable>p. ${cell.sourcePage} · Original PDF unavailable</span>`
-                                : cell.sourceQuote && cell.sourcePage
-                                ? html`<button class="aug-small-btn" data-sm-src-doc="${d.id}" data-sm-src-page="${cell.sourcePage}" data-sm-src-file="${cell.sourcePdfId}" data-sm-src-quote="${cell.sourceQuote}" title="${`Source (${cell.sourceKind ?? 'paper'}): “${cell.sourceQuote}”`}" style="padding:0 5px;font-size:max(11px, calc(10px * var(--q-fs, 1)));">p. ${cell.sourcePage}</button>`
-                                : ''
-                            }
+                            <span data-sm-sources>${matrixSourceLinks(d, cell)}</span>
                             <button
                               class="aug-small-btn ${cell.verified ? 'primary' : ''}"
                               data-sm-ver-doc="${d.id}"
@@ -573,8 +594,10 @@ export function renderSynthesisMatrixTab(
         if (e.key === 'Enter') addColumn();
       })
     );
-    container.querySelectorAll<HTMLButtonElement>('[data-sm-src-doc]').forEach((b) =>
-      b.addEventListener('click', () => {
+    container.querySelectorAll<HTMLElement>('[data-sm-sources]').forEach((links) =>
+      links.addEventListener('click', (event) => {
+        const b = (event.target as Element).closest<HTMLButtonElement>('[data-sm-src-doc]');
+        if (!b) return;
         const docId = b.dataset.smSrcDoc!;
         const page = Number(b.dataset.smSrcPage) || 1;
         const quote = b.dataset.smSrcQuote ?? '';
@@ -611,15 +634,16 @@ export function renderSynthesisMatrixTab(
         if (!st.cells[dId]) st.cells[dId] = {};
         st.cells[dId][cId] = changedMatrixCell(st.cells[dId][cId], ta.value, cb.libraryId);
         saveCell(dId, cId);
-        if (!withHighlightSource(st.cells[dId][cId]).sourceQuote) {
-          ta.parentElement?.querySelector('[data-sm-src-doc], [data-sm-src-unavailable]')?.remove();
-        }
+        const updated = st.cells[dId][cId];
+        const links = ta.parentElement?.querySelector<HTMLElement>('[data-sm-sources]');
+        const doc = cb.docs.find((d) => d.id === dId);
+        if (links && doc) setHtml(links, matrixSourceLinks(doc, updated));
         const statusSpan = ta.parentElement?.querySelector<HTMLElement>('[data-sm-status]');
-        if (statusSpan) statusSpan.textContent = '✓ Checked by you';
+        if (statusSpan) statusSpan.textContent = cellStatusText(updated);
         const verBtn = ta.parentElement?.querySelector<HTMLButtonElement>('[data-sm-ver-doc]');
         if (verBtn) {
-          verBtn.textContent = '✓ Verified';
-          verBtn.classList.add('primary');
+          verBtn.textContent = updated.verified ? '✓ Verified' : 'Verify';
+          verBtn.classList.toggle('primary', updated.verified);
         }
       })
     );
@@ -630,7 +654,11 @@ export function renderSynthesisMatrixTab(
         const cId = b.dataset.smVerCol!;
         if (!st.cells[dId]) st.cells[dId] = {};
         const prev = st.cells[dId][cId] ?? { value: '', verified: false, autoExtracted: true };
-        st.cells[dId][cId] = { ...prev, verified: !prev.verified };
+        const verified = !prev.verified;
+        st.cells[dId][cId] = { ...prev, verified,
+          ...(Array.isArray(prev.entries) && { entries: prev.entries.map((entry) => ({ ...entry, verified })) }),
+          ...(Array.isArray(prev.contributors) && { contributors: prev.contributors.map((member) => ({ ...member, verified })) }),
+        };
         saveCell(dId, cId);
         render();
       })

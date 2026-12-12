@@ -396,32 +396,40 @@ export async function handleOpenDocRefsSplit(docId: string) {
   setToast(`Split Same Paper in DualTabbedLayout · ${describeReferencesJump(lookup, 'Right pane')}`);
 }
 
-export function saveHighlightAndNote(
+export async function saveHighlightAndNote(
   doc: DocRecord, quote: string, colorHex: string, loc: string, rects: NormalizedPageRect[] = [],
+  otherPages: { page: number; text: string; rects: NormalizedPageRect[] }[] = [],
 ) {
   if (!state.marginNotes[doc.id]) state.marginNotes[doc.id] = [];
-  state.marginNotes[doc.id].push(`[${loc}] "${quote.slice(0, 160)}"`);
-  shell.saveDocExtrasToStorage();
   const pageNum = Number(loc.replace(/[^0-9]/g, '')) || 1;
-  if (isTauriRuntime() && state.usingNativeVaultDocs) {
-    void desktopStep(
+  const pages = [{ page: pageNum, text: quote, rects }, ...otherPages];
+  const native = isTauriRuntime() && state.usingNativeVaultDocs;
+  for (const { page, text } of pages) {
+    state.marginNotes[doc.id].push(`[${page === pageNum ? loc : 'p.' + page}] "${text.slice(0, 160)}"`);
+  }
+  const saved = await shell.saveDocExtrasToStorage();
+  if (native) {
+    const results = await Promise.all(pages.map(({ page, text, rects }) => desktopStep(
       'add_document_annotation',
       {
         docId: doc.id,
         kind: 'highlight',
-        page: pageNum,
+        page,
         epubCfi: doc.doc_kind.startsWith('epub') ? loc : null,
         expectedBlake3: doc.content_blake3 ?? null,
         quads: rects.map(({ left, top, width, height }) => ({ x: left, y: top, w: width, h: height })),
-        quote,
+        quote: text,
         comment: '',
         colorArgb: hexToArgb(colorHex),
       },
-      'save the highlight to the library database (it is kept in this window\'s notes)',
+      `save the highlight on page ${page} to the library database`,
       setToast
-    );
+    )));
+    if (results.some((step) => !step.ok)) return;
   }
-  setToast(`Highlighted on @${doc.citekey} (${loc}).`);
+  if (!saved) return;
+  const location = otherPages.length ? `pp.${pageNum}–${otherPages.at(-1)!.page}` : loc;
+  setToast(`Highlighted on @${doc.citekey} (${location}).`);
   if (state.tab !== 'reader') {
     shell.renderWorkspace();
   }

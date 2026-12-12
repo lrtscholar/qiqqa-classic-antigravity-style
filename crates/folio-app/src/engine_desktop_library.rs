@@ -293,6 +293,7 @@ impl StudioEngine {
     }
 
     /// Pins a synchronized Sioyek Portal linking `source_page` -> `target_page` on `doc_id`.
+    #[allow(clippy::too_many_arguments)]
     pub fn pin_document_portal(
         &mut self,
         library_id: &str,
@@ -300,12 +301,24 @@ impl StudioEngine {
         source_page: u32,
         target_page: u32,
         label: String,
+        expected_blake3: &str,
+        caption: String,
     ) -> Result<Portal> {
         let doc = self
             .store
             .get_document(doc_id)?
             .filter(|d| d.library_id == library_id && d.deleted_hlc.is_none())
             .ok_or_else(|| AppError::NotFound(format!("document {doc_id}")))?;
+        if doc.doc_kind != DocKind::Pdf || doc.content_blake3.as_deref() != Some(expected_blake3) {
+            return Err(AppError::InvalidInput(
+                "The file changed. Reopen it before pinning a portal.".into(),
+            ));
+        }
+        if source_page == 0 || target_page == 0 || label.trim().is_empty() {
+            return Err(AppError::InvalidInput(
+                "Invalid portal location or label.".into(),
+            ));
+        }
         let ts = now_ms();
         let src_anchor = Anchor {
             id: new_id(),
@@ -331,7 +344,11 @@ impl StudioEngine {
                 quads: vec![NormRect::new(0.05, 0.05, 0.9, 0.9)],
                 rotation: 0,
             },
-            quote: None,
+            quote: (!caption.trim().is_empty()).then_some(TextQuoteSelector {
+                exact: caption,
+                prefix: String::new(),
+                suffix: String::new(),
+            }),
             created_at_ms: ts,
             deleted_hlc: None,
         };
