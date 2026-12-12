@@ -167,7 +167,7 @@ export function looseleafColors(pal: ThemePaletteTokens): Record<string, string>
   const paper = pal.surface;
   const stock = (color: string) => pal.id === 'custom' ? readableStock(color, dark) : color;
   const shade = sage ? '#ece6da' : stock(mixHex(paper, pal.text, 0.08));
-  const card = sage ? '#fbf6e9' : mixHex(paper, pal.light, 0.35);
+  const card = sage ? '#fbf6e9' : stock(mixHex(paper, pal.light, 0.35));
   const photo = sage ? '#fffdf6' : stock(mixHex(paper, '#ffffff', dark ? 0.05 : 0.65));
   const hi = pal.llHi ?? (dark ? mixHex(marker, paper, 0.68) : '#f8dc4c');
   const hover = sage ? '#fdf2ba' : mixHex(hi, dark ? paper : '#ffffff', dark ? 0.38 : 0.55);
@@ -175,7 +175,8 @@ export function looseleafColors(pal: ThemePaletteTokens): Record<string, string>
   const deep = sage ? '#93b4a7' : stock(mixHex(pal.base, dark ? '#000000' : '#1f2937', 0.14));
   const surfaces = [pal.base, paper, shade, pal.light, pal.verylight, card, photo, hi, hover, sticky];
   if (pal.id === 'custom') surfaces.push(pal.bibtexOk, deep);
-  const ink = ensureContrast(pal.text, surfaces, 5);
+  const target = pal.id === 'custom' ? 5.2 : 5;
+  const ink = ensureContrast(pal.text, surfaces, target);
   const pencil = sage ? '#6b6660' : mixHex(ink, paper, dark ? 0.45 : 0.42);
   const actionInk = contrastRatio(ink, marker) >= 4.55
     ? ink
@@ -192,11 +193,16 @@ export function looseleafColors(pal: ThemePaletteTokens): Record<string, string>
     '--ll-photo': photo,
     '--ll-check': pal.bibtexOk,
     '--ll-ink': ink,
-    '--ll-ink-soft': ensureContrast(pal.muted, surfaces, 5),
-    '--ll-ink-you': ensureContrast(pal.link, surfaces, 5),
+    '--ll-ink-soft': ensureContrast(pal.muted, surfaces, target),
+    '--ll-ink-you': ensureContrast(pal.link, surfaces, target),
+    // Preserve the selected Studio ink on custom paper, including tinted goals.
+    '--ll-studio-spruce': ensureContrast(dark ? '#81dec0' : '#11634e', surfaces, target),
+    '--ll-studio-blue': ensureContrast(dark ? '#acd1ff' : '#284f97', surfaces, target),
+    '--ll-studio-plum': ensureContrast(dark ? '#f5bde7' : '#774069', surfaces, target),
+    '--ll-studio-clay': ensureContrast(dark ? '#feb991' : '#934025', surfaces, target),
     '--ll-warning': ensureContrast(dark ? '#f87171' : '#b91c1c', surfaces, 5.2),
     '--ll-pencil-mark': pencil,
-    '--ll-control-color': ensureContrast(pencil, surfaces, 3.25),
+    '--ll-control-color': ensureContrast(pencil, surfaces, 3.4),
     '--ll-marker': marker,
     '--ll-hi': hi,
     '--ll-hover-wash': hover,

@@ -37,6 +37,16 @@
   --rs-accent: var(--rs-link);
 }
 
+/* The user can pick any desk and sheet color. A fixed nine percent wash
+   need not preserve contrast, even when the sheet itself is accessible. */
+[data-q-theme="custom"][data-ll-style="1"] .rs-scope:not([data-accent="ocean"]) {
+  --rs-tint: var(--ll-hover-wash);
+  --rs-accent: var(--ll-studio-spruce);
+}
+[data-q-theme="custom"][data-ll-style="1"] .rs-scope[data-accent="blue"] { --rs-accent: var(--ll-studio-blue); }
+[data-q-theme="custom"][data-ll-style="1"] .rs-scope[data-accent="plum"] { --rs-accent: var(--ll-studio-plum); }
+[data-q-theme="custom"][data-ll-style="1"] .rs-scope[data-accent="clay"] { --rs-accent: var(--ll-studio-clay); }
+
 [data-ll-style="1"] .rs-scope[data-accent="ocean"] {
   /* Compound and native fields can also inherit these from the shell. */
   --ll-text: var(--rs-ink);

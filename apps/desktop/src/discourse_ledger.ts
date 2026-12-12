@@ -5,7 +5,9 @@ import { isChapterSource } from './source_metadata';
 import { icon } from './icons';
 import type { DocExtraUserMeta } from './qiqqa_widgets';
 import { copyTextReporting } from './copy_text';
-import { loadLocalJson, saveLocalJson } from './local_store';
+import { isLocalStoreLocked, loadLocalJson, readLocal, saveLocalJson } from './local_store';
+import { localRevisionWrite } from './local_revision_lock';
+import { stableHash } from './import_merge_core';
 import { html, setHtml } from './html_util';
 
 // ============================================================================
@@ -148,17 +150,67 @@ export function renderDiscourseLedgerTab(
     onToast: (msg: string) => void;
   }
 ) {
+  const read = () => readLocal(DISCOURSE_STORAGE_KEY, undefined, 'the discourse claims');
+  let snapshot = read();
   let claims = loadDiscourseClaims(opts.docs);
-  // Only replace the cards after a verified save. A full or locked store must
-  // leave the user's quote editable and the exported outline unchanged.
-  const commit = (next: DiscourseClaimItem[], linkedClaimId?: string): boolean => {
-    if (!saveDiscourseClaims(next)) {
-      opts.onToast('Could not save the evidence ledger. Your changes are unsaved. Keep this tab open and try again.');
+  // Do not carry a draft over to a deleted or replaced claim. If it cannot be
+  // restored safely, keep the fields in place so the author can copy the draft.
+  const canRefresh = (latest: DiscourseClaimItem[]) => {
+    for (const group of container.querySelectorAll('.dl-fields')) {
+      const paper = group.querySelector<HTMLSelectElement>('[data-dl-ev-doc]')!;
+      const intent = group.querySelector<HTMLSelectElement>('[data-dl-ev-intent]')!;
+      if (!paper.value && intent.selectedIndex === 0 &&
+          !Array.from(group.querySelectorAll('input')).some((el) => el.value)) continue;
+      const prior = claims.find((claim) => claim.id === paper.dataset.dlEvDoc);
+      const next = latest.find((claim) => claim.id === paper.dataset.dlEvDoc);
+      if (!prior || !next || prior.sourceLibraryId !== next.sourceLibraryId ||
+          prior.questionText !== next.questionText || prior.claimText !== next.claimText) return false;
+    }
+    return true;
+  };
+  // Serialize with other windows and Vault restores. Compare exact bytes under
+  // the lock. Never clear a quote unless that version was durably recorded.
+  const commit = async (next: DiscourseClaimItem[], linkedClaimId?: string) => {
+    const ledger = container.querySelector<HTMLElement>('.dl-ledger');
+    if (!ledger || ledger.inert) return false;
+    const focused = document.activeElement;
+    ledger.inert = true;
+    ledger.setAttribute('aria-busy', 'true');
+    const result = await localRevisionWrite<'changed' | 'saved' | 'failed'>({
+      name: 'folio-discourse-ledger', subject: 'the evidence ledger',
+      currentRevision: () => stableHash(read()),
+    }, () => {
+      const current = read();
+      if (isLocalStoreLocked(DISCOURSE_STORAGE_KEY)) return 'failed';
+      if (current !== snapshot) return 'changed';
+      return saveDiscourseClaims(next) ? 'saved' : 'failed';
+    }, 'failed');
+    ledger.inert = false;
+    ledger.removeAttribute('aria-busy');
+    // A queued write can finish after the user has switched tools.
+    if (!ledger.isConnected || !container.contains(ledger)) return false;
+    if (result === 'saved') {
+      snapshot = JSON.stringify(next);
+      claims = next;
+      render(linkedClaimId);
+      return true;
+    }
+    if (focused instanceof HTMLElement && ledger.contains(focused) && document.activeElement === document.body) focused.focus();
+    if (result === 'changed') {
+      const raw = read();
+      const latest = loadDiscourseClaims(opts.docs);
+      if (!isLocalStoreLocked(DISCOURSE_STORAGE_KEY) && canRefresh(latest)) {
+        snapshot = raw;
+        claims = latest;
+        render();
+        opts.onToast('Another window changed the ledger. Review the updated claims and try again.');
+      } else {
+        opts.onToast('A claim changed in another window. Copy your unsaved drafts before reopening this ledger.');
+      }
       return false;
     }
-    claims = next;
-    render(linkedClaimId);
-    return true;
+    opts.onToast('Could not save the evidence ledger. Your changes are unsaved. Keep this tab open and try again.');
+    return false;
   };
   const updateEvidence = (target: DiscourseClaimItem, evidence: DiscourseEvidenceItem[], linkedClaimId?: string) =>
     commit(claims.map((claim) => claim === target ? { ...claim, evidence } : claim), linkedClaimId);
@@ -303,14 +355,14 @@ export function renderDiscourseLedgerTab(
         .find((btn) => btn.dataset.dlAddEv === linkedClaimId)?.focus();
     }
 
-    container.querySelector('#dl-add-claim')?.addEventListener('click', () => {
+    container.querySelector('#dl-add-claim')?.addEventListener('click', async () => {
       const rq = window.prompt('Research question', pendingQuestion) || '';
       if (!rq.trim()) return;
       const clm = window.prompt('Testable claim or hypothesis', pendingClaim) || '';
       if (!clm.trim()) return;
       pendingQuestion = rq;
       pendingClaim = clm;
-      if (!commit([{
+      if (!await commit([{
         sourceLibraryId: opts.libraryId,
         id: `clm-${Date.now()}`,
         questionText: rq.trim(),
@@ -324,7 +376,7 @@ export function renderDiscourseLedgerTab(
       container.querySelector<HTMLSelectElement>('[data-dl-ev-doc]')?.focus();
     });
 
-    container.querySelector('#dl-harvest-hl')?.addEventListener('click', () => {
+    container.querySelector('#dl-harvest-hl')?.addEventListener('click', async () => {
       if (claims.length === 0) return;
       let added = 0;
       const targetId = container.querySelector<HTMLSelectElement>('#dl-harvest-target')?.value;
@@ -347,14 +399,14 @@ export function renderDiscourseLedgerTab(
           }
         }
       }
-      if (added && !updateEvidence(target, collected)) return;
+      if (added && !await updateEvidence(target, collected)) return;
       opts.onToast(added > 0 ? `Harvested ${added} highlighted passage(s) into Discourse Ledger` : 'All current highlights are already linked');
     });
 
     container.querySelectorAll<HTMLButtonElement>('[data-dl-del-clm]').forEach((b) =>
       b.addEventListener('click', () => {
         const idx = claims.findIndex((c) => c.id === b.dataset.dlDelClm);
-        if (idx >= 0) commit(claims.filter((_, i) => i !== idx));
+        if (idx >= 0) void commit(claims.filter((_, i) => i !== idx));
       })
     );
 
@@ -363,7 +415,7 @@ export function renderDiscourseLedgerTab(
         const cid = b.dataset.claim;
         const eid = b.dataset.dlDelEv;
         const clm = claims.find((c) => c.id === cid);
-        if (clm) updateEvidence(clm, clm.evidence.filter((e) => e.id !== eid));
+        if (clm) void updateEvidence(clm, clm.evidence.filter((e) => e.id !== eid));
       })
     );
 
@@ -384,7 +436,7 @@ export function renderDiscourseLedgerTab(
         }
         const intent = fields.querySelector<HTMLSelectElement>('[data-dl-ev-intent]')!.value as CitationIntentKind;
         const locVal = fields.querySelector<HTMLInputElement>('[data-dl-ev-loc]')!.value.trim() || 'location not recorded';
-        updateEvidence(clm, [...clm.evidence, {
+        void updateEvidence(clm, [...clm.evidence, {
           sourceLibraryId: opts.libraryId,
           id: `ev-${Date.now()}`,
           docId: doc.id,
