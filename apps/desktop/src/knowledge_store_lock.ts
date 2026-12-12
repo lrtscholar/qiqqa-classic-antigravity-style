@@ -1,6 +1,6 @@
 // Home board sync, Knowledge transfers and citation edits can touch the same records.
-// Every mutation advances the suite revision. Only serialized mutations advance
-// the IndexedDB receipt. Synchronous suite saves carry that receipt forward.
+// All browser writes hold the shared lock and advance the stored revision.
+// Read knowledgeReceipt only for compatibility with older profiles.
 import { localRevisionWrite } from './local_revision_lock';
 import { editSavedLocalRecord, readLocal } from './local_store';
 import { newId } from './new_id';
