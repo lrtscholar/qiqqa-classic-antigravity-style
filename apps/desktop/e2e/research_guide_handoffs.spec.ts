@@ -10,8 +10,8 @@ const form = (page: Page) => page.locator('#rs-editor form');
 const source = (page: Page) => page.getByRole('combobox', { name: 'Evidence source' });
 const query = (page: Page) => page.getByRole('searchbox', { name: 'Search evidence' });
 
-async function start(page: Page) {
-  await page.addInitScript(({ key, alpha }) => {
+async function start(page: Page, onePassage = false) {
+  await page.addInitScript(({ key, alpha, onePassage }) => {
     if (localStorage.getItem(key)) return;
     const entry = (id: string, docId: string, text: string, claim: string, stance: string, checked: boolean) => ({
       id, docId, title: docId, text, kind: 'Reading note', claim, stance, checked, interpretation: '', createdAt: '',
@@ -26,6 +26,7 @@ async function start(page: Page) {
         entry('last', 'doc-epub-book', 'Unassigned passage', '', 'context', false),
       ],
     };
+    if (onePassage) project.evidence.length = 1;
     const other = {
       ...project, id: 'beta', title: 'Beta', paperIds: ['doc-vanilla'],
       evidence: [entry('private', 'doc-vanilla', 'Private Beta entry', 'Other study', 'method', true)],
@@ -33,7 +34,7 @@ async function start(page: Page) {
     localStorage.setItem(key, JSON.stringify({ version: 1, libraries: [{
       libraryId: 'default', activeId: project.id, projects: [project, other],
     }] }));
-  }, { key, alpha });
+  }, { key, alpha, onePassage });
   await boot(page);
   await clickToolbarButton(page, '#sp-btn-research');
   await expect(page.locator('.rs-project-card h2')).toHaveText(alpha);
@@ -50,12 +51,17 @@ async function save(page: Page) {
   await expect(form(page)).toHaveCount(0);
 }
 
-async function switchElsewhere(page: Page, errors: string[]) {
+async function openPeer(page: Page, errors: string[]) {
   const peer = await page.context().newPage();
   peer.on('pageerror', (error) => errors.push(error.message));
   await peer.route(/^https?:\/\/(?!127\.0\.0\.1|localhost)/, (route) => route.abort('internetdisconnected'));
   await boot(peer);
   await clickToolbarButton(peer, '#sp-btn-research');
+  return peer;
+}
+
+async function switchElsewhere(page: Page, errors: string[]) {
+  const peer = await openPeer(page, errors);
   await peer.locator('[data-project]').selectOption('beta');
   await expect(peer.locator('.rs-project-card h2')).toHaveText('Beta');
   await expect.poll(async () => (await saved(page)).activeId).toBe('beta');
@@ -164,21 +170,32 @@ test('a peer catalog redraw cannot silently replace a filtered project or restor
   expect(pageErrors).toEqual([]);
 });
 
+async function holdWriter(page: Page, name: string) {
+  await page.evaluate((name) => new Promise<void>((resolve, reject) => {
+    void navigator.locks.request(name, () => new Promise<void>((release) => {
+      window.addEventListener('release-guide-writer', () => release(), { once: true });
+      resolve();
+    })).catch(reject);
+  }), name);
+  return {
+    queued: (count: number) => expect.poll(() => page.evaluate(async (name) =>
+      (await navigator.locks.query()).pending?.filter((lock) => lock.name === name).length, name)).toBe(count),
+    release: () => page.evaluate(() => window.dispatchEvent(new Event('release-guide-writer'))),
+  };
+}
+
 test('a queued Notes handoff cannot save a superseded evidence filter', async ({ page, pageErrors }) => {
   await start(page);
   await guide(page, 'compare', 'unchecked');
   await query(page).fill('Visible finding');
-  await page.evaluate(() => new Promise<void>((resolve, reject) => {
-    void navigator.locks.request('folio-home-knowledge-writes', () => new Promise<void>((release) => {
-      window.addEventListener('release-guide-note', () => release(), { once: true });
-      resolve();
-    })).catch(reject);
-  }));
-  await page.locator('[data-to-note]').click();
-  await expect.poll(() => page.evaluate(async () => (await navigator.locks.query()).pending?.some((lock) =>
-    lock.name === 'folio-home-knowledge-writes'))).toBe(true);
-  await query(page).fill('Unassigned passage');
-  await page.evaluate(() => window.dispatchEvent(new Event('release-guide-note')));
+  const writer = await holdWriter(page, 'folio-home-knowledge-writes');
+  try {
+    await page.locator('[data-to-note]').click();
+    await writer.queued(1);
+    await query(page).fill('Unassigned passage');
+  } finally {
+    await writer.release();
+  }
   await expect(page.locator('#status-toast')).toContainText('Could not save a new note');
   const notes = await page.evaluate(() => localStorage.getItem('folio_knowledge_suites_v1'));
   expect(notes ?? '').not.toMatch(/Visible finding|Unassigned passage|Private Beta entry/);
@@ -186,6 +203,112 @@ test('a queued Notes handoff cannot save a superseded evidence filter', async ({
   await expect(page.locator('[data-evidence]')).toContainText('Unassigned passage');
   expect(pageErrors).toEqual([]);
 });
+
+for (const change of ['withdrawn check', 'new preview']) {
+  test('a queued decision brief cannot reach Notes after a ' + change, async ({ page, pageErrors, externalRequests }) => {
+    await start(page);
+    await guide(page, 'decide', 'export');
+    await page.locator('[data-depth]').selectOption('checked');
+    const output = page.locator('[data-output]');
+    const note = page.locator('.rs-brief-export [data-note]');
+    await expect(output).toHaveValue(/Checked challenge/);
+    const peer = change === 'withdrawn check' ? await openPeer(page, pageErrors) : undefined;
+    const vault = () => page.evaluate(() => localStorage.getItem('folio_knowledge_suites_v1'));
+    const before = await vault();
+    const writer = await holdWriter(page, 'folio-home-knowledge-writes');
+    try {
+      await note.click();
+      await writer.queued(1);
+      await expect(note).toHaveAttribute('aria-busy', 'true');
+      await note.click();
+      if (peer) {
+        await section(peer, 'evidence');
+        await peer.locator('[data-evidence=challenge] [data-act=edit]').click();
+        await form(peer).locator('[name=checked]').uncheck();
+        await save(peer);
+        await expect(output).toHaveValue('');
+        await expect(page.locator('[data-reload-brief]')).toBeVisible();
+      } else {
+        await page.locator('[data-depth]').selectOption('none');
+        await expect(output).not.toHaveValue(/Checked challenge/);
+      }
+      await writer.queued(1);
+    } finally {
+      await writer.release();
+    }
+    await expect(page.locator('#status-toast')).toContainText('Could not save a new note');
+    await expect(note).not.toHaveAttribute('aria-busy', 'true');
+    expect(await vault()).toEqual(before);
+    if (peer) {
+      await expect(note).toBeDisabled();
+      await peer.close();
+    } else {
+      await expect(note).toBeEnabled();
+      await note.click();
+      await expect.poll(vault).toContain('Brief');
+      expect(await vault()).not.toContain('Checked challenge');
+    }
+    expect(pageErrors).toEqual([]);
+    expect(externalRequests).toEqual([]);
+  });
+}
+
+for (const first of ['correction', 'rating']) {
+  test('queued recall and a peer edit keep the answer with its own passage, ' + first + ' first', async ({ page, pageErrors }) => {
+    await start(page, true);
+    await guide(page, 'recall', 'practice');
+    const answer = page.locator('[data-answer]');
+    await answer.fill('Answer to the first version');
+    await page.locator('[data-show]').click();
+    await expect(page.locator('[data-solution]')).toContainText('Visible finding');
+    const peer = await openPeer(page, pageErrors);
+    await section(peer, 'evidence');
+    await peer.locator('[data-evidence=support] [data-act=edit]').click();
+    await form(peer).locator('[name=text]').fill('Corrected finding');
+    const rate = () => page.locator('button[data-rating=recalled]').click();
+    const correct = () => form(peer).locator('[type=submit]').click();
+    const writer = await holdWriter(page, 'folio-research-projects');
+    try {
+      await (first === 'correction' ? correct() : rate());
+      await writer.queued(1);
+      await (first === 'correction' ? rate() : correct());
+      await writer.queued(2);
+    } finally {
+      await writer.release();
+    }
+    if (first === 'correction') {
+      await expect(form(peer)).toHaveCount(0);
+      await expect(page.locator('[data-solution] [role=alert]')).toContainText('Could not save this rating');
+      await expect(answer).toHaveValue('Answer to the first version');
+      await expect(page.locator('.rs-complete')).toHaveCount(0);
+      await expect(page.locator('[data-review-latest]')).toBeFocused();
+      await page.locator('[data-review-latest]').click();
+      await expect(answer).toBeFocused();
+      await expect(answer).toHaveValue('');
+      await page.locator('[data-show]').click();
+      await expect(page.locator('[data-solution]')).toContainText('Corrected finding');
+    } else {
+      await expect(page.locator('.rs-complete')).toContainText('Every passage now has a Recalled rating');
+      await expect(form(peer).locator('[data-rs-error]')).toContainText('Could not save this evidence');
+      await expect(form(peer).locator('[name=text]')).toHaveValue('Corrected finding');
+      const prior = (await saved(peer)).projects[0];
+      expect(prior.evidence[0].text).toBe('Visible finding');
+      expect(prior.reviews[0].answer).toBe('Answer to the first version');
+      await form(peer).locator('[data-cancel]').click();
+      await boot(peer);
+      await clickToolbarButton(peer, '#sp-btn-research');
+      await section(peer, 'evidence');
+      await peer.locator('[data-evidence=support] [data-act=edit]').click();
+      await form(peer).locator('[name=text]').fill('Corrected finding');
+      await save(peer);
+    }
+    const revised = (await saved(page)).projects[0];
+    expect(revised.evidence[0].text).toBe('Corrected finding');
+    expect(revised.reviews).toEqual([]);
+    await peer.close();
+    expect(pageErrors).toEqual([]);
+  });
+}
 
 for (const action of ['Inspect claim', 'Inspect paper', 'Read next', 'Project papers', 'Topic map', 'Brief export', 'Download CSV']) {
   test('a peer switch cannot redirect ' + action, async ({ page, pageErrors, externalRequests }) => {

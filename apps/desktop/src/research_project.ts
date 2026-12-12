@@ -333,7 +333,9 @@ export function patchProject(libraryId: string, base: ResearchProject, patch: Pr
     patch = { ...patch, paperIds: [...next] };
   }
   const fields = Object.keys(patch) as (keyof ProjectPatch)[];
-  if (!current || current.archived || linksChanged(base, current, patch.brief) || fields.some((key) => key !== 'paperIds' &&
+  if (!current || current.archived || linksChanged(base, current, patch.brief) ||
+    (patch.reviews && !patch.evidence && (lib.activeId !== base.id || ratedPassageChanged(base, current, patch.reviews))) ||
+    fields.some((key) => key !== 'paperIds' &&
     JSON.stringify(current[key]) !== JSON.stringify(base[key]) && JSON.stringify(current[key]) !== JSON.stringify(patch[key]))) {
     reportLocalStoreProblem('This project changed in another window. Reopen the project to see the saved version.');
     return { ok: false, conflict: true };
@@ -341,6 +343,17 @@ export function patchProject(libraryId: string, base: ResearchProject, patch: Pr
   Object.assign(current, patch, { updatedAt: new Date().toISOString() });
   if (!saveLibrary(data, lib)) return { ok: false, conflict: false };
   return { ok: true, project: current };
+}
+
+// Editing a previously unpracticed passage leaves both review arrays empty.
+// Check each new or changed rating against the entry shown before the lock.
+function ratedPassageChanged(base: ResearchProject, current: ResearchProject, reviews: RecallReview[]) {
+  const previous = new Map(base.reviews.map((r) => [r.evidenceId, r]));
+  const rated = new Set<string>();
+  for (const review of reviews) {
+    if (JSON.stringify(previous.get(review.evidenceId)) !== JSON.stringify(review)) rated.add(review.evidenceId);
+  }
+  return entriesChanged(base, current, rated);
 }
 
 /** A new link attaches the exact entry a researcher inspected. Another
@@ -352,13 +365,17 @@ function linksChanged(base: ResearchProject, current: ResearchProject, brief?: P
     const before = new Set(base.brief?.links?.[key]);
     for (const id of brief.links[key] ?? []) if (!before.has(id)) added.add(id);
   }
-  if (!added.size) return false;
+  return entriesChanged(base, current, added);
+}
+
+function entriesChanged(base: ResearchProject, current: ResearchProject, ids: Set<string>) {
+  if (!ids.size) return false;
   const saved = new Map(current.evidence.map((entry) => [entry.id, entry]));
   for (const entry of base.evidence) {
-    if (!added.delete(entry.id)) continue;
+    if (!ids.delete(entry.id)) continue;
     if (JSON.stringify(entry) !== JSON.stringify(saved.get(entry.id))) return true;
   }
-  return added.size !== 0;
+  return ids.size !== 0;
 }
 
 export function projectPapers(paperIds: string[], ids: string[], include: boolean): string[] {
