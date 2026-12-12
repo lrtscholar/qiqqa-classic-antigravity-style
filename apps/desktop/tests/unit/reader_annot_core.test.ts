@@ -24,7 +24,8 @@ import {
 import { buildResearchSnapshot, parseProvenanceUrl } from '../../src/research_bus_core.ts';
 import { epubHighlightRuns } from '../../src/epub_reader.ts';
 import {
-  canRetryHighlight, changeMarginNotes, mergeReportHighlights, nativeMarginNotes, readerHighlightRef, stageAnnotationChange, updatedHighlightRefs,
+  canRetryHighlight, changeMarginNotes, mergeReportHighlights, nativeMarginNotes, readerHighlightRef, receiptRevision,
+  stageAnnotationChange, updatedHighlightRefs,
 } from '../../src/reader_annotation_changes.ts';
 
 function sampleExtra(): DocExtraUserMeta {
@@ -103,6 +104,31 @@ test('report merges matching native IDs, preserving equal quotes, Reader details
   assert.equal(mixed[1].comment, 'Synced note');
   assert.equal(mixed[1].color, '#ee7722');
   assert.equal(local.page, 2);
+});
+
+test('a live read excludes missing receipts while local-only data and a restored ID retain personal comments', () => {
+  const [mark, imported] = sampleExtra().highlights!;
+  mark.nativeAnnotation = { id: 'one', anchor_id: 'anchor-one', modified_at_ms: 3 };
+  const before = structuredClone(mark);
+  const rows = [mark, imported];
+  assert.deepEqual(mergeReportHighlights('lib', reportDoc, rows), rows);
+  assert.deepEqual(mergeReportHighlights('lib', reportDoc, rows, []), [imported]);
+  assert.deepEqual(mergeReportHighlights('lib', reportDoc, rows, [nativeRow('peer')]).map((h) => h.id), ['h2', 'peer']);
+  assert.deepEqual(mark, before);
+  assert.deepEqual(mergeReportHighlights('lib', reportDoc, rows, [nativeRow('one')]).map((h) => h.comment), ['central claim', '']);
+});
+
+test('a newly confirmed insert invalidates the read that began before its receipt was available', () => {
+  const mark = sampleExtra().highlights![0];
+  mark.nativeDraft = { libraryId: 'lib', docId: 'paper', contentBlake3: 'a'.repeat(64), status: 'pending' };
+  const pending = receiptRevision([mark]);
+  mark.nativeDraft.status = 'unknown';
+  const unknown = receiptRevision([mark]);
+  assert.notEqual(pending, unknown);
+  delete mark.nativeDraft;
+  mark.nativeAnnotation = { id: 'one', anchor_id: 'anchor-one', modified_at_ms: 1 };
+  assert.notEqual(receiptRevision([mark]), unknown);
+  assert.notEqual(receiptRevision([mark]), pending);
 });
 
 test('unconfirmed writes do not hide or adopt matching vault rows and rejected pages are excluded', () => {

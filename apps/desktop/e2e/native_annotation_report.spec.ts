@@ -25,7 +25,7 @@ async function vault(page: Page, mode: 'normal' | 'lost' | 'wrong-library' | 'fa
       if (cmd === 'add_document_annotation' && mode === 'lost') return null;
       if (cmd !== 'get_document_detail') return result;
       const detail = result as NativeDocDetailPayload, doc = detail.document;
-      if (args.annotationsOnly && mode === 'failed') throw new Error('Vault read failed');
+      if (args.annotationsOnly && (mode === 'failed' || sessionStorage.getItem('reject-read'))) throw new Error('Vault read failed');
       if (args.annotationsOnly && mode === 'wrong-library') doc.library_id = 'another-library';
       const mark = (id: string, anchor_id: string, text: string, body: string, tags: string[],
         page = 1, hash = doc.content_blake3) => [
@@ -33,13 +33,11 @@ async function vault(page: Page, mode: 'normal' | 'lost' | 'wrong-library' | 'fa
         { id: anchor_id, target_id: doc.id, library_id: doc.library_id, quote: { exact: text },
           locator: { kind: 'pdf_region', page, content_blake3: hash } },
       ];
-      const inserts = JSON.parse(sessionStorage.getItem('annotations') || '[]') as {
-        quote: string; page: number; expectedBlake3: string;
-      }[];
       return { ...detail, annotations: [
-        mark('peer', 'peer-anchor', longQuote, 'Synced peer note', ['peer']),
+        ...(!sessionStorage.getItem('peer-removed') ? [mark('peer', 'peer-anchor', longQuote, 'Synced peer note', ['peer'])] : []),
+        ...(sessionStorage.getItem('untagged') ? [mark('untagged', 'untagged-anchor', 'No tag here', 'Untagged note', [])] : []),
         mark('prior', 'prior-anchor', 'Archived PDF only', '', ['archived'], 1, 'b'.repeat(64)),
-        ...inserts.map((m, i) => mark('mark-' + i, 'anchor-' + i, m.quote, '', ['reader'], m.page, m.expectedBlake3)),
+        ...detail.annotations.map(([annotation, anchor]) => [{ ...annotation, tags: ['reader'] }, anchor]),
       ] };
     } });
   }, { mode, longQuote });
@@ -57,7 +55,8 @@ async function generate(page: Page, id: string, tag?: string) {
   await page.locator('#ar-all-docs').uncheck();
   await expect(page.locator('[data-ar-tag="peer"]')).toBeVisible();
   await expect(page.locator('[data-ar-tag="archived"]')).toHaveCount(0);
-  if (tag) await page.locator(`[data-ar-tag="${tag}"]`).check();
+  if (tag === 'all') await page.locator('#ar-sel-all').click();
+  else if (tag) await page.locator(`[data-ar-tag="${tag}"]`).check();
   await page.locator('#ar-generate').click();
   await expect(page.locator('#rep-md')).toBeAttached();
 }
@@ -68,6 +67,16 @@ async function exported(page: Page, kind: 'text' | 'word') {
   const read = () => page.evaluate((kind) => sessionStorage.getItem(kind + '-export'), kind);
   await expect.poll(read).toBeTruthy();
   return (await read())!;
+}
+
+async function jsonExport(page: Page, id: string) {
+  await choose(page, id);
+  await page.evaluate(() => sessionStorage.removeItem('text-export'));
+  await clickToolbarButton(page, '#lc-btn-export');
+  await page.getByText('Export Code Annotations (.json)', { exact: true }).click();
+  const read = () => page.evaluate(() => sessionStorage.getItem('text-export'));
+  await expect.poll(read).toContain('"documents"');
+  return JSON.parse((await read())!);
 }
 
 test('cold vault report, mixed Reader marks and native tags agree in Word, Markdown and JSON', async ({ page, pageErrors }) => {
@@ -103,18 +112,61 @@ test('cold vault report, mixed Reader marks and native tags agree in Word, Markd
     expect(content).toContain(longQuote);
     expect(content).not.toContain(originalText);
   }
-  await choose(page, id);
-  await clickToolbarButton(page, '#lc-btn-export');
-  await page.getByText('Export Code Annotations (.json)', { exact: true }).click();
-  const read = () => page.evaluate(() => sessionStorage.getItem('text-export'));
-  await expect.poll(read).toContain('"documents"');
-  const data = JSON.parse((await read())!);
+  const data = await jsonExport(page, id);
   expect(data.documents).toHaveLength(1);
   expect(data.documents[0]).toMatchObject({ id, notes: [], highlights: [
     { text: originalText, nativeAnnotation: { id: 'mark-0' }, tags: ['reader'] },
     { text: longQuote, page: 1, nativeAnnotation: { id: 'peer' }, tags: ['peer'], comment: 'Synced peer note',
       nativeLocator: { content_blake3: hashA } },
   ] });
+  expect(pageErrors).toEqual([]);
+});
+
+test('a synced deletion disappears from all fresh exports and a restored receipt appears just once', async ({ page, pageErrors }) => {
+  const { id } = await nativePdfPair(page);
+  await boot(page);
+  await expect(page.locator('#status-toast')).toContainText('Vault hydrated');
+  await vault(page, 'normal');
+  await generate(page, id);
+  await page.locator('[data-rep-open]').first().click();
+  await expect(layer(page)).toContainText(originalText);
+  await underline(page, id, 1);
+  await expect.poll(() => details(page, id)).toMatchObject({ highlights: [{ nativeAnnotation: { id: 'mark-0' } }] });
+  await page.evaluate(() => sessionStorage.setItem('deleted-marks', '["mark-0"]'));
+  await page.reload();
+  await expect(page.locator('#status-toast')).toContainText('Vault hydrated');
+  await vault(page, 'normal');
+  await generate(page, id);
+  await expect(page.getByText('Highlights (1):', { exact: true })).toBeVisible();
+  await expect(page.getByText(originalText, { exact: false })).toHaveCount(0);
+  for (const kind of ['word', 'text'] as const) {
+    const contents = await exported(page, kind);
+    expect(contents).toContain(longQuote);
+    expect(contents).not.toContain(originalText);
+  }
+  const removed = await jsonExport(page, id);
+  expect(removed.documents[0].highlights).toMatchObject([{ nativeAnnotation: { id: 'peer' } }]);
+  expect(JSON.stringify(removed)).not.toContain(originalText);
+  expect((await details(page, id)).highlights).toMatchObject([{ nativeAnnotation: { id: 'mark-0' } }]);
+  await page.evaluate(() => sessionStorage.removeItem('deleted-marks'));
+  await generate(page, id);
+  await expect(page.getByText('Highlights (2):', { exact: true })).toBeVisible();
+  expect((await exported(page, 'text')).split(originalText)).toHaveLength(2);
+  expect(pageErrors).toEqual([]);
+});
+
+test('Select All and no tag filter both include untagged passages and their notes', async ({ page, pageErrors }) => {
+  const { id } = await nativePdfPair(page);
+  await boot(page);
+  await expect(page.locator('#status-toast')).toContainText('Vault hydrated');
+  await vault(page, 'normal');
+  await page.evaluate(() => sessionStorage.setItem('untagged', 'yes'));
+  for (const tag of [undefined, 'all']) {
+    await generate(page, id, tag);
+    await expect(page.getByText('Highlights (2):', { exact: true })).toBeVisible();
+    const markdown = await exported(page, 'text');
+    for (const value of [longQuote, 'Synced peer note', 'No tag here', 'Untagged note']) expect(markdown).toContain(value);
+  }
   expect(pageErrors).toEqual([]);
 });
 

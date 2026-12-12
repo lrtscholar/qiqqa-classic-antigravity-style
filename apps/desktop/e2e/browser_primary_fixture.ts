@@ -273,8 +273,18 @@ export async function nativePdfPair(page: Page, primary = original) {
         }
         if (cmd === 'get_document_detail') {
           const pin = JSON.parse(sessionStorage.getItem('pin:' + doc.content_blake3) || 'null');
+          const rows = JSON.parse(sessionStorage.getItem('annotations') || '[]') as {
+            quote: string; page: number; expectedBlake3: string; colorArgb: number; quads: unknown[];
+          }[];
+          const deleted = new Set<string>(JSON.parse(sessionStorage.getItem('deleted-marks') || '[]'));
+          const annotations = rows.flatMap((row, i) => deleted.has('mark-' + i) ? [] : [[
+            { id: 'mark-' + i, anchor_id: 'anchor-' + i, library_id: library.id, modified_at_ms: 1,
+              body_md: '', color_argb: row.colorArgb, tags: [] },
+            { id: 'anchor-' + i, library_id: library.id, target_id: id, quote: { exact: row.quote },
+              locator: { kind: 'pdf_region', page: row.page, content_blake3: row.expectedBlake3, quads: row.quads } },
+          ]]);
           return {
-            document: { ...doc }, annotations: [], smart_jumps: [], epub_chapters: [],
+            document: { ...doc }, annotations, smart_jumps: [], epub_chapters: [],
             portals: pin ? [{ id: 'portal-user', label: pin.label, target_anchor_id: 'target' }] : [],
             portal_targets: pin ? [{ id: 'target', target_id: id, library_id: library.id,
               locator: { kind: 'pdf_region', page: pin.targetPage, content_blake3: doc.content_blake3 },

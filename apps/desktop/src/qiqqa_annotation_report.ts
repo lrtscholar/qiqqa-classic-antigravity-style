@@ -204,6 +204,9 @@ export function openAnnotationReportOptionsModal(
     backdrop.querySelectorAll<HTMLInputElement>('[data-ar-tag]:checked').forEach((c) => {
       cfg.selectedTags.add(c.dataset.arTag!);
     });
+    // The dialog promises a complete report for either Select All or Select
+    // None. A union of tag matches alone would still drop untagged passages.
+    if (cfg.selectedTags.size === allTags.length) cfg.selectedTags.clear();
 
     const filtered = docs.filter((d) => {
       if (cfg.onlyFavourites && !d.is_favourite) return false;
