@@ -264,6 +264,25 @@
   font: 400 max(13px, calc(13px * var(--q-fs, 1)))/1.4 system-ui, sans-serif;
 }
 .ff-scratch-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; }
+.ff-task-transfer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  margin-block-start: 4px;
+  color: var(--q-text);
+  font-size: 13px;
+}
+.ff-task-transfer span { font-weight: 600; }
+.ff-task-transfer button, .ff-task-review button, #qcm-keep-home { min-height: 28px; }
+.q-todo-row.done:has(.ff-task-transfer) { opacity: 1; }
+.ff-task-review, .ff-task-summary { display: grid; gap: 8px; overflow-wrap: anywhere; font-size: 13px; line-height: 1.45; }
+.ff-task-review { color: var(--q-text); }
+.ff-task-summary {
+  padding: 8px 12px;
+  border-inline-start: 3px solid var(--q-link);
+  background: var(--q-light);
+}
 #qcm-insert-cite { max-width: min(100%, 210px); padding: 3px 6px; font: inherit; }
 #qcm-editor { min-height: min(30vh, 210px); line-height: 1.5; }
 .ff-draft-conflict p { margin: 0; }

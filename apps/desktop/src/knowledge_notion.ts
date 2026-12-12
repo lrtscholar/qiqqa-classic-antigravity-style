@@ -1,7 +1,8 @@
 // Notion-style research databases: table, kanban, calendar, gantt, gallery and list views.
 import { html } from './html_util';
 import { applyDbFiltersAndSorts, evaluateDbFormula } from './knowledge_db_engine';
-import { saveSuiteState } from './knowledge_state';
+import { hasPendingBoardEdit, loadSuiteState, saveSuiteState, withKnowledgeWrite } from './knowledge_state';
+import { stableHash } from './import_merge_core';
 import { setRelationUniverse, unlinkDeletedRow } from './knowledge_db_relations';
 import { addDatabaseFromTemplate, renderNotionNoDatabases } from './knowledge_notion_empty';
 import { renderRelationCellHtml, renderRollupCellHtml, wireNotionRelationsAndProps } from './knowledge_notion_props';
@@ -169,14 +170,30 @@ export function renderNotionSubSuite(
   host.querySelector('#not-quick-new-row')?.addEventListener('click', () => addNewRowAndPeek());
   host.querySelector('#not-table-add-row')?.addEventListener('click', () => addNewRowAndPeek());
 
-  host.querySelectorAll<HTMLElement>('[data-db-del-row]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const rid = btn.dataset.dbDelRow;
-      db.rows = db.rows.filter((r) => r.id !== rid);
-      if (rid) unlinkDeletedRow(db.id, rid, notState.databases);
-      if (notState.peekRowId === rid) notState.peekRowId = null;
-      saveSuiteState(state);
-      rerender();
+  const displayedRows = new Map(visibleRows.map((row) => [row.id, row]));
+  host.querySelectorAll<HTMLButtonElement>('[data-db-del-row]').forEach((btn) => {
+    const rid = btn.dataset.dbDelRow;
+    if (!rid) return;
+    const displayed = displayedRows.get(rid);
+    if (!displayed) return;
+    const expected = stableHash(displayed);
+    btn.addEventListener('click', async () => {
+      if (btn.disabled) return;
+      btn.disabled = true;
+      const saved = await withKnowledgeWrite(() => {
+        const latest = loadSuiteState();
+        const board = latest.notion;
+        const database = board.databases.find((item) => item.id === db.id);
+        const row = database?.rows.find((item) => item.id === rid);
+        if (!database || !row || hasPendingBoardEdit(db.id, rid) || stableHash(row) !== expected) return false;
+        database.rows = database.rows.filter((r) => r.id !== rid);
+        unlinkDeletedRow(db.id, rid, board.databases);
+        if (board.peekRowId === rid) board.peekRowId = null;
+        return saveSuiteState(latest);
+      }, false);
+      btn.disabled = false;
+      if (!saved) ctx.onToast('Row not deleted. Check storage and review the latest edits before retrying.');
+      if (host.isConnected) rerender();
     });
   });
   wireNotionCellEditors({ db, host, onToast: ctx.onToast, rerender, state });

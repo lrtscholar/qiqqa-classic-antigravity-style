@@ -5,7 +5,9 @@
 import { onLocalStoreChange } from './local_store';
 import { withHomeKnowledgeWrite } from './knowledge_store_lock';
 import { localYmd } from './date_local';
+import { stableHash } from './import_merge_core';
 import {
+  applyFieldsToTodo,
   boardIsUsable,
   buildResearchTodosDatabase,
   describeSyncReport,
@@ -13,7 +15,10 @@ import {
   RESEARCH_TODOS_DB_NAME,
   resolveConflict,
   restoreTombstone,
+  rowFields,
+  rowFromTodo,
   syncTodosWithBoard,
+  todoFields,
   todoFromRow,
   type TodoSyncFields,
 } from './home_todo_sync';
@@ -92,6 +97,52 @@ function commitFailureMessage(r: CommitResult): string {
   return r === 'diverged'
     ? 'To-do sync stopped: Home could not be saved and the board could not be put back, so the board has changes Home does not. Nothing was deleted; check both and press Sync now.'
     : 'To-do sync stopped: a save failed, so neither Home nor the board was changed.';
+}
+
+export interface TaskSyncReview {
+  id: string;
+  home: TodoSyncFields;
+  board?: TodoSyncFields;
+  taskHash: string;
+  rowHash: string;
+}
+
+type ResumeResult = 'disabled' | 'stale' | 'unavailable' | 'ok' | 'failed' | 'diverged';
+
+/** Read once for the review dialog and again for the explicit decision. An
+ * existing row is the source for shared fields. Its memo and other fields
+ * are never overwritten. Creating a missing row requires separate consent. */
+export async function reviewTaskSync(id: string, reviewed?: TaskSyncReview): Promise<TaskSyncReview | ResumeResult> {
+  let board: TodoBoardApi;
+  try {
+    board = await loadBoard();
+  } catch {
+    return 'failed';
+  }
+  const write = board.withKnowledgeWrite ?? withHomeKnowledgeWrite;
+  return write<TaskSyncReview | ResumeResult>(() => {
+    const hub = loadHomeHubState();
+    if (hub.focusHistoryUnavailable) return 'failed';
+    const task = hub.todos.find((item) => item.id === id);
+    if (!task?.quickCaptureHomeOnly) return 'stale';
+    if (!hub.todoSync.enabled) return 'disabled';
+    const db = board.readNotionDatabase(RESEARCH_TODOS_DB_ID);
+    if (!db || !boardIsUsable(db)) return 'unavailable';
+    const matches = db.rows.filter((item) => item.id === id);
+    const row = matches[0];
+    if (matches.length > 1 || (row && !rowFields(row).title.trim())) return 'unavailable';
+    const taskHash = stableHash(task);
+    const rowHash = stableHash(row);
+    if (!reviewed) return { id, home: todoFields(task), board: row && rowFields(row), taskHash, rowHash };
+    if (reviewed.id !== id || taskHash !== reviewed.taskHash || rowHash !== reviewed.rowHash) return 'stale';
+
+    if (row) Object.assign(task, applyFieldsToTodo(task, rowFields(row)));
+    delete task.quickCaptureHomeOnly;
+    hub.todoSync.detachedRows = hub.todoSync.detachedRows?.filter((item) => item !== id);
+    hub.todoSync.base[id] = todoFields(task);
+    const next = row ? null : { ...db, rows: [rowFromTodo(task, new Date().toISOString()), ...db.rows] };
+    return commit(hub, board, db, next);
+  }, 'failed');
 }
 
 function pause(reason: string): void {

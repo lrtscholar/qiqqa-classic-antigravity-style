@@ -1,6 +1,6 @@
 # Research focus sessions
 
-Implemented on `codex/research-focus`. The fifth independent review found two blockers, five major issues and one minor issue. This branch addresses the Knowledge, Quick Capture and transfer findings. The Home changes are on the integration branch. A fresh review is pending.
+Implemented on `codex/research-focus`. The sixth independent review rechecked all eight previous findings successfully, then found a blocker and two major issues. These fixes include the Home input changes from `5816564` and await independent review.
 
 | Area | Behavior | Desktop files |
 | --- | --- | --- |
@@ -42,6 +42,13 @@ The shell imports `styles/focus_panel.css` and mounts `mountFocusStatus`. Dashbo
 - `quick_capture.ts` keeps each missing activity credit with its original transfer and day. A separate action retries only the points, even after editing, inserting a citekey or reopening the dialog.
 - `knowledge_legacy_bridge.ts` and `knowledge_clip_targets.ts` commit through the shared writer. Home and Clipboard Stack wait for confirmation from Notes, board memos and Anki before showing success. Rejected transfers retain the clips and memo title. `knowledge_productivity_suites.ts` handles + Anki clicks on new live previews without requiring a redraw.
 
+## Sixth review fixes
+
+- `knowledge_state.ts` checks the original saved payload and advances the revision for each change, including ordinary board, canvas and card changes. A failed mutable view cannot leak into the next save. `knowledge_store_lock.ts` keeps the last serialized revision separate for cross-window coordination. A live editor adopts the full confirmed state only when its previous snapshot still matches.
+- `knowledge_obsidian_wiring.ts` reopens the latest vault under the shared writer for Markdown files, templates, note selection and mode changes. A rejected import stays out of the library. Board deletion checks the displayed row again before removing it.
+- `focus_board.ts`, `focus_tasks.ts` and `knowledge_actions.ts` preserve the original database and store a fingerprint of the Home task and row with the insert. A confirmation retry never issues another insert. It verifies both destinations, including after reload. `home_todo_sync.ts` leaves pending and Home-only tasks out of automatic sync.
+- Quick Capture and the Home card offer **Keep Home only** to leave edited or removed board rows alone. Home can retry the original transfer. **Resume sync** reviews the latest Home and Research To-Dos fields and checks both again before applying the displayed board values to Home. An absent row requires explicit consent to create one. A failed Home save rolls that insertion back.
+
 ## Verification
 
 Node 22 typecheck, the Vite build, the npm license gate and 382 targeted unit and guardrail checks passed. Storage tests cover competing edits, interrupted saves, both legacy Home sources, failed destination writes, a lost Home confirmation after a board save and concurrent note revisions.
@@ -51,5 +58,7 @@ Offline Chrome passed 110 Focus checks across ten personas. After strengthening 
 Round four added 130 passing offline Chrome checks across all ten personas. These include simultaneous project and Quick Capture transfers with and without Web Locks, denied and delayed equation clips, live charts, competing Markdown edits and both Copilot exports. After adding the task credit and receipt failure paths, 90 targeted checks passed across the same personas. A final rebuild passed 50 checks on Mateo and Arthur, covering the focused board drawer, Home, Knowledge, the project catalog and Writing. The runs overlap.
 
 Round five passed Node 22 typecheck, the Vite build, the npm license gate and 445 targeted unit and guardrail checks. Offline Chrome passed 120 targeted checks across all ten personas. After extending the title protection, 90 checks passed on Mateo and Arthur, including Home, Knowledge, the project catalog and Writing. A final 12 checks on both personas covered board edits, note titles and denied checklist changes. The runs overlap.
+
+Round six passed Node 22 typecheck, Vite build, the npm license gate and 482 targeted unit and guardrail checks. Offline Chrome passed 30 checks on Mateo and Arthur covering Markdown imports, new Zettels, Pin, original board selection, changed and deleted rows, missing confirmations and linked Writing transfers. After integrating the Home input fixes, six checks passed across both personas, including recovery and a third edit during review. A final ten checks on Mateo covered transfer retry from Home, points, two-window changes and reload. The runs overlap.
 
 Timer writes use Web Locks where available, fresh reads and a completion ID to prevent repeat credit. Protected edits require local IndexedDB access. Unconfirmed drafts and pending activity credits stay in this window until resolved or reloaded. Copy drafts before reloading or closing the app. Browser clocks simulated sleep. Physical audio devices and native WebViews still need desktop testing.

@@ -11,10 +11,10 @@ import {
   wireObsidianLiveEditor,
   wireObsidianExportImport,
   wireObsidianGraphControls,
+  selectVaultView,
 } from './knowledge_obsidian_wiring';
 import { wireObsidianCanvasControls } from './knowledge_obsidian_canvas';
 import { renderObsidianEmptyVault } from './knowledge_obsidian_empty';
-import { saveSuiteState } from './knowledge_state';
 import { html, rawHtml, setHtml } from './html_util';
 import { notesReferencingBlocksOf } from './knowledge_block_refs';
 import { inNoteLibrary, notePaperIndex, wikiTargets } from './note_sources';
@@ -40,9 +40,7 @@ function renderNoteFreeBoard(
     </section>`);
   host.querySelectorAll<HTMLElement>('[data-obs-mode]').forEach((btn) =>
     btn.addEventListener('click', () => {
-      obs.workspaceMode = btn.dataset.obsMode as typeof obs.workspaceMode;
-      saveSuiteState(state);
-      rerender();
+      void selectVaultView(ctx, rerender, { mode: btn.dataset.obsMode as typeof obs.workspaceMode });
     })
   );
   host.querySelectorAll<HTMLElement>('[data-fks-open-doc]').forEach((el) =>
@@ -67,7 +65,7 @@ export function renderObsidianSubSuite(
     if (obs.workspaceMode === 'canvas' || obs.workspaceMode === 'graph') {
       renderNoteFreeBoard(host, state, ctx, rerender);
     } else {
-      renderObsidianEmptyVault(host, state, ctx, rerender);
+      renderObsidianEmptyVault(host, ctx, rerender);
     }
     return;
   }
@@ -355,7 +353,7 @@ export function renderObsidianSubSuite(
   `;
   wireObsidianVaultControls({ activeNote, calMonth, calYear, ctx, host, obs, rerender, state, unlinkedHits });
   wireObsidianLiveEditor({ activeNote, ctx, host, obs, rerender, state });
-  wireObsidianExportImport({ activeNote, ctx, host, obs, rerender, state });
+  wireObsidianExportImport({ activeNote, ctx, host, obs, rerender });
   wireObsidianGraphControls({ ctx, host, obs, rerender, state });
   wireObsidianCanvasControls({ activeNote, ctx, host, obs, rerender, state });
 }

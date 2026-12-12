@@ -145,6 +145,73 @@ test('a lost Home acknowledgement after a board save retries without duplicating
   assert.equal(points(), 1);
 });
 
+for (const action of ['delete', 'edit', 'move', 'confirm'] as const) {
+  test(`confirmation-only retry verifies the original row without a second board write after ${action}`, async () => {
+    const saved = await captureHomeTask(line, async (task) => {
+      const result = await board(task);
+      denied = home;
+      return result;
+    });
+    assert.equal(saved.status, 'confirmation-failed');
+    denied = '';
+    const state = loadSuiteState();
+    const [original, other] = state.notion.databases;
+    assert.equal(state.notion.pendingHomeRows?.[saved.taskId].databaseId, original.id);
+    assert.ok(!JSON.stringify(state.notion.pendingHomeRows).includes(line));
+    if (action === 'delete') original.rows.splice(0);
+    if (action === 'move') other.rows.push(original.rows.shift()!);
+    if (action === 'edit') original.rows[0].notesMd = 'Later edit';
+    state.notion.activeDbId = other.id;
+    assert.equal(saveSuiteState(state), true);
+    const before = data.get(STORAGE_KEY);
+    let inserts = 0;
+    const unexpected = async () => { inserts++; return false; };
+    const result = await captureHomeTask(line, unexpected, saved.taskId, true);
+    assert.equal(result.status, action === 'confirm' ? 'saved' : 'board-changed');
+    if (action !== 'confirm') {
+      invalidateKnowledgeSuiteCache();
+      assert.equal((await captureHomeTask(line, unexpected)).status, 'board-changed');
+    }
+    assert.equal(inserts, 0);
+    assert.equal(data.get(STORAGE_KEY), before);
+    assert.equal(points(), action === 'confirm' ? 1 : 0);
+    assert.equal(loadHomeHubState().todos.length, 1);
+  });
+}
+
+test('a failed board copy keeps its original database across selection changes and removes obsolete receipts later', async () => {
+  const state = loadSuiteState();
+  const [first, second] = state.notion.databases;
+  state.notion.activeDbId = first.id;
+  assert.equal(saveSuiteState(state), true);
+  const pending = await captureHomeTask(line, async () => false);
+  assert.equal(pending.status, 'board-failed');
+  state.notion.activeDbId = second.id;
+  assert.equal(saveSuiteState(state), true);
+  assert.equal((await captureHomeTask(line, board, pending.taskId)).status, 'saved');
+  assert.equal(first.rows[0].id, pending.taskId);
+  assert.equal(second.rows.length, 0);
+  assert.equal((await captureHomeTask('A different task', board)).status, 'saved');
+  assert.equal(second.rows.length, 1);
+  assert.deepEqual(Object.keys(state.notion.pendingHomeRows!), [second.rows[0].id]);
+  assert.equal(points(), 2);
+});
+
+test('a failed first capture still uses the opening database after another tab initializes and switches boards', async () => {
+  denied = STORAGE_KEY;
+  const pending = await captureHomeTask(line, board);
+  assert.equal(pending.status, 'board-failed');
+  denied = '';
+  const state = loadSuiteState();
+  const [first, second] = state.notion.databases;
+  state.notion.activeDbId = second.id;
+  assert.equal(saveSuiteState(state), true);
+  assert.equal((await captureHomeTask(line, board, pending.taskId)).status, 'saved');
+  assert.equal(first.rows[0].id, pending.taskId);
+  assert.equal(second.rows.length, 0);
+  assert.equal(points(), 1);
+});
+
 test('a late board acknowledgement never rolls back a different Home change or restores a removed task', async () => {
   assert.equal((await captureHomeTask(line, async (task) => {
     const changed = loadHomeHubState();
