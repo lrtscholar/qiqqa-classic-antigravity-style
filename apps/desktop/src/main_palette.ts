@@ -20,6 +20,9 @@ import {
   loadUiCustomization,
 } from './ui_customization';
 import { TOOLBAR_MODES } from './ui_customization_core';
+import { loadZoteroLayoutPrefs } from './zotero_layout_core';
+import { openAdvancedSearchNow, setQuickSearchModeNow, toggleLibraryLayout } from './main_zotero_layout';
+import { QUICK_SEARCH_MODES, loadQuickSearchPrefs } from './quick_search_core';
 import { addSelectionToClipStackNow, openClipPickerNow, openClipStackPaneNow } from './main_clip_stack';
 
 /** Every Ctrl+K action; also feeds the pinned toolbar, hidden-suite filter and keymap customizer. */
@@ -673,6 +676,33 @@ function buildV11PaletteActions(): PaletteActionItem[] {
       iconName: 'settings',
       onExecute: () => shell.openCustomizeWorkspaceNow('toolbar'),
     },
+    {
+      id: 'v11:library-layout',
+      category: cat,
+      title: loadZoteroLayoutPrefs().layout === 'zotero' ? 'Library layout: switch to Folio (default)' : 'Library layout: switch to Zotero-familiar',
+      subtitle: 'Collections tree with tag selector, items with child rows, and an item pane with sections',
+      keywords: 'zotero layout three pane collections tag selector item pane familiar switch folio',
+      iconName: 'settings',
+      onExecute: () => void toggleLibraryLayout(),
+    },
+    {
+      id: 'v11:advanced-search',
+      category: cat,
+      title: 'Advanced search…',
+      subtitle: 'Build a library search from conditions (any field, tags, collections, full text) and save it as a smart collection',
+      keywords: 'advanced search conditions saved search smart collection zotero query builder',
+      iconName: 'search',
+      onExecute: () => openAdvancedSearchNow(),
+    },
+    ...QUICK_SEARCH_MODES.map((m): PaletteActionItem => ({
+      id: `v11:search-mode-${m.id}`,
+      category: cat,
+      title: `Library search mode: ${m.label}${loadQuickSearchPrefs().mode === m.id ? ' (in use)' : ''}`,
+      subtitle: m.hint,
+      keywords: 'search mode quick search everything full text all fields title creator year zotero',
+      iconName: 'search',
+      onExecute: () => setQuickSearchModeNow(m.id),
+    })),
     {
       id: 'v11:keyboard-shortcuts',
       category: cat,

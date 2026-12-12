@@ -106,9 +106,8 @@ test('a blocked port explains the security policy', () => {
 });
 
 test('an unreachable Ollama suggests only the app origins, never "*"', async (t) => {
+  t.mock.method(globalThis, 'fetch', async () => { throw new TypeError('Failed to fetch'); });
   const { checkDeepOcrServer } = await import('../../src/deep_ocr.ts');
-  // A developer may have a running server with unrelated models installed.
-  t.mock.method(globalThis, 'fetch', async () => { throw new TypeError('Connection refused'); });
   const r = await checkDeepOcrServer({ ...ollama, endpointUrl: 'http://127.0.0.1:11434' });
   assert.equal(r.ok, false);
   assert.match(r.message, /OLLAMA_ORIGINS="tauri:\/\/localhost,http:\/\/tauri\.localhost"/);

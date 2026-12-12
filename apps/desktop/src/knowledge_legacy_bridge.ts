@@ -239,7 +239,7 @@ export function appendToActiveVaultNote(markdown: string, fallbackTitle: string)
 
 /** Vault notes in the shape the split-workspace note pane uses. */
 export function vaultNoteRecords(): NoteRecord[] {
-  return loadSuiteState().obsidian.notes.map((n) => ({ id: n.id, title: n.title, markdown_cache: n.body }));
+  return loadSuiteState().obsidian.notes.map((n) => ({ id: n.id, title: n.title, markdown_cache: n.body, ...(n.frontmatter.docId ? { doc_id: n.frontmatter.docId } : {}) }));
 }
 
 /** Saves a note from the split-workspace pane into the vault (creates it when the id is new). */

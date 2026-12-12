@@ -92,6 +92,121 @@ CREATE TABLE IF NOT EXISTS tag_membership_clock (
     PRIMARY KEY (doc_id, tag_name)
 );
 
+-- Manual, nested collections. `hlc` is the last change applied (last writer wins across devices).
+CREATE TABLE IF NOT EXISTS collections (
+    id              TEXT PRIMARY KEY,
+    library_id      TEXT NOT NULL,
+    parent_id       TEXT,
+    name            TEXT NOT NULL,
+    sort_order      INTEGER NOT NULL DEFAULT 0,
+    created_at_ms   INTEGER NOT NULL,
+    modified_at_ms  INTEGER NOT NULL,
+    deleted_hlc     TEXT,
+    hlc             TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_collections_lib ON collections(library_id, parent_id);
+
+-- Per-field clocks of a collection: the HLC of the last change applied to its name, its place
+-- (parent and position) and its trash state, so a rename on one device and a move or trash on
+-- another both survive. Rows without clocks fall back to `collections.hlc`.
+CREATE TABLE IF NOT EXISTS collection_field_clock (
+    collection_id   TEXT NOT NULL,
+    field           TEXT NOT NULL,
+    hlc             TEXT NOT NULL,
+    PRIMARY KEY (collection_id, field)
+) WITHOUT ROWID;
+
+-- Collection IDs permanently removed from the library. A late edit or restore cannot recreate
+-- an ID after its membership and metadata have been deleted.
+CREATE TABLE IF NOT EXISTS purged_collections (
+    collection_id   TEXT PRIMARY KEY
+) WITHOUT ROWID;
+
+-- Documents deleted for good, with the HLC of the purge, so an older change to the record that
+-- arrives later from another device cannot bring it back.
+CREATE TABLE IF NOT EXISTS purged_documents (
+    doc_id          TEXT PRIMARY KEY,
+    hlc             TEXT NOT NULL
+) WITHOUT ROWID;
+
+-- The newest HLC of a synced change to a document's record (an edit, a trash or a restore).
+CREATE TABLE IF NOT EXISTS document_clock (
+    doc_id          TEXT PRIMARY KEY,
+    hlc             TEXT NOT NULL
+) WITHOUT ROWID;
+
+-- The newest HLC of a synced edit of a document's content (an upsert; a trash is not one), so
+-- an older edit that arrives after a newer trash still updates the fields it is newest for.
+CREATE TABLE IF NOT EXISTS document_content_clock (
+    doc_id          TEXT PRIMARY KEY,
+    hlc             TEXT NOT NULL
+) WITHOUT ROWID;
+
+-- A move to the trash that arrived before its record: the record is created trashed when an
+-- older upsert of it arrives later (the same result as one sorted replay).
+CREATE TABLE IF NOT EXISTS document_pending_trash (
+    doc_id          TEXT PRIMARY KEY,
+    hlc             TEXT NOT NULL
+) WITHOUT ROWID;
+
+-- Marks on library records ("my-publication": key = document id; "not-duplicate": key = "a|b").
+-- `present = 0` rows are removals kept so an older add replayed later cannot bring a mark back.
+CREATE TABLE IF NOT EXISTS library_marks (
+    library_id      TEXT NOT NULL,
+    mark            TEXT NOT NULL,
+    key             TEXT NOT NULL,
+    present         INTEGER NOT NULL,
+    hlc             TEXT NOT NULL,
+    PRIMARY KEY (library_id, mark, key)
+) WITHOUT ROWID;
+
+-- Which documents sit in which collections (many-to-many). `present = 0` rows are removals kept
+-- so an older add replayed later from another device cannot bring the item back.
+CREATE TABLE IF NOT EXISTS collection_items (
+    collection_id   TEXT NOT NULL,
+    doc_id          TEXT NOT NULL,
+    present         INTEGER NOT NULL,
+    hlc             TEXT NOT NULL,
+    PRIMARY KEY (collection_id, doc_id)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS idx_collection_items_doc ON collection_items(doc_id, collection_id);
+
+-- Two-way "related" links between documents (doc_a < doc_b), last writer wins per pair.
+CREATE TABLE IF NOT EXISTS item_relations (
+    doc_a           TEXT NOT NULL,
+    doc_b           TEXT NOT NULL,
+    present         INTEGER NOT NULL,
+    hlc             TEXT NOT NULL,
+    PRIMARY KEY (doc_a, doc_b)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS idx_item_relations_b ON item_relations(doc_b, doc_a);
+
+-- Extra attachments of a document (the document's own file is its primary attachment).
+-- `hlc` is the last change applied (last writer wins across devices).
+CREATE TABLE IF NOT EXISTS attachments (
+    id              TEXT PRIMARY KEY,
+    library_id      TEXT NOT NULL,
+    doc_id          TEXT NOT NULL,
+    kind            TEXT NOT NULL CHECK (kind IN ('stored','linked','snapshot')),
+    title           TEXT NOT NULL DEFAULT '',
+    file_name       TEXT NOT NULL DEFAULT '',
+    content_blake3  TEXT,
+    ext             TEXT NOT NULL DEFAULT '',
+    link_path       TEXT,
+    link_relative   INTEGER NOT NULL DEFAULT 0,
+    mime            TEXT NOT NULL DEFAULT '',
+    size_bytes      INTEGER NOT NULL DEFAULT 0,
+    source_url      TEXT NOT NULL DEFAULT '',
+    highlights_json TEXT NOT NULL DEFAULT '[]',
+    added_at_ms     INTEGER NOT NULL,
+    modified_at_ms  INTEGER NOT NULL,
+    deleted_hlc     TEXT,
+    hlc             TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_attachments_doc ON attachments(doc_id, added_at_ms);
+CREATE INDEX IF NOT EXISTS idx_attachments_lib ON attachments(library_id);
+CREATE INDEX IF NOT EXISTS idx_attachments_blob ON attachments(content_blake3) WHERE content_blake3 IS NOT NULL;
+
 CREATE TABLE IF NOT EXISTS anchors (
     id            TEXT PRIMARY KEY,
     library_id    TEXT NOT NULL,

@@ -1,5 +1,7 @@
 //! Ingestion, watch folders, search indexing, hybrid search and pivot queries.
 
+use std::collections::HashSet;
+
 use super::*;
 
 impl StudioEngine {
@@ -247,6 +249,24 @@ impl StudioEngine {
         Ok(out)
     }
 
+    /// Everything search: rank passages within the active library, then fetch the matching
+    /// live records and tags even when they are outside the initial library page.
+    pub fn search_library_fulltext(
+        &self,
+        library_id: &str,
+        query: &str,
+    ) -> Result<(Vec<SearchHit>, Vec<HydratedDocSummary>)> {
+        let mut hits = self.search.search_bm25_in_library(library_id, query, 200)?;
+        let doc_ids: Vec<_> = hits.iter().map(|hit| hit.doc_id.as_str()).collect();
+        let documents = self.read_library_document_summaries(library_id, &doc_ids)?;
+        let live_ids: HashSet<_> = documents
+            .iter()
+            .map(|row| row.document.id.as_str())
+            .collect();
+        hits.retain(|hit| live_ids.contains(hit.doc_id.as_str()));
+        Ok((hits, documents))
+    }
+
     pub fn query_library(&self, query: &LibraryQuery) -> Result<KeysetPage> {
         Ok(self.store.query_documents_keyset(query)?)
     }
@@ -258,5 +278,70 @@ impl StudioEngine {
         col_axis: &str,
     ) -> Result<BTreeMap<(String, String), u64>> {
         Ok(self.store.pivot_counts(library_id, row_axis, col_axis)?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn everything_materializes_index_hits_beyond_the_initial_library_page() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut engine = StudioEngine::open(dir.path()).unwrap();
+        let library = engine.ensure_default_library().unwrap();
+        let other = engine.create_library("Other library", "").unwrap();
+        let mut old = Document::new_minimal(&library.id, DocKind::Pdf, "Original field notes");
+        old.added_at_ms = 1;
+        old.page_or_spine_cnt = 4;
+        engine.store.upsert_document(&old).unwrap();
+        engine
+            .store
+            .add_document_tag(&library.id, &old.id, "Archive", TagKind::Manual, 1.0)
+            .unwrap();
+        for n in 0..500 {
+            let mut newer =
+                Document::new_minimal(&library.id, DocKind::Vanilla, format!("New {n}"));
+            newer.added_at_ms = 2 + n;
+            engine.store.upsert_document(&newer).unwrap();
+        }
+        let foreign = Document::new_minimal(&other.id, DocKind::Pdf, "Quartzsample");
+        engine.store.upsert_document(&foreign).unwrap();
+        let mut deleted = Document::new_minimal(&library.id, DocKind::Pdf, "Quartzsample");
+        deleted.deleted_hlc = Some("10:0:test".into());
+        engine.store.upsert_document(&deleted).unwrap();
+        let boot = engine.bootstrap_library_state(Some(&library.id)).unwrap();
+        assert_eq!(boot.documents.len(), 500);
+        assert!(boot.documents.iter().all(|d| d.document.id != old.id));
+
+        let chunk = |doc: &Document, page| IndexableChunk {
+            chunk_id: format!("{}:p{page}", doc.id),
+            doc_id: doc.id.clone(),
+            library_id: doc.library_id.clone(),
+            doc_kind: doc.doc_kind.as_str().into(),
+            title: doc.title.clone(),
+            authors: String::new(),
+            tags: String::new(),
+            notes: String::new(),
+            body: "A lone quartzsample from the archive".into(),
+            location: format!("page:{page}"),
+            year: 0,
+        };
+        let mut chunks: Vec<_> = (1..=205).map(|page| chunk(&foreign, page)).collect();
+        chunks.extend([chunk(&old, 2), chunk(&old, 4), chunk(&deleted, 1)]);
+        engine.search.index_chunks(&chunks).unwrap();
+
+        let (hits, documents) = engine
+            .search_library_fulltext(&library.id, "+quartzsample")
+            .unwrap();
+        assert_eq!(hits.len(), 2);
+        assert!(hits.iter().all(|h| h.doc_id == old.id));
+        assert!(hits.iter().any(|h| h.location == "page:4"));
+        assert_eq!(documents.len(), 1);
+        assert_eq!(documents[0].document.id, old.id);
+        assert_eq!(
+            documents[0].tags,
+            vec![("Archive".into(), TagKind::Manual, 1.0)]
+        );
     }
 }

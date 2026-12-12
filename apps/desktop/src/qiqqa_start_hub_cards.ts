@@ -80,7 +80,7 @@ export function renderHomeHubCardHtml(hc: HubCardRenderCtx, cardId: HomeHubCardI
               </div>
             </div>
             <blockquote class="q-wisdom-blockquote">“${q.text}”</blockquote>
-            <div class="is-771ba55">
+            <div class="is-771ba55 q-quote-attrib">
               — <strong class="is-a3066b1">${q.author}</strong> · <em>${q.context}</em>
             </div>
           </div>

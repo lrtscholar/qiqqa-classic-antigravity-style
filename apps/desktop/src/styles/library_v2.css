@@ -57,3 +57,11 @@ body.lc-dragging-docs [data-drop-stage] { outline: 1px dashed var(--q-link); out
 /* Fixed row height so the windowed table's spacer rows line up with real rows. */
 .q-lib-table tbody tr.q-lib-row { height: var(--q-lib-row-h, 28px); }
 .q-lib-table tbody tr.q-lib-spacer td { padding: 0; border: none; }
+
+.q-cat-card-page {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 4px 8px;
+}

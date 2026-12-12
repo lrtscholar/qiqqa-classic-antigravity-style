@@ -1,0 +1,40 @@
+/* Item attachments: the Attachments section of the item pane, the attachment viewer, the
+   snapshot reader, and the rename / Find Full Text / file check dialogs. */
+.att-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.att-row { border: 1px solid var(--q-verydark); background: var(--q-verylight); padding: 4px 6px; display: flex; flex-direction: column; gap: 3px; }
+.att-row.is-primary { border-left: 3px solid var(--q-link); }
+.att-row.is-missing { border-left: 3px solid #b3261e; }
+.att-head { display: flex; align-items: center; gap: 6px; min-height: 24px; }
+.att-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.att-meta { font-size: 11px; color: var(--q-muted); overflow-wrap: anywhere; }
+.att-warn { font-size: 11px; color: #b3261e; }
+.att-actions { display: flex; flex-wrap: wrap; gap: 4px; }
+.att-actions button, .att-head button { min-height: 24px; }
+.att-more > summary { cursor: pointer; font-size: 11px; color: var(--q-link); min-height: 24px; display: inline-flex; align-items: center; }
+.att-note { font-size: 11px; color: var(--q-muted); margin: 2px 0; }
+.att-form { display: flex; flex-direction: column; gap: 8px; }
+.att-form label { display: flex; flex-direction: column; gap: 2px; font-size: 12px; }
+.att-form input[type="text"], .att-form textarea { padding: 3px 6px; border: 1px solid var(--q-verydark); font: inherit; }
+.att-form textarea { min-height: 56px; font-family: var(--ui-font-mono, monospace); font-size: 12px; }
+.att-check { flex-direction: row !important; align-items: center; gap: 6px !important; }
+.att-table-wrap { max-height: 50vh; overflow: auto; border: 1px solid var(--q-verydark); }
+.att-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.att-table th, .att-table td { text-align: left; padding: 3px 6px; border-bottom: 1px solid var(--q-verydark); vertical-align: top; overflow-wrap: anywhere; }
+.att-table th { position: sticky; top: 0; background: var(--q-surface); }
+.att-ok { color: #1b6e2a; }
+.att-bad { color: #b3261e; }
+.att-progress { width: 100%; height: 10px; }
+.att-viewer { display: flex; flex-direction: column; gap: 6px; height: 74vh; }
+.att-viewer-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.att-viewer-pages { flex: 1 1 auto; overflow: auto; background: var(--q-base); padding: 8px; display: flex; flex-direction: column; align-items: center; gap: 10px; }
+.att-viewer-page { position: relative; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25); background: #fff; }
+.att-viewer-page canvas { display: block; }
+.att-viewer-text { flex: 1 1 auto; overflow: auto; padding: 8px 16px; background: var(--q-surface); }
+.att-snapshot-frame { flex: 1 1 auto; width: 100%; border: 1px solid var(--q-verydark); background: #fff; }
+.att-hl-list { max-height: 22vh; overflow: auto; list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 3px; }
+.att-hl-list li { display: flex; gap: 6px; align-items: flex-start; font-size: 12px; border-left: 4px solid #e9c400; padding-left: 6px; }
+.att-hl-list li span { flex: 1 1 auto; }
+.att-tpl-preview { font-family: var(--ui-font-mono, monospace); font-size: 12px; background: var(--q-verylight); border: 1px solid var(--q-verydark); padding: 4px 6px; overflow-wrap: anywhere; }
+.att-resolvers { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.att-resolvers li { display: flex; gap: 6px; align-items: center; font-size: 12px; }
+.att-resolvers li code { flex: 1 1 auto; overflow-wrap: anywhere; }

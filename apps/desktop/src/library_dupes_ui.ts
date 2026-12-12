@@ -3,9 +3,10 @@
 
 import type { DocRecord } from './bridge';
 import type { DocExtraUserMeta } from './qiqqa_doc_extra';
-import { html, setHtml } from './html_util';
+import { html, setHtml, type SafeHtml } from './html_util';
 import { openStudioModal } from './ui_modal';
-import { annotationCount, hasFile, pickDefaultKeep, planDuplicateMerge, type MergePlan } from './library_dupes_core';
+import { annotationCount, hasFile, isEpub, pickDefaultKeep, planDuplicateMerge, type MergePlan } from './library_dupes_core';
+import { ensureBrowserPdfBytes } from './browser_library_store';
 
 const FIELD_LABELS: Record<string, string> = {
   authors_display: 'Authors',
@@ -19,23 +20,73 @@ const FIELD_LABELS: Record<string, string> = {
   publisher: 'Publisher',
 };
 
-export function openDuplicateMergeDialog(opts: {
+/** The note for copies whose file could not be compared with the kept one (they stay unmerged). */
+export function uncheckedNoteMarkup(unchecked: DocRecord[]): SafeHtml {
+  if (!unchecked.length) return html``;
+  const keys = (docs: DocRecord[]) => docs.map((d) => `@${d.citekey}`).join(', ');
+  const stays = (n: number) => (n === 1 ? 'that copy stays' : 'those copies stay');
+  const epubs = unchecked.filter(isEpub);
+  const pdfs = unchecked.filter((d) => !isEpub(d));
+  return html`<div role="status" class="dm-unchecked">
+    ${pdfs.length
+      ? html`<p>
+          The PDF of ${keys(pdfs)} could not be read from this browser's storage, so it can't be compared with the kept file.
+          If it still can't be read when you merge, ${stays(pdfs.length)} in the library.
+        </p>`
+      : ''}
+    ${epubs.length ? html`<p>The EPUB of ${keys(epubs)} can't be compared with the kept file in this browser, so ${stays(epubs.length)} in the library.</p>` : ''}
+  </div>`;
+}
+
+/** Shown while the stored files are read and compared. */
+export function comparingMarkup(count: number): SafeHtml {
+  return html`<p role="status" class="dm-comparing">Comparing the files of ${String(count)} copies…</p>
+    <div class="zi-actions">
+      <button class="aug-small-btn" id="dm-cancel">Cancel</button>
+    </div>`;
+}
+
+/**
+ * Opens the merge dialog at once with "Comparing files…" (aria-busy), then loads the stored PDFs
+ * (browser build) and shows the plan, so two copies of the same PDF are recognised as the same
+ * file and their annotations move with their positions. Resolves once the plan is shown, or the
+ * dialog was closed while comparing.
+ */
+export async function openDuplicateMergeDialog(opts: {
   docs: DocRecord[];
   getExtra: (d: DocRecord) => DocExtraUserMeta;
   onMerge: (plan: MergePlan, others: DocRecord[]) => void;
-}) {
-  let keepId = pickDefaultKeep(opts.docs, opts.getExtra)?.id ?? opts.docs[0]?.id ?? '';
+  /** Loads a record's stored PDF into memory (defaults to this browser's storage; a no-op on desktop). */
+  loadPdf?: (d: DocRecord) => Promise<unknown>;
+  /** The modal to show the dialog in (tests pass a recording one). */
+  openModal?: typeof openStudioModal;
+}): Promise<void> {
+  const loadPdf = opts.loadPdf ?? ensureBrowserPdfBytes;
+  let comparing = true;
+  let closed = false;
+  let keepId = '';
   let confirmedLoss = false;
-  openStudioModal({
+  const handle = (opts.openModal ?? openStudioModal)({
     id: 'lc-dup-merge',
     title: `Merge ${opts.docs.length} copies of the same paper`,
     width: '760px',
+    onClose: () => {
+      closed = true;
+    },
     render: (body, handle) => {
+      if (comparing) {
+        body.setAttribute('aria-busy', 'true');
+        setHtml(body, comparingMarkup(opts.docs.length));
+        body.querySelector('#dm-cancel')?.addEventListener('click', () => handle.close());
+        return;
+      }
+      body.removeAttribute('aria-busy');
       const keep = opts.docs.find((d) => d.id === keepId) ?? opts.docs[0];
       const others = opts.docs.filter((d) => d.id !== keep.id);
       const plan = planDuplicateMerge(keep, others, opts.getExtra);
       const fileFrom = others.find((d) => d.id === plan.fileFromId);
-      const lossDocs = others.filter((d) => plan.differentFileIds.includes(d.id) && hasFile(d));
+      const lossDocs = others.filter((d) => plan.differentFileIds.includes(d.id) && !plan.uncheckedFileIds.includes(d.id) && hasFile(d));
+      const uncheckedDocs = others.filter((d) => plan.uncheckedFileIds.includes(d.id));
       const filled = [...Object.keys(plan.fill), ...Object.keys(plan.extraFill)].map((k) => FIELD_LABELS[k] ?? k);
       setHtml(
         body,
@@ -64,6 +115,7 @@ export function openDuplicateMergeDialog(opts: {
             <div><strong>Annotations:</strong> ${plan.annotationsMoved} move across with their page positions${plan.annotationsAsText ? `; ${plan.annotationsAsText} made on a different file are copied into the kept record's comments as text (ink drawings can't be copied)` : ''}.</div>
             <div><strong>Removed afterwards:</strong> ${others.length} record${others.length === 1 ? '' : 's'}.</div>
           </div>
+          ${uncheckedNoteMarkup(uncheckedDocs)}
           ${lossDocs.length
             ? html`<div role="alert" style="margin-top:8px;padding:8px;border:1px solid var(--q-danger, #b3261e);border-radius:4px;font-size:12.5px;">
                 <strong>${lossDocs.map((d) => `@${d.citekey}`).join(', ')} ha${lossDocs.length === 1 ? 's' : 've'} a different file from the one you keep.</strong>
@@ -98,4 +150,11 @@ export function openDuplicateMergeDialog(opts: {
       });
     },
   });
+  // A file that can't be read stays 'unknown' and is reported in the plan, never as "different".
+  await Promise.allSettled(opts.docs.map((d) => loadPdf(d)));
+  if (closed) return;
+  comparing = false;
+  keepId = pickDefaultKeep(opts.docs, opts.getExtra)?.id ?? opts.docs[0]?.id ?? '';
+  handle.rerender();
+  handle.body.querySelector<HTMLInputElement>('input[name="dm-keep"]:checked')?.focus();
 }

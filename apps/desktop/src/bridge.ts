@@ -1,4 +1,6 @@
+import { nativeCitationKeys, type CitationKeyRecord } from './citation_keys';
 import { runDesktopStep, type DesktopStepResult } from './desktop_step';
+import { rememberNativeDocument } from './native_document_writes';
 // Dual-mode bridge: calls native Tauri v2 Rust commands, native OS file dialogs, and
 // Tauri background daemon events when inside the desktop binary, and degrades cleanly to
 // local browser preview helpers when opened outside Tauri.
@@ -8,8 +10,7 @@ import { open as openDialog, save as saveDialog } from '@tauri-apps/plugin-dialo
 import type { EpubChapterPayload } from './epub_reader';
 import type { ModelPackRow } from './settings';
 
-export interface DocRecord {
-  id: string;
+export interface DocRecord extends CitationKeyRecord {
   doc_kind: 'pdf' | 'epub_reflow' | 'epub_fixed' | 'vanilla';
   title: string;
   authors_display: string;
@@ -19,7 +20,6 @@ export interface DocRecord {
   rating: number;
   is_favourite: boolean;
   page_or_spine_cnt: number;
-  citekey: string;
   doi: string | null;
   tags: string[];
   auto_tags: string[];
@@ -32,6 +32,12 @@ export interface DocRecord {
   /** Browser build: this record's PDF is kept in the browser's own storage (see browser_library_store.ts). */
   browserStoredPdf?: boolean;
   epubChapters?: EpubChapterPayload[];
+  /** Structured item data (CSL-JSON: type, creators with roles, full date, type fields); see csl_item.ts. */
+  csl?: import('./csl_item').CslItem;
+  /** Last change to the record (ms since the epoch), when known. */
+  modified_at_ms?: number;
+  /** Browser build: when the record went to the trash (ms); trashed records are kept apart from state.docs. */
+  trashed_at_ms?: number;
 }
 
 export interface SrsCardItem {
@@ -159,6 +165,8 @@ export interface NativeDocumentDto {
   rating: number;
   is_favourite: boolean;
   ocr_status?: 'none' | 'embedded' | 'ocr_done' | 'failed';
+  csl_json?: unknown;
+  modified_at_ms?: number;
 }
 
 export interface LibraryRecord {
@@ -174,6 +182,8 @@ export interface NoteRecord {
   title: string;
   markdown_cache: string;
   modified_at_ms?: number;
+  /** The library record the note is about (vault notes with a `docId` in their frontmatter). */
+  doc_id?: string;
 }
 
 export interface CanvasBoardRecord {
@@ -337,6 +347,7 @@ export interface NativeBootstrapPayload {
   libraries: LibraryRecord[];
   active_library_id: string;
   default_notebook_id: string;
+  document_count?: number;
   documents: { document: NativeDocumentDto; tags: [string, string, number][] }[];
   notes: NoteRecord[];
   canvases: CanvasBoardRecord[];
@@ -517,15 +528,21 @@ export function argbToHex(argb: number): string {
   return `#${rgb.toString(16).padStart(6, '0')}`;
 }
 
+/** Stored CSL item data worth carrying: an object with a non-empty type. */
+function nativeCsl(v: unknown): boolean {
+  return Boolean(v && typeof v === 'object' && !Array.isArray(v) && typeof (v as { type?: unknown }).type === 'string' && (v as { type: string }).type);
+}
+
 export function mapNativeDocToRecord(
   dto: NativeDocumentDto,
-  tags: [string, string, number][]
+  tags: [string, string, number][],
+  completeLibrary = false,
 ): DocRecord {
   const userTags = tags.filter(([, k]) => k !== 'auto').map(([n]) => n);
   const autoTags = tags.filter(([, k]) => k === 'auto').map(([n]) => n);
   const kind: DocRecord['doc_kind'] =
     dto.doc_kind === 'vanilla_reference' ? 'vanilla' : dto.doc_kind;
-  return {
+  const record: DocRecord = {
     id: dto.id,
     doc_kind: kind,
     title: dto.title || 'Untitled Document',
@@ -536,7 +553,7 @@ export function mapNativeDocToRecord(
     rating: dto.rating ?? 0,
     is_favourite: dto.is_favourite ?? false,
     page_or_spine_cnt: dto.page_or_spine_cnt || 1,
-    citekey: dto.citekey || dto.id.slice(0, 12),
+    ...nativeCitationKeys(dto.id, dto.citekey, completeLibrary),
     doi: dto.doi,
     tags: userTags,
     auto_tags: autoTags,
@@ -558,7 +575,11 @@ export function mapNativeDocToRecord(
         : [],
     content_blake3: dto.content_blake3,
     ocr_status: dto.ocr_status,
+    ...(nativeCsl(dto.csl_json) ? { csl: dto.csl_json as DocRecord['csl'] } : {}),
+    ...(typeof dto.modified_at_ms === 'number' ? { modified_at_ms: dto.modified_at_ms } : {}),
   };
+  rememberNativeDocument(record);
+  return record;
 }
 
 /// Builds the custom `studio-pdf://` URL for zero-copy streaming of verified CAS blobs in Tauri v2.

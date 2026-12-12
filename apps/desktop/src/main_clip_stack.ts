@@ -294,6 +294,7 @@ function onClipEvent(e: Event): void {
       highlightColor: str(d.highlightColor) ?? null,
       imageDataUrl: str(d.imageDataUrl) ?? null,
       origin: str(d.origin) ?? 'Reader',
+      note: str(d.note)?.slice(0, 2000),
     },
     'event',
     clipTimeFromEvent(d.createdAt, Date.now())

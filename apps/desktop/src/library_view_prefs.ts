@@ -2,6 +2,7 @@
 // columns show in which order. Saved per install (folio_library_view_v1).
 
 import { loadLocalJson, saveLocalJson } from './local_store';
+import { ITEM_COLUMNS, type ItemColumnId } from './library_columns';
 
 export type LibraryColumnId =
   | 'title'
@@ -15,7 +16,8 @@ export type LibraryColumnId =
   | 'tags'
   | 'added'
   | 'doi'
-  | 'type';
+  | 'type'
+  | ItemColumnId;
 
 export type LibraryDensity = 'compact' | 'comfortable' | 'spacious';
 
@@ -33,11 +35,12 @@ export const LIBRARY_COLUMNS: { id: LibraryColumnId; label: string; sortable: bo
   { id: 'stage', label: 'Reading stage', sortable: true },
   { id: 'citekey', label: 'Citekey', sortable: true },
   { id: 'rating', label: 'Rating', sortable: true },
-  { id: 'pages', label: 'Pages', sortable: true },
+  { id: 'pages', label: 'Page count', sortable: true },
   { id: 'tags', label: 'Tags', sortable: false },
   { id: 'added', label: 'Date added', sortable: true },
   { id: 'doi', label: 'DOI', sortable: false },
-  { id: 'type', label: 'Type', sortable: false },
+  { id: 'type', label: 'File type', sortable: false },
+  ...ITEM_COLUMNS.map((c) => ({ ...c, sortable: true })),
 ];
 
 const KEY = 'folio_library_view_v1';

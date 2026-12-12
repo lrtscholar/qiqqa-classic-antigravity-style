@@ -4,6 +4,18 @@ import type { DocRecord } from './bridge';
 import { icon } from './icons';
 import type { DocExtraUserMeta } from './qiqqa_widgets';
 import { escapeHtml } from './html_util';
+import { abbreviateJournal, cleanDoi, normalizePageRange, parseAbbreviationList, splitProtected, toSentenceCaseProtected, toTitleCaseProtected, type JournalAbbreviation } from './bib_lint_fixes_core';
+import { resolveCitekeyClashes } from './citekey_pattern';
+import { loadJournalAbbrevText } from './csl_style_store';
+
+export type TitleCaseMode = 'none' | 'sentence' | 'title';
+
+export interface BibLintOptions {
+  /** Offer converting every title to sentence or title case. */
+  caseMode?: TitleCaseMode;
+  /** The user's journal abbreviation list. */
+  abbreviations?: JournalAbbreviation[];
+}
 
 // ============================================================================
 // 3. JabRef 6-Style Deterministic Bibliography Integrity Linter Modal
@@ -21,7 +33,8 @@ export interface DocBibLintFinding {
 
 export function scanLibraryBibtexIssues(
   docs: DocRecord[],
-  getExtra: (d: DocRecord) => DocExtraUserMeta
+  getExtra: (d: DocRecord) => DocExtraUserMeta,
+  opts: BibLintOptions = {}
 ): DocBibLintFinding[] {
   const findings: DocBibLintFinding[] = [];
   const keyCounts = new Map<string, number>();
@@ -29,6 +42,9 @@ export function scanLibraryBibtexIssues(
     const k = (d.citekey || '').trim().toLowerCase();
     if (k) keyCounts.set(k, (keyCounts.get(k) ?? 0) + 1);
   }
+  // Clash fixes keep pinned keys and give the others a, b, c… suffixes unique in the whole list.
+  const clashFix = resolveCitekeyClashes(docs.map((d) => ({ id: d.id, citekey: d.citekey || '', pinned: !!getExtra(d).citekeyPinned })));
+  const renameFor = new Map(clashFix.renames.map((r) => [r.id, r.to]));
 
   for (const d of docs) {
     const ex = getExtra(d);
@@ -41,31 +57,41 @@ export function scanLibraryBibtexIssues(
         message: 'Missing canonical DOI — click Sniff to resolve via Crossref.',
         canAutoFix: false,
       });
-    } else if (/^https?:\/\//i.test(d.doi.trim())) {
-      const clean = d.doi
-        .trim()
-        .replace(/^https?:\/\/(dx\.)?doi\.org\//i, '');
-      findings.push({
-        docId: d.id,
-        citekey: d.citekey,
-        docTitle: d.title,
-        code: 'doi_url_prefix',
-        message: `DOI contains URL prefix ("${d.doi}") → normalize to "${clean}"`,
-        canAutoFix: true,
-        applyFix: () => {
-          d.doi = clean;
-        },
-      });
+    } else {
+      const raw = d.doi.trim();
+      const clean = cleanDoi(raw);
+      if (clean === null) {
+        findings.push({
+          docId: d.id,
+          citekey: d.citekey,
+          docTitle: d.title,
+          code: 'doi_invalid',
+          message: `"${raw}" does not look like a DOI (10.xxxx/…) — check it in the Sniffer.`,
+          canAutoFix: false,
+        });
+      } else if (clean !== raw) {
+        findings.push({
+          docId: d.id,
+          citekey: d.citekey,
+          docTitle: d.title,
+          code: /^https?:\/\//i.test(raw) ? 'doi_url_prefix' : 'doi_unclean',
+          message: `DOI "${raw}" → normalize to "${clean}"`,
+          canAutoFix: true,
+          applyFix: () => {
+            d.doi = clean;
+          },
+        });
+      }
     }
 
-    if (ex.pages && /^\d+\s*[-–]\s*\d+$/.test(ex.pages.trim()) && !ex.pages.includes('--')) {
-      const fixedPages = ex.pages.trim().replace(/\s*[-–]\s*/, '--');
+    if (ex.pages && normalizePageRange(ex.pages) !== ex.pages.trim()) {
+      const fixedPages = normalizePageRange(ex.pages);
       findings.push({
         docId: d.id,
         citekey: d.citekey,
         docTitle: d.title,
         code: 'single_hyphen_pages',
-        message: `Page range "${ex.pages}" uses single hyphen → convert to BibTeX "${fixedPages}"`,
+        message: `Page range "${ex.pages}" → "${fixedPages}" (en dash; BibTeX export writes --)`,
         canAutoFix: true,
         applyFix: () => {
           ex.pages = fixedPages;
@@ -76,7 +102,10 @@ export function scanLibraryBibtexIssues(
     const hasBracedOverride = (ex.customBibFields ?? []).some(
       (f) => f.key === 'title_braced' && f.value.includes('{')
     );
-    if (!d.title.includes('{') && !hasBracedOverride && /\b[A-Z]{2,}[0-9A-Z]*\b/.test(d.title)) {
+    const plainTitle = d.title.replace(/\{[^}]*\}/g, '');
+    const allCaps = /\p{Lu}{3}/u.test(plainTitle) && !/\p{Ll}/u.test(plainTitle);
+    // A title set entirely in capitals is a casing problem, not a run of acronyms.
+    if (!allCaps && !d.title.includes('{') && !hasBracedOverride && /\b[A-Z]{2,}[0-9A-Z]*\b/.test(d.title)) {
       const braced = d.title.replace(/\b([A-Z]{2,}[0-9A-Z]*)\b/g, '{$1}');
       findings.push({
         docId: d.id,
@@ -98,15 +127,59 @@ export function scanLibraryBibtexIssues(
 
     const k = (d.citekey || '').trim().toLowerCase();
     if (k && (keyCounts.get(k) ?? 0) > 1) {
+      const to = renameFor.get(d.id);
       findings.push({
         docId: d.id,
         citekey: d.citekey,
         docTitle: d.title,
         code: 'duplicate_citekey',
-        message: `Duplicate BibTeX key "@${d.citekey}" — disambiguate suffix.`,
+        message: to
+          ? `Duplicate BibTeX key "@${d.citekey}" → rename to "@${to}".`
+          : `Duplicate BibTeX key "@${d.citekey}" — this paper keeps it${ex.citekeyPinned ? ' (pinned)' : ''}; the others are renamed.`,
+        canAutoFix: !!to,
+        applyFix: to
+          ? () => {
+              d.citekey = to;
+            }
+          : undefined,
+      });
+    }
+
+    const mode: TitleCaseMode = opts.caseMode && opts.caseMode !== 'none' ? opts.caseMode : allCaps ? 'sentence' : 'none';
+    if (mode !== 'none' && d.title.trim()) {
+      // Capitals carry no information in an all-caps title, so start from lower case (braced text kept).
+      const base = allCaps
+        ? splitProtected(d.title).map((r) => (r.protectedRun ? r.text : r.text.toLowerCase())).join('')
+        : d.title;
+      const next = mode === 'sentence' ? toSentenceCaseProtected(base) : toTitleCaseProtected(base);
+      if (next !== d.title) {
+        findings.push({
+          docId: d.id,
+          citekey: d.citekey,
+          docTitle: d.title,
+          code: allCaps && !opts.caseMode ? 'title_all_caps' : mode === 'sentence' ? 'title_sentence_case' : 'title_title_case',
+          message: `${allCaps && !opts.caseMode ? 'Title is in capitals. ' : ''}${mode === 'sentence' ? 'Sentence case' : 'Title case'}: "${next}" ({protected} text and acronyms kept).`,
+          canAutoFix: true,
+          applyFix: () => {
+            d.title = next;
+          },
+        });
+      }
+    }
+
+    const abbr = opts.abbreviations?.length && d.venue ? abbreviateJournal(d.venue, opts.abbreviations) : null;
+    const hasAbbr = (ex.customBibFields ?? []).some((f) => f.key === 'journal_abbrev' && f.value.trim());
+    if (abbr && !hasAbbr && abbr !== d.venue) {
+      findings.push({
+        docId: d.id,
+        citekey: d.citekey,
+        docTitle: d.title,
+        code: 'journal_abbrev_missing',
+        message: `Add the abbreviation "${abbr}" for ${d.venue} (from your list; used by styles with short journal titles).`,
         canAutoFix: true,
         applyFix: () => {
-          d.citekey = `${d.citekey}b`;
+          ex.customBibFields = (ex.customBibFields ?? []).filter((f) => f.key !== 'journal_abbrev');
+          ex.customBibFields.push({ key: 'journal_abbrev', value: abbr });
         },
       });
     }
@@ -150,8 +223,10 @@ export function openBibtexLinterModal(opts: {
   };
   window.addEventListener('keydown', onEsc, true);
 
+  let caseMode: TitleCaseMode = 'none';
   const renderModal = () => {
-    const findings = scanLibraryBibtexIssues(opts.docs, opts.getExtra);
+    const abbreviations = parseAbbreviationList(loadJournalAbbrevText()).entries;
+    const findings = scanLibraryBibtexIssues(opts.docs, opts.getExtra, { caseMode, abbreviations });
     const fixable = findings.filter((f) => f.canAutoFix && f.applyFix);
 
     wrap.innerHTML = `
@@ -162,7 +237,7 @@ export function openBibtexLinterModal(opts: {
         </div>
         <div class="is-fba5db4">
           <div class="is-24ce67f">
-            <span class="is-5174fec">Audited <strong>${opts.docs.length}</strong> references for DOI hygiene, BibTeX page dashes, acronym bracing, duplicate keys &amp; preprints.</span>
+            <span class="is-5174fec">Audited <strong>${opts.docs.length}</strong> references for DOI hygiene, page ranges, title case, acronym bracing, journal abbreviations, duplicate keys &amp; preprints.</span>
             ${
               fixable.length > 0
                 ? `<button class="aug-small-btn primary" id="blm-fix-all">✦ Auto-Fix All ${fixable.length} Deterministic Issue(s)</button>`
@@ -170,6 +245,15 @@ export function openBibtexLinterModal(opts: {
             }
           </div>
 
+          <div class="lint-case-row">
+            <label for="blm-case">Titles</label>
+            <select id="blm-case">
+              <option value="none" ${caseMode === 'none' ? 'selected' : ''}>Leave as they are (fix all-capital titles only)</option>
+              <option value="sentence" ${caseMode === 'sentence' ? 'selected' : ''}>Convert to sentence case</option>
+              <option value="title" ${caseMode === 'title' ? 'selected' : ''}>Convert to title case</option>
+            </select>
+            <span>${abbreviations.length} journal abbreviation${abbreviations.length === 1 ? '' : 's'} in your list (Configuration → Citing and writing).</span>
+          </div>
           <div class="is-2bead0e">
             ${
               findings.length === 0
@@ -201,6 +285,11 @@ export function openBibtexLinterModal(opts: {
     `;
 
     wrap.querySelector('#blm-close')?.addEventListener('click', closeModal);
+    wrap.querySelector<HTMLSelectElement>('#blm-case')?.addEventListener('change', (e) => {
+      caseMode = (e.target as HTMLSelectElement).value as TitleCaseMode;
+      renderModal();
+      wrap.querySelector<HTMLSelectElement>('#blm-case')?.focus();
+    });
     wrap.querySelector('#blm-fix-all')?.addEventListener('click', () => {
       for (const f of fixable) f.applyFix?.();
       opts.onMutateAll();

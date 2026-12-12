@@ -2,6 +2,8 @@
 // PubMed MEDLINE (.nbib) and EndNote XML. Pure functions with no DOM, so unit tests run in Node.
 // Fields a file does not carry stay empty: nothing is guessed or filled in.
 
+import { escapeLatex, latexToPlain } from './csl_latex';
+
 export type BibFormat = 'bibtex' | 'ris' | 'csl-json' | 'nbib' | 'endnote-xml';
 
 export interface ParsedBibRecord {
@@ -21,6 +23,12 @@ export interface ParsedBibRecord {
   url?: string;
   keywords?: string[];
   citekey?: string;
+  /** BibTeX: the entry's raw fields (lower-case names), kept for lossless item data (csl_formats.ts). */
+  bibFields?: Record<string, string>;
+  /** RIS: the record's tags and values, kept for lossless item data. */
+  risTags?: Record<string, string[]>;
+  /** CSL-JSON: the item as read from the file. */
+  cslRaw?: Record<string, unknown>;
 }
 
 export const BIB_FORMAT_LABELS: Record<BibFormat, string> = {
@@ -89,31 +97,9 @@ export function parseBibliographyText(text: string, fileName = ''): { format: Bi
 
 // ---------------------------------------------------------------------------- BibTeX
 
-const LATEX_ACCENTS: Record<string, Record<string, string>> = {
-  "'": { a: 'á', e: 'é', i: 'í', o: 'ó', u: 'ú', y: 'ý', c: 'ć', n: 'ń', s: 'ś', z: 'ź', A: 'Á', E: 'É', I: 'Í', O: 'Ó', U: 'Ú' },
-  '`': { a: 'à', e: 'è', i: 'ì', o: 'ò', u: 'ù', A: 'À', E: 'È' },
-  '"': { a: 'ä', e: 'ë', i: 'ï', o: 'ö', u: 'ü', y: 'ÿ', A: 'Ä', E: 'Ë', O: 'Ö', U: 'Ü' },
-  '^': { a: 'â', e: 'ê', i: 'î', o: 'ô', u: 'û', A: 'Â', E: 'Ê' },
-  '~': { a: 'ã', n: 'ñ', o: 'õ', A: 'Ã', N: 'Ñ', O: 'Õ' },
-  c: { c: 'ç', C: 'Ç', s: 'ş', S: 'Ş' },
-  v: { c: 'č', s: 'š', z: 'ž', r: 'ř', e: 'ě', C: 'Č', S: 'Š', Z: 'Ž' },
-};
-
-/** Turns common LaTeX escapes into Unicode and drops protective braces. */
+/** Turns LaTeX into plain Unicode text: escapes, accent macros and formatting commands read, protective braces dropped (csl_latex.ts). */
 export function latexToText(s: string): string {
-  return s
-    .replace(/\\([`'"^~cv])\s*\{?\\?([A-Za-z])\}?/g, (m, acc: string, ch: string) => LATEX_ACCENTS[acc]?.[ch] ?? m)
-    .replace(/\\(ss)\b\s*/g, 'ß')
-    .replace(/\\(o|O)\b\s*/g, (_m, c: string) => (c === 'o' ? 'ø' : 'Ø'))
-    .replace(/\\(aa|AA)\b\s*/g, (_m, c: string) => (c === 'aa' ? 'å' : 'Å'))
-    .replace(/\\&/g, '&')
-    .replace(/\\%/g, '%')
-    .replace(/\\_/g, '_')
-    .replace(/\\textendash\b\s*|--/g, '–')
-    .replace(/\\(?:emph|textit|textbf|textsc|mkbibemph)\s*\{([^{}]*)\}/g, '$1')
-    .replace(/[{}]/g, '')
-    .replace(/\s+/g, ' ')
-    .trim();
+  return latexToPlain(s);
 }
 
 /** Reads `key = value` pairs from the body of one BibTeX entry, honouring nested braces and quotes. */
@@ -200,21 +186,18 @@ export function splitBibtexNames(raw: string): string[] {
   return names.map((n) => latexToText(n)).filter((n) => n && n.toLowerCase() !== 'others');
 }
 
-export function parseBibtexRecords(text: string): ParsedBibRecord[] {
-  const out: ParsedBibRecord[] = [];
-  const strings: Record<string, string> = {
-    jan: 'January', feb: 'February', mar: 'March', apr: 'April', may: 'May', jun: 'June',
-    jul: 'July', aug: 'August', sep: 'September', oct: 'October', nov: 'November', dec: 'December',
-  };
-  const re = /@(\w+)\s*([{(])/g;
+function* bibtexBlocks(text: string): Generator<{ type: string; inner: string }> {
+  const re = /%[^\r\n]*|@(\w+)\s*([{(])/g;
   let m: RegExpExecArray | null;
   while ((m = re.exec(text))) {
+    if (!m[1]) continue;
     const type = m[1].toLowerCase();
     const open = m[2];
-    // Find the matching close: braces always nest; for @type( ... ) the outer ")" counts only
-    // outside braces.
+    // Braces always nest. In @type( ... ), parentheses belong to the entry delimiter only
+    // outside braced and quoted values. Quotes inside a braced value are literal.
     let braces = open === '{' ? 1 : 0;
     let parens = open === '(' ? 1 : 0;
+    let quoted = false;
     let j = re.lastIndex;
     for (; j < text.length && braces + parens > 0; j++) {
       const ch = text[j];
@@ -222,13 +205,35 @@ export function parseBibtexRecords(text: string): ParsedBibRecord[] {
         j++;
         continue;
       }
-      if (ch === '{') braces++;
+      if (ch === '"' && open === '(' && braces === 0 && type !== 'comment') quoted = !quoted;
+      else if (ch === '{') braces++;
       else if (ch === '}') braces--;
-      else if (open === '(' && braces === 0 && ch === '(') parens++;
-      else if (open === '(' && braces === 0 && ch === ')') parens--;
+      else if (open === '(' && braces === 0 && !quoted && ch === '(') parens++;
+      else if (open === '(' && braces === 0 && !quoted && ch === ')') parens--;
     }
     const inner = text.slice(re.lastIndex, j - 1);
     re.lastIndex = j;
+    yield { type, inner };
+  }
+}
+
+export function bibtexEntryKeys(text: string): string[] {
+  const keys: string[] = [];
+  for (const { type, inner } of bibtexBlocks(text)) {
+    if (type === 'comment' || type === 'preamble' || type === 'string') continue;
+    const key = inner.split(',', 1)[0].trim();
+    if (key) keys.push(key);
+  }
+  return keys;
+}
+
+export function parseBibtexRecords(text: string): ParsedBibRecord[] {
+  const out: ParsedBibRecord[] = [];
+  const strings: Record<string, string> = {
+    jan: 'January', feb: 'February', mar: 'March', apr: 'April', may: 'May', jun: 'June',
+    jul: 'July', aug: 'August', sep: 'September', oct: 'October', nov: 'November', dec: 'December',
+  };
+  for (const { type, inner } of bibtexBlocks(text)) {
     if (type === 'comment' || type === 'preamble') continue;
     if (type === 'string') {
       Object.assign(strings, readBibFields(inner, strings));
@@ -262,6 +267,7 @@ export function parseBibtexRecords(text: string): ParsedBibRecord[] {
             .filter(Boolean)
         : undefined,
       citekey: citekey || undefined,
+      bibFields: f,
     });
   }
   return out;
@@ -301,6 +307,7 @@ export function parseRisRecords(text: string): ParsedBibRecord[] {
         isbn: nonEmpty(g('SN')),
         url: nonEmpty(g('UR', 'L2')),
         keywords: (cur.KW ?? []).map((k) => k.trim()).filter(Boolean),
+        risTags: cur,
       });
     }
     cur = null;
@@ -366,6 +373,7 @@ export function cslItemToRecord(it: Record<string, unknown>): ParsedBibRecord | 
     url: nonEmpty(String(it.URL ?? '')),
     keywords: kw,
     citekey: nonEmpty(String(it['citation-key'] ?? it.id ?? '')),
+    cslRaw: it,
   };
 }
 
@@ -578,19 +586,21 @@ export function recordToBibtex(r: ParsedBibRecord, citekey: string): string {
         ? 'inproceedings'
         : 'article';
   const venueField = type === 'inproceedings' || type === 'incollection' ? 'booktitle' : 'journal';
-  const esc = balanceBraces;
+  // Parsed fields are plain text: LaTeX's specials are escaped; identifiers are verbatim.
+  const esc = escapeLatex;
+  const verbatim = balanceBraces;
   const lines = [`@${type}{${citekey},`, `  title = {${esc(r.title)}},`];
-  if (r.authors.length) lines.push(`  author = {${esc(r.authors.join(' and '))}},`);
+  if (r.authors.length) lines.push(`  author = {${r.authors.map(esc).join(' and ')}},`);
   if (r.year) lines.push(`  year = {${r.year}},`);
   if (r.venue) lines.push(`  ${venueField} = {${esc(r.venue)}},`);
   if (r.volume) lines.push(`  volume = {${esc(r.volume)}},`);
   if (r.issue) lines.push(`  number = {${esc(r.issue)}},`);
-  if (r.pages) lines.push(`  pages = {${esc(r.pages).replace(/–/g, '--')}},`);
+  if (r.pages) lines.push(`  pages = {${esc(r.pages.replace(/–/g, '-')).replace(/-+/g, '--')}},`);
   if (r.publisher) lines.push(`  publisher = {${esc(r.publisher)}},`);
-  if (r.doi) lines.push(`  doi = {${esc(r.doi)}},`);
+  if (r.doi) lines.push(`  doi = {${verbatim(r.doi)}},`);
   if (r.isbn) lines.push(`  isbn = {${esc(r.isbn)}},`);
   if (r.pmid) lines.push(`  pmid = {${esc(r.pmid)}},`);
-  if (r.url) lines.push(`  url = {${esc(r.url)}},`);
+  if (r.url) lines.push(`  url = {${verbatim(r.url)}},`);
   if (r.keywords?.length) lines.push(`  keywords = {${esc(r.keywords.join(', '))}},`);
   if (r.abstract_text) lines.push(`  abstract = {${esc(r.abstract_text)}},`);
   lines.push('}');

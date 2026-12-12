@@ -10,6 +10,7 @@ import {
 import type { AnkiCardExtraMeta, DbCellValue, ResearchDatabase, VaultNote } from './knowledge_types';
 import { offsetIsoDate, todayIsoDate, uid, DEFAULT_ANKI_DECK } from './knowledge_util';
 import { mergeDatabaseInPlace } from './notion_db_merge';
+import { conflictReason, mergeImported, noteImportHash, type ConflictReason } from './import_merge_core';
 
 // ============================================================================
 // REQUIRED PROGRAMMATIC EXPORTS (#4, #5, #6, #7)
@@ -554,4 +555,61 @@ export function showNotionDatabase(id: string): void {
   state.notion.activeDbId = id;
   saveSuiteState(state);
   refreshActiveMountIfConnected();
+}
+
+/**
+ * Adds notes made elsewhere (e.g. a Zotero import) to the vault, replacing ones with the same id.
+ * A note that carries an `importHash` is replaced only while the vault's copy still has the
+ * values it was imported with; one edited in Folio is kept, and listed in `conflicts` when the
+ * incoming note changed too (or the vault's copy has no hash to tell). `choices` settles such
+ * conflicts by note id: true takes the incoming note, false keeps the vault's copy and remembers
+ * the incoming hash. `saved` is false when the vault could not be written.
+ */
+export function upsertVaultNotes(
+  notes: VaultNote[],
+  activeId?: string,
+  choices?: Record<string, boolean>
+): { added: number; updated: number; conflicts: { id: string; title: string; reason: ConflictReason }[]; saved: boolean } {
+  const current = loadSuiteState();
+  const state = {
+    ...current,
+    obsidian: {
+      ...current.obsidian,
+      notes: current.obsidian.notes.map((note) => ({ ...note })),
+      folders: [...current.obsidian.folders],
+    },
+  };
+  let added = 0;
+  let updated = 0;
+  const conflicts: { id: string; title: string; reason: ConflictReason }[] = [];
+  for (const n of notes) {
+    const i = state.obsidian.notes.findIndex((x) => x.id === n.id);
+    const cur = i >= 0 ? state.obsidian.notes[i] : undefined;
+    if (cur && n.importHash !== undefined) {
+      const choice = choices?.[n.id];
+      const outcome = choice === true ? 'updated' : choice === false ? 'kept' : mergeImported(cur, cur.importHash, n, noteImportHash);
+      if (choice === false) cur.importHash = n.importHash;
+      if (outcome === 'conflict') {
+        conflicts.push({ id: cur.id, title: cur.title, reason: conflictReason(cur.importHash) });
+        continue;
+      }
+      if (outcome === 'unchanged') {
+        cur.importHash = n.importHash;
+        continue;
+      }
+      if (outcome === 'kept') continue;
+    }
+    if (!state.obsidian.folders.includes(n.folder)) state.obsidian.folders.push(n.folder);
+    if (cur) {
+      state.obsidian.notes[i] = { ...cur, ...n, pinned: cur.pinned };
+      updated++;
+    } else {
+      state.obsidian.notes.push(n);
+      added++;
+    }
+  }
+  if (activeId && state.obsidian.notes.some((n) => n.id === activeId)) state.obsidian.activeNoteId = activeId;
+  const saved = saveSuiteState(state, { publishAfterSave: true });
+  if (saved) refreshActiveMountUnlessEditing();
+  return { added, updated, conflicts, saved };
 }

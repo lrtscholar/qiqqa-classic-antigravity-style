@@ -6,6 +6,8 @@ import { scrollReaderToPage } from './qiqqa_reader_nav';
 import { deepOcrMenuItems, triggerLocalOcr } from './qiqqa_reader_ocr';
 import type { ReaderSession } from './qiqqa_reader_types';
 import { copyTextReporting } from './copy_text';
+import { isTauriRuntime } from './bridge';
+import { exportAnnotatedPdf, importAnnotationsFromPdf, printWithAnnotations } from './reader_annot_io';
 import { isReadAloudActive, startReadAloud, stopReadAloud } from './reader_tts';
 
 export function wireSplitControls(rv: ReaderSession) {
@@ -573,6 +575,14 @@ export function wireCompanionAndMiscMenu(rv: ReaderSession) {
         iconName: 'print',
         onClick: () => window.print(),
       },
+      ...(rv.hasPdfPayload && !rv.isEpub
+        ? [
+            { kind: 'separator' as const },
+            { label: 'Print with annotations…', iconName: 'print' as const, onClick: () => void printWithAnnotations(rv) },
+            ...(isTauriRuntime() ? [{ label: 'Save PDF with annotations…', iconName: 'export' as const, onClick: () => void exportAnnotatedPdf(rv) }] : []),
+            { label: 'Import annotations from this PDF', iconName: 'import' as const, onClick: () => void importAnnotationsFromPdf(rv) },
+          ]
+        : []),
     ]);
   });
 }

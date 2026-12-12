@@ -12,6 +12,7 @@ import { copyTextReporting } from './copy_text';
 import { emitReaderClip } from './reader_clip_events';
 import { copyClipWithCitation, makeReaderClip } from './reader_copy';
 import type { PdfMarkupStyle } from './qiqqa_doc_extra';
+import { openTranslateDialog } from './reader_translate';
 
 // ============================================================================
 // Stage-Level Hand Pan, Smooth Ctrl+Wheel Zoom, & Multi-Page Selection Highlighting
@@ -369,6 +370,11 @@ export function wireStageLevelInteractions(
           label: 'Lookup in Dictionary',
           iconName: 'book',
           onClick: () => ctx.onOpenWebSearch(text, 'dict'),
+        },
+        {
+          label: 'Translate (local model)…',
+          iconName: 'globe',
+          onClick: () => openTranslateDialog(text, doc, clipPage, ctx.onToast, ctx.onOpenLocalModelSettings),
         },
         {
           label: 'Add as a tag',

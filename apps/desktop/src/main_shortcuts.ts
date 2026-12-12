@@ -9,9 +9,10 @@ import {
   openUniversalCommandPaletteNow,
 } from './main_shell_actions';
 import { getSelectedDoc, saveWordDocToStorage, state } from './app_state';
+import { shell } from './app_shell';
 import { openPopupInCiteModal } from './qiqqa_incite_sniffer_config';
 import { getActiveKeymap } from './ui_customization';
-import { eventToChord, isBareChord, matchShortcut, type ShortcutActionId } from './keymap_core';
+import { eventToChord, isBareChord, matchShortcut, skipWhileTyping, type ShortcutActionId } from './keymap_core';
 import { type WorkspacePresetId } from './theme_and_layout';
 import { addSelectionToClipStackNow, openClipPickerNow, openClipStackPaneNow } from './main_clip_stack';
 import {
@@ -21,6 +22,7 @@ import {
   openUnifiedVaultNow,
   saveCurrentLayoutNow,
 } from './main_suite_openers';
+import { quickCopyNow } from './main_cite';
 
 export function rewriteCitekeyInMemory(from: string, to: string): number {
   const re = new RegExp(`@${from.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![A-Za-z0-9_:-])`, 'g');
@@ -60,7 +62,7 @@ function runShortcutAction(action: ShortcutActionId, isTyping: boolean): boolean
     case 'popupInCite':
       openPopupInCiteModal(state.docs, state.cslStyle, (formatted, keys) => {
         insertCitationIntoManuscriptAndWord(formatted, keys);
-      });
+      }, shell.getDocExtra, getActiveKeymap().popupInCite?.[0] ?? '');
       return true;
     case 'sniffer':
       if (isTyping) return false;
@@ -114,6 +116,12 @@ function runShortcutAction(action: ShortcutActionId, isTyping: boolean): boolean
       return true;
     case 'clipPane':
       openClipStackPaneNow();
+      return true;
+    case 'quickCopyBibliography':
+      void quickCopyNow('bibliography');
+      return true;
+    case 'quickCopyCitation':
+      void quickCopyNow('citation');
       return true;
   }
   return false;
@@ -205,8 +213,9 @@ export function handleGlobalKeydown(e: KeyboardEvent) {
   }
 
   if (action) {
-    // Bare chords (":" "/" "Shift+L") never fire while the user is typing.
-    if (isTyping && isBareChord(chord)) return;
+    // Bare chords (":" "/" "Shift+L") and text-editing chords (Ctrl+Shift+Z = Redo) never fire
+    // while the user is typing.
+    if (isTyping && skipWhileTyping(chord)) return;
     if (runShortcutAction(action, isTyping)) {
       e.preventDefault();
       return;

@@ -197,6 +197,25 @@ export function wireLibraryExploreAndExportMenus({
         iconName: 'quote',
         onClick: openCitekeyFormatterNow,
       },
+      ...(ctx.onCreateBibliography
+        ? [
+            {
+              label:
+                checkedDocs.length > 0
+                  ? `Create bibliography from ${checkedDocs.length} checked paper${checkedDocs.length === 1 ? '' : 's'}…`
+                  : `Create bibliography from the ${filteredDocs.length} paper${filteredDocs.length === 1 ? '' : 's'} in this view…`,
+              iconName: 'quote' as const,
+              onClick: () =>
+                ctx.onCreateBibliography?.(
+                  checkedDocs.length > 0 ? checkedDocs : filteredDocs,
+                  checkedDocs.length > 0 ? `${checkedDocs.length} checked paper${checkedDocs.length === 1 ? '' : 's'}` : `${filteredDocs.length} paper${filteredDocs.length === 1 ? '' : 's'} in this view`
+                ),
+            },
+          ]
+        : []),
+      ...(ctx.onScanManuscript
+        ? [{ label: 'Scan a manuscript (.aux, .tex, Markdown) for citations…', iconName: 'quote' as const, onClick: () => ctx.onScanManuscript?.() }]
+        : []),
       {
         label: 'Export PDFs / EPUBs Renamed by Pattern ([auth] - [year] - [title])...',
         iconName: 'export',

@@ -2,6 +2,7 @@
 
 import { saveWordDocToStorage, setToast, state } from './app_state';
 import { isTauriRuntime } from './bridge';
+import { chordLabel } from './ui_customization';
 import { shell } from './app_shell';
 import { persistCanvasToVault } from './main_notes_views';
 import { refreshRustCslBibliography } from './main_publish_view';
@@ -33,10 +34,13 @@ export function renderQiqqaInCiteTab(container: HTMLElement) {
       void refreshRustCslBibliography();
       shell.renderWorkspace();
     },
-    onSwitchLibrary: (libId) => {
-      state.activeLibraryId = libId;
-      if (isTauriRuntime()) void shell.hydrateFromNativeDesktop(false, libId);
-      else shell.renderApp();
+    onSwitchLibrary: async (libId) => {
+      if (isTauriRuntime()) {
+        if (!await shell.hydrateFromNativeDesktop(false, libId)) shell.renderWorkspace();
+      } else {
+        state.activeLibraryId = libId;
+        shell.renderApp();
+      }
     },
     onInsertCitationIntoWord: (formatted, keys) =>
       shell.insertCitationIntoManuscriptAndWord(formatted, keys),
@@ -108,7 +112,9 @@ export function renderQiqqaInCiteTab(container: HTMLElement) {
     onOpenTypstPublisher: () => shell.openToolMdiTab('publish', 'Typst & DOCX Publisher', 'pdf'),
     onOpenPopupInCite: () =>
       openPopupInCiteModal(state.docs, state.cslStyle, (formatted, keys) =>
-        shell.insertCitationIntoManuscriptAndWord(formatted, keys)
+        shell.insertCitationIntoManuscriptAndWord(formatted, keys),
+        shell.getDocExtra,
+        chordLabel('popupInCite')
       ),
     onOpenDocTab: (docId, page) => shell.openDocInReader(docId, page),
     onMutateDoc: (doc, addTags) => void shell.persistDocMutation(doc, addTags),

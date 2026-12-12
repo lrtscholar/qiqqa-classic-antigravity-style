@@ -47,6 +47,8 @@ import { hydrateFromNativeDesktop, ingestBrowserFileObjects, setupGlobalDragAndD
 import { registerBrowserAppShell } from './pwa_register';
 import { installWebCaptureHandler } from './main_web_capture';
 import { startBrowserLibrary } from './browser_library';
+import { syncLibraryModel } from './main_library_model';
+import { configure as configureAttachmentScreens } from './main_attachments';
 import {
   appendQuickCaptureToVaultLazy,
   applyWorkspacePresetNow,
@@ -82,6 +84,9 @@ import { flashProvenanceRect, installResearchBus, rebaselineResearchGraph } from
 import { renderApp } from './main_app_render';
 import { handleGlobalKeydown, rewriteCitekeyInMemory } from './main_shortcuts';
 import { installClipStackCapture } from './main_clip_stack';
+import { installCiteWiring } from './main_cite';
+import { installLocalApiWiring } from './main_local_api';
+import { startFeedAutoRefresh } from './feeds_store';
 import { renderWorkspace } from './main_workspace';
 import {
   applyNamedLayoutNow,
@@ -186,6 +191,10 @@ if (isPortalWindowMode()) {
 } else {
   window.addEventListener('keydown', handleGlobalKeydown);
   installClipStackCapture();
+  installCiteWiring();
+  installLocalApiWiring();
+  // Feeds with a refresh interval (off unless the user picks one) refresh while the app is open.
+  startFeedAutoRefresh();
 
   setupGlobalDragAndDrop();
   installSvgTextScaler();
@@ -226,13 +235,14 @@ if (isPortalWindowMode()) {
     },
     onToast: setToast,
   });
+  configureAttachmentScreens();
   renderApp();
   rebaselineResearchGraph();
   void setupNativeDaemonListeners();
   void hydrateFromNativeDesktop();
   // Fill the card and note mirrors from the vault (the desktop hydrate also adopts older data).
   void syncKnowledgeMirrors();
-  void startBrowserLibrary().then(installWebCaptureHandler);
+  void startBrowserLibrary().then(installWebCaptureHandler).then(() => syncLibraryModel());
   registerBrowserAppShell((files) => void ingestBrowserFileObjects(files));
   prefetchSuitesWhenIdle();
   // Index the saved journal pool in idle time, so its first filter is as fast as the rest.

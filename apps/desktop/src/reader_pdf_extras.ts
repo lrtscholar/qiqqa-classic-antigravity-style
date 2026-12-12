@@ -4,11 +4,13 @@ import type * as pdfjsLib from 'pdfjs-dist';
 import { detectDocumentMarginCrop, knownDocCrop, rememberDocCrop } from './reader_crop';
 import { wireReaderPortals } from './reader_portals';
 import { wireSyncScroll } from './reader_sync_scroll';
+import { wireReaderSidePanelPdf } from './reader_side_panel';
 import type { ReaderSession, StageCleanupGroup } from './qiqqa_reader_types';
 
 export function wireReaderPdfExtras(rv: ReaderSession, pdfDoc: pdfjsLib.PDFDocumentProxy, cleanup: StageCleanupGroup) {
   wireReaderPortals(rv, pdfDoc, cleanup);
   wireSyncScroll(rv);
+  wireReaderSidePanelPdf(rv, pdfDoc, cleanup);
   const { rs, ctx, doc } = rv;
   if (rs.columnCrop && !rs.marginCrop) {
     const known = knownDocCrop(doc.id);

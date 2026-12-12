@@ -29,6 +29,7 @@ import {
   SEED_DOCUMENTS,
   SEED_SCREENING_POOL,
 } from './data';
+import type { ProxyRule } from './connector_proxies';
 import type { RenderedGraphNode } from './discovery';
 import type { EpubTypographyState } from './epub_reader';
 import type { InkLayer, PaperModeType } from './ink';
@@ -73,9 +74,11 @@ export const manualViewState = { activeChapterId: 'ch1', filterQuery: '' };
 
 type StudioTheme = 'qiqqa' | 'parchment' | 'dark';
 
+export const DOC_EXTRAS_STORAGE_KEY = 'folio_qiqqa_doc_extra_v5';
+
 function loadSavedDocExtras(): Record<string, DocExtraUserMeta> {
   return loadLocalJson(
-    'folio_qiqqa_doc_extra_v5',
+    DOC_EXTRAS_STORAGE_KEY,
     'extra document details',
     (v) => asRecord(v) as Record<string, DocExtraUserMeta> | null,
     () => ({})
@@ -146,6 +149,9 @@ export interface AppState {
   /** Words in the vault's notes, for the Home dashboard. */
   vaultWordCount: number;
   usingNativeVaultDocs: boolean;
+  /** Identity of the most recent completed desktop hydration, including its sample fallback. */
+  nativeCatalogLoad: 'loading' | 'ready' | 'error' | null;
+  citationLibraryLoad: { libraryId: string; native: boolean } | null;
 
   wordDoc: WordDocumentModelDto;
   workbook: SpreadsheetWorkbookDto;
@@ -237,6 +243,8 @@ export interface AppState {
   lastSyncInfo: string;
   daemonStatus: { browserCapture: string; lanListener: string };
   connectorSettings: { token: string; allowZoteroConnector: boolean } | null;
+  /** Library proxies (EZproxy, OpenAthens) the browser extension learned; see connector_proxies.ts. */
+  connectorProxies: ProxyRule[];
   toast: string;
 }
 
@@ -291,6 +299,8 @@ export const state: AppState = {
   notesList: [],
   vaultWordCount: 0,
   usingNativeVaultDocs: false,
+  nativeCatalogLoad: null,
+  citationLibraryLoad: null,
 
   wordDoc: loadSavedWordDoc(SEED_DOCUMENTS),
   workbook: loadSavedWorkbook(SEED_DOCUMENTS),
@@ -434,6 +444,7 @@ export const state: AppState = {
   lastSyncInfo:
     'Cloud-Folder Safe Mode: ops/<device>.jsonl append-only · 0 conflicts · BLAKE3 CAS intact',
   connectorSettings: null,
+  connectorProxies: [],
   daemonStatus: {
     browserCapture: isTauriRuntime() ? 'Active on http://127.0.0.1:23119' : 'The extension needs the desktop app; in this browser, use the Save to Folio bookmarklet below',
     lanListener: 'Not running',
@@ -450,6 +461,26 @@ export function setToast(msg: string) {
     el.textContent = msg;
     el.title = msg;
   }
+}
+
+/**
+ * A status message with one action button in front of it (for example Undo). The next message
+ * replaces both; the button works once.
+ */
+export function setToastAction(msg: string, label: string, run: () => void) {
+  setToast(msg);
+  const el = document.getElementById('status-toast');
+  if (!el) return;
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.className = 'aug-small-btn status-toast-action';
+  b.textContent = label;
+  b.setAttribute('aria-label', `${label}: ${msg}`);
+  b.addEventListener('click', () => {
+    b.remove();
+    run();
+  }, { once: true });
+  el.prepend(b);
 }
 
 setOpenExternalReporter((message) => setToast(message));

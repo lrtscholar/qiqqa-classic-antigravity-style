@@ -90,9 +90,12 @@ export function findLocalDuplicatePairs(docs: DocRecord[], threshold = 0.9): Loc
   return out;
 }
 
-/** True when the record carries a PDF/EPUB (desktop: a vault hash; browser: bytes in memory). */
+/**
+ * True when the record carries a PDF/EPUB (desktop: a vault hash; browser: bytes in memory, or a
+ * PDF kept in this browser's storage that is not loaded yet).
+ */
 export function hasFile(d: DocRecord): boolean {
-  return d.doc_kind !== 'vanilla' && (!!d.content_blake3 || !!d.localPdfBytes || !!d.epubChapters?.length);
+  return d.doc_kind !== 'vanilla' && (!!d.content_blake3 || !!d.localPdfBytes || !!d.browserStoredPdf || !!d.epubChapters?.length);
 }
 
 function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
@@ -101,12 +104,62 @@ function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
   return true;
 }
 
+/**
+ * Whether two records hold the same file: compared by vault hash, else by the bytes in memory,
+ * else (two browser EPUBs) by a hash of their chapters.
+ * 'unknown' when both have a file but it can't be compared yet (browser: a stored PDF that is not
+ * loaded); callers load the bytes first (ensureBrowserPdfBytes) and must not call that different.
+ */
+export function fileRelation(a: DocRecord, b: DocRecord): 'same' | 'different' | 'unknown' {
+  if (!hasFile(a) || !hasFile(b)) return 'different';
+  if (a.content_blake3 && b.content_blake3) return a.content_blake3 === b.content_blake3 ? 'same' : 'different';
+  if (a.localPdfBytes && b.localPdfBytes) return bytesEqual(a.localPdfBytes, b.localPdfBytes) ? 'same' : 'different';
+  if (a.doc_kind !== b.doc_kind) return 'different';
+  // Browser build: an EPUB has no hash or bytes here, only its chapters; compare their content.
+  if (isEpub(a) && isEpub(b) && a.epubChapters?.length && b.epubChapters?.length) {
+    return epubContentKey(a) === epubContentKey(b) ? 'same' : 'different';
+  }
+  return 'unknown';
+}
+
+export function isEpub(d: DocRecord): boolean {
+  return d.doc_kind.startsWith('epub');
+}
+
+const epubKeys = new WeakMap<object, string>();
+
+/**
+ * A content hash of an EPUB's chapters (spine position, href and text), cached per chapter list.
+ * Two 32-bit FNV-1a passes with different seeds plus the text length, so equal keys mean equal
+ * content for any practical purpose.
+ */
+export function epubContentKey(d: DocRecord): string {
+  const chapters = d.epubChapters ?? [];
+  const cached = epubKeys.get(chapters);
+  if (cached !== undefined) return cached;
+  let h1 = 0x811c9dc5;
+  let h2 = 0x01000193 ^ 0x5bd1e995;
+  let len = 0;
+  const feed = (text: string) => {
+    for (let i = 0; i < text.length; i++) {
+      const c = text.charCodeAt(i);
+      h1 = Math.imul(h1 ^ c, 0x01000193);
+      h2 = Math.imul(h2 ^ c, 0x01000193) ^ (h2 >>> 15);
+    }
+    len += text.length;
+  };
+  for (const ch of chapters) {
+    feed(`\u0000${ch?.spine_index ?? ''}\u0001${ch?.href ?? ''}\u0001`);
+    feed(ch?.plain_text ?? '');
+  }
+  const key = `${chapters.length}:${len}:${(h1 >>> 0).toString(16)}:${(h2 >>> 0).toString(16)}`;
+  epubKeys.set(chapters, key);
+  return key;
+}
+
 /** Same file on both records, so page anchors on one are valid on the other. */
 export function sameFile(a: DocRecord, b: DocRecord): boolean {
-  if (!hasFile(a) || !hasFile(b)) return false;
-  if (a.content_blake3 && b.content_blake3) return a.content_blake3 === b.content_blake3;
-  if (a.localPdfBytes && b.localPdfBytes) return bytesEqual(a.localPdfBytes, b.localPdfBytes);
-  return false;
+  return fileRelation(a, b) === 'same';
 }
 
 export function annotationCount(ex: DocExtraUserMeta): number {
@@ -141,6 +194,11 @@ export interface MergePlan {
   fileFromId: string | null;
   /** Copies whose own, different file is removed with them (annotations kept as text). */
   differentFileIds: string[];
+  /**
+   * Copies among `differentFileIds` whose file could not be compared (a stored PDF that could not
+   * be loaded). Not called a different file in the dialog; the browser merge leaves them out.
+   */
+  uncheckedFileIds: string[];
   /** Annotations that move across with their page positions. */
   annotationsMoved: number;
   /** Annotations on a different file, copied into the kept record's comments as text. */
@@ -177,13 +235,15 @@ export function planDuplicateMerge(
   let annotationsMoved = 0;
   let annotationsAsText = 0;
   const differentFileIds: string[] = [];
+  const uncheckedFileIds: string[] = [];
   for (const o of others) {
     const n = annotationCount(getExtra(o));
-    const follows = o.id === fileFromId || (!!fileHolder && sameFile(fileHolder, o)) || !hasFile(o);
-    if (follows) annotationsMoved += n;
+    const rel = fileHolder && o.id !== fileFromId && hasFile(o) ? fileRelation(fileHolder, o) : 'same';
+    if (rel === 'same') annotationsMoved += n;
     else {
       annotationsAsText += n;
       differentFileIds.push(o.id);
+      if (rel === 'unknown') uncheckedFileIds.push(o.id);
     }
   }
   return {
@@ -196,6 +256,7 @@ export function planDuplicateMerge(
     aliases,
     fileFromId,
     differentFileIds,
+    uncheckedFileIds,
     annotationsMoved,
     annotationsAsText,
     removeIds: others.map((o) => o.id),
@@ -293,4 +354,47 @@ export function sameWorkWithoutDoi(
   const a = familyNames(existing.authors_display)[0]?.toLowerCase() ?? '';
   const b = familyNames(rec.authors.join('; '))[0]?.toLowerCase() ?? '';
   return !!a && a === b;
+}
+
+export interface KeepFileDeps {
+  /** The copy's PDF bytes (loaded from this browser when needed), or null. */
+  bytesOf: (d: DocRecord) => Promise<Uint8Array | null>;
+  /** Stores `bytes` as an attachment of the kept record; false when that failed (reported). */
+  add: (keep: DocRecord, fileName: string, bytes: Uint8Array, title: string) => Promise<boolean>;
+  fileNameOf: (d: DocRecord) => string;
+}
+
+/**
+ * Browser build: before the copies go, each copy's own, different PDF becomes a stored
+ * attachment of the kept record (the desktop merge step does the same in its database). A copy
+ * whose file cannot be kept (unreadable, an EPUB, or the browser refused to store it) is left out
+ * of the merge, so no file is lost when the trash is emptied.
+ */
+export async function keepDifferentFiles(plan: MergePlan, others: DocRecord[], deps: KeepFileDeps): Promise<{ kept: number; failedIds: Set<string>; reasons: string[] }> {
+  const differs = new Set(plan.differentFileIds);
+  const failedIds = new Set<string>();
+  const reasons: string[] = [];
+  let kept = 0;
+  for (const o of others) {
+    if (!differs.has(o.id) || !hasFile(o)) continue;
+    const label = `"${o.title.slice(0, 40)}"`;
+    if (isEpub(o)) {
+      failedIds.add(o.id);
+      reasons.push(`${label} holds an EPUB, which this browser cannot keep as an attachment`);
+      continue;
+    }
+    const bytes = await deps.bytesOf(o);
+    if (!bytes || !bytes.byteLength) {
+      failedIds.add(o.id);
+      reasons.push(`the PDF of ${label} could not be read`);
+      continue;
+    }
+    if (!(await deps.add(plan.keep, deps.fileNameOf(o), bytes, `File of merged copy @${o.citekey || o.id}`))) {
+      failedIds.add(o.id);
+      reasons.push(`the PDF of ${label} could not be stored`);
+      continue;
+    }
+    kept++;
+  }
+  return { kept, failedIds, reasons };
 }

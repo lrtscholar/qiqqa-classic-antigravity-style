@@ -12,6 +12,35 @@ pub(crate) fn query_library_page(
 }
 
 #[tauri::command]
+pub(crate) async fn read_library_catalog(
+    state: State<'_, AppState>,
+    library_id: String,
+) -> Result<Vec<folio_app::HydratedDocSummary>, String> {
+    let engine = state.engine.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let engine = engine.lock().map_err(|e| e.to_string())?;
+        engine
+            .read_library_catalog(&library_id)
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub(crate) fn tag_library_documents(
+    state: State<'_, AppState>,
+    library_id: String,
+    doc_ids: Vec<String>,
+    tag: String,
+) -> Result<Vec<String>, String> {
+    let mut engine = state.engine.lock().map_err(|e| e.to_string())?;
+    engine
+        .tag_library_documents(&library_id, &doc_ids, &tag)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 pub(crate) fn ingest_local_files(
     state: State<'_, AppState>,
     library_id: String,
@@ -78,14 +107,20 @@ pub(crate) fn create_vanilla_reference(
 pub(crate) fn update_document_meta(
     state: State<'_, AppState>,
     doc_id: String,
-    reading_stage: String,
-    rating: u8,
-    is_favourite: bool,
+    reading_stage: Option<String>,
+    rating: Option<u8>,
+    is_favourite: Option<bool>,
     add_tags: Vec<String>,
 ) -> Result<Document, String> {
     let mut engine = state.engine.lock().map_err(|e| e.to_string())?;
     engine
-        .update_document_meta(&doc_id, &reading_stage, rating, is_favourite, &add_tags)
+        .patch_document_reading_meta(
+            &doc_id,
+            reading_stage.as_deref(),
+            rating,
+            is_favourite,
+            &add_tags,
+        )
         .map_err(|e| e.to_string())
 }
 
@@ -276,14 +311,19 @@ pub(crate) fn soft_delete_document(
 }
 
 #[tauri::command]
-pub(crate) fn find_duplicate_clusters(
+pub(crate) async fn find_duplicate_clusters(
     state: State<'_, AppState>,
     library_id: String,
 ) -> Result<Vec<DuplicateCluster>, String> {
-    let engine = state.engine.lock().map_err(|e| e.to_string())?;
-    engine
-        .find_duplicate_clusters(&library_id)
-        .map_err(|e| e.to_string())
+    let engine = state.engine.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let engine = engine.lock().map_err(|e| e.to_string())?;
+        engine
+            .find_duplicate_clusters(&library_id)
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]

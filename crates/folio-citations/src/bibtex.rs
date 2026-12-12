@@ -2,17 +2,187 @@
 
 use super::*;
 
+/// Each entry's fields as raw LaTeX source (citekey → lower-case field name → value), for the
+/// fields written as one literal value (no `@string` abbreviations, which only the full parser
+/// resolves).
+fn raw_bibtex_fields(
+    bib_src: &str,
+) -> std::collections::HashMap<String, std::collections::HashMap<String, String>> {
+    let mut out = std::collections::HashMap::new();
+    let Ok(raw) = biblatex::RawBibliography::parse(bib_src) else {
+        return out;
+    };
+    // `@string` values as LaTeX source, each resolved from the definitions before it.
+    let mut strings: std::collections::HashMap<&str, String> = std::collections::HashMap::new();
+    for def in &raw.abbreviations {
+        if let Some(text) = raw_chunks_text(&def.value.v, &strings) {
+            strings.insert(def.key.v, text);
+        }
+    }
+    for entry in &raw.entries {
+        let mut fields = std::collections::HashMap::new();
+        for pair in &entry.v.fields {
+            if let Some(text) = raw_chunks_text(&pair.value.v, &strings) {
+                fields.insert(pair.key.v.to_ascii_lowercase(), text);
+            }
+        }
+        out.insert(entry.v.key.v.to_string(), fields);
+    }
+    out
+}
+
+/// The LaTeX source of a field value, with `@string` abbreviations replaced by their source.
+/// `None` when it uses an abbreviation that is not defined (such as a month name), so the
+/// caller falls back to the parsed value.
+fn raw_chunks_text(
+    chunks: &[biblatex::Spanned<biblatex::RawChunk<'_>>],
+    strings: &std::collections::HashMap<&str, String>,
+) -> Option<String> {
+    let mut text = String::new();
+    for chunk in chunks {
+        match &chunk.v {
+            biblatex::RawChunk::Normal(s) => text.push_str(s),
+            biblatex::RawChunk::Abbreviation(a) => text.push_str(strings.get(a)?),
+        }
+    }
+    Some(text)
+}
+
+/// The title of each entry as CSL rich text (citekey, title): `\textit{}`/`\emph{}`,
+/// `\textbf{}`, `\textsc{}`, `\textsuperscript{}` and `\textsubscript{}` become tags, top-level
+/// brace groups become `<span class="nocase">`, escapes and accents become Unicode. The item
+/// data keeps what [`parse_bibtex_entries`] flattens to plain text. Entries whose title has no
+/// markup are left out.
+pub fn bibtex_rich_titles(bib_src: &str) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = raw_bibtex_fields(bib_src)
+        .into_iter()
+        .filter_map(|(key, f)| {
+            let rich = latex_to_rich(f.get("title")?, true);
+            rich.contains('<').then_some((key, rich))
+        })
+        .collect();
+    out.sort();
+    out
+}
+
+/// Rich-text CSL fields of each entry (citekey → [(CSL field, rich text)]): the title, the
+/// container title (`journal`, `journaltitle`, `booktitle`) and the abstract, read from their
+/// LaTeX source with formatting and (in title-like fields) case protection kept. Fields whose
+/// value has no markup are left out (the flat values already say the same).
+pub fn bibtex_rich_fields(bib_src: &str) -> Vec<(String, Vec<(String, String)>)> {
+    const FIELDS: [(&str, &[&str], bool); 3] = [
+        ("title", &["title"], true),
+        (
+            "container-title",
+            &["journaltitle", "journal", "booktitle"],
+            true,
+        ),
+        ("abstract", &["abstract"], false),
+    ];
+    let mut out: Vec<(String, Vec<(String, String)>)> = raw_bibtex_fields(bib_src)
+        .into_iter()
+        .filter_map(|(key, f)| {
+            let rich: Vec<(String, String)> = FIELDS
+                .iter()
+                .filter_map(|(csl, names, protect)| {
+                    let src = names.iter().find_map(|n| f.get(*n))?;
+                    let rich = latex_to_rich(src, *protect);
+                    rich.contains('<').then(|| (csl.to_string(), rich))
+                })
+                .collect();
+            (!rich.is_empty()).then_some((key, rich))
+        })
+        .collect();
+    out.sort();
+    out
+}
+
+/// The source text of each entry (citekey → text), exactly as written, so stored raw BibTeX
+/// keeps every field's case protection and markup. An entry that uses `@string`
+/// abbreviations gets the definitions it uses written before it, so the text stands alone.
+pub fn bibtex_entry_sources(bib_src: &str) -> std::collections::HashMap<String, String> {
+    let mut out = std::collections::HashMap::new();
+    let Ok(raw) = biblatex::RawBibliography::parse(bib_src) else {
+        return out;
+    };
+    let slice = |r: &std::ops::Range<usize>| bib_src.get(r.clone()).unwrap_or("");
+    for entry in &raw.entries {
+        let mut text = String::new();
+        let mut used: Vec<&str> = Vec::new();
+        for pair in &entry.v.fields {
+            for chunk in &pair.value.v {
+                if let biblatex::RawChunk::Abbreviation(a) = &chunk.v
+                    && !used.contains(a)
+                {
+                    used.push(a);
+                }
+            }
+        }
+        // Definitions can use other definitions: collect them until nothing new is found.
+        let mut i = 0;
+        while i < used.len() {
+            if let Some(def) = raw.abbreviations.iter().find(|p| p.key.v == used[i]) {
+                for chunk in &def.value.v {
+                    if let biblatex::RawChunk::Abbreviation(a) = &chunk.v
+                        && !used.contains(a)
+                    {
+                        used.push(a);
+                    }
+                }
+            }
+            i += 1;
+        }
+        // Written in definition order, so each one is defined before it is used.
+        for def in raw.abbreviations.iter().filter(|p| used.contains(&p.key.v)) {
+            text.push_str(&format!(
+                "@string{{{} = {}}}\n",
+                def.key.v,
+                slice(&def.value.span)
+            ));
+        }
+        // The entry's span stops before its closing delimiter: take that too.
+        let mut end = entry.span.end;
+        if let Some(rest) = bib_src.get(end..) {
+            let ws = rest.len() - rest.trim_start().len();
+            if rest.trim_start().starts_with(['}', ')']) {
+                end += ws + 1;
+            }
+        }
+        let body = slice(&(entry.span.start..end)).trim();
+        if body.is_empty() {
+            continue;
+        }
+        if !body.starts_with('@') {
+            text.push('@');
+        }
+        text.push_str(body);
+        out.insert(entry.v.key.v.to_string(), text);
+    }
+    out
+}
+
 /// Parses BibTeX / BibLaTeX via `hayagriva` + `biblatex` into normalized `ScholarlyReference`s.
 pub fn parse_bibtex_entries(bib_src: &str) -> Result<Vec<ScholarlyReference>> {
     let parsed = biblatex::Bibliography::parse(bib_src)
         .map_err(|e| CitationError::Biblatex(format!("{e:?}")))?;
+    let raw = raw_bibtex_fields(bib_src);
     let mut out = Vec::new();
     for entry in parsed.iter() {
-        let title = entry
-            .title()
-            .ok()
-            .map(|c| c.iter().map(|s| s.v.get()).collect::<String>())
-            .unwrap_or_default();
+        // Text fields are read from their LaTeX source when it is one literal value, so
+        // formatting commands, escapes and accents all become plain Unicode text.
+        let raw_text = |keys: &[&str]| {
+            let f = raw.get(&entry.key)?;
+            keys.iter()
+                .find_map(|k| f.get(*k))
+                .map(|v| latex_to_plain(v))
+        };
+        let title = raw_text(&["title"]).unwrap_or_else(|| {
+            entry
+                .title()
+                .ok()
+                .map(|c| c.iter().map(|s| s.v.get()).collect::<String>())
+                .unwrap_or_default()
+        });
         let authors = entry
             .author()
             .ok()
@@ -52,18 +222,22 @@ pub fn parse_bibtex_entries(bib_src: &str) -> Result<Vec<ScholarlyReference>> {
                 .parse::<i32>()
                 .ok(),
         });
-        let venue = entry
-            .journal()
-            .or_else(|_| entry.book_title())
-            .ok()
-            .map(|c| c.iter().map(|s| s.v.get()).collect::<String>())
-            .unwrap_or_default();
+        let venue = raw_text(&["journal", "journaltitle", "booktitle"]).unwrap_or_else(|| {
+            entry
+                .journal()
+                .or_else(|_| entry.book_title())
+                .ok()
+                .map(|c| c.iter().map(|s| s.v.get()).collect::<String>())
+                .unwrap_or_default()
+        });
         let doi = entry.doi().ok();
         let url = entry.url().ok();
-        let abstract_text = entry
-            .abstract_()
-            .ok()
-            .map(|c| c.iter().map(|s| s.v.get()).collect::<String>());
+        let abstract_text = raw_text(&["abstract"]).or_else(|| {
+            entry
+                .abstract_()
+                .ok()
+                .map(|c| c.iter().map(|s| s.v.get()).collect::<String>())
+        });
 
         out.push(ScholarlyReference {
             citekey: entry.key.clone(),

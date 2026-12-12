@@ -53,3 +53,43 @@ export async function copyTextReporting(
   report(res.ok ? success : `Could not copy to the clipboard: ${res.error}`);
   return res.ok;
 }
+
+type RichClipboardLike =
+  | {
+      write?(items: ClipboardItem[]): Promise<void>;
+      writeText(text: string): Promise<void>;
+    }
+  | undefined;
+
+/**
+ * Copies rich text (HTML) with a plain-text alternative, so word processors paste formatting and
+ * plain editors get text. Falls back to plain text where rich clipboard writes are unavailable;
+ * `rich` in the result says which happened.
+ */
+export async function copyRichText(
+  html: string,
+  text: string,
+  clipboard: RichClipboardLike = defaultClipboard() as RichClipboardLike
+): Promise<CopyResult & { rich?: boolean }> {
+  const canRich = !!clipboard && typeof clipboard.write === 'function' && typeof ClipboardItem !== 'undefined';
+  if (!canRich) return copyText(text, clipboard);
+  try {
+    await clipboard!.write!([
+      new ClipboardItem({
+        'text/html': new Blob([html], { type: 'text/html' }),
+        'text/plain': new Blob([text], { type: 'text/plain' }),
+      }),
+    ]);
+    for (const cb of copiedListeners) {
+      try {
+        cb(text);
+      } catch {
+        // A listener failing must not turn a successful copy into a reported failure.
+      }
+    }
+    return { ok: true, rich: true };
+  } catch {
+    // Some webviews refuse rich writes; plain text still helps.
+    return copyText(text, clipboard);
+  }
+}

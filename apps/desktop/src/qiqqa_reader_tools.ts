@@ -9,6 +9,7 @@ import { computeNormalizedRectsOnSheet } from './qiqqa_reader_interactions';
 import { refreshRightMetadataInPlace } from './qiqqa_reader_nav';
 import { getActiveHighlightColor } from './qiqqa_reader_scale';
 import { renderFloatingSubToolbarHtml } from './qiqqa_reader_stage';
+import { saveHighlightPalette, ZOTERO_ANNOTATION_COLOURS, zoteroColourOf } from './reader_zotero_palette';
 import type { PdfReaderTabState, PdfToolMode, ReaderSession } from './qiqqa_reader_types';
 
 export function commitActiveSelectionHighlightIfPresent(rv: ReaderSession): boolean {
@@ -96,8 +97,32 @@ export function wireSubToolbarInPlace(rv: ReaderSession) {
         !rs.highlightEraseMode && !rs.useCustomHighlightHex && rs.highlightColorIdx === idx
       );
     });
+    container.querySelectorAll<HTMLButtonElement>('[data-hl-zotero]').forEach((sw) => {
+      sw.classList.toggle('active', !rs.highlightEraseMode && rs.useCustomHighlightHex && rs.customHighlightHex.toLowerCase() === sw.dataset.hlZotero);
+    });
     container.querySelector('#pr-hl-eraser')?.classList.toggle('primary', rs.highlightEraseMode);
-    container.querySelectorAll<HTMLButtonElement>('[data-markup-style]').forEach((b) => {
+    container.querySelectorAll<HTMLButtonElement>('[data-hl-zotero]').forEach((b) => {
+    b.addEventListener('mousedown', (ev) => ev.preventDefault());
+    b.addEventListener('click', () => {
+      rs.useCustomHighlightHex = true;
+      rs.customHighlightHex = b.dataset.hlZotero!;
+      rs.customSemanticLabel = b.dataset.hlName || 'Zotero colour';
+      rs.highlightEraseMode = false;
+      syncHighlightSubToolbarUi();
+      commitActiveSelectionHighlightIfPresent(rv);
+    });
+  });
+  container.querySelector<HTMLSelectElement>('#pr-hl-palette')?.addEventListener('change', (ev) => {
+    const p = (ev.target as HTMLSelectElement).value === 'zotero' ? 'zotero' : 'folio';
+    saveHighlightPalette(p);
+    if (p === 'zotero' && !(rs.useCustomHighlightHex && zoteroColourOf(rs.customHighlightHex))) {
+      rs.useCustomHighlightHex = true;
+      rs.customHighlightHex = ZOTERO_ANNOTATION_COLOURS[0].hex;
+      rs.customSemanticLabel = ZOTERO_ANNOTATION_COLOURS[0].name;
+    } else if (p === 'folio') rs.useCustomHighlightHex = false;
+    applyToolModeInPlace(rv, rs.toolMode);
+  });
+  container.querySelectorAll<HTMLButtonElement>('[data-markup-style]').forEach((b) => {
       const on = (rs.markupStyle || 'highlight') === b.dataset.markupStyle;
       b.classList.toggle('primary', on);
       b.setAttribute('aria-pressed', String(on));

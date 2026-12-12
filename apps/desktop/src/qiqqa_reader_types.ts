@@ -6,6 +6,7 @@ import type { EpubChapterPayload, EpubTypographyState } from './epub_reader';
 import type { DocExtraUserMeta, DocumentMetadataPanelState } from './qiqqa_widgets';
 import type { PdfMarkupStyle } from './qiqqa_doc_extra';
 import type { MarginCrop } from './reader_view_core';
+import type { AnnotFilter } from './reader_annot_core';
 import type { AppearanceSettings } from './theme_and_layout';
 
 export type PdfToolMode = 'hand' | 'annotation' | 'highlight' | 'ink' | 'select' | 'camera';
@@ -17,6 +18,20 @@ export interface InPdfMatchItem {
   page: number;
   matchIdxOnPage: number;
   snippet: string;
+}
+
+/** Reader sidebar (Annotations · Pages · Outline · References) state kept across re-renders. */
+export interface ReaderSidePanelState {
+  tab: 'annotations' | 'pages' | 'outline' | 'refs';
+  filter: AnnotFilter;
+  showFilters: boolean;
+  /** Selected annotation keys (see reader_annot_core ReaderAnnot.key). */
+  selected: string[];
+  outlineQuery: string;
+  /** User outline entry being edited, if any. */
+  editingOutlineId: string | null;
+  /** The last delete from the sidebar, for Undo (kept until the next delete or reader change). */
+  lastDeletion?: import('./reader_annot_core').AnnotationDeletion | null;
 }
 
 export interface PdfReaderTabState {
@@ -76,6 +91,8 @@ export interface PdfReaderTabState {
   syncScroll: boolean;
   /** Hover previews for citations, figures, tables, equations and sections. */
   hoverPortals: boolean;
+  /** Reader sidebar state; created on first use. */
+  sidePanel?: ReaderSidePanelState;
 }
 
 export function createDefaultPdfReaderTabState(isNovice: boolean): PdfReaderTabState {
@@ -174,6 +191,12 @@ export interface QiqqaReaderCtx {
   onSendToObsidianLitNote?: (doc: DocRecord) => void;
   onGenerateAnkiFromHighlights?: (doc: DocRecord) => void;
   onToast: (msg: string) => void;
+  /** Looks an identifier (DOI…) up and adds what the lookup returns to the library. */
+  onAddReferenceByIdentifier?: (identifier: string) => Promise<{ ok: boolean; message: string }>;
+  /** Saves Markdown as a new note (Add to note from the annotations sidebar). */
+  onCreateNoteFromMarkdown?: (doc: DocRecord, markdown: string) => void;
+  /** Opens the local model (copilot) settings. */
+  onOpenLocalModelSettings?: () => void;
 }
 
 export interface StageCleanupGroup {
@@ -211,4 +234,8 @@ export interface ReaderSession {
   secondaryViewportCtrl: ReaderViewportCtrl | null;
   zeroTextPages: Set<number>;
   readerRightVisibleTabs: ('properties' | 'annotations' | 'preview')[];
+  /** Called after annotations change (refreshRightMetadataInPlace), so the sidebar list follows. */
+  onAnnotationsChanged?: () => void;
+  /** Called with the current page when the visible page changes. */
+  onPageShown?: (page: number) => void;
 }

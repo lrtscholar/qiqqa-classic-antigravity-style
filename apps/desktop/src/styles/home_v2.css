@@ -15,6 +15,12 @@
   }
 }
 
+/* The quote's attribution wraps in a handwritten face whose glyphs are taller than the default line
+   height; give each line the full glyph height so a wrapped second line never runs into the first. */
+.q-quote-attrib {
+  line-height: 1.6;
+}
+
 /* A narrow card puts its tools on their own line under the title. */
 @container (max-width: 380px) {
   .q-hub-card-head {

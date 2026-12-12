@@ -61,6 +61,8 @@ export interface VaultNote {
   updatedAt: string;
   /** Id of the same note in the desktop SQLite store (kept in step so graph backlinks work). */
   nativeId?: string;
+  /** For a note imported from Zotero: hash of the values it was imported with (see import_merge_core). */
+  importHash?: string;
 }
 
 export interface JsonCanvasNode {

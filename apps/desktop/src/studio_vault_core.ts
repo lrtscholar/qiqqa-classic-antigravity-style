@@ -24,6 +24,12 @@ const DEVICE_LOCAL_KEYS = new Set<string>([
   'folio_journal_query_v1',
   // Holds a contact email and an OpenAlex API key: stays on this device, never in vault bundles.
   'folio_scholarly_api_v1',
+  // Auto-exports hold file paths on this computer.
+  'folio_auto_exports_v1',
+  // The linked attachment base directory is a folder on this computer.
+  'folio_attachment_base_dir_v1',
+  // The quick-search mode picker is this device's UI state.
+  'folio_quick_search_v1',
 ]);
 
 export interface SuiteRegistryEntry {
@@ -40,7 +46,18 @@ export const SUITE_REGISTRY: SuiteRegistryEntry[] = [
   { key: 'folio_qiqqa_intranet_cfg_v6', label: 'Intranet & bundle library sync settings', group: 'Library & Reader' },
   { key: 'folio_dm_preview_cols_v1', label: 'Document Preview columns (1-Up / 2-Up / 4-Up)', group: 'Library & Reader' },
   { key: 'folio_deep_ocr_v1', label: 'Deep OCR (local PaddleOCR-VL) settings', group: 'Library & Reader' },
+  { key: 'folio_reader_palette_v1', label: 'Reader highlight palette (Folio or Zotero colours)', group: 'Library & Reader' },
+  { key: 'folio_reader_prefs_v1', label: 'Reader preferences (translation language)', group: 'Library & Reader' },
   { key: 'folio_library_view_v1', label: 'Library view: cards or table, density & columns', group: 'Library & Reader' },
+  { key: 'folio_library_collections_v1', label: 'Collections, filed papers and related items (browser library)', group: 'Library & Reader' },
+  { key: 'folio_library_model_prefs_v1', label: 'Collections pane, trash auto-empty and retraction check settings', group: 'Library & Reader' },
+  { key: 'folio_library_layout_v1', label: 'Library layout (Folio or Zotero-familiar), item pane sections and open child rows', group: 'Library & Reader' },
+  { key: 'folio_tag_colors_v1', label: 'Tag colours (keys 1–9)', group: 'Library & Reader' },
+  { key: 'folio_file_rename_v1', label: 'File-name template for attachments', group: 'Library & Reader' },
+  { key: 'folio_fulltext_resolvers_v1', label: 'Find full text: custom resolvers', group: 'Library & Reader' },
+  { key: 'folio_not_duplicates_v1', label: 'Records marked "not duplicates"', group: 'Library & Reader' },
+  { key: 'folio_my_publications_v1', label: 'My publications (records you authored)', group: 'Library & Reader' },
+  { key: 'folio_retractions_v1', label: 'Retraction check results (Crossref / Retraction Watch)', group: 'Library & Reader' },
   { key: 'folio_knowledge_suites_v1', label: 'Obsidian vault, Dataview, JSONCanvas, Notion DBs & Anki decks', group: 'Knowledge Suites' },
   { key: 'folio_synthesis_matrix_v7', label: 'Literature Synthesis Matrix', group: 'Knowledge Suites' },
   { key: 'folio_discourse_qce_v7', label: 'Discourse QCE / CiTO ledger', group: 'Knowledge Suites' },
@@ -49,9 +66,14 @@ export const SUITE_REGISTRY: SuiteRegistryEntry[] = [
   { key: 'folio_workbook_v8', label: 'Quick Sheet (.xlsx) workbook', group: 'Writing & Office' },
   { key: 'folio_review_workflow_v1', label: 'Systematic review: dual-screening votes, full-text decisions & extraction forms', group: 'Writing & Office' },
   { key: 'folio_submission_desk_v1', label: 'Submission Desk: milestones, writing log & compliance profiles', group: 'Writing & Office' },
+  { key: 'folio_cite_prefs_v1', label: 'Citation style, language and Quick Copy settings', group: 'Writing & Office' },
+  { key: 'folio_csl_styles_v1', label: 'Installed CSL citation styles and locales (browser build)', group: 'Writing & Office' },
+  { key: 'folio_openurl_v1', label: 'OpenURL library resolver and proxy setting', group: 'Writing & Office' },
+  { key: 'folio_journal_abbrev_v1', label: 'Journal abbreviation list', group: 'Writing & Office' },
   { key: 'folio_citation_refs_v1', label: 'Reference lists fetched from OpenAlex for citation maps', group: 'Discovery' },
   { key: 'folio_journal_alerts_v10', label: 'ABDC A*/A + Nature/Science local pool & watch lists', group: 'Discovery' },
   { key: 'folio_journal_alerts_v7', label: 'Journal pool from builds before v1.0 (read once to upgrade)', group: 'Discovery' },
+  { key: 'folio_feeds_v1', label: 'RSS and Atom feed subscriptions and read state', group: 'Discovery' },
   { key: 'folio_open_discovery_v1', label: 'OpenAlex / Semantic Scholar / arXiv / PubMed enrichment cache', group: 'Discovery' },
   { key: 'folio_shelf3d_galaxy_v1', label: '3D Shelf & Citation Galaxy', group: 'Discovery' },
   { key: 'folio_cpu_ai_lab_v1', label: 'CPU semantic lab & copilot sessions', group: 'Discovery' },

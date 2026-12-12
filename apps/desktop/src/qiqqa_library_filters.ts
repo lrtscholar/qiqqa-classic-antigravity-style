@@ -2,7 +2,11 @@
 
 import type { DocRecord, ExpeditionThemeDto } from './bridge';
 import type { DocExtraUserMeta, DocumentMetadataPanelState } from './qiqqa_widgets';
+import type { LibraryScope } from './library_collections';
+import type { AdvGroup } from './adv_search_core';
 import { evaluateQiqqaAdvancedQuery } from './synthetic_pdf';
+import { ITEM_COLUMN_IDS, itemColumnSortKey, type ItemColumnId } from './library_columns';
+import { naturalCompare } from './csl_item';
 
 export type FilterExplorerTab =
   | 'sort'
@@ -31,7 +35,8 @@ export type QiqqaSortField =
   | 'has_bibtex'
   | 'pages'
   | 'venue'
-  | 'citekey';
+  | 'citekey'
+  | ItemColumnId;
 
 export interface ExplorerFacetSelection {
   selected: string[];
@@ -57,6 +62,10 @@ export interface LibraryFilterState {
   tableWindow: { start: number; scrollTop: number; total: number } | null;
   facets: Record<Exclude<FilterExplorerTab, 'sort'>, ExplorerFacetSelection>;
   metaPanel: DocumentMetadataPanelState;
+  /** My library, a collection, or a special view (collections pane). */
+  scope?: LibraryScope;
+  /** Advanced search conditions applied as a filter (when the query language cannot express them). */
+  advanced?: AdvGroup;
 }
 
 function emptyFacet(): ExplorerFacetSelection {
@@ -76,6 +85,7 @@ export function createDefaultLibraryFilters(): LibraryFilterState {
     checkedDocIds: [],
     expandedTagPaths: [],
     tableWindow: null,
+    scope: { kind: 'library' },
     facets: {
       tags: emptyFacet(),
       autotags: emptyFacet(),
@@ -187,8 +197,12 @@ export function buildTagTree(counts: Map<string, number>, expanded: Set<string>,
   return out;
 }
 
-function scoreDocQuery(d: DocRecord, query: string, extra?: DocExtraUserMeta): number {
-  return evaluateQiqqaAdvancedQuery(d, query, extra);
+/** Quick search options: the field unfielded words search, and extra matches (full text). */
+export interface QuickSearchOptions {
+  /** `all` (default) or `quick` (title, creators, year, citation key). */
+  defaultField?: string;
+  /** Score (0 = no match) for papers found outside the metadata, such as in their full text. */
+  extraScore?: (d: DocRecord) => number;
 }
 
 export function applyLibraryFilters(
@@ -196,7 +210,8 @@ export function applyLibraryFilters(
   query: string,
   f: LibraryFilterState,
   getExtra: (d: DocRecord) => DocExtraUserMeta,
-  themes?: ExpeditionThemeDto[]
+  themes?: ExpeditionThemeDto[],
+  search: QuickSearchOptions = {}
 ): { doc: DocRecord; score: number; origIdx: number }[] {
   const facetKeys = Object.keys(f.facets) as Exclude<FilterExplorerTab, 'sort'>[];
   const out: { doc: DocRecord; score: number; origIdx: number }[] = [];
@@ -214,12 +229,25 @@ export function applyLibraryFilters(
       const pass = sel.negate ? !rawMatch : rawMatch;
       if (!pass) return;
     }
-    const sc = scoreDocQuery(d, query, extra);
+    let sc = evaluateQiqqaAdvancedQuery(d, query, extra, search.defaultField);
+    if (query.trim() && sc <= 0 && search.extraScore) sc = search.extraScore(d);
     if (query.trim() && sc <= 0) return;
     out.push({ doc: d, score: sc, origIdx });
   });
 
   const dir = f.sortAsc ? 1 : -1;
+  // Item columns: one key per record, compared as numbers or naturally ("2" before "10").
+  if (ITEM_COLUMN_IDS.has(f.sortField)) {
+    const field = f.sortField as ItemColumnId;
+    const keys = new Map(out.map((r) => [r.doc.id, itemColumnSortKey(field, r.doc, getExtra(r.doc))]));
+    out.sort((a, b) => {
+      const ka = keys.get(a.doc.id) ?? '';
+      const kb = keys.get(b.doc.id) ?? '';
+      const cmp = typeof ka === 'number' && typeof kb === 'number' ? ka - kb : naturalCompare(String(ka), String(kb));
+      return cmp * dir || naturalCompare(a.doc.title, b.doc.title);
+    });
+    return out;
+  }
   out.sort((a, b) => {
     const da = a.doc;
     const db = b.doc;
