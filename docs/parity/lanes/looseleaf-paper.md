@@ -36,3 +36,11 @@ Paths below are relative to `apps/desktop`. The style modules are in `src/styles
 - Later changes include `2c06646` for read-only Expedition navigation, `cd74b57` for initial and restored dialog focus, and `8191ede` for the paper actually visible to commands. These changes need their own results. The [suites review](judge-looseleaf-suites-r2.md) passed. Keep the overall review open until every lane and the integrated head have been checked.
 
 Run `npm run build`, then `npx playwright test e2e/looseleaf.spec.ts e2e/looseleaf_suites.spec.ts e2e/looseleaf_reference.spec.ts e2e/looseleaf_expedition.spec.ts --project=mateo-novice`. For keyboard, dark and enlarged layouts include Samira and Arthur. The longer ten-persona suite runs on GitHub CI. Results above apply to their listed revisions only.
+
+## Final interaction checks
+
+[Second review](judge-looseleaf-merge-r2.md) passed at `967d2c8`. It identified two additional interactions to check.
+
+- In Themes, hover a card and press Escape before the preview starts. Returning to the workspace must leave the saved paper visible. A filtered or detached card cannot start a delayed preview.
+- In Discourse, start a second quote, then promote a different PDF in Library. The quote, relationship and location must survive, with the paper waiting for confirmation. New links record the PDF's identity. Until that file is primary again, the old passage is unlinked in Discourse and literal in Word. Existing links without file information keep their document-level behavior.
+- These changes cover `theme_picker.ts`, `discourse_ledger.ts` and `main_workspace.ts`. Regression cases live in `looseleaf.spec.ts`, `browser_primary.spec.ts` and `research_writing_origins.test.ts`. The production build and 51 focused Node tests passed locally.

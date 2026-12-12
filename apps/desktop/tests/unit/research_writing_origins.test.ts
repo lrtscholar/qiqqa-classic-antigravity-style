@@ -270,6 +270,18 @@ test('Discourse preserves evidence with nested quotation marks, data and literal
   }
 });
 
+test('Discourse exports a replaced PDF as unlinked until the original file is primary again', () => {
+  const item = { id: 'passage', sourceLibraryId: library, docId: paper.id, citekey: paper.citekey,
+    pageOrLoc: 'p. 4', quote: 'Original text', intent: 'Supports' as const, pdfId: 'file-a' };
+  const claims = [{ id: 'one', sourceLibraryId: library, questionText: 'Q', claimText: 'C', evidence: [item] }];
+  for (const browserPdfId of ['file-a', 'file-b', 'file-a']) {
+    const doc = { ...paper, browserStoredPdf: true, browserPdfId };
+    const { blocks, citekeys } = discourseOutline(claims, [doc], library);
+    assert.deepEqual(citekeys, browserPdfId === 'file-a' ? [paper.citekey] : []);
+    assert.equal(renameWordCitations({ title: '', blocks }, paper.citekey, 'New'), browserPdfId === 'file-a' ? 1 : 0);
+  }
+});
+
 test('scaffolds have only headings, and Word preserves consecutive, nested, terminal and fenced headings in order', () => {
   for (const template of WRITER_TEMPLATES) {
     assert.ok(template.headings.every((h) => /^#{1,6} [^\n]+$/.test(h) && !h.includes('@')));
