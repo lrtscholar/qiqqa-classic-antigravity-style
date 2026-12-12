@@ -1,10 +1,11 @@
 // Every edit is replayed against the saved stack under the same writer that
 // protects vault restores. Only captures need synchronous preview for Ctrl+C.
 import {
-  addClip, createClipStackState, diffClipChange, parseClipStackState, revertClipChange,
+  addClip, createClipStackState, diffClipChange, parseClipStackState, revertClipChange, stepQueue,
   type Clip, type ClipChange, type AddClipResult, type ClipInput, type ClipStackState,
 } from './clip_stack_core';
 import { mergeClipEdits } from './clip_stack_merge';
+import { matchesQueueWrite, prepareQueue, sameQueueSource, type StackOutput } from './clip_stack_output';
 import { isLocalStoreLocked, loadLocalJson, localKeysWithPrefix, readLocal, removeLocal, reportLocalStoreProblem, saveLocalJson } from './local_store';
 import { localRevisionWrite } from './local_revision_lock';
 import { stableHash } from './import_merge_core';
@@ -158,6 +159,10 @@ function write(edit: Edit, label?: string): Promise<boolean> {
       return false;
     }
     if (next === saved) return true;
+    // An undo may restore the old bytes, never permission to step an edited head.
+    if (next.queue?.receipt?.confirmed && !sameQueueSource(next)) {
+      next.queue = { ...next.queue, receipt: { ...next.queue.receipt, confirmed: false } };
+    }
     if (!saveLocalJson(CLIP_STACK_KEY, next, SUBJECT)) return false;
     if (label) {
       undoStack.push({ label, change: diffClipChange(saved, next) });
@@ -207,6 +212,32 @@ export async function renameClipSources(
   return ok ? count : null;
 }
 
+/** A late clipboard promise cannot confirm a newer queue or a different source.
+ * Ordinary in-app copies withdraw the receipt without sharing their contents. */
+export function confirmQueueCopy(output?: StackOutput) {
+  const receipt = output?.queue?.receipt ?? getClipStack().queue?.receipt;
+  if (!receipt) return;
+  const confirmed = !!output?.queue;
+  return write((saved) => {
+    const queue = saved.queue;
+    if (!queue?.receipt || queue.receipt.revision !== receipt.revision || queue.receipt.confirmed === confirmed ||
+        (confirmed && !matchesQueueWrite(output!, saved))) return saved;
+    return { ...saved, queue: { ...queue, receipt: { ...queue.receipt, confirmed } } };
+  });
+}
+
+/** Compare and step under the shared writer. Only the winning window may
+ * publish the next clipboard write, even when two pastes arrive together. */
+export async function advanceQueueCopy(output: StackOutput) {
+  let advanced: ClipStackState | undefined;
+  const saved = await write((state) => {
+    if (!state.queue?.receipt?.confirmed || !matchesQueueWrite(output, state)) return state;
+    advanced = prepareQueue(stepQueue(state, 1));
+    return advanced;
+  });
+  return saved ? advanced : undefined;
+}
+
 /** The snapshot that produced the action is the edit baseline, including
  * when another window saved between opening the form and pressing Save. */
 export function commitClipStack(next: ClipStackState, undoLabel?: string, before = getClipStack()): Promise<boolean> {
@@ -219,7 +250,13 @@ export function commitClipStack(next: ClipStackState, undoLabel?: string, before
     }
     current = view;
   }
-  return write((saved) => mergeClipEdits(before, next, saved), undoLabel);
+  return write((saved) => {
+    // A manual Next or Stop can race the clipboard acknowledgement.
+    const r = before.queue?.receipt;
+    const baseline = r && next.queue !== before.queue && saved.queue?.receipt?.revision === r.revision &&
+      sameQueueSource(saved) ? { ...before, queue: saved.queue } : before;
+    return mergeClipEdits(baseline, next, saved);
+  }, undoLabel);
 }
 
 export function canUndoClipStack(): string | null {

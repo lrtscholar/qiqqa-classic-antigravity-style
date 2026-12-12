@@ -1,3 +1,22 @@
+import type { PasteFormatId } from './clip_stack_core';
+
+/** Only the active queue retains a receipt. No clipboard text or history. */
+export interface QueueReceipt {
+  revision: string;
+  format: PasteFormatId;
+  source: string;
+  digest: string;
+  confirmed: boolean;
+}
+
+export function parseQueueReceipt(value: unknown, formats: Set<string>) {
+  const r = value as Partial<QueueReceipt> | undefined;
+  if (typeof r?.revision !== 'string' || !/^queue-[a-f0-9-]{32,36}$/.test(r.revision) ||
+      !r.format || !formats.has(r.format) || typeof r.source !== 'string' || !/^[a-f0-9]{16}$/.test(r.source) ||
+      typeof r.digest !== 'string' || !/^[a-f0-9]{16}$/.test(r.digest)) return {};
+  return { receipt: { revision: r.revision, format: r.format, source: r.source, digest: r.digest, confirmed: r.confirmed === true } };
+}
+
 // Keep different annotations separate even when a paper repeats the same
 // quotation or two crops on one page share their automatic caption.
 interface Details {

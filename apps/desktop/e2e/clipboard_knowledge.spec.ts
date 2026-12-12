@@ -573,6 +573,111 @@ test('Stack transfer: stopped FIFO and manually copied clips keep their original
   expect(pageErrors).toEqual([]);
 });
 
+for (const mode of ['obsidian', 'bulleted', 'legacy'] as const) {
+  test(`Shared FIFO keeps a private note out of another paper's API response (${mode})`, async ({ page, pageErrors }) => {
+    await boot(page);
+    await runPaletteAction(page, 'Open Markdown Research Notes');
+    await page.locator('#obs-empty-new').click();
+    const note = page.locator('#obs-md-textarea');
+    await note.fill('Private commentary');
+    await expect.poll(async () => (await notes(page))[0]?.body).toBe('Private commentary');
+    await page.keyboard.press('Control+Alt+v');
+    const sender = await peerOf(page, pageErrors);
+    await prepareTransfer(sender, mode === 'legacy' ? 'obsidian' : mode);
+    await sender.locator('#cs-queue').click();
+    await expect.poll(async () => (await stack(sender)).queue?.receipt?.confirmed).toBe(true);
+    const copied = await fakeClipboard(sender);
+    expect(copied).toContain('Foreign Smith excerpt');
+    await expect(page.locator('.cs-queue')).toContainText('clip 1 of 2');
+    if (mode !== 'obsidian') {
+      await sender.locator('#cs-format').selectOption('plain');
+      await expect.poll(async () => (await stack(sender)).format).toBe('plain');
+      if (mode === 'legacy') await sender.evaluate(() => {
+        const key = 'folio_clip_stack_v1';
+        const stored = JSON.parse(localStorage.getItem(key)!);
+        delete stored.queue.receipt;
+        localStorage.setItem(key, JSON.stringify(stored));
+      });
+      await page.reload();
+      await expect(page.locator('.qiqqa-statusbar')).toBeVisible();
+      await runPaletteAction(page, 'Open Markdown Research Notes');
+    }
+    // Deliver the sender's exact bytes to the other window's in-memory clipboard.
+    await page.evaluate((text) => navigator.clipboard.writeText(text), copied);
+    await note.press('Control+End');
+    await pasteHead(page, '#obs-md-textarea');
+    await expect(page.locator('#status-toast')).toContainText('Clipboard Stack → Obsidian note');
+    await expect(note).toHaveValue('Private commentary');
+    expect((await stack(sender)).queue.index).toBe(0);
+    expect(await fakeClipboard(page)).toBe(copied);
+    await installLocalNotesRequest(page);
+    await page.reload();
+    await expect(page.locator('.qiqqa-statusbar')).toBeVisible();
+    expect((await stack(page)).queue.index).toBe(0);
+    expect((await notes(page))[0].body).toBe('Private commentary');
+    expect(await linkedNotes(page)).toEqual([]);
+    expect(pageErrors).toEqual([]);
+  });
+}
+
+test('Shared FIFO confirms a local Writer insertion once after cancellation and a format change', async ({ page, pageErrors }) => {
+  await boot(page);
+  await runPaletteAction(page, 'Writer Pro');
+  const writer = page.locator('#aos-w-body-ta');
+  await writer.fill('Research draft. ');
+  const sender = await peerOf(page, pageErrors);
+  await prepareTransfer(sender, 'bulleted');
+  await sender.locator('#cs-queue').click();
+  await expect.poll(async () => (await stack(sender)).queue?.receipt?.confirmed).toBe(true);
+  await sender.locator('#cs-q-next').click();
+  await expect.poll(async () => (await stack(sender)).queue?.index).toBe(1);
+  await expect.poll(async () => (await stack(sender)).queue?.receipt?.confirmed).toBe(true);
+  const copied = await fakeClipboard(sender);
+  expect(copied).toContain('Local Ye excerpt');
+  await sender.locator('#cs-format').selectOption('plain');
+  await expect.poll(async () => (await stack(sender)).format).toBe('plain');
+  await page.evaluate((text) => navigator.clipboard.writeText(text), copied);
+  await writer.press('Control+End');
+  await pasteHead(page, '#aos-w-body-ta', 'beforeinput');
+  await expect(writer).toHaveValue('Research draft. ');
+  expect((await stack(sender)).queue.index).toBe(1);
+  await pasteHead(page, '#aos-w-body-ta');
+  await expect(writer).toHaveValue('Research draft. ' + copied);
+  await expect.poll(async () => (await stack(sender)).queue).toBeNull();
+  await writer.blur();
+  await expect(page.locator('.aos-root')).toContainText('1 cited');
+  expect(pageErrors).toEqual([]);
+});
+
+test('Shared FIFO advances a foreign Writer quote to the local head without crediting a local reference', async ({ page, pageErrors }) => {
+  await boot(page);
+  await runPaletteAction(page, 'Writer Pro');
+  const writer = page.locator('#aos-w-body-ta');
+  await writer.fill('Private draft. ');
+  const sender = await peerOf(page, pageErrors);
+  await prepareTransfer(sender, 'bulleted');
+  await sender.locator('#cs-queue').click();
+  await expect.poll(async () => (await stack(sender)).queue?.receipt?.confirmed).toBe(true);
+  const copied = await fakeClipboard(sender);
+  await sender.locator('#cs-format').selectOption('plain');
+  await expect.poll(async () => (await stack(sender)).format).toBe('plain');
+  await page.evaluate((text) => navigator.clipboard.writeText(text), copied);
+  await writer.press('Control+End');
+  await pasteHead(page, '#aos-w-body-ta');
+  await expect(writer).toHaveValue('Private draft. ' + copied);
+  await expect.poll(async () => (await stack(sender)).queue?.index).toBe(1);
+  await expect.poll(() => fakeClipboard(page)).toBe('Local Ye excerpt');
+  await expect.poll(async () => (await stack(sender)).queue?.receipt?.confirmed).toBe(true);
+  await writer.blur();
+  await expect(page.locator('.aos-root')).toContainText('0 cited');
+  await page.reload();
+  await expect(page.locator('.qiqqa-statusbar')).toBeVisible();
+  await runPaletteAction(page, 'Writer Pro');
+  await expect(writer).toHaveValue('Private draft. ' + copied);
+  await expect(page.locator('.aos-root')).toContainText('0 cited');
+  expect(pageErrors).toEqual([]);
+});
+
 async function foreignNote(page: Page) {
   await boot(page);
   const text = 'An excerpt from a different library';

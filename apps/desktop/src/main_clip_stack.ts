@@ -16,7 +16,6 @@ import {
   collectionClips,
   paperLabel,
   parseClipStackState,
-  stepQueue,
   clipTimeFromEvent,
   clipTypeFromEvent,
   FOLIO_CLIP_EVENT,
@@ -31,7 +30,7 @@ import {
 import type { ClipStackCtx, ClipTarget } from './clip_stack_list';
 import { openClipPicker } from './clip_stack_picker';
 import { nativeSaveWarning } from './native_close';
-import { captureClip, commitClipStack, getClipStack, latestClipStack, clipClosePending, subscribeClipStack, unsavedClips } from './clip_stack_store';
+import { advanceQueueCopy, captureClip, confirmQueueCopy, getClipStack, latestClipStack, clipClosePending, subscribeClipStack, unsavedClips } from './clip_stack_store';
 import { copyQueueHead, renderClipStackPane } from './clip_stack_view';
 import { stackOutput, StackOutputs, type StackOutput } from './clip_stack_output';
 import { copyText, onTextCopied, type CopyOrigin } from './copy_text';
@@ -273,8 +272,13 @@ function record(input: ClipInput, via: 'copy' | 'explicit' | 'event', at = Date.
   return 'queued';
 }
 
-function onCopyEvent(e: ClipboardEvent): void {
+function replaceQueuedCopy() {
   outputs.replaced();
+  void confirmQueueCopy();
+}
+
+function onCopyEvent(e: ClipboardEvent): void {
+  replaceQueuedCopy();
   const reader = readerCopies.get(e);
   if (reader !== undefined) {
     readerCopies.delete(e);
@@ -304,7 +308,7 @@ function onCopyEvent(e: ClipboardEvent): void {
 
 function onProgrammaticCopy(text: string, origin: CopyOrigin): void {
   if (origin === 'internal') return;
-  outputs.replaced();
+  replaceQueuedCopy();
   const mode = automaticClipMode();
   if (!mode) return;
   if (origin === 'reader-captured') {
@@ -388,7 +392,10 @@ export function addSelectionToClipStackNow(): void {
 async function writeInternal(output: StackOutput): Promise<boolean> {
   const accepted = outputs.begin(output);
   const res = await copyText(output.text, undefined, 'internal');
-  if (res.ok) accepted();
+  if (res.ok) {
+    accepted();
+    if (outputs.isCurrent(output)) await confirmQueueCopy(output);
+  }
   if (!res.ok) setToast(`Could not copy to the clipboard: ${res.error}`);
   return res.ok;
 }
@@ -396,7 +403,7 @@ async function writeInternal(output: StackOutput): Promise<boolean> {
 /** Use the actual event target, never the last field remembered by the Stack. */
 function onPasteEvent(e: ClipboardEvent): void {
   if (e.defaultPrevented || !e.cancelable || !(e.target instanceof Element)) return;
-  const output = outputs.match(e.clipboardData?.getData('text/plain') ?? '');
+  const output = outputs.match(e.clipboardData?.getData('text/plain') ?? '', latestClipStack());
   if (!output) return;
   const target = editableOf(e.target);
   if (!target) return;
@@ -404,11 +411,10 @@ function onPasteEvent(e: ClipboardEvent): void {
   if (insertIntoField(output.text, output.clips, output.format, { target, inputType: 'insertFromPaste' }) !== true) return;
   const current = latestClipStack();
   if (!outputs.mayAdvance(output, current)) return;
-  const next = stepQueue(current, 1);
-  void commitClipStack(next, undefined, current).then((saved) => {
+  void advanceQueueCopy(output).then((next) => {
     const latest = getClipStack();
-    if (!saved || !outputs.isCurrent(output) || JSON.stringify(latest.queue) !== JSON.stringify(next.queue)) return;
-    if (latest.queue) void copyQueueHead(clipCtx(), latest);
+    if (!next || !outputs.isCurrent(output) || JSON.stringify(latest.queue) !== JSON.stringify(next.queue)) return;
+    if (next.queue) void copyQueueHead(clipCtx(), next);
     else setToast('Paste queue finished: every clip has been pasted.');
   });
 }
@@ -633,7 +639,7 @@ export function installClipStackCapture(): void {
   subscribeClipStack((next) => outputs.observe(next));
   checkRecovery();
   document.addEventListener('copy', onCopyEvent);
-  document.addEventListener('cut', () => outputs.replaced());
+  document.addEventListener('cut', replaceQueuedCopy);
   // Observe cancellations by editors and document-level handlers first.
   window.addEventListener('paste', onPasteEvent);
   window.addEventListener('dragover', onClipDrag);
