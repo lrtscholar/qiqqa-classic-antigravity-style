@@ -101,7 +101,7 @@ export default defineConfig({
             // in the same dependency layer as the store that owns them.
             ['shell-knowledge', ['fsrs6_core', 'knowledge_util', 'knowledge_sample_purge', 'knowledge_db_templates',
               'knowledge_seed', 'knowledge_snapshot', 'knowledge_changes', 'knowledge_insert_drafts', 'knowledge_state',
-              'knowledge_anki_ui_state', 'knowledge_anki_rating', 'knowledge_backup']],
+              'knowledge_anki_ui_state', 'knowledge_anki_rating', 'knowledge_backup', 'knowledge_graph_view']],
             // Entry-point adapters depend on views. Keep research and reading
             // callbacks here so feature chunks never import the app entry.
             ['shell-workspace', ['app_shell', 'app_state', 'qiqqa_dock_layout', 'browser_library',

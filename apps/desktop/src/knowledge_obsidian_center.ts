@@ -12,6 +12,7 @@ import { html } from './html_util';
 import { icon } from './icons';
 import { inNoteLibrary, notePaperIndex } from './note_sources';
 import { canvasClipPaper } from './knowledge_canvas_drop';
+import { renderNoteGraph } from './knowledge_graph_view';
 
 /** Builds the centre workspace (editor/preview, graph or canvas) for the active note. */
 export function renderObsidianCenterHtml({
@@ -27,74 +28,9 @@ export function renderObsidianCenterHtml({
   let centerHtml = '';
   const papers = notePaperIndex(ctx.docs, ctx.libraryId);
   if (obs.workspaceMode === 'graph') {
-    const graphModel = buildVaultGraphModel(obs, ctx.docs, ctx.libraryId);
-    const nodeIndex = new Map(graphModel.nodes.map((n) => [n.id, n]));
-    const svgEdges = graphModel.edges
-      .map((e) => {
-        const u = nodeIndex.get(e.source);
-        const v = nodeIndex.get(e.target);
-        if (!u || !v) return '';
-        const stroke =
-          e.kind === 'cite' ? '#0d9488' : e.kind === 'tag' ? 'var(--q-muted,#64748b)' : 'var(--q-link,#2c4f9e)';
-        const dash = e.kind === 'tag' ? 'stroke-dasharray="3,3"' : '';
-        return `<line x1="${u.x.toFixed(1)}" y1="${u.y.toFixed(1)}" x2="${v.x.toFixed(1)}" y2="${v.y.toFixed(1)}" stroke="${stroke}" stroke-opacity="0.45" stroke-width="1.5" ${dash} />`;
-      })
-      .join('');
-
-    const svgNodes = graphModel.nodes
-      .map((n) => {
-        const fill =
-          n.kind === 'paper'
-            ? '#0d9488'
-            : n.kind === 'tag'
-              ? '#d97706'
-              : n.isOrphan
-                ? '#dc2626'
-                : n.isActive
-                  ? 'var(--q-link,#2c4f9e)'
-                  : '#4f46e5';
-        const r = n.isActive ? 11 : n.kind === 'tag' ? 6.5 : Math.min(12, 7 + n.degree * 0.6);
-        return `<g class="is-3b6a3a6 fks-graph-node" data-gnode-id="${escapeHtml(n.id)}" transform="translate(${n.x.toFixed(1)},${n.y.toFixed(1)})">
-          <circle r="${r}" fill="${fill}" stroke="var(--q-surface,#fff)" stroke-width="2" />
-          <text y="${r + 12}" text-anchor="middle" fill="var(--q-text,#2a2420)" font-size="10.5" font-weight="${n.isActive ? '700' : '500'}">${escapeHtml(n.label)}</text>
-        </g>`;
-      })
-      .join('');
-
-    centerHtml = `<div class="is-806bb34">
-      <div class="fks-subbar">
-        <div class="is-c87525a">
-          <strong>${icon('brainstorm', 15)} Knowledge graph</strong>
-          <select class="fks-select" id="obs-graph-hops">
-            <option value="all" ${obs.graphHops === 'all' ? 'selected' : ''}>Global Vault Graph</option>
-            <option value="1" ${obs.graphHops === '1' ? 'selected' : ''}>Local 1-Hop Neighborhood</option>
-            <option value="2" ${obs.graphHops === '2' ? 'selected' : ''}>Local 2-Hop Neighborhood</option>
-          </select>
-          <label class="is-fb0da57">
-            <input type="checkbox" id="obs-graph-papers" ${obs.graphShowPapers ? 'checked' : ''} /> @Papers
-          </label>
-          <label class="is-fb0da57">
-            <input type="checkbox" id="obs-graph-tags" ${obs.graphShowTags ? 'checked' : ''} /> #Tags
-          </label>
-          <label class="is-fb0da57">
-            <input type="checkbox" id="obs-graph-orphans" ${obs.graphOrphansOnly ? 'checked' : ''} /> Orphans Only
-          </label>
-        </div>
-        <div class="is-25b5288">
-          <span class="fks-badge">${graphModel.nodes.length} nodes · ${graphModel.edges.length} edges</span>
-          <button class="fks-btn fks-btn-xs" id="obs-graph-relayout">↻ Re-Layout</button>
-        </div>
-      </div>
-      <div class="is-116bac3">
-        <svg id="obs-force-svg" viewBox="0 0 820 500" class="is-324faff">
-          ${svgEdges}
-          ${svgNodes}
-        </svg>
-        <div class="is-b225817">
-          Drag any node to pin position · Double-click Note/@Paper/#Tag to jump · Red = Orphan Zettel
-        </div>
-      </div>
-    </div>`;
+    const view: ObsidianVaultState = { ...obs, activeNoteId: activeNote?.id ?? '', graphHops: activeNote ? obs.graphHops : 'all' };
+    const graph = buildVaultGraphModel(view, ctx.docs, ctx.libraryId);
+    return renderNoteGraph(graph, view, ctx, papers).toString();
   } else if (obs.workspaceMode === 'canvas') {
     const activeBoard =
       obs.canvases.find((c) => c.id === obs.activeCanvasId) ?? obs.canvases[0];

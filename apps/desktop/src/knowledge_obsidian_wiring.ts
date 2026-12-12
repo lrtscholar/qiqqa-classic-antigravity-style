@@ -23,6 +23,7 @@ import type {
 import { todayIsoDate, triggerTextDownload } from './knowledge_util';
 import { newId } from './new_id';
 import { NOTE_ID_MIME } from './knowledge_canvas_drop';
+import { wireNoteGraph } from './knowledge_graph_view';
 import { blockCandidates, ensureBlockId } from './knowledge_block_refs';
 import { copyTextReporting } from './copy_text';
 import { wireNotePropsGrid } from './knowledge_note_props';
@@ -858,92 +859,80 @@ export function wireObsidianGraphControls({
   rerender: () => void;
   state: PersistedKnowledgeSuitesState;
 }) {
-  // --- Force Graph Interactive Controls ---
-  if (obs.workspaceMode === 'graph') {
-    host.querySelector<HTMLSelectElement>('#obs-graph-hops')?.addEventListener('change', async (ev) => {
-      obs.graphHops = (ev.target as HTMLSelectElement).value as 'all' | '1' | '2';
-      if (!await persistSuiteView(state)) return;
-      rerender();
-    });
-    host.querySelector<HTMLInputElement>('#obs-graph-papers')?.addEventListener('change', async (ev) => {
-      obs.graphShowPapers = (ev.target as HTMLInputElement).checked;
-      if (!await persistSuiteView(state)) return;
-      rerender();
-    });
-    host.querySelector<HTMLInputElement>('#obs-graph-tags')?.addEventListener('change', async (ev) => {
-      obs.graphShowTags = (ev.target as HTMLInputElement).checked;
-      if (!await persistSuiteView(state)) return;
-      rerender();
-    });
-    host.querySelector<HTMLInputElement>('#obs-graph-orphans')?.addEventListener('change', async (ev) => {
-      obs.graphOrphansOnly = (ev.target as HTMLInputElement).checked;
-      if (!await persistSuiteView(state)) return;
-      rerender();
-    });
-    host.querySelector('#obs-graph-relayout')?.addEventListener('click', async () => {
-      obs.graphPositions = {};
-      if (!await persistSuiteView(state)) return;
-      rerender();
-    });
+  const graph = host.querySelector<HTMLElement>('.fks-note-graph');
+  if (!graph || obs.workspaceMode !== 'graph') return;
+  const owner = host.closest('.fks-root')?.parentElement;
+  const current = () => graph.isConnected && (!ctx.isCurrent || ctx.isCurrent()) &&
+    graph.dataset.graphLibrary === (ctx.libraryId ?? '');
 
-    const svgEl = host.querySelector<SVGSVGElement>('#obs-force-svg');
-    let dragNodeKey: string | null = null;
-    let movedDuringDrag = false;
-
-    svgEl?.querySelectorAll<SVGGElement>('.fks-graph-node').forEach((g) => {
-      const nodeId = g.dataset.gnodeId || '';
-      g.addEventListener('mousedown', (ev) => {
-        ev.stopPropagation();
-        dragNodeKey = nodeId;
-        movedDuringDrag = false;
-      });
-      g.addEventListener('click', async () => {
-        if (movedDuringDrag) return;
-        if (nodeId.startsWith('note:')) {
-          obs.activeNoteId = nodeId.slice(5);
-          obs.workspaceMode = 'split';
-          if (!await persistSuiteView(state)) return;
-          rerender();
-        } else if (nodeId.startsWith('paper:')) {
-          if (ctx.isCurrent && !ctx.isCurrent()) return;
-          const doc = notePaperIndex(ctx.docs, ctx.libraryId).byId(nodeId.slice(6));
-          if (doc) ctx.onOpenDoc(doc.id);
-        } else if (nodeId.startsWith('tag:')) {
-          obs.activeTagFilter = nodeId.slice(4);
-          obs.workspaceMode = 'split';
-          if (!await persistSuiteView(state)) return;
-          rerender();
-        }
-      });
-    });
-
-    svgEl?.addEventListener('mousemove', (ev) => {
-      if (!dragNodeKey || !svgEl) return;
-      movedDuringDrag = true;
-      const rect = svgEl.getBoundingClientRect();
-      const nx = ((ev.clientX - rect.left) / Math.max(1, rect.width)) * 820;
-      const ny = ((ev.clientY - rect.top) / Math.max(1, rect.height)) * 500;
-      obs.graphPositions[dragNodeKey] = {
-        x: Math.max(30, Math.min(790, nx)),
-        y: Math.max(25, Math.min(475, ny)),
-      };
-      const targetG = svgEl.querySelector<SVGGElement>(
-        `.fks-graph-node[data-gnode-id="${CSS.escape(dragNodeKey)}"]`
-      );
-      targetG?.setAttribute(
-        'transform',
-        `translate(${obs.graphPositions[dragNodeKey].x.toFixed(1)},${obs.graphPositions[dragNodeKey].y.toFixed(1)})`
-      );
-    });
-
-    const endGraphDrag = async () => {
-      if (dragNodeKey) {
-        dragNodeKey = null;
-        if (!await persistSuiteView(state)) return;
-        if (movedDuringDrag) rerender();
+  // A suite redraw also replaces the host. Keep the chosen representation,
+  // search and keyboard focus on this graph, without touching other windows.
+  async function refresh(control: HTMLElement) {
+    if (!await persistSuiteView(state) || !current()) return;
+    const refocus = document.activeElement === control;
+    const list = graph!.querySelector('#obs-graph-list-mode')?.getAttribute('aria-pressed') === 'true';
+    const search = graph!.querySelector<HTMLInputElement>('#obs-graph-find')?.value;
+    rerender();
+    const next = owner?.querySelector<HTMLElement>('.fks-note-graph');
+    if (!next) return;
+    if (list) {
+      next.querySelector<HTMLButtonElement>('#obs-graph-list-mode')?.click();
+      const field = next.querySelector<HTMLInputElement>('#obs-graph-find');
+      if (field && search) {
+        field.value = search;
+        field.dispatchEvent(new Event('input'));
       }
-    };
-    svgEl?.addEventListener('mouseup', endGraphDrag);
-    svgEl?.addEventListener('mouseleave', endGraphDrag);
+    }
+    if (refocus && document.activeElement === document.body) {
+      const target = next.querySelector<HTMLElement>(`#${control.id}:not(:disabled)`) ??
+        next.querySelector<HTMLElement>('#obs-graph-map-mode');
+      target?.focus();
+    }
   }
+  graph.addEventListener('change', ev => {
+    if (!current()) return;
+    const field = ev.target;
+    if (field instanceof HTMLSelectElement && field.id === 'obs-graph-hops') {
+      obs.graphHops = field.value as ObsidianVaultState['graphHops'];
+    } else if (field instanceof HTMLInputElement) {
+      if (field.id === 'obs-graph-papers') obs.graphShowPapers = field.checked;
+      else if (field.id === 'obs-graph-tags') obs.graphShowTags = field.checked;
+      else if (field.id === 'obs-graph-orphans') obs.graphOrphansOnly = field.checked;
+      else return;
+    } else return;
+    void refresh(field);
+  });
+  const reset = graph.querySelector<HTMLButtonElement>('#obs-graph-relayout');
+  reset?.addEventListener('click', () => {
+    if (!current() || !Object.keys(obs.graphPositions).length) return;
+    obs.graphPositions = {};
+    void refresh(reset);
+  });
+
+  wireNoteGraph(graph, {
+    open(id) {
+      if (!current()) return;
+      if (id.startsWith('paper:')) {
+        const doc = notePaperIndex(ctx.docs, ctx.libraryId).byId(id.slice(6));
+        if (!doc) return ctx.onToast('This paper is missing or ambiguous in this library.');
+        ctx.onOpenDoc(doc.id);
+      } else if (id.startsWith('note:')) {
+        const noteId = id.slice(5);
+        if (obs.notes.filter(note => note.id === noteId).length !== 1) return ctx.onToast('Check this note in the vault.');
+        void selectVaultView(ctx, rerender, { noteId, mode: 'split' });
+      } else if (id.startsWith('tag:')) {
+        const tag = obs.notes.flatMap(note => note.frontmatter.tags).find(t => t.toLowerCase() === id.slice(4));
+        if (!tag) return;
+        obs.activeTagFilter = tag;
+        obs.workspaceMode = 'split';
+        void persistSuiteView(state).then(saved => { if (saved && current()) rerender(); });
+      }
+    },
+    pin(id, point) {
+      if (!current()) return;
+      obs.graphPositions[id] = point;
+      // Keep the live layout stable. persistSuiteView refreshes a rejected edit.
+      void persistSuiteView(state);
+    },
+  });
 }
