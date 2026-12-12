@@ -161,12 +161,22 @@ interface SaveResult {
   conflicts: Set<string>;
 }
 
+interface PendingNote {
+  readonly id: string;
+  readonly text: string;
+  readonly phase: 'typing' | 'submitted';
+}
+
 export class DocExtraStore {
   readonly records: Extras;
   private readonly key: string;
   private base: Extras;
   // Looking at a paper materializes its defaults. Their empty strings and arrays are not edits.
   private readonly defaults = new Map<string, DocExtraUserMeta>();
+  // A focused note belongs to the live record so a redraw can restore it. Unrelated
+  // saves leave it alone until the editor commits, even if another write was queued.
+  private readonly pendingNotes = new Map<string, PendingNote>();
+  onNoteProtectionChanged?: () => void;
 
   constructor(key: string) {
     this.key = key;
@@ -177,6 +187,36 @@ export class DocExtraStore {
 
   rememberDefaults(id: string, extra: DocExtraUserMeta) {
     this.defaults.set(id, structuredClone(extra));
+  }
+
+  get hasPendingNotes(): boolean {
+    return this.pendingNotes.size > 0;
+  }
+
+  editNote(id: string, text: string, phase: PendingNote['phase']): void {
+    const editor = this.records[id];
+    const original = this.base[id] ?? this.defaults.get(id);
+    const protectedBefore = this.hasPendingNotes;
+    editor.comments = text;
+    if (text === (original?.comments ?? '')) this.pendingNotes.delete(id);
+    else this.pendingNotes.set(id, { id, text, phase });
+    if (protectedBefore !== this.hasPendingNotes) this.onNoteProtectionChanged?.();
+  }
+
+  /** A synchronous desktop save has returned by the time a close request arrives. */
+  unsavedNote(): PendingNote | undefined {
+    return [...this.pendingNotes.values()].find((note) => note.phase === 'submitted');
+  }
+
+  discardNote(note: PendingNote): boolean {
+    if (this.pendingNotes.get(note.id) !== note) return false;
+    this.pendingNotes.delete(note.id);
+    const editor = this.records[note.id];
+    if (editor) editor.comments = (this.base[note.id] ?? this.defaults.get(note.id))?.comments ?? '';
+    if (!this.hasPendingNotes) this.onNoteProtectionChanged?.();
+    // Re-read the peer's latest text without writing any of the discarded draft.
+    this.refresh();
+    return true;
   }
 
   revision = (): string => stableHash(readLocal(this.key, undefined, subject));
@@ -209,6 +249,12 @@ export class DocExtraStore {
       const local = replaced ? replacements![id] : this.records[id];
       const previous = Object.hasOwn(this.base, id) ? this.base[id] : undefined;
       const initial = this.defaults.get(id);
+      const note = this.pendingNotes.get(id);
+      const typing = note?.phase === 'typing';
+      if (replaced && note && local.comments !== note.text) {
+        reportLocalStoreProblem('Save or discard your unsaved reading note before importing changes to the same paper.');
+        return failed;
+      }
       const peer = stored[id] && ensureDocExtraNormalized({ ...stored[id] });
       if (purged?.has(id) || (previous && !peer)) {
         delete stored[id];
@@ -235,16 +281,17 @@ export class DocExtraStore {
       }
       if (!peer) {
         next[id] = local;
-        if (save) stored[id] = known[id] = local;
+        if (save) stored[id] = known[id] = typing ? { ...local, comments: initial?.comments ?? '' } : local;
         continue;
       }
       const before = asRecord(previous ?? initial) ?? {};
       const result = fields(before, asRecord(local)!, asRecord(peer)!, save, 'document');
-      if (id === editingNote && before.comments === local.comments) {
+      if (typing || (id === editingNote && before.comments === local.comments)) {
         // The in-flight text has not fired change yet. Do not tell the next save it
         // was written against a newer note the reader has never seen.
         result.live.comments = local.comments;
         result.base.comments = before.comments;
+        result.disk.comments = peer.comments;
       }
       next[id] = result.live as unknown as DocExtraUserMeta;
       known[id] = result.base as unknown as DocExtraUserMeta;
@@ -261,9 +308,12 @@ export class DocExtraStore {
     // Editors retain their extra object. Change fields in place without invalidating their
     // event handlers, and never let an editor mutate the baseline through a shared reference.
     this.base = structuredClone(known);
+    const protectedBefore = this.hasPendingNotes;
     for (const id of ids) {
       if (known[id] || !next[id]) this.defaults.delete(id);
       const existing = this.records[id];
+      const note = this.pendingNotes.get(id);
+      if (note && known[id]?.comments === note.text) this.pendingNotes.delete(id);
       if (existing && this.updateNoteConflict(id, existing, next[id], stored[id])) changed.add(id);
       if (same(existing, next[id])) continue;
       changed.add(id);
@@ -271,6 +321,7 @@ export class DocExtraStore {
       else if (!existing) this.records[id] = next[id];
       else publish(asRecord(existing)!, asRecord(next[id])!, true);
     }
+    if (protectedBefore !== this.hasPendingNotes) this.onNoteProtectionChanged?.();
     return { saved: cleanup || !conflict, changed, conflicts };
   }
 
@@ -290,7 +341,7 @@ export class DocExtraStore {
         // The user's explicit choice is valid only against the version they reviewed.
         // A third edit before the next locked write will raise a new conflict.
         this.base[id].comments = saved;
-        editor.comments = [saved, editor.comments].filter(Boolean).join('\n\n');
+        this.editNote(id, [saved, editor.comments].filter(Boolean).join('\n\n'), 'submitted');
         unresolved.delete(editor);
         return true;
       },
