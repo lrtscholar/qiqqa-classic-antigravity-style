@@ -2,7 +2,7 @@
 
 The Papers view uses the active library supplied by Research Studio. It adds no network requests,
 models or background polling. The host handles project writes, the evidence editor,
-Reader, Focus and the full synthesis matrix. Nine rounds have requested fixes. Independent re-review of the latest changes is pending.
+Reader, Focus and the full synthesis matrix. Ten rounds have requested fixes. Independent re-review of the latest changes is pending.
 
 | Workflow | Implementation | Checks |
 | --- | --- | --- |
@@ -350,3 +350,53 @@ on port 45722. Its synthetic copy event leaves the system clipboard untouched.
   link handling, both profiles passed a 14-case follow-up including undo and denied writes.
   Copy tests used synthetic events. Desktop UI checks used a simulated Tauri bridge and local
   PDF responses. These checks exclude an installed desktop executable and the full suite.
+
+## Round 10 · Source integrity in Papers and Reader
+
+[The independent review](judge-research-papers-r10.md) identified seven issues.
+`c1506cc` handles printed locators, `85ed86c` covers the source and storage changes,
+and `9e7cd44` extends the same file checks to separate portal windows.
+
+| Finding | Status | Change and regression coverage |
+| --- | --- | --- |
+| 1. Erasing a mark removed the saved source | Done | `matrix_authorship.ts`, `matrix_highlights.ts` and `matrix_store.ts` retain the answer, review decision, origin and quote independently of erasable marks. Tests reload an explicit selection and a checked model answer, erase an underline, then verify the restored jump and the kind sent to Evidence. |
+| 2. Repeated words lost a locator | Done | The Matrix compares the file, page, quote and kind for an explicit capture. `research_papers_core.ts`, `research_papers_detail.ts` and `synthesis_matrix.ts` show each saved source separately. Duplicate captures of the same origin stay deduplicated. A correction with identical words retains its own working jump and Capture action. |
+| 3. The first mark after a promotion could disappear from the Matrix | Done | `browser_library.ts` publishes the new file at promotion and peer adoption. `research_bus.ts` takes each acknowledged snapshot immediately and serializes downstream writes. `doc_extra_store.ts` excludes unsuccessful writes and in-progress annotations. The repeated-words browser test adds the second underline without a settling delay. |
+| 4. Pins followed the paper or disappeared on reload | Done | `reader_portals.ts` waits for a successful save. The browser stores per-file pins in the same catalog transaction as the exchange. The existing `pin_document_portal` command checks the displayed hash under the engine lock. `main_doc_detail.ts` resolves each active pin by target anchor, including its actual caption and page. Tests cover rejected saves, retry, peer changes, two promotions, reload and Rust operation-log replay. |
+| 5. Cross-page highlights repeated the entire selection on each page | Done | `qiqqa_reader_interactions.ts` and `qiqqa_reader_tools.ts` intersect the selection with the PDF text nodes on each page. `main_actions.ts` sends the corresponding quote and rectangles for every native annotation. Tests check partial sentences, individual Matrix sources and the exact page-two Evidence text. Direct Evidence capture offers a page choice. |
+| 6. A checked note could silently open another page | Done | `pdf_file_details.ts` distinguishes measured page counts from catalog estimates. The Evidence editor and saved entry retain a printed page beyond the PDF length with a warning. Reader, Writing, Practice and brief exports avoid invalid links. Tests cover a one-page PDF with printed page 19, a cold open, correction to page 1 and a valid page 3 behind a one-page estimate. |
+| 7. The native test assumed one clip | Done | `browser_primary_fixture.ts` validates the selected text in the rendered layer before dispatching the copy event. `browser_primary.spec.ts` checks the two distinct clip IDs and provenance links before replacement, while unavailable and after restoration. |
+
+The portal window reads the requested library, paper and PDF before rendering its target.
+Browser metadata and bytes come from the same read transaction. Desktop windows check the
+document and hash before loading the local file. A stale link or invalid page displays an
+error. Catalog summaries no longer introduce a synthetic page-two portal. The password lookup
+uses the saved local file record and keeps credentials out of the link.
+
+Older untagged browser pins stay with the file that was active at their first exchange
+under this version. Missing historical quote or file information cannot be reconstructed.
+Without a reliable page count, the Reader must first inspect the PDF before it can reject
+an out-of-range page. A printed locator saved with a measured limit keeps that limit after reload.
+
+### Round 10 verification
+
+- Node 22.24.0 passed the application type check, a separate strict check of the changed
+  tests and 1,307 serial unit tests with no skips. The export regression checks the location
+  in Evidence CSV, Evidence Notes, Writing and a checked-only brief before and after a page
+  correction. The license check found 55 permissively licensed shipped npm packages. Vite
+  built successfully with the existing mixed-import warning for `main_library_actions.ts`.
+- All 134 offline `folio-app` tests passed, including the portal payload and peer replay.
+  Strict Clippy passed for all `folio-app` and desktop targets. Formatting checks passed on
+  the changed Rust files. The locked offline Tauri check passed for the application and its
+  tests. The desktop Rust test verified the encoded portal URL with reserved characters and
+  a non-ASCII document ID.
+  The temporary desktop lock and generated schemas are excluded from these commits.
+- Chrome passed 82 serial cases in the Mateo and Arthur profiles on production preview
+  port 45739. These covered primary PDF replacement, source restoration, Clip Stack windows,
+  the evidence editor, Papers, the 501-paper catalog and cold EPUB retry. All 38 follow-up
+  cases passed on the final bundle, including the new source scenarios, the prior hover
+  and return flow, immediate annotation delivery and peer promotions. The dedicated
+  popout audit passed at 400 px in both themes after increasing the header contrast.
+  Checks used disposable browser state, in-memory PDFs, simulated desktop commands and
+  synthetic copy events. External requests were blocked. This lane did not run the entire
+  end-to-end suite or launch an installed desktop app.
