@@ -442,6 +442,7 @@ function renderPaneByDockTab(container: HTMLElement, tab: DockTab) {
         container,
         state.searchSheet?.libraryId === state.activeLibraryId ? state.searchSheet : undefined,
         state.docs,
+        state.nativeCatalogLoad,
         (q) => void runGroundedSearchQa(true, q),
         (docId, page) => {
           if (state.docs.some((doc) => doc.id === docId)) openDocInReader(docId, page);

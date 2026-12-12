@@ -176,7 +176,7 @@ export async function runGroundedSearchQa(stayOnCrossSearch = false, query = sta
     const root = document.querySelector<HTMLElement>('.cls-workspace');
     if (!root) return;
     if (submitted) root.querySelector<HTMLInputElement>('#cls-input')!.value = q;
-    refreshLibrarySearch(root, state.searchSheet, state.docs);
+    refreshLibrarySearch(root, state.searchSheet, state.docs, state.nativeCatalogLoad);
   };
   if (stayOnCrossSearch) render(true);
   else if (!q) shell.renderWorkspace();

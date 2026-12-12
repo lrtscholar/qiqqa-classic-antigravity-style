@@ -89,9 +89,12 @@ test('A late catalog page enables its result, with no unknown title or passage e
   const sheet = page.locator('.cls-workspace');
   await expect(sheet.locator('.cls-status')).toContainText('Library index');
   await expect(sheet.locator('.cls-paper, .cls-passage')).toHaveCount(0);
+  await expect(sheet.locator('.cls-status')).toContainText('Checking the rest of the library');
+  await expect(sheet).not.toContainText('No papers found');
   await page.locator('#cls-input').fill('Next query');
   await page.evaluate(() => window.__folioHydrationTest.finishCatalog());
   await expect(sheet.locator('.cls-paper')).toHaveCount(1);
+  await expect(sheet.locator('.cls-status')).not.toContainText('Checking the rest');
   await expect(sheet.locator('.cls-passage')).toHaveAttribute('data-cls-page', '2');
   await expect(sheet).not.toContainText(/Wrong library|Foreign text|Wrong location/);
   await expect(page.locator('#cls-input')).toHaveValue('Next query');

@@ -627,10 +627,13 @@ export interface LibrarySearchSheet {
   excerpts: GroundedExcerptDto[];
 }
 
+type CatalogLoad = 'loading' | 'error' | 'ready' | null;
+
 export function renderCrossLibrarySearchView(
   container: HTMLElement,
   sheet: LibrarySearchSheet | undefined,
   docs: DocRecord[],
+  load: CatalogLoad,
   onRunSearch: (q: string) => void,
   onOpenDoc: (docId: string, page?: number) => void
 ) {
@@ -659,12 +662,14 @@ export function renderCrossLibrarySearchView(
     const button = (event.target as Element).closest<HTMLButtonElement>('[data-cls-open]');
     if (button?.dataset.clsOpen) onOpenDoc(button.dataset.clsOpen, Number(button.dataset.clsPage) || undefined);
   });
-  refreshLibrarySearch(root, sheet, docs);
+  refreshLibrarySearch(root, sheet, docs, load);
 }
 
 // Leave the input, selection and neighboring docked tools alone when a slow
 // search finishes. The submitted query remains in the status beside its results.
-export function refreshLibrarySearch(root: HTMLElement, sheet: LibrarySearchSheet | undefined, docs: DocRecord[]) {
+export function refreshLibrarySearch(
+  root: HTMLElement, sheet: LibrarySearchSheet | undefined, docs: DocRecord[], load: CatalogLoad,
+) {
   const query = sheet?.query ?? '';
   const pending = sheet?.source === 'pending';
   const catalog = sheet?.source === 'catalog';
@@ -675,17 +680,21 @@ export function refreshLibrarySearch(root: HTMLElement, sheet: LibrarySearchShee
   }
   const passages = sheet?.excerpts.filter((ex) => byId.has(ex.doc_id)) ?? [];
   const source = catalog ? 'Titles, abstracts, authors and tags' : 'Library index';
+  const verifying = !!query && !pending && (load === 'loading' || load === 'error');
+  const hint = !verifying ? '' : load === 'error'
+    ? ' Some records could not be checked. Reopen this library and search again.'
+    : ' Checking the rest of the library…';
   const status = !query ? 'Enter a title, author or topic.' : pending ? 'Searching…'
     : `${papers.size} ${papers.size === 1 ? 'paper' : 'papers'} for “${query}” · ${source}`;
   const page = (location: string) => /^page:([1-9]\d*)$/.exec(location)?.[1];
   const label = (location: string) => page(location) ? `Page ${page(location)}` : location;
   const open = (id: string, location: string) =>
     html`data-cls-open="${id}" data-cls-page="${page(location)}"`;
-  root.querySelector<HTMLElement>('.cls-status')!.textContent = status;
+  root.querySelector<HTMLElement>('.cls-status')!.textContent = status + hint;
   const matches = root.querySelector<HTMLElement>('.cls-matches')!;
-  matches.setAttribute('aria-busy', String(pending));
+  matches.setAttribute('aria-busy', String(pending || (verifying && load === 'loading')));
   setHtml(matches, html`
-    ${!pending && query && !papers.size && html`<p>No papers found. Try a shorter phrase or a different spelling.</p>`}
+    ${!pending && !verifying && query && !papers.size && html`<p>No papers found. Try a shorter phrase or a different spelling.</p>`}
     ${[...papers.values()].map((h, i) => {
       const d = byId.get(h.doc_id);
       const where = catalog ? '' : h.location === 'semantic' ? 'Related paper' : label(h.location);
@@ -706,7 +715,7 @@ export function refreshLibrarySearch(root: HTMLElement, sheet: LibrarySearchShee
         <span>${ex.sentence}</span>
         <strong>${byId.get(ex.doc_id)?.title || ex.title || ex.location}</strong>
         ${!catalog && ex.location && html`<span>${label(ex.location)}</span>`}
-      </button>`) : html`<p>${!query || pending ? 'Excerpts from your papers will appear here.'
+      </button>`) : html`<p>${!query || pending || verifying ? 'Excerpts from your papers will appear here.'
         : catalog ? 'No abstracts to display.' : 'No matching passages.'}</p>`}`);
 }
 
