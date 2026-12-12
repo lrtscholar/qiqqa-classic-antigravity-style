@@ -58,7 +58,8 @@ test('hydrate timed out: nothing is saved until this window changes a suite, and
   assert.equal(h.saves[0].prune, false);
   assert.equal(h.saves[0].backUp, true);
 
-  // The vault answers late: untouched suites take the vault value, the edited one keeps its own.
+  // The vault answers late. Missing suites load, guarded local work stays
+  // even if this window was not the one that edited it.
   resolveLoad(
     bundle({
       folio_knowledge_suites_v1: '{"vault":1}',
@@ -68,12 +69,12 @@ test('hydrate timed out: nothing is saved until this window changes a suite, and
   );
   await h.sync.lateLoad;
   assert.equal(h.store.getItem('folio_knowledge_suites_v1'), '{"vault":1}');
-  assert.equal(h.store.getItem('folio_office_stats_lab_v1'), '{"newer":true}');
+  assert.equal(h.store.getItem('folio_office_stats_lab_v1'), '{"stale":true}');
   assert.equal(h.store.getItem('folio_word_doc_v8'), '{"blocks":["edited"]}');
-  assert.match(h.informs.join(' '), /updated 2 suite/);
+  assert.match(h.informs.join(' '), /updated 1 suite/);
   assert.equal(h.sync.canPrune(), true);
   // The vault's different copy of the edited suite is backed up by the first full save, then never again.
-  assert.match(h.informs.join(' '), /different copy of 1 suite/);
+  assert.match(h.informs.join(' '), /different copy of 2 suite/);
   await h.sync.flush();
   assert.equal(h.saves[1].prune, true);
   assert.equal(h.saves[1].backUp, true);
@@ -118,14 +119,24 @@ test('a vault answer without entries counts as a failed load', async () => {
   assert.equal(h.sync.canPrune(), false);
 });
 
-test('a successful load overwrites local values and allows pruning', async () => {
-  const h = harness(() => Promise.resolve(bundle({ folio_word_doc_v8: '{"blocks":["vault"]}' })));
-  h.store.setItem('folio_word_doc_v8', '{"blocks":["stale"]}');
+test('a successful load refreshes preferences and preserves unflushed documents before pruning', async () => {
+  const local = { 'folio_word_doc_v8:default': '{"blocks":[]}', 'folio_office_stats_lab_v1:second': '{"writer":{"title":"active"}}',
+    folio_word_doc_v8: '{"blocks":[{"kind":"paragraph","text":"peer"}]}',
+    folio_workbook_v8: '{"sheets":[{"name":"peer","cells":[]}]}', folio_office_stats_lab_v1: '{"writer":{"bodyMarkdown":"peer"}}' };
+  const keys = Object.keys(local);
+  const h = harness(() => Promise.resolve(bundle({
+    ...Object.fromEntries(keys.map((key) => [key, '{}'])), folio_cite_prefs_v1: '{"style":"new"}',
+  })));
+  for (const [key, value] of Object.entries(local)) h.store.setItem(key, value);
+  h.store.setItem('folio_cite_prefs_v1', '{"style":"old"}');
   const res = await h.sync.hydrate(2500);
   assert.deepEqual(res, { state: 'ok', written: 1 });
-  assert.equal(h.store.getItem('folio_word_doc_v8'), '{"blocks":["vault"]}');
+  assert.equal(h.store.getItem('folio_cite_prefs_v1'), '{"style":"new"}');
+  for (const [key, value] of Object.entries(local)) assert.equal(h.store.getItem(key), value);
+  assert.deepEqual(h.sync.keptOverVault.sort(), keys.sort());
   await h.sync.flush();
   assert.equal(h.saves[0].prune, true);
+  assert.equal(h.saves[0].backUp, true);
 });
 
 test('a full restore may prune even before the vault loaded', async () => {
@@ -303,7 +314,10 @@ test('a writer delay cannot let a late snapshot replace a new Word edit or resur
     assert.equal(h.store.getItem(sheet), null);
     assert.equal(h.store.getItem('folio_clip_stack_v1'), '{"clips":[]}');
     assert.equal(h.store.getItem('folio_knowledge_suites_v1'), '{"vault":1}');
-    assert.deepEqual(locks, ['folio-clip-stack', 'folio-home-knowledge-writes']);
+    // The abandoned Word receipt must not survive the retry. Only the
+    // missing Knowledge and clipboard suites participate in the final pass.
+    assert.deepEqual(locks, ['folio-clip-stack', 'folio-home-knowledge-writes', 'folio-writing-folio_word_doc_v8',
+      'folio-clip-stack', 'folio-home-knowledge-writes']);
     assert.deepEqual(h.sync.keptOverVault.sort(), [word, sheet].sort());
     await h.sync.flush();
     assert.equal(h.saves[0].backUp, true);

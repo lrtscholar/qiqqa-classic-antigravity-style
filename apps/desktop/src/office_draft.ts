@@ -60,7 +60,7 @@ export async function keepPreviousDraft(
   const bundle = await buildStudioBundle({ [writer.key]: raw });
   const next = JSON.stringify({ ...bundle, format: OFFICE_DRAFT_FORMAT });
   const old = previousDraft(writer);
-  if (isLocalStoreLocked(key) || !saveLocal(key, next, 'the previous Office file')) return;
+  if (isLocalStoreLocked(key) || !saveLocal(key, next, 'the previous Office file') || previousDraft(writer) !== next) return;
   // A failed restore should not consume the researcher's last recovery copy.
   return () => {
     if (previousDraft(writer) !== next) return;

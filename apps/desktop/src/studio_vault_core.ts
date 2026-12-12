@@ -17,6 +17,7 @@ import { textRevision } from './auto_export_core';
 import { restorePdfDetails, stripPdfPasswords } from './pdf_file_details';
 
 export const STUDIO_BUNDLE_FORMAT = 'folio-studio-suites';
+export { OFFICE_DRAFT_FORMAT } from './office_store_lock';
 export const STUDIO_BUNDLE_VERSION = 1;
 export const SUITE_KEY_PREFIX = 'folio_';
 export const LEGACY_OFFICE_KEY = 'folio_office_stats_lab_v1';
@@ -256,6 +257,8 @@ export function restoredRevisions(before: Entries, after: Entries, activeTimer: 
     const textLock = focus.get(key);
     if (textLock) {
       changes.push({ name: textLock, before: textRevision(previous), after: textRevision(next) });
+    } else if (key === 'folio_workbook_v8') {
+      changes.push({ name: 'folio-workbook', before: stableHash(previous), after: stableHash(next) });
     } else if (key === 'folio_clip_stack_v1') {
       changes.push({ name: 'folio-clip-stack', before: stableHash(previous), after: stableHash(next) });
     } else if (key === 'folio_journal_alerts_v10') {

@@ -23,7 +23,10 @@ import {
 import { escapeHtml, openStudioModal } from './ui_modal';
 import { onLocalStoreChange, reportLocalStoreProblem } from './local_store';
 import { SuiteVaultSync, waitForVaultWrites, type HydrationState } from './studio_vault_sync';
-import { invalidateSuiteBackups, renderSuiteBackups, restoreConflict, restorePreview } from './studio_vault_backups';
+import { invalidateSuiteBackups, renderSuiteBackups, restoreConflict, restorePreview, restoreSuiteBackup } from './studio_vault_backups';
+import { html, setHtml } from './html_util';
+import { pendingOfficeWork, OFFICE_WRITERS } from './office_store_lock';
+import { keepPreviousDraft, parseOfficeDraft, previousDraft, previousDraftFiles, type OfficeDraft } from './office_draft';
 
 export type VaultSyncPhase = 'browser-local' | 'idle' | 'dirty' | 'saving' | 'saved' | 'error';
 
@@ -299,7 +302,7 @@ export async function exportUnifiedStudioBackup(ctx: UnifiedBackupCtx): Promise<
 
 export async function parseUnifiedBackupText(
   text: string
-): Promise<{ bundle?: StudioSuitesBundle; library?: unknown; errors: string[] }> {
+): Promise<{ bundle?: StudioSuitesBundle; draft?: OfficeDraft; library?: unknown; errors: string[] }> {
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);
@@ -309,6 +312,10 @@ export async function parseUnifiedBackupText(
   const obj = parsed as { format?: string; version?: number; studio?: unknown; library?: unknown; librarySha256?: unknown };
   const isUnified = obj && obj.format === 'folio-unified-backup';
   if (isUnified && (obj.version !== 1 || !obj.library)) return { errors: ['Missing library or unsupported unified backup version.'] };
+  if (!isUnified) {
+    const single = await parseOfficeDraft(parsed);
+    if (single) return single;
+  }
   const candidate = isUnified ? obj.studio : parsed;
   const v = await validateStudioBundle(candidate);
   if (isUnified && v.ok && obj.librarySha256 !== undefined
@@ -320,8 +327,36 @@ export async function parseUnifiedBackupText(
     : { errors: v.errors };
 }
 
+async function restoreOfficeDraft(draft: OfficeDraft, preview?: Record<string, string>) {
+  const { writer, bundle } = draft;
+  if (!preview || pendingOfficeWork(writer.key)) {
+    return { ok: false as const, message: `Check the current version of ${writer.subject} and any pending drafts. Nothing was restored.` };
+  }
+  let undoCopy: (() => void) | undefined;
+  const result = await restoreSuiteBackup(writer.name, {
+    store: localStorage,
+    read: async () => ({ ok: true, value: bundle }),
+    preserve: async (before, target) => {
+      if (before[writer.key] !== preview?.[writer.key] || pendingOfficeWork(writer.key)) return false;
+      if (isTauriRuntime()) return preserveLocalBeforeRestore(before, target);
+      const old = before[writer.key];
+      if (old === undefined || old === target[writer.key]) return true;
+      undoCopy = await keepPreviousDraft(writer, old);
+      return !!undoCopy;
+    },
+    flush: async () => {
+      if (!isTauriRuntime()) return true;
+      getVaultSync().markChanged(writer.key);
+      return flushSuitesToNativeVault({ backUpOverwritten: true });
+    },
+  });
+  if (!result.ok) undoCopy?.();
+  return result;
+}
+
 export function openStudioVaultDialog(ctx: UnifiedBackupCtx) {
   if (document.getElementById('studio-vault-modal')) return;
+  let pendingDraft: OfficeDraft | undefined;
   let pendingRestore: StudioSuitesBundle | null = null;
   let pendingSuites: ReturnType<typeof restorePreview>;
   let plan: LibraryRestorePlan | undefined;
@@ -362,10 +397,7 @@ export function openStudioVaultDialog(ctx: UnifiedBackupCtx) {
         ${
           pendingRestore
             ? `<div role="alert" class="is-7f3f4b1">
-                Backup from <strong>${escapeHtml(new Date(pendingRestore.saved_at_ms).toLocaleString())}</strong> holds
-                <strong>${Object.keys(pendingRestore.entries).length}</strong> suite payloads.
-                ${escapeHtml(plan?.summary ?? (recover?.summary ?? 'Replace the current studio suites without importing any references.'))}
-                ${isTauriRuntime() ? 'The desktop vault keeps a backup copy of what it replaces.' : ''} Folio reloads after restoring. Restoring cannot turn clipboard capture on.
+                <div id="svm-restore-notice"></div>
                 <div class="is-69c229b">
                   ${plan || !recover ? '<button class="aug-small-btn primary" id="svm-restore-confirm">Restore now</button>' : ''}
                   ${recover ? '<button class="aug-small-btn" id="svm-recover">Recover references separately</button>' : ''}
@@ -390,10 +422,39 @@ export function openStudioVaultDialog(ctx: UnifiedBackupCtx) {
         </table>
         <section id="svm-backups" aria-label="Suite backups kept by the vault"></section>`;
 
+      const notice = body.querySelector('#svm-restore-notice');
+      if (notice && pendingRestore) {
+        setHtml(notice, pendingDraft
+          ? html`<p><strong>Restore a Quick Sheet draft</strong> · ${pendingRestore.sha256 ? 'Checksum verified' : 'No checksum supplied'}</p>
+              <p>Only the spreadsheet will be replaced. Folio will reload.
+                ${isTauriRuntime() ? 'The desktop vault backs up the current file first.' : 'You can download the previous file from this dialog after restoring.'}</p>`
+          : html`Backup from <strong>${new Date(pendingRestore.saved_at_ms).toLocaleString()}</strong> holds
+              <strong>${Object.keys(pendingRestore.entries).length}</strong> suite payloads.
+              ${plan?.summary ?? recover?.summary ?? 'Replace the current studio suites without importing any references.'}
+              ${isTauriRuntime() ? 'The desktop vault keeps a backup copy of what it replaces.' : ''} Folio reloads after restoring. Restoring cannot turn clipboard capture on.`);
+      }
+      if (!isTauriRuntime()) for (const writer of previousDraftFiles()) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'aug-small-btn';
+        button.dataset.svmPrevious = writer.name;
+        button.textContent = 'Download previous copy of ' + writer.subject;
+        button.addEventListener('click', () => {
+          const raw = previousDraft(writer);
+          if (!raw) return ctx.onToast('The previous copy is no longer available.');
+          triggerBrowserDownload(`${writer.name}-previous.json`, new TextEncoder().encode(raw), 'application/json');
+        });
+        body.querySelector('.studio-vault-actions')?.appendChild(button);
+      }
+
       // File imports and desktop backups share one confirmation boundary.
       // Keep Close, Escape, Cancel and other actions in sync through slow reads.
       const beginRestore = () => {
         if (restoring || !body.isConnected) return false;
+        if (pendingOfficeWork(OFFICE_WRITERS.workbook.key)) {
+          ctx.onToast('Finish saving your spreadsheet or resolve its unsaved draft before restoring.');
+          return false;
+        }
         restoring = true;
         selection++;
         handle.root.setAttribute('aria-busy', 'true');
@@ -444,11 +505,12 @@ export function openStudioVaultDialog(ctx: UnifiedBackupCtx) {
         const f = (e.target as HTMLInputElement).files?.[0];
         if (!f) return;
         const turn = ++selection;
+        pendingDraft = undefined;
         pendingRestore = null;
         pendingSuites = restorePreview();
         plan = recover = undefined;
         try {
-          const { bundle, library, errors } = await parseUnifiedBackupText(await f.text());
+          const { bundle, draft, library, errors } = await parseUnifiedBackupText(await f.text());
           if (turn !== selection || !body.isConnected) return;
           restoreErrors = errors;
           if (bundle && library !== undefined) {
@@ -466,7 +528,8 @@ export function openStudioVaultDialog(ctx: UnifiedBackupCtx) {
               }
             }
           }
-          pendingRestore = bundle ?? null;
+          pendingDraft = draft;
+          pendingRestore = draft?.bundle ?? bundle ?? null;
         } catch (error) {
           if (turn !== selection || !body.isConnected) return;
           restoreErrors = [`Cannot read this backup. ${String(error)}`];
@@ -475,6 +538,7 @@ export function openStudioVaultDialog(ctx: UnifiedBackupCtx) {
       });
       body.querySelector('#svm-restore-cancel')?.addEventListener('click', () => {
         selection++;
+        pendingDraft = undefined;
         pendingRestore = null;
         pendingSuites = undefined;
         plan = recover = undefined;
@@ -486,7 +550,9 @@ export function openStudioVaultDialog(ctx: UnifiedBackupCtx) {
         const conflict = restoreConflict(pendingSuites);
         const outcome = conflict
           ? { ok: false as const, message: conflict }
-          : await restoreUnifiedBackup(pendingRestore, target).catch(() => ({
+          : await (pendingDraft
+            ? restoreOfficeDraft(pendingDraft, pendingSuites)
+            : restoreUnifiedBackup(pendingRestore, target)).catch(() => ({
             ok: false as const, message: 'Restore stopped. Review your saved work before retrying.',
           }));
         if (!outcome.ok) {
@@ -498,8 +564,8 @@ export function openStudioVaultDialog(ctx: UnifiedBackupCtx) {
           handle.rerender();
           return;
         }
-        ctx.onToast('Backup restored. Reloading…');
-        if (outcome.url) window.location.assign(outcome.url);
+        ctx.onToast(pendingDraft ? 'Spreadsheet restored. Reloading…' : 'Backup restored. Reloading…');
+        if ('url' in outcome && outcome.url) window.location.assign(outcome.url);
         else window.location.reload();
       };
       body.querySelector('#svm-restore-confirm')?.addEventListener('click', () => void restore(plan));

@@ -10,7 +10,7 @@
 import { withRestoreRevisions } from './local_revision_lock';
 import { KNOWLEDGE_KEY } from './knowledge_store_lock';
 import { CLIP_STACK_KEY } from './clip_stack_store';
-import { applyBundleToStore, collectSuiteEntries, restoredRevisions, type KeyValueStore, type StudioSuitesBundle } from './studio_vault_core';
+import { LEGACY_WORD_KEY, LEGACY_OFFICE_KEY, applyBundleToStore, collectSuiteEntries, restoredRevisions, type KeyValueStore, type StudioSuitesBundle } from './studio_vault_core';
 
 export type HydrationState = 'pending' | 'ok' | 'timed-out' | 'failed';
 
@@ -116,15 +116,22 @@ export class SuiteVaultSync {
       this.deps.report('The desktop vault answered without any suite data, so nothing in it will be deleted. Restart the app to try again.');
       return { state: this.hydration, written: 0 };
     }
-    // A second window may arrive before its peer's new clips and notes reach
+    // A second window may arrive before a peer's clips, notes and Office edits reach
     // SQLite. Keep existing local data and snapshot any differing vault copy
     // on flush. Initial imports use the same writer as normal edits.
-    const guarded = [CLIP_STACK_KEY, KNOWLEDGE_KEY, 'folio_home_hub_v10'];
-    const hydrate = async () => {
+    const home = 'folio_home_hub_v10';
+    const officeKeys = Object.keys(entries).filter((key) => key === 'folio_workbook_v8' ||
+      [LEGACY_WORD_KEY, LEGACY_OFFICE_KEY].some((base) => key === base || key.startsWith(base + ':')));
+    const guarded = new Set([CLIP_STACK_KEY, KNOWLEDGE_KEY, home, ...officeKeys]);
+    // An import only fills a previously empty guarded key. Drop a key
+    // permanently from this load if another window writes it while we wait.
+    // Abort every staged receipt and prepare the remaining imports again.
+    const skipped = new Set<string>();
+    const hydrate = async (): Promise<{ written: number; error?: string }> => {
       const local = collectSuiteEntries(this.deps.store);
       const first = { ...local };
       for (const key of guarded) {
-        if (entries[key] !== undefined && local[key] === undefined && starting[key] === undefined && !this.touched.has(key)) {
+        if (entries[key] !== undefined && local[key] === undefined && starting[key] === undefined && !skipped.has(key) && !this.touched.has(key)) {
           first[key] = entries[key];
         }
       }
@@ -137,7 +144,7 @@ export class SuiteVaultSync {
           // Re-read after acquiring the locks. Retain edits and removals made
           // while waiting. Never publish a receipt for a value we skipped.
           const skip = this.touched.has(key) || current[key] !== starting[key] ||
-            (guarded.includes(key) && (current[key] !== undefined || first[key] !== entries[key]));
+            (guarded.has(key) && (current[key] !== undefined || first[key] !== entries[key]));
           if (!skip) continue;
           delete toApply[key];
           if (current[key] !== entries[key]) this.keptOverVault.push(key);
@@ -146,16 +153,35 @@ export class SuiteVaultSync {
         return applyBundleToStore(this.deps.store, { entries: toApply }, 'merge');
       };
       if (!revisions.length) return apply();
-      return withRestoreRevisions(revisions, async (check) => {
-        check();
-        if (guarded.some((key) => this.deps.store.getItem(key) !== (local[key] ?? null) ||
-          (first[key] !== local[key] && this.touched.has(key)))) {
-          throw new Error('Another window saved a newer local copy. Reopen Folio to try again.');
+      const changed = () => {
+        const omit = [...guarded].filter((key) => first[key] !== local[key] &&
+          (this.deps.store.getItem(key) !== null || this.touched.has(key)));
+        // These two files share a revision. If its other half changes, do not
+        // commit a receipt computed from an earlier version of that half.
+        const pair = [home, KNOWLEDGE_KEY];
+        if (pair.some((key) => this.deps.store.getItem(key) !== (local[key] ?? null))) {
+          for (const key of pair) if (first[key] !== local[key]) omit.push(key);
         }
-        const result = apply();
-        if (result.error) throw new Error(result.error);
-        return result;
-      });
+        return omit;
+      };
+      let started = false;
+      try {
+        return await withRestoreRevisions(revisions, async (check) => {
+          check();
+          if (changed().length) throw new Error('Another window saved a newer local copy.');
+          started = true;
+          const result = apply();
+          if (result.error) throw new Error(result.error);
+          return result;
+        });
+      } catch (error) {
+        // Never retry a partial write. Every retry removes at least one
+        // reservation, so even continuous peer edits cannot loop forever.
+        const omit = started ? [] : changed();
+        if (!omit.length) throw error;
+        for (const key of omit) skipped.add(key);
+        return hydrate();
+      }
     };
     const applied = await hydrate().catch((error: unknown) => ({ written: 0, error: describe(error) }));
     if (applied.error) {
