@@ -47,6 +47,7 @@ import { desktopStep, isTauriRuntime } from './bridge';
 import { mountSpreadsheetPane, mountWordEditorPane } from './office_panes';
 import { renderMassDuplicateCheckingView, renderQiqqaPivotView } from './qiqqa_discovery_modules';
 import { openDuplicateMergeDialog } from './library_dupes_ui';
+import { isNotDuplicatePair, markNotDuplicates, withoutNotDuplicates } from './library_marks';
 import type { DocRecord } from './bridge';
 import { applyMergeNow } from './main_library_actions';
 import { renderCrossLibrarySearchView, renderDualTabbedLayout, type DockTab } from './qiqqa_dock_layout';
@@ -58,6 +59,7 @@ import {
 import { mountSplitWorkspace } from './split_workspace';
 import { renderQiqqaManualView } from './synthetic_pdf';
 import { renderJournalAlertsTab } from './journal_alerts';
+import { addReferenceByIdentifier } from './main_tab_reader';
 import { loadSynthesisMatrixState, renderDiscourseLedgerTab, renderSynthesisMatrixTab, setSynthesisCellValue } from './research_power_tools';
 import { summarizeScreening } from './screening_core';
 import { extractionEffectPapers, loadWorkflow, reviewSummaryExtras } from './review_workflow';
@@ -172,13 +174,10 @@ export function renderWorkspace() {
 
   const activeLib = state.libraries.find((l) => l.id === state.activeLibraryId);
   for (const t of state.dockLayout.tabs) {
-    if (t.kind === 'library') {
-      const lib =
-        state.libraries.find((l) => l.id === (t.libraryId || state.activeLibraryId)) ?? activeLib;
-      if (lib) {
-        t.title = lib.title;
-        t.badge = String(state.docs.length);
-      }
+    if (t.kind === 'library' && activeLib) {
+      t.libraryId = activeLib.id;
+      t.title = activeLib.title;
+      t.badge = String(state.docs.length);
     } else if (t.kind === 'reader' && t.docId) {
       const doc = state.docs.find((d) => d.id === t.docId);
       if (doc) {
@@ -302,7 +301,7 @@ function renderPaneByDockTab(container: HTMLElement, tab: DockTab) {
       renderMassDuplicateCheckingView(
         container,
         state.libraries.find((l) => l.id === state.activeLibraryId)?.title ?? 'Research Library',
-        state.duplicateClusters,
+        withoutNotDuplicates(state.duplicateClusters),
         state.docs,
         (docId) => {
           const d = state.docs.find((x) => x.id === docId);
@@ -331,7 +330,13 @@ function renderPaneByDockTab(container: HTMLElement, tab: DockTab) {
         (primaryId, dupId) => {
           const docs = [primaryId, dupId].map((id) => state.docs.find((d) => d.id === id)).filter((d): d is DocRecord => !!d);
           if (docs.length < 2) return;
-          openDuplicateMergeDialog({ docs, getExtra: getDocExtra, onMerge: (plan, others) => void applyMergeNow(plan, others) });
+          void openDuplicateMergeDialog({ docs, getExtra: getDocExtra, onMerge: (plan, others) => void applyMergeNow(plan, others) });
+        },
+        (primaryId, dupId) => {
+          if (markNotDuplicates([primaryId, dupId]) || isNotDuplicatePair(primaryId, dupId)) {
+            setToast('Marked as not duplicates. Undo from the item pane of either paper.');
+            renderWorkspace();
+          }
         }
       );
       break;
@@ -389,6 +394,7 @@ function renderPaneByDockTab(container: HTMLElement, tab: DockTab) {
         ezProxyPrefix: state.qConfig.ezProxyPrefix,
         onAddWorkToLibrary: (work) => void importCrossrefJournalWork(work),
         onAddWorksToLibrary: (works) => importJournalWorksInTurn(works),
+        onAddByIdentifier: (identifier) => addReferenceByIdentifier(identifier),
         onOpenExistingDoc: (docId) => openDocInReader(docId),
         onToast: setToast,
         onBadgeChanged: () => renderWorkspace(),
@@ -604,6 +610,7 @@ function renderPaneByDockTab(container: HTMLElement, tab: DockTab) {
             setToast('Exported Academic Writer Pro manuscript blocks into Main Word (.docx).');
           },
           getSynthesisMatrix: () => loadSynthesisMatrixState(),
+          getExtra: getDocExtra,
           getExtractionEffects: () => extractionEffectPapers(state.screeningPool, loadWorkflow(`review-${state.activeLibraryId}`)),
           getDocHighlights: (docId) => {
             const d = state.docs.find((x) => x.id === docId);

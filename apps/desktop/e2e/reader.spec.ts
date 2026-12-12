@@ -96,3 +96,49 @@ test('Reader 4-Up fits the pane and the toolbar keeps fit and layout state visib
   expect(r.pageClips, 'reader pages cut off at the stage edge').toEqual([]);
   expect(pageErrors).toEqual([]);
 });
+
+// The reader sidebar: Annotations (search, filters, select, actions), Pages (thumbnails), Outline
+// (the user's own entries are saved with the document) and References (from the PDF text).
+test('Reader sidebar tabs list annotations, thumbnails, outline entries and references', async ({ page, pageErrors }) => {
+  await boot(page);
+  await runPaletteAction(page, 'Open Active Research Library');
+  await page.locator('[data-cat-open]').first().click();
+  await expect(page.locator('[data-pdf-text-layer="1"] span').first()).toBeVisible({ timeout: 15000 });
+  const toggle = page.locator('#pr-toggle-left');
+  if (!(await page.locator('#rsp-host').isVisible()) && (await toggle.isVisible())) await toggle.click();
+  await expect(page.locator('#rsp-tab-annotations')).toBeVisible();
+
+  // Highlight a word with the Highlight tool; the list follows.
+  const before = Number(((await page.locator('#rsp-tab-annotations').innerText()).match(/\((\d+)\)/) ?? ['', '0'])[1]);
+  await clickToolbarButton(page, '#pr-tool-hl');
+  const span = page.locator('[data-pdf-text-layer="1"] span').first();
+  await span.dblclick();
+  await expect(page.locator('#rsp-tab-annotations')).toHaveText(new RegExp(`\\(${before + 1}\\)`), { timeout: 8000 });
+  await clickToolbarButton(page, '#pr-tool-select');
+  await expect(page.locator('[data-rsp-card]').first()).toBeVisible();
+  await page.locator('[data-rsp-sel]').first().check();
+  await expect(page.locator('#rsp-add-note')).toBeEnabled();
+  await page.locator('#rsp-filter-toggle').click();
+  await expect(page.locator('#rsp-facets')).toBeVisible();
+  await page.locator('#rsp-annot-q').fill('zzzz-no-such-text');
+  await expect(page.getByText('No annotation matches the search or filters.')).toBeVisible();
+  await page.locator('#rsp-annot-q').fill('');
+
+  // Pages: thumbnails render lazily and go to the page.
+  await page.locator('#rsp-tab-pages').click();
+  await expect(page.locator('#rsp-thumbs canvas').first()).toBeVisible({ timeout: 10000 });
+
+  // Outline: add an entry, it is listed and kept after a re-render.
+  await page.locator('#rsp-tab-outline').click();
+  await page.locator('#rsp-ol-new-title').fill('My methods note');
+  await page.locator('#rsp-ol-add button[type="submit"]').click();
+  await expect(page.locator('.rsp-ol-go', { hasText: 'My methods note' })).toBeVisible();
+  await page.locator('#rsp-ol-q').fill('methods');
+  await expect(page.locator('.rsp-ol-go', { hasText: 'My methods note' })).toBeVisible();
+
+  // References: the PDF-text list (or an honest empty state) renders without network.
+  await page.locator('#rsp-tab-refs').click();
+  await expect(page.locator('#rsp-panel')).toContainText(/reference|Reading the reference list/i);
+
+  expect(pageErrors).toEqual([]);
+});

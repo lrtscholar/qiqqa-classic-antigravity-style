@@ -1,7 +1,7 @@
 // Classic Qiqqa Library tab: wires the library screen to import, edit, tag, export and sync actions.
 
 import { getSelectedDoc, saveWordDocToStorage, saveWorkbookToStorage, setToast, state } from './app_state';
-import { desktopStep, isTauriRuntime } from './bridge';
+import { openBibliographyForDocs, openManuscriptScanNow } from './main_cite';
 import { shell } from './app_shell';
 import { handleImportBibRis, openIdentifierLookupNow } from './main_actions';
 import { applyMergeNow, deleteDocsNow, exportRenamedFilesNow, removeDocTags } from './main_library_actions';
@@ -10,7 +10,33 @@ import { createDefaultSpreadsheet, createDefaultWordDocument } from './office_pa
 import { openAutoTagBlackWhiteListModal } from './qiqqa_discovery_modules';
 import { openAnnotationReportOptionsModal } from './qiqqa_incite_sniffer_config';
 import { renderQiqqaLibraryScreen } from './qiqqa_library';
+import { libraryModelActions, trashCount } from './main_library_model';
 import { copyTextReporting } from './copy_text';
+import { buildOpenUrl, loadOpenUrlPrefs } from './openurl_core';
+import { itemOf } from './csl_item';
+import { proxiedUrl } from './connector_proxies';
+import { openExternal } from './open_external';
+import { fullTextResultFor } from './fulltext_search';
+
+/** Library lookup: opens the item at the library's OpenURL resolver (through the learned proxy if asked). */
+function libraryLookupNow(doc: Parameters<typeof itemOf>[0]): void {
+  const prefs = loadOpenUrlPrefs();
+  const link = buildOpenUrl(prefs.resolver, itemOf(doc, shell.getDocExtra(doc)));
+  if (!link) {
+    setToast('Set your library\'s OpenURL resolver first: Configuration, Search, feeds and integrations.');
+    shell.openToolMdiTab('settings', 'Configuration (Shift-F1)', 'settings');
+    return;
+  }
+  const proxy = prefs.useProxy ? state.connectorProxies.find((r) => r.loginPrefix) : undefined;
+  void openExternal(proxy ? proxiedUrl(link, proxy) : link);
+}
+
+/** Keep an explicitly selected search result available to the reader and shell actions. */
+function retainSearchDocument(docId: string): void {
+  if (state.docs.some((d) => d.id === docId)) return;
+  const doc = fullTextResultFor(state.searchQuery, state.activeLibraryId)?.documents?.get(docId);
+  if (doc) state.docs.push(doc);
+}
 
 export function renderQiqqaLibraryTab(container: HTMLElement) {
   const activeLib = state.libraries.find((l) => l.id === state.activeLibraryId);
@@ -18,6 +44,8 @@ export function renderQiqqaLibraryTab(container: HTMLElement) {
     isNovice: state.qConfig.isNovice,
     activeLibrary: activeLib,
     allDocs: state.docs,
+    catalogLoad: state.nativeCatalogLoad,
+    onRetryCatalog: () => void shell.hydrateFromNativeDesktop(true, state.activeLibraryId, true),
     selectedDocId: state.selectedDocId,
     searchQuery: state.searchQuery,
     filters: state.libFilters,
@@ -28,6 +56,7 @@ export function renderQiqqaLibraryTab(container: HTMLElement) {
     getExtra: shell.getDocExtra,
 
     onRerender: () => shell.renderWorkspace(),
+    onLibraryLookup: (doc) => libraryLookupNow(doc),
     onSearchChange: (q) => {
       state.searchQuery = q;
       if (!q) state.groundedDrawerOpen = false;
@@ -42,10 +71,14 @@ export function renderQiqqaLibraryTab(container: HTMLElement) {
       shell.renderWorkspace();
     },
     onSelectDoc: (docId, silent) => {
+      retainSearchDocument(docId);
       state.selectedDocId = docId;
       if (!silent) shell.renderWorkspace();
     },
-    onOpenDocTab: (docId, page) => shell.openDocInReader(docId, page),
+    onOpenDocTab: (docId, page) => {
+      retainSearchDocument(docId);
+      shell.openDocInReader(docId, page);
+    },
     onMutateDoc: (doc, addTags) => void shell.persistDocMutation(doc, addTags),
 
     onAddFiles: () => void shell.handleAddFiles(),
@@ -121,6 +154,8 @@ export function renderQiqqaLibraryTab(container: HTMLElement) {
     onOpenSynthesisMatrix: () => shell.openToolMdiTab('matrix', 'Synthesis Matrix', 'matrix'),
     onOpenDiscourseLedger: () => shell.openToolMdiTab('discourse', 'Discourse QCE Ledger', 'discourse'),
     onOpenBibLinter: () => shell.openBibtexLinterNow(),
+    onCreateBibliography: (docs, label) => openBibliographyForDocs(docs, label),
+    onScanManuscript: () => openManuscriptScanNow(),
     onOpenJournalsTab: () => shell.openToolMdiTab('journals', 'ABDC & Nature/Science Pool', 'journal'),
     onOpenShelf3dTab: () => shell.openShelf3dSuiteNow('shelf3d'),
     onOpenCpuAiTab: () => shell.openCpuAiLabNow(),
@@ -141,6 +176,8 @@ export function renderQiqqaLibraryTab(container: HTMLElement) {
     onAttachFileToVanilla: (doc) => void shell.attachPdfOrEpubToVanilla(doc),
     onAutoFindBibtex: (doc) => void shell.handleEnrichDoi(doc),
     onToast: setToast,
+    libraryModel: libraryModelActions,
+    trashCount: trashCount(),
 
     catalogActions: {
       onOpen: (doc) => shell.openDocInReader(doc.id),
@@ -202,17 +239,7 @@ export function renderQiqqaLibraryTab(container: HTMLElement) {
           doc.abstract_text.slice(0, 260)
         );
       },
-      onDelete: async (doc) => {
-        if (isTauriRuntime() && state.usingNativeVaultDocs) {
-          const del = await desktopStep('soft_delete_document', { docId: doc.id }, 'delete the record', setToast);
-          if (!del.ok) return;
-          await shell.hydrateFromNativeDesktop(true);
-        } else {
-          state.docs = state.docs.filter((d) => d.id !== doc.id);
-        }
-        setToast(`Deleted "${doc.title.slice(0, 32)}" from the library.`);
-        shell.renderApp();
-      },
+      onDelete: (doc) => void deleteDocsNow([doc]),
     },
   });
 }

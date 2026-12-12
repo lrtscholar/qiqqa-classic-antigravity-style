@@ -51,7 +51,7 @@ export function wireJournalAlerts({
   // Subviews
   container.querySelectorAll<HTMLButtonElement>('[data-jw-subview]').forEach((b) =>
     b.addEventListener('click', () => {
-      st.subView = b.dataset.jwSubview as 'stream' | 'directory' | 'digest';
+      st.subView = b.dataset.jwSubview as 'stream' | 'directory' | 'digest' | 'feeds';
       saveJournalAlertsState(st);
       renderInstant();
     })

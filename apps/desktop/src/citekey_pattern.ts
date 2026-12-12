@@ -182,3 +182,89 @@ export function uniqueKey(key: string, used: Set<string>): string {
   used.add(candidate.toLowerCase());
   return candidate;
 }
+
+/** A record taking part in citekey assignment. */
+export interface CitekeyCandidate {
+  id: string;
+  citekey: string;
+  /** Pinned keys are never changed by pattern runs or clash fixes. */
+  pinned: boolean;
+  fields: KeyPatternFields;
+}
+
+export interface CitekeyAssignment {
+  id: string;
+  from: string;
+  to: string;
+  /** Why the key stayed: 'pinned' or 'unchanged'. */
+  kept?: 'pinned' | 'unchanged';
+}
+
+/**
+ * Better BibTeX-style stable keys: pinned records keep their key; the others get `pattern`, made
+ * unique against every key in the library (`otherKeys` plus pinned and earlier keys) with a, b, c…
+ * suffixes. With `onlyMissing`, records that already have a key keep it.
+ */
+export function assignStableCitekeys(
+  targets: CitekeyCandidate[],
+  otherKeys: string[],
+  pattern: string,
+  opts: { onlyMissing?: boolean } = {}
+): CitekeyAssignment[] {
+  const used = new Set(otherKeys.filter(Boolean).map((k) => k.toLowerCase()));
+  const keepAsIs = (t: CitekeyCandidate) => t.pinned || (opts.onlyMissing && t.citekey.trim() !== '');
+  // Keys that stay are reserved first, so a regenerated key can never take a pinned one.
+  for (const t of targets) if (keepAsIs(t) && t.citekey.trim()) used.add(t.citekey.trim().toLowerCase());
+  return targets.map((t) => {
+    if (keepAsIs(t)) return { id: t.id, from: t.citekey, to: t.citekey, kept: t.pinned ? 'pinned' : 'unchanged' };
+    const raw = expandKeyPattern(pattern, t.fields) || 'ref';
+    // A record whose current key already is the pattern's key (or its suffixed form) keeps it.
+    const cur = t.citekey.trim();
+    const sameStem = cur && (cur === raw || new RegExp(`^${raw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}[a-z]?$`).test(cur));
+    if (sameStem && !used.has(cur.toLowerCase())) {
+      used.add(cur.toLowerCase());
+      return { id: t.id, from: cur, to: cur, kept: 'unchanged' };
+    }
+    const to = uniqueKey(raw, used);
+    return { id: t.id, from: t.citekey, to };
+  });
+}
+
+/** Citekeys held by more than one record (case-insensitive), with the record ids. */
+export function findCitekeyClashes(docs: { id: string; citekey: string }[]): { key: string; ids: string[] }[] {
+  const byKey = new Map<string, { key: string; ids: string[] }>();
+  for (const d of docs) {
+    const k = (d.citekey || '').trim();
+    if (!k) continue;
+    const e = byKey.get(k.toLowerCase()) ?? { key: k, ids: [] };
+    e.ids.push(d.id);
+    byKey.set(k.toLowerCase(), e);
+  }
+  return [...byKey.values()].filter((e) => e.ids.length > 1);
+}
+
+/**
+ * Fixes clashes: in each clash the pinned record (else the first) keeps the key and the others
+ * get a, b, c… suffixes unique in the whole library. Pinned records are never renamed; two pinned
+ * records sharing a key are reported in `stuck` instead.
+ */
+export function resolveCitekeyClashes(docs: { id: string; citekey: string; pinned: boolean }[]): {
+  renames: { id: string; from: string; to: string }[];
+  stuck: string[];
+} {
+  const used = new Set(docs.map((d) => (d.citekey || '').trim().toLowerCase()).filter(Boolean));
+  const renames: { id: string; from: string; to: string }[] = [];
+  const stuck: string[] = [];
+  for (const clash of findCitekeyClashes(docs)) {
+    const members = clash.ids.map((id) => docs.find((d) => d.id === id)!);
+    const pinned = members.filter((m) => m.pinned);
+    if (pinned.length > 1) stuck.push(clash.key);
+    const keeper = pinned[0] ?? members[0];
+    for (const m of members) {
+      if (m === keeper || m.pinned) continue;
+      const to = uniqueKey(m.citekey.trim(), used);
+      renames.push({ id: m.id, from: m.citekey, to });
+    }
+  }
+  return { renames, stuck };
+}

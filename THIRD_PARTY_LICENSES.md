@@ -18,3 +18,10 @@ depends on these crates, which are licensed under the Mozilla Public License 2.0
 MPL-2.0 is a file-level licence: it applies to those crates' own source files, not to Folio Studio's
 code. Folio Studio uses them unmodified; their source is available from crates.io at the versions
 recorded in the desktop shell's lock file.
+
+## Vendored code
+
+`vendor/hayagriva` is a modified copy of hayagriva 0.10.1 (typst/hayagriva, MIT OR Apache-2.0),
+used by `crates/folio-citations` under the package name `folio-hayagriva`. Its
+licence files are kept in that folder, and `vendor/hayagriva/VENDORED.md` lists every change.
+The CSL styles and locales that the upstream release ships under CC BY-SA 3.0 are not included.

@@ -18,22 +18,224 @@ import { lookupAfterImport } from './main_metadata_lookup';
 import { syncKnowledgeMirrors } from './main_knowledge_sync';
 import { rebaselineResearchGraph } from './research_bus';
 import { importBibliographyFiles, isBibliographyFileName } from './library_import';
+import { syncLibraryModel } from './main_library_model';
+import { setupAttachmentListeners } from './main_attachments';
+import { applyStructuredCaptureTarget, setupConnectorReceiver } from './connector_receiver';
+import { normalizeProxyRules } from './connector_proxies';
+import { pushConnectorHints } from './connector_hints';
+import { cancelFullTextSearch } from './fulltext_search';
+import { scheduleAutoExportsOnChange } from './auto_export';
+import { nativeCitationKeys } from './citation_keys';
+import { reconcileNativeDocumentWrites, withNativeCatalogRead, type CatalogWrites } from './native_document_writes';
 
 // ============================================================================
 // Live SQLite / CAS Multi-Library Hydration & Background Daemon Subscriptions
 // ============================================================================
 
-export async function hydrateFromNativeDesktop(silent = false, targetLibraryId?: string) {
-  if (!isTauriRuntime()) return;
+let citationHydration = 0;
+let completedCitationLoad: typeof state.citationLibraryLoad = null;
+let pendingLibrarySwitch: Promise<boolean> | null = null;
+
+/** An explicit switch takes priority over refreshes from background events. */
+export async function hydrateFromNativeDesktop(
+  silent = false,
+  targetLibraryId?: string,
+  preserveActiveLibrary = false,
+): Promise<boolean> {
+  if (!isTauriRuntime() || (preserveActiveLibrary && targetLibraryId !== state.activeLibraryId)) return false;
+  if (targetLibraryId && !preserveActiveLibrary) {
+    if (!pendingLibrarySwitch && targetLibraryId === state.activeLibraryId) return true;
+    const request = applyNativeHydration(silent, targetLibraryId);
+    pendingLibrarySwitch = request;
+    try {
+      return await request;
+    } finally {
+      if (pendingLibrarySwitch === request) pendingLibrarySwitch = null;
+    }
+  }
+  while (pendingLibrarySwitch) await pendingLibrarySwitch;
+  if (preserveActiveLibrary && targetLibraryId !== state.activeLibraryId) return false;
+  return applyNativeHydration(silent, targetLibraryId ?? (state.usingNativeVaultDocs ? state.activeLibraryId : undefined));
+}
+
+type NativeDocSummaries = NativeBootstrapPayload['documents'];
+
+const CATALOG_FIELDS = [
+  'doc_kind', 'title', 'authors_display', 'year', 'venue', 'reading_stage', 'rating', 'is_favourite',
+  'page_or_spine_cnt', 'citekey', 'doi', 'abstract_text', 'excerpt_html', 'content_blake3',
+  'ocr_status', 'csl', 'modified_at_ms',
+] as const satisfies readonly (keyof DocRecord)[];
+
+function snapshotDocument(doc: DocRecord): DocRecord {
+  // Tags can be changed in place. Document editors replace CSL and reader caches as units.
+  return { ...doc, tags: [...doc.tags], auto_tags: [...doc.auto_tags] };
+}
+
+function snapshotCatalog(): Map<string, DocRecord> {
+  return new Map(state.docs.map((doc) => [doc.id, snapshotDocument(doc)]));
+}
+
+function mergeCatalogField<K extends keyof DocRecord>(fresh: DocRecord, before: DocRecord, live: DocRecord, key: K): void {
+  if (before[key] !== live[key]) fresh[key] = live[key];
+}
+
+function mergeCatalogTags(fresh: string[], before: string[], live: string[], owned?: ReadonlySet<string>): string[] {
+  if (before.length === live.length && before.every((tag, i) => tag === live[i])) return fresh;
+  const existing = new Set(before);
+  const local = new Set(live);
+  const merged = new Set(fresh.filter((tag) => owned?.has(tag) || !existing.has(tag) || local.has(tag)));
+  for (const tag of live) if (!owned?.has(tag) && !existing.has(tag)) merged.add(tag);
+  return [...merged];
+}
+
+/** Applies the native snapshot while keeping changes made in this window after the read began. */
+function reconcileCatalog(
+  rows: NativeDocSummaries,
+  baseline: Map<string, DocRecord>,
+  currentDocs: DocRecord[],
+  writes: CatalogWrites,
+  options: { partial?: boolean; completeReadBaseline?: Map<string, DocRecord> } = {},
+): DocRecord[] {
+  const previous = new Map(currentDocs.map((doc) => [doc.id, doc]));
+  const docs: DocRecord[] = [];
+  const included = new Set<string>();
+  for (const { document, tags } of rows) {
+    const before = baseline.get(document.id);
+    const live = previous.get(document.id);
+    if (before && !live) continue; // Locally removed while native was reading.
+    const fresh = mapNativeDocToRecord(document, tags);
+    options.completeReadBaseline?.set(fresh.id, snapshotDocument(fresh));
+    const owned = reconcileNativeDocumentWrites(fresh, live, writes);
+    if (before && live) {
+      for (const key of CATALOG_FIELDS) {
+        if (!owned.fields.has(key)) mergeCatalogField(fresh, before, live, key);
+      }
+      fresh.tags = mergeCatalogTags(fresh.tags, before.tags, live.tags, owned.tags);
+      fresh.auto_tags = mergeCatalogTags(fresh.auto_tags, before.auto_tags, live.auto_tags);
+    }
+    if (live && live.content_blake3 === fresh.content_blake3 && live.doc_kind === fresh.doc_kind) {
+      fresh.localPdfBytes = live.localPdfBytes;
+      fresh.epubChapters = live.epubChapters;
+      if (live.portals.length) fresh.portals = live.portals;
+    }
+    // A legacy prefix is safe to expose only after the full library can check for collisions.
+    Object.assign(fresh, { legacyNativeCitekey: undefined }, nativeCitationKeys(fresh.id, fresh.citekey, !options.partial));
+    // Keep references held by an already open editor and clear optional fields omitted by native.
+    docs.push(live ? Object.assign(live, {
+      csl: undefined, modified_at_ms: undefined, localPdfBytes: undefined, epubChapters: undefined,
+    }, fresh) : fresh);
+    included.add(fresh.id);
+  }
+  for (const doc of currentDocs) {
+    if (!included.has(doc.id) && (options.partial || !baseline.has(doc.id))) {
+      Object.assign(doc, { legacyNativeCitekey: undefined }, nativeCitationKeys(doc.id, doc.citekey, !options.partial));
+      docs.push(doc);
+    }
+  }
+  return docs;
+}
+
+function adoptCatalog(docs: DocRecord[], complete: boolean): void {
+  state.docs = docs;
+  if (!complete) return;
+  const live = new Set(docs.map((doc) => doc.id));
+  if (!live.has(state.selectedDocId)) state.selectedDocId = docs[0]?.id ?? '';
+  state.openTabDocIds = state.openTabDocIds.filter((id) => live.has(id));
+  if (!state.openTabDocIds.length && state.selectedDocId) state.openTabDocIds = [state.selectedDocId];
+}
+
+const CATALOG_INPUTS = new Set(['lc-quick-search', 'zl-tag-filter', 'zl-add-tag', 'dm-tag-input']);
+
+function renderKeepingCatalogInput(render: () => void): void {
+  const input = document.activeElement;
+  if (!(input instanceof HTMLInputElement) || !CATALOG_INPUTS.has(input.id)) {
+    render();
+    return;
+  }
+  const { id, value, selectionStart, selectionEnd, selectionDirection } = input;
+  const docId = input.dataset.catalogDoc;
+  render();
+  const next = document.getElementById(id);
+  if (!(next instanceof HTMLInputElement) || next.dataset.catalogDoc !== docId) return;
+  next.value = value;
+  next.focus({ preventScroll: true });
+  if (selectionStart !== null && selectionEnd !== null) {
+    next.setSelectionRange(selectionStart, selectionEnd, selectionDirection ?? undefined);
+  }
+}
+
+function refreshCatalogView(refreshMissingReader = false): void {
+  const { tabs, activeTabByGroup } = state.dockLayout;
+  const visible = tabs.filter((tab) => activeTabByGroup[tab.location] === tab.id);
+  const missingReader = refreshMissingReader && visible.some((tab) =>
+    tab.kind === 'reader' && !state.docs.some((doc) => doc.id === tab.docId));
+  if (!missingReader && !visible.some((tab) => tab.kind === 'library' || tab.kind === 'start')) return;
+  renderKeepingCatalogInput(() => shell.renderWorkspace());
+}
+
+function finishNativeCatalog(libraryId: string, load: number, baseline = snapshotCatalog()): Promise<void> {
+  return withNativeCatalogRead((writes) => readNativeCatalog(libraryId, load, baseline, writes));
+}
+
+async function readNativeCatalog(libraryId: string, load: number, baseline: Map<string, DocRecord>, writes: CatalogWrites): Promise<void> {
+  const current = () => load === citationHydration && state.activeLibraryId === libraryId;
+  let rows: NativeDocSummaries;
+  try {
+    rows = await invokeDesktopOrThrow<NativeDocSummaries>('read_library_catalog', { libraryId });
+    if (!current()) return;
+    if (!Array.isArray(rows) || rows.some(({ document }) => document.library_id !== libraryId)) {
+      throw new Error('The catalog did not match the requested library.');
+    }
+  } catch {
+    if (!current()) return;
+    state.nativeCatalogLoad = 'error';
+    refreshCatalogView();
+    return;
+  }
+  adoptCatalog(reconcileCatalog(rows, baseline, state.docs, writes), true);
+  state.nativeCatalogLoad = 'ready';
+  rebaselineResearchGraph();
+  refreshCatalogView(true);
+}
+
+function applyNativeHydration(silent: boolean, targetLibraryId?: string): Promise<boolean> {
+  return withNativeCatalogRead((writes) => applyNativeHydrationRead(silent, targetLibraryId, writes));
+}
+
+async function applyNativeHydrationRead(silent: boolean, targetLibraryId: string | undefined, writes: CatalogWrites): Promise<boolean> {
+  const citationLoad = ++citationHydration;
+  const previousLibraryId = state.activeLibraryId;
+  const isCurrent = () => citationLoad === citationHydration && state.activeLibraryId === previousLibraryId;
+  const bootBaseline = state.usingNativeVaultDocs && (!targetLibraryId || targetLibraryId === previousLibraryId)
+    ? snapshotCatalog()
+    : new Map<string, DocRecord>();
+  state.citationLibraryLoad = null;
   const boot = await invokeDesktop<NativeBootstrapPayload>('bootstrap_library_state', {
-    libraryId: targetLibraryId ?? (state.usingNativeVaultDocs ? state.activeLibraryId : null),
+    libraryId: targetLibraryId ?? null,
   });
-  if (!boot) return;
+  if (!isCurrent()) return false;
+  if (!boot || (targetLibraryId && boot.active_library_id !== targetLibraryId)) {
+    state.citationLibraryLoad = completedCitationLoad;
+    if (state.nativeCatalogLoad === 'loading') void finishNativeCatalog(previousLibraryId, citationLoad);
+    if (!silent && targetLibraryId) setToast('Could not open the requested library.');
+    return false;
+  }
+  const [connectorSettings, proxies] = await Promise.all([
+    invokeDesktop<{ token: string; allowZoteroConnector: boolean }>('get_connector_settings'),
+    invokeDesktop<unknown>('get_connector_proxies'),
+  ]);
+  if (!isCurrent()) return false;
+  const sameNativeLibrary = state.usingNativeVaultDocs && boot.active_library_id === previousLibraryId;
+  const needsCatalog = (boot.document_count ?? boot.documents.length) > boot.documents.length;
+  // Compare later catalog rows with the unmodified boot rows so a slow write survives both reads.
+  const completeReadBaseline = needsCatalog ? new Map(bootBaseline) : undefined;
 
   if (boot.libraries && boot.libraries.length > 0) {
     state.libraries = boot.libraries;
   }
+  if (boot.active_library_id !== previousLibraryId) state.duplicateClusters = [];
   state.activeLibraryId = boot.active_library_id;
+  pushConnectorHints(undefined, boot.active_library_id);
   state.notebooks =
     boot.notebooks && boot.notebooks.length > 0
       ? boot.notebooks
@@ -43,28 +245,25 @@ export async function hydrateFromNativeDesktop(silent = false, targetLibraryId?:
     state.activeInkPage = 0;
   }
   state.watchFolders = boot.watch_folders ?? [];
-  state.connectorSettings =
-    (await invokeDesktop<{ token: string; allowZoteroConnector: boolean }>('get_connector_settings')) ?? state.connectorSettings;
+  state.connectorSettings = connectorSettings ?? state.connectorSettings;
+  // Library proxies the browser extension learned (null when the call fails: keep what we had).
+  if (proxies) state.connectorProxies = normalizeProxyRules(proxies);
   state.audioRecordings = boot.audio_recordings ?? [];
   if (boot.model_packs && boot.model_packs.length > 0) {
     state.modelPacks = boot.model_packs;
   }
 
-  if (boot.documents && boot.documents.length > 0) {
+  if (boot.documents.length || targetLibraryId || state.usingNativeVaultDocs) {
+    // An empty native library is distinct from the desktop's startup sample library.
     state.usingNativeVaultDocs = true;
-    state.docs = boot.documents.map((entry) => mapNativeDocToRecord(entry.document, entry.tags));
-    if (!state.docs.some((d) => d.id === state.selectedDocId)) {
-      state.selectedDocId = state.docs[0].id;
-    }
-    state.openTabDocIds = state.openTabDocIds.filter((id) => state.docs.some((d) => d.id === id));
-    if (state.openTabDocIds.length === 0) {
-      state.openTabDocIds = [state.selectedDocId];
-    }
-  } else if (targetLibraryId) {
-    // Switching to a freshly created empty library
-    state.usingNativeVaultDocs = true;
-    state.docs = [];
-    state.openTabDocIds = [];
+    const docs = reconcileCatalog(boot.documents, bootBaseline, sameNativeLibrary ? state.docs : [], writes, {
+      partial: needsCatalog,
+      completeReadBaseline,
+    });
+    adoptCatalog(docs, !sameNativeLibrary || !needsCatalog);
+    state.nativeCatalogLoad = needsCatalog ? 'loading' : 'ready';
+  } else {
+    state.nativeCatalogLoad = null;
   }
 
   // Notes, cards and the Brainstorm board live in the vault and the Anki studio; anything an older
@@ -97,21 +296,34 @@ export async function hydrateFromNativeDesktop(silent = false, targetLibraryId?:
 
   if (!silent) {
     setToast(
-      `Vault hydrated (${boot.libraries.length} libraries · ${boot.documents.length} docs · ${boot.due_cards.length} FSRS cards)`
+      `Vault hydrated (${boot.libraries.length} libraries · ${boot.document_count ?? boot.documents.length} docs · ${boot.due_cards.length} FSRS cards)`
     );
   }
-  shell.renderApp();
+  // A hydration can change references beyond the first page shown in the window.
+  completedCitationLoad = { libraryId: boot.active_library_id, native: state.usingNativeVaultDocs };
+  state.citationLibraryLoad = completedCitationLoad;
+  scheduleAutoExportsOnChange();
+  cancelFullTextSearch();
+  if (sameNativeLibrary) renderKeepingCatalogInput(() => shell.renderApp());
+  else shell.renderApp();
   rebaselineResearchGraph();
+  void syncLibraryModel(() => renderKeepingCatalogInput(() => shell.renderWorkspace()));
+  if (state.nativeCatalogLoad === 'loading') void finishNativeCatalog(boot.active_library_id, citationLoad, completeReadBaseline);
+  return true;
 }
 
 export async function setupNativeDaemonListeners() {
   if (!isTauriRuntime()) return;
-  await listenDesktopEvent<{ saved: number; doc_ids: string[]; pdfs_attached?: number; pdfs_refused?: number }>('folio://capture-received', (cap) => {
+  await setupConnectorReceiver();
+  await setupAttachmentListeners();
+  await listenDesktopEvent<{ saved: number; doc_ids: string[]; pdfs_attached?: number; pdfs_refused?: number; libraryId?: string; filingError?: string; target?: unknown }>('folio://capture-received', (cap) => {
     const pdfs = cap.pdfs_attached ? `, ${cap.pdfs_attached} with the PDF` : '';
     const refused = cap.pdfs_refused ? ` ${cap.pdfs_refused} PDF${cap.pdfs_refused === 1 ? ' was' : 's were'} not a usable PDF (often a sign-in page), so only the reference was saved.` : '';
-    setToast(`The browser extension added ${cap.saved} reference${cap.saved === 1 ? '' : 's'}${pdfs}.${refused}`);
+    const filing = cap.filingError ? ` ${cap.filingError}` : '';
+    setToast(`The browser extension added ${cap.saved} reference${cap.saved === 1 ? '' : 's'}${pdfs}.${refused}${filing}`);
     void hydrateFromNativeDesktop(true);
-    lookupAfterImport(cap.doc_ids);
+    if (!cap.libraryId || cap.libraryId === state.activeLibraryId) lookupAfterImport(cap.doc_ids);
+    applyStructuredCaptureTarget(cap.doc_ids, cap.target);
   });
   await listenDesktopEvent<number>('folio://watch-ingested', (count) => {
     setToast(`Added ${count} new document${count === 1 ? '' : 's'} from your watch folders.`);

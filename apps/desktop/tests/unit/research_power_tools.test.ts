@@ -41,7 +41,7 @@ test('scanLibraryBibtexIssues flags DOI prefixes, pages, acronyms, duplicate key
   );
   for (const f of findings.filter((x) => x.docId === 'a')) f.applyFix?.();
   assert.equal(docs[0].doi, '10.1/abc');
-  assert.equal(extras.get('a')!.pages, '12--30');
+  assert.equal(extras.get('a')!.pages, '12–30');
   assert.deepEqual(extras.get('a')!.customBibFields, [{ key: 'title_braced', value: 'Using {CEO} Hubris' }]);
 });
 
@@ -64,4 +64,51 @@ test('computeSmartReadingQueue ranks linked, priority and favourite papers first
   );
   assert.deepEqual(q[2].reasons, ['Core Vault Reference']);
   assert.deepEqual(q[1].reasons, ['Linked to active To-Do']);
+});
+
+test('scanLibraryBibtexIssues: casing, journal abbreviations, unclean DOIs and pinned key clashes', () => {
+  const extras = new Map<string, DocExtraUserMeta>([['p', { citekeyPinned: true } as DocExtraUserMeta]]);
+  const getExtra = (d: DocRecord) => {
+    if (!extras.has(d.id)) extras.set(d.id, {} as DocExtraUserMeta);
+    return extras.get(d.id)!;
+  };
+  const docs = [
+    doc('caps', { title: 'TRUST IN TEAMS', venue: 'Academy of Management Review' }),
+    doc('dirty', { doi: 'doi:10.5465/amr.2020.0001.', title: 'Trust in {CEO} teams' }),
+    doc('p', { citekey: 'smith2020' }),
+    doc('q', { citekey: 'smith2020' }),
+  ];
+  const findings = scanLibraryBibtexIssues(docs, getExtra, {
+    caseMode: 'title',
+    abbreviations: [{ full: 'Academy of Management Review', abbr: 'Acad. Manag. Rev.' }],
+  });
+  const codes = findings.map((f) => `${f.docId}:${f.code}`);
+  assert.ok(codes.includes('caps:title_title_case'), codes.join());
+  assert.ok(!codes.includes('caps:unprotected_acronyms'), codes.join());
+  assert.ok(codes.includes('caps:journal_abbrev_missing'), codes.join());
+  assert.ok(codes.includes('dirty:title_title_case'), codes.join());
+  assert.ok(codes.some((c) => c.startsWith('dirty:doi_')), codes.join());
+  const pinned = findings.find((f) => f.docId === 'p' && f.code === 'duplicate_citekey');
+  const other = findings.find((f) => f.docId === 'q' && f.code === 'duplicate_citekey');
+  assert.ok(pinned && !pinned.canAutoFix, 'the pinned key is never renamed');
+  assert.ok(other?.canAutoFix);
+  for (const f of findings) f.applyFix?.();
+  assert.equal(docs[0].title, 'Trust in Teams');
+  assert.equal(docs[1].doi, '10.5465/amr.2020.0001');
+  assert.equal(docs[1].title, 'Trust in {CEO} Teams');
+  assert.equal(docs[2].citekey, 'smith2020');
+  assert.equal(docs[3].citekey, 'smith2020a');
+  assert.deepEqual(
+    extras.get('caps')!.customBibFields?.find((f) => f.key === 'journal_abbrev'),
+    { key: 'journal_abbrev', value: 'Acad. Manag. Rev.' }
+  );
+});
+
+test('scanLibraryBibtexIssues offers sentence case for an all-caps title by default', () => {
+  const docs = [doc('c', { title: 'TRUST AND {NASA}: A STUDY' })];
+  const findings = scanLibraryBibtexIssues(docs, () => ({}) as DocExtraUserMeta);
+  const f = findings.find((x) => x.code === 'title_all_caps');
+  assert.ok(f, findings.map((x) => x.code).join());
+  f.applyFix?.();
+  assert.equal(docs[0].title, 'Trust and {NASA}: A study');
 });

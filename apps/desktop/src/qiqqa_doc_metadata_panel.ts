@@ -5,10 +5,11 @@ import { html, setHtml } from './html_util';
 import { copyTextReporting } from './copy_text';
 import { renderDmPanelHtml } from './qiqqa_doc_metadata_html';
 import { wireDmPreviewTab } from './qiqqa_doc_metadata_preview';
-import { type DocExtraUserMeta, ensureDocExtraNormalized, formatDocBibtex } from './qiqqa_doc_extra';
+import { type DocExtraUserMeta, applyItemTypeEdit, ensureDocExtraNormalized, formatDocBibtex } from './qiqqa_doc_extra';
 import type { PdfHighlightItem } from './qiqqa_doc_extra';
 import { readLocal, saveLocal } from './local_store';
 import { openWebSearch, recordSearchQuery } from './web_search_links';
+import { markRawBibtexEdit } from './native_document_writes';
 
 export interface DocumentMetadataPanelState {
   activeTab: 'properties' | 'annotations' | 'preview';
@@ -243,11 +244,11 @@ export function renderDocumentMetadataControlsPanel(
 
   bindChange('#dm-bib-raw', (v) => {
     applyRawBibtexToDoc(v);
+    markRawBibtexEdit(doc);
     cb.onMutateDoc(doc);
   });
   bindChange('#dm-bib-type', (v) => {
-    extra.bibType = v;
-    extra.rawBibtexOverride = undefined;
+    applyItemTypeEdit(doc, extra, v, (d) => cb.onMutateDoc(d));
     rerender();
   });
   bindChange('#dm-bib-key', (v) => {

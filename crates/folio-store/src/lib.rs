@@ -13,16 +13,18 @@ use std::path::{Path, PathBuf};
 
 use folio_model::{
     Anchor, AnchorLocator, Annotation, AnnotationKind, AudioRecording, CanvasRecord, CardKind,
-    CitationEdge, DocKind, Document, DocumentRowSummary, EntityId, GraphEdge, InkNotebook,
-    InkStrokeRecord, KeysetPage, Library, LibraryQuery, Note, OcrStatus, PaperMode, PaperTemplate,
-    Portal, ReviewDecision, ReviewProject, SortDir, SortField, SrsCard, SrsDeck, SrsReviewLog,
-    StrokeTool, TagKind, TextQuoteSelector, now_ms,
+    CitationEdge, Collection, DocKind, Document, DocumentRowSummary, EntityId, GraphEdge,
+    InkNotebook, InkStrokeRecord, KeysetPage, Library, LibraryQuery, Note, OcrStatus, PaperMode,
+    PaperTemplate, Portal, ReviewDecision, ReviewProject, SortDir, SortField, SrsCard, SrsDeck,
+    SrsReviewLog, StrokeTool, TagKind, TextQuoteSelector, now_ms,
 };
 use rusqlite::{Connection, OptionalExtension, params};
 use thiserror::Error;
 
 mod annotations;
+mod attachments;
 mod blob;
+mod collections;
 mod documents;
 mod notes_ink;
 mod research;
@@ -30,7 +32,9 @@ mod schema;
 mod srs;
 mod suite_state;
 
+pub use attachments::{PrimaryFileRow, primary_blob_ext};
 pub use blob::BlobCas;
+pub use documents::IdentityRow;
 pub use schema::SCHEMA_SQL;
 pub use suite_state::{SuiteStateRecord, SuiteStateWriteSummary, is_valid_suite_key};
 
@@ -213,6 +217,47 @@ mod tests {
             cas.get_verified(&h1, "pdf").unwrap(),
             b"%PDF-1.7 hello folio"
         );
+    }
+
+    #[test]
+    fn blob_cas_streams_a_reader_like_put_bytes() {
+        let dir = tempfile::tempdir().unwrap();
+        let cas = BlobCas::open(dir.path()).unwrap();
+        let body: Vec<u8> = (0..700_000u32).map(|i| (i % 251) as u8).collect();
+        let (h1, p1, n) = cas.put_reader(&body[..], "pdf").unwrap();
+        assert_eq!(n, body.len() as u64);
+        let (h2, p2) = cas.put_bytes(&body, "pdf").unwrap();
+        assert_eq!((h1.clone(), p1), (h2, p2));
+        assert_eq!(cas.get_verified(&h1, "pdf").unwrap(), body);
+        // Storing it again keeps one copy and leaves no temporary file behind.
+        cas.put_reader(&body[..], "pdf").unwrap();
+        assert_eq!(cas.list_blobs().unwrap().len(), 1);
+        let stray: Vec<_> = std::fs::read_dir(cas.root())
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_type().unwrap().is_file())
+            .collect();
+        assert!(stray.is_empty());
+    }
+
+    #[test]
+    fn blob_listing_and_removal() {
+        let dir = tempfile::tempdir().unwrap();
+        let cas = BlobCas::open(dir.path()).unwrap();
+        let (h, _) = cas.put_bytes(b"<html>snap</html>", "html").unwrap();
+        // A stray temporary file is never listed.
+        std::fs::write(
+            cas.root().join(&h[..2]).join(format!("{h}.pdf.tmp.x")),
+            b"x",
+        )
+        .unwrap();
+        assert_eq!(
+            cas.list_blobs().unwrap(),
+            vec![(h.clone(), "html".into(), 17)]
+        );
+        assert!(cas.remove(&h, "html").unwrap());
+        assert!(!cas.remove(&h, "html").unwrap());
+        assert!(cas.list_blobs().unwrap().is_empty());
     }
 
     #[test]

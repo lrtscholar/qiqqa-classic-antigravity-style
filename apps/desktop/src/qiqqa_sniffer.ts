@@ -7,6 +7,7 @@ import { loadPdfDocument, renderPdfPageToCanvas } from './pdf_reader';
 import { escapeHtml, formatDocBibtex, renderToolbarButtonHtml, type DocExtraUserMeta } from './qiqqa_widgets';
 import { getOrBuildSyntheticPdfBytes } from './synthetic_pdf';
 import { html, setHtml } from './html_util';
+import { markRawBibtexEdit } from './native_document_writes';
 
 // ============================================================================
 // 2. QIQQA BIBTEX SNIFFER (`GoogleBibTexSnifferControl.xaml`, Ctrl+B)
@@ -438,6 +439,7 @@ export function renderQiqqaBibTexSnifferView(container: HTMLElement, ctx: QiqqaS
   container.querySelector<HTMLTextAreaElement>('#snf-raw-bib')?.addEventListener('change', (e) => {
     const raw = (e.target as HTMLTextAreaElement).value;
     extra.rawBibtexOverride = raw;
+    markRawBibtexEdit(doc);
     const hdr = raw.match(/@\s*([a-zA-Z]+)\s*\{\s*([^,\s]+)\s*,/);
     if (hdr?.[2]) doc.citekey = hdr[2].trim();
     const fieldRx = /\b([a-zA-Z_]+)\s*=\s*(?:\{([^{}]*(?:\{[^{}]*\}[^{}]*)*)\}|"([^"]*)")/g;
@@ -477,6 +479,7 @@ export function renderQiqqaBibTexSnifferView(container: HTMLElement, ctx: QiqqaS
       doc.doi = c.doi;
       doc.citekey = c.citekey;
       extra.rawBibtexOverride = c.bibtex;
+      markRawBibtexEdit(doc);
       st.validatedDocIds.add(doc.id);
       ctx.onMutateDoc(doc);
       ctx.onToast(`Imported BibTeX @${c.citekey} from ${c.source}.`);

@@ -103,7 +103,7 @@ export interface JournalAlertsPersistedState {
   minCitationsFilter: number; // 0, 15, 40, 100
   searchQuery: string;
   sortBy: PoolSortMode;
-  subView: 'stream' | 'directory' | 'digest';
+  subView: 'stream' | 'directory' | 'digest' | 'feeds';
   subscribedFieldIds: ResearchFieldId[];
   savedAlerts: SavedJournalAlert[];
   watchedAuthors: string[];

@@ -630,6 +630,7 @@ dependencies = [
  "quick-xml 0.38.4",
  "serde",
  "serde_path_to_error",
+ "unscanny",
 ]
 
 [[package]]
@@ -1441,10 +1442,12 @@ dependencies = [
  "folio-srs",
  "folio-store",
  "folio-sync",
+ "rusqlite",
  "serde",
  "serde_json",
  "tempfile",
  "thiserror",
+ "unicode-normalization",
 ]
 
 [[package]]
@@ -1463,11 +1466,13 @@ version = "2.0.1"
 dependencies = [
  "biblatex",
  "citationberg",
- "hayagriva",
+ "folio-hayagriva",
  "regex",
  "serde",
  "serde_json",
+ "tempfile",
  "thiserror",
+ "unicode-normalization",
  "ureq",
 ]
 
@@ -1516,6 +1521,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "folio-hayagriva"
+version = "0.10.1"
+dependencies = [
+ "biblatex",
+ "citationberg",
+ "icu_collator",
+ "icu_locale",
+ "indexmap",
+ "paste",
+ "roman-numerals-rs",
+ "serde",
+ "serde_yaml",
+ "thiserror",
+ "unic-langid",
+ "unicode-segmentation",
+ "unscanny",
+ "url",
+]
+
+[[package]]
 name = "folio-import-qiqqa"
 version = "2.0.1"
 dependencies = [
@@ -1542,7 +1567,9 @@ version = "2.0.1"
 dependencies = [
  "folio-citations",
  "folio-model",
+ "folio-pdf",
  "folio-store",
+ "lopdf",
  "rusqlite",
  "serde",
  "serde_json",

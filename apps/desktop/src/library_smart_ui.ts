@@ -6,6 +6,7 @@ import { openStudioModal } from './ui_modal';
 import { loadSmartCollections, saveSmartCollections, type SmartLibraryCollection } from './library_pro';
 import type { FilterExplorerTab, LibraryFilterState, QiqqaSortField } from './qiqqa_library_filters';
 import { newId } from './new_id';
+import { describeGroup } from './adv_search_core';
 
 type FacetKey = Exclude<FilterExplorerTab, 'sort'>;
 
@@ -50,6 +51,7 @@ export function describeSmartCollection(sc: SmartLibraryCollection): string {
   if (sc.onlyFavourites) parts.push('favourites');
   if (sc.stage) parts.push(`stage: ${sc.stage}`);
   if (sc.onlyAnnotated) parts.push('annotated');
+  if (sc.advanced && !sc.query.trim()) parts.push(`conditions: ${describeGroup(sc.advanced)}`);
   return parts.join(' · ') || 'all papers';
 }
 

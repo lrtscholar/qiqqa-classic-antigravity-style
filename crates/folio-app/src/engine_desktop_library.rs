@@ -154,6 +154,18 @@ impl StudioEngine {
         } else {
             folio_citations::parse_bibtex_entries(raw_text)?
         };
+        // Italics, bold, small caps, super/subscripts and case protection in BibTeX titles,
+        // container titles and abstracts are kept as CSL rich text in the item data (the flat
+        // fields are plain text), and the stored raw BibTeX is each entry as it was written.
+        let mut rich_fields: std::collections::HashMap<String, Vec<(String, String)>> =
+            Default::default();
+        let mut sources: std::collections::HashMap<String, String> = Default::default();
+        if !is_ris {
+            rich_fields = folio_citations::bibtex_rich_fields(raw_text)
+                .into_iter()
+                .collect();
+            sources = folio_citations::bibtex_entry_sources(raw_text);
+        }
         let mut imported = Vec::with_capacity(refs.len());
         let ts = now_ms();
         for r in refs {
@@ -170,8 +182,18 @@ impl StudioEngine {
             doc.arxiv_id = r.arxiv_id.clone();
             doc.abstract_text = r.abstract_text.clone().unwrap_or_default();
             doc.citekey = Some(r.citekey.clone());
-            doc.bibtex_raw = export_bibtex(std::slice::from_ref(&r));
+            doc.bibtex_raw = sources
+                .get(&r.citekey)
+                .cloned()
+                .unwrap_or_else(|| export_bibtex(std::slice::from_ref(&r)));
             doc.csl_json = folio_citations::to_csl_json(&r);
+            if let (Some(rich), Some(obj)) =
+                (rich_fields.get(&r.citekey), doc.csl_json.as_object_mut())
+            {
+                for (field, value) in rich {
+                    obj.insert(field.clone(), serde_json::Value::String(value.clone()));
+                }
+            }
             doc.simhash64 = Some(folio_ingest::compute_text_simhash(
                 &doc.title,
                 &doc.authors_display,
@@ -186,63 +208,21 @@ impl StudioEngine {
     }
 
     /// Exports all documents in `library_id` as standard RIS (`.ris`) text.
+    /// Every item type, creator role, full date and field of the structured item data is
+    /// written (the browser build writes the same records).
     pub fn export_library_ris(&self, library_id: &str) -> Result<String> {
-        let refs = self.collect_library_references(library_id)?;
-        Ok(folio_citations::export_ris(&refs))
-    }
-
-    pub(crate) fn collect_library_references(
-        &self,
-        library_id: &str,
-    ) -> Result<Vec<folio_citations::ScholarlyReference>> {
-        let page = self.query_library(&LibraryQuery {
-            library_id: library_id.into(),
-            limit: 100_000,
-            ..Default::default()
-        })?;
-        let mut refs = Vec::new();
-        for row in page.rows {
-            if let Ok(Some(doc)) = self.store.get_document(&row.id) {
-                refs.push(folio_citations::ScholarlyReference {
-                    citekey: doc.citekey.unwrap_or(doc.id),
-                    entry_type: "article".into(),
-                    title: doc.title,
-                    authors: doc
-                        .authors_display
-                        .split(';')
-                        .map(|s| s.trim().to_string())
-                        .filter(|s| !s.is_empty())
-                        .collect(),
-                    year: doc.year,
-                    venue: doc.venue,
-                    doi: doc.doi,
-                    arxiv_id: doc.arxiv_id,
-                    abstract_text: if doc.abstract_text.is_empty() {
-                        None
-                    } else {
-                        Some(doc.abstract_text)
-                    },
-                    ..Default::default()
-                });
-            }
-        }
-        Ok(refs)
+        let items = self.library_export_items(library_id)?;
+        Ok(items
+            .iter()
+            .map(|(_, item, kw)| folio_citations::csl_to_ris(item, kw))
+            .collect::<Vec<_>>()
+            .join("\n\n"))
     }
 
     /// Audits `library_id` for exact (BLAKE3 / DOI / normalized title) and near (64-bit SimHash
     /// LSH Hamming distance <= 3) duplicate document clusters.
     pub fn find_duplicate_clusters(&self, library_id: &str) -> Result<Vec<DuplicateCluster>> {
-        let page = self.query_library(&LibraryQuery {
-            library_id: library_id.into(),
-            limit: 10_000,
-            ..Default::default()
-        })?;
-        let mut docs = Vec::with_capacity(page.rows.len());
-        for row in page.rows {
-            if let Ok(Some(d)) = self.store.get_document(&row.id) {
-                docs.push(d);
-            }
-        }
+        let docs = self.store.list_library_documents(library_id)?;
 
         let mut seen_pairs: std::collections::HashSet<(String, String)> =
             std::collections::HashSet::new();

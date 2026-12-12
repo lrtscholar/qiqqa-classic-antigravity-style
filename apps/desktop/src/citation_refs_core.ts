@@ -154,3 +154,18 @@ export function countBackward(seedRefs: string[][]): Map<string, number> {
   for (const refs of seedRefs) for (const r of new Set(refs)) m.set(r, (m.get(r) ?? 0) + 1);
   return m;
 }
+
+/**
+ * Automatic "cites / cited by" links of one record inside the library, from the cached
+ * reference lists: `cites` are records in its reference list, `citedBy` records whose
+ * reference list holds it. `known` is false when the record's own list was never fetched.
+ */
+export function citationLinksOf(docId: string, pairs: [string, string][], ownListKnown: boolean): { cites: string[]; citedBy: string[]; known: boolean } {
+  const cites: string[] = [];
+  const citedBy: string[] = [];
+  for (const [from, to] of pairs) {
+    if (from === docId && !cites.includes(to)) cites.push(to);
+    if (to === docId && !citedBy.includes(from)) citedBy.push(from);
+  }
+  return { cites, citedBy, known: ownListKnown };
+}

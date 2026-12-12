@@ -46,6 +46,7 @@ export function refreshAnnotationMinimapInPlace(rv: ReaderSession) {
 export function refreshRightMetadataInPlace(rv: ReaderSession) {
   const { container, ctx, doc, rs } = rv;
   refreshAnnotationMinimapInPlace(rv);
+  rv.onAnnotationsChanged?.();
   const rightMeta = container.querySelector<HTMLElement>('#pr-right-meta');
   if (!rightMeta) return;
   renderDocumentMetadataControlsPanel(rightMeta, doc, rs.metaPanel, {

@@ -55,6 +55,18 @@ pub(crate) fn search_library_hybrid(
 }
 
 #[tauri::command]
+pub(crate) fn search_library_fulltext(
+    state: State<'_, AppState>,
+    library_id: String,
+    query: String,
+) -> Result<(Vec<SearchHit>, Vec<folio_app::HydratedDocSummary>), String> {
+    let engine = state.engine.lock().map_err(|e| e.to_string())?;
+    engine
+        .search_library_fulltext(&library_id, &query)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 pub(crate) fn search_grounded_qa(
     state: State<'_, AppState>,
     library_id: String,

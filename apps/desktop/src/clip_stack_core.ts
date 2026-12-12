@@ -34,6 +34,8 @@ export interface FolioClipDetail {
   imageDataUrl?: string;
   /** Table cells, used when `text` is empty. */
   tableRows?: string[][];
+  /** Short note shown under the clip (e.g. the comment on an annotation). */
+  note?: string;
   /** Deep link back to the source, e.g. folio://doc/<id>?page=N (kept for the sender's own use). */
   provenanceUrl?: string;
   origin?: string;

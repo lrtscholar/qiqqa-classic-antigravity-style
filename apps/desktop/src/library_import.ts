@@ -5,11 +5,11 @@
 import { setToast, state } from './app_state';
 import { desktopStep, isTauriRuntime, type DocRecord, type NativeDocumentDto } from './bridge';
 import { shell } from './app_shell';
+import { saveBrowserLibraryNow } from './browser_library';
 import {
   BIB_FILE_EXTENSIONS,
   BIB_FORMAT_LABELS,
   parseBibliographyText,
-  recordToBibtex,
   type ParsedBibRecord,
 } from './bib_formats';
 import { expandKeyPattern, uniqueKey } from './citekey_pattern';
@@ -17,18 +17,17 @@ import { normTitle, sameWorkWithoutDoi } from './library_dupes_core';
 import { escapeHtml } from './html_util';
 import { newId } from './new_id';
 import { recordResearchActivityPulse } from './focus_productivity';
+import { cslToBibtex, recordToCsl } from './csl_formats';
+import { displayFieldsOf } from './csl_item';
+import { describeImport, type ImportOutcome } from './library_import_core';
+
+export { describeImport, type ImportOutcome };
 
 export function isBibliographyFileName(name: string): boolean {
   const ext = name.toLowerCase().split('.').pop() ?? '';
   return BIB_FILE_EXTENSIONS.includes(ext);
 }
 
-export interface ImportOutcome {
-  added: number;
-  skipped: number;
-  failed: number;
-  lastId: string | null;
-}
 
 function tagsFor(r: ParsedBibRecord): string[] {
   const kw = (r.keywords ?? [])
@@ -38,17 +37,72 @@ function tagsFor(r: ParsedBibRecord): string[] {
   return Array.from(new Set(['imported', ...kw]));
 }
 
-/** Adds records to the active library; returns counts (no toast, so callers can combine files). */
+function saveBibliographyExtras(id: string, r: ParsedBibRecord): void {
+  // Volume, issue, pages and publisher live in the extra details on both builds.
+  const ex = shell.getDocExtra({ id, venue: r.venue, doc_kind: 'vanilla' } as DocRecord);
+  ex.bibType = r.entryType && /^(article|book|incollection|inproceedings|phdthesis|techreport|misc)$/.test(r.entryType) ? r.entryType : ex.bibType;
+  if (r.volume) ex.volume = r.volume;
+  if (r.issue) ex.number = r.issue;
+  if (r.pages) ex.pages = r.pages;
+  if (r.publisher) ex.publisher = r.publisher;
+  const custom = ex.customBibFields ?? (ex.customBibFields = []);
+  for (const [key, val] of [['isbn', r.isbn], ['pmid', r.pmid], ['url', r.url]] as const) {
+    if (val && !custom.some((c) => c.key === key)) custom.push({ key, value: val });
+  }
+}
+
+type CapturedReferenceOutcome =
+  | { status: 'saved' | 'duplicate'; docId: string }
+  | { status: 'failed'; message: string };
+
+/** Uses the native session's pinned library to resolve or save a parsed browser record. */
+export async function importCapturedReference(
+  sessionId: string,
+  key: string,
+  record: ParsedBibRecord,
+): Promise<CapturedReferenceOutcome> {
+  const csl = recordToCsl(record);
+  const result = await desktopStep<{ status: 'saved' | 'duplicate'; docId: string }>(
+    'connector_save_raw_reference',
+    { sessionId, key, reference: {
+      title: record.title,
+      authors: record.authors,
+      year: record.year,
+      venue: record.venue || displayFieldsOf(csl).venue,
+      doi: record.doi,
+      abstractText: record.abstract_text,
+      citekey: record.citekey ?? null,
+      suggestedCitekey: expandKeyPattern('[auth][year][veryshorttitle]', {
+        authors: record.authors.join('; '), year: record.year, title: record.title, venue: record.venue,
+      }),
+      csl,
+      keywords: record.keywords ?? [],
+      tags: tagsFor(record),
+    } },
+    'save the browser reference',
+    () => {}
+  );
+  if (!result.ok) return { status: 'failed', message: result.error };
+  if (result.value.status === 'saved') {
+    saveBibliographyExtras(result.value.docId, record);
+    shell.saveDocExtrasToStorage();
+    recordResearchActivityPulse(1);
+  }
+  return result.value;
+}
+
+/** Adds records to the active library; returns counts so callers can combine files. */
 export async function importParsedRecords(records: ParsedBibRecord[]): Promise<ImportOutcome> {
   const out: ImportOutcome = { added: 0, skipped: 0, failed: 0, lastId: null };
-  const usedKeys = new Set(state.docs.map((d) => (d.citekey || '').toLowerCase()).filter(Boolean));
-  const dois = new Set(state.docs.map((d) => (d.doi ?? '').toLowerCase()).filter(Boolean));
+  const documents = state.docs;
+  const usedKeys = new Set(documents.map((d) => (d.citekey || '').toLowerCase()).filter(Boolean));
+  const dois = new Set(documents.map((d) => (d.doi ?? '').toLowerCase()).filter(Boolean));
   const byTitle = new Map<string, Pick<DocRecord, 'title' | 'year' | 'authors_display'>[]>();
   const rememberTitle = (d: Pick<DocRecord, 'title' | 'year' | 'authors_display'>) => {
     const k = normTitle(d.title);
     (byTitle.get(k) ?? byTitle.set(k, []).get(k)!).push(d);
   };
-  state.docs.forEach(rememberTitle);
+  documents.forEach(rememberTitle);
   const desktop = isTauriRuntime();
   for (const r of records) {
     const doi = r.doi.toLowerCase();
@@ -64,6 +118,8 @@ export async function importParsedRecords(records: ParsedBibRecord[]): Promise<I
     const tags = tagsFor(r);
     let id: string;
     if (desktop) {
+      // The structured item data (type, creators with roles, full date, every field) from the file.
+      const item = recordToCsl(r);
       const made = await desktopStep<NativeDocumentDto>(
         'create_vanilla_reference',
         {
@@ -73,7 +129,8 @@ export async function importParsedRecords(records: ParsedBibRecord[]): Promise<I
           year: r.year,
           venue: r.venue,
           doi: r.doi || null,
-          bibtexRaw: recordToBibtex(r, citekey),
+          // Written from the item data, so case protection and markup in every field are kept.
+          bibtexRaw: cslToBibtex(item, citekey, { keywords: r.keywords }),
           abstractText: r.abstract_text || null,
         },
         `add "${r.title.slice(0, 40)}"`,
@@ -84,8 +141,17 @@ export async function importParsedRecords(records: ParsedBibRecord[]): Promise<I
         continue;
       }
       id = made.value.id;
+      // Failures of the follow-up steps are counted and reported once with the import result.
+      let stepError: string | null = null;
       if (tags.length) {
-        await desktopStep('update_document_meta', { docId: id, readingStage: 'Unread', rating: 0, isFavourite: false, addTags: tags }, 'tag the record', () => {});
+        const tagged = await desktopStep('update_document_meta', { docId: id, readingStage: 'Unread', rating: 0, isFavourite: false, addTags: tags }, 'tag the record', () => {});
+        if (!tagged.ok) stepError = tagged.error;
+      }
+      const saved = await desktopStep('update_document_csl', { docId: id, cslJson: item, authorsDisplay: authors, year: r.year, venue: r.venue || displayFieldsOf(item).venue }, 'save the item data', () => {});
+      if (!saved.ok) stepError ??= saved.error;
+      if (stepError !== null) {
+        out.incomplete = (out.incomplete ?? 0) + 1;
+        out.incompleteError ??= stepError;
       }
     } else {
       id = newId('ref');
@@ -107,20 +173,12 @@ export async function importParsedRecords(records: ParsedBibRecord[]): Promise<I
         abstract_text: r.abstract_text,
         excerpt_html: `<p>${escapeHtml(r.abstract_text || r.title)}</p>`,
         portals: [],
+        csl: recordToCsl(r),
+        modified_at_ms: Date.now(),
       };
       state.docs.unshift(doc);
     }
-    // Volume, issue, pages and publisher live in the extra details on both builds.
-    const ex = shell.getDocExtra({ id, venue: r.venue, doc_kind: 'vanilla' } as DocRecord);
-    ex.bibType = r.entryType && /^(article|book|incollection|inproceedings|phdthesis|techreport|misc)$/.test(r.entryType) ? r.entryType : ex.bibType;
-    if (r.volume) ex.volume = r.volume;
-    if (r.issue) ex.number = r.issue;
-    if (r.pages) ex.pages = r.pages;
-    if (r.publisher) ex.publisher = r.publisher;
-    const custom = ex.customBibFields ?? (ex.customBibFields = []);
-    for (const [key, val] of [['isbn', r.isbn], ['pmid', r.pmid], ['url', r.url]] as const) {
-      if (val && !custom.some((c) => c.key === key)) custom.push({ key, value: val });
-    }
+    saveBibliographyExtras(id, r);
     if (doi) dois.add(doi);
     rememberTitle({ title: r.title, year: r.year, authors_display: authors });
     out.added += 1;
@@ -128,19 +186,17 @@ export async function importParsedRecords(records: ParsedBibRecord[]): Promise<I
   }
   if (out.added) {
     shell.saveDocExtrasToStorage();
-    if (desktop) await shell.hydrateFromNativeDesktop(true);
+    if (desktop) {
+      await shell.hydrateFromNativeDesktop(true);
+    } else {
+      const saved = await saveBrowserLibraryNow();
+      if (!saved.saved) out.browserSaveError = saved.reason;
+    }
     recordResearchActivityPulse(out.added);
   }
   return out;
 }
 
-export function describeImport(o: ImportOutcome, what: string): string {
-  const n = (k: number) => `${k} reference${k === 1 ? '' : 's'}`;
-  const parts = [`Imported ${n(o.added)} from ${what}`];
-  if (o.skipped) parts.push(`${n(o.skipped)} already in the library (skipped)`);
-  if (o.failed) parts.push(`${n(o.failed)} could not be saved`);
-  return `${parts.join('; ')}.`;
-}
 
 /** Parses one bibliography file's text and imports it. */
 export async function importBibliographyFileText(text: string, fileName: string): Promise<ImportOutcome & { format: string | null; parsed: number }> {
@@ -175,6 +231,11 @@ export async function importBibliographyFiles(
     total.added += res.added;
     total.skipped += res.skipped;
     total.failed += res.failed;
+    if (res.added) total.browserSaveError = res.browserSaveError;
+    if (res.incomplete) {
+      total.incomplete = (total.incomplete ?? 0) + res.incomplete;
+      total.incompleteError ??= res.incompleteError;
+    }
     total.lastId = res.lastId ?? total.lastId;
   }
   const what = formats.size ? Array.from(formats).join(' + ') : 'the files';

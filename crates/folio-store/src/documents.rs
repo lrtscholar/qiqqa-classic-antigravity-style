@@ -2,6 +2,56 @@
 
 use super::*;
 
+const DOCUMENT_COLUMNS: &str =
+    "id, library_id, doc_kind, content_blake3, legacy_qiqqa_fp, simhash64,
+     file_size_bytes, page_or_spine_cnt, title, authors_display, year, venue,
+     doi, arxiv_id, isbn, openalex_id, citekey, csl_json, bibtex_raw,
+     abstract_text, reading_stage, rating, is_favourite, have_hardcopy,
+     color_argb, last_location_json, ocr_status, index_generation,
+     added_at_ms, modified_at_ms, last_read_at_ms, deleted_hlc";
+
+type DocumentTags = Vec<(String, TagKind, f32)>;
+
+fn map_document(r: &rusqlite::Row<'_>) -> rusqlite::Result<Document> {
+    let kind_s: String = r.get(2)?;
+    let csl_s: String = r.get(17)?;
+    let ocr_s: String = r.get(26)?;
+    Ok(Document {
+        id: r.get(0)?,
+        library_id: r.get(1)?,
+        doc_kind: DocKind::parse(&kind_s).unwrap_or(DocKind::Pdf),
+        content_blake3: r.get(3)?,
+        legacy_qiqqa_fp: r.get(4)?,
+        simhash64: r.get::<_, Option<i64>>(5)?.map(|v| v as u64),
+        file_size_bytes: r.get::<_, i64>(6)? as u64,
+        page_or_spine_cnt: r.get::<_, i64>(7)? as u32,
+        title: r.get(8)?,
+        authors_display: r.get(9)?,
+        year: r.get(10)?,
+        venue: r.get(11)?,
+        doi: r.get(12)?,
+        arxiv_id: r.get(13)?,
+        isbn: r.get(14)?,
+        openalex_id: r.get(15)?,
+        citekey: r.get(16)?,
+        csl_json: serde_json::from_str(&csl_s).unwrap_or(serde_json::json!({})),
+        bibtex_raw: r.get(18)?,
+        abstract_text: r.get(19)?,
+        reading_stage: r.get(20)?,
+        rating: r.get::<_, i64>(21)? as u8,
+        is_favourite: r.get::<_, i32>(22)? != 0,
+        have_hardcopy: r.get::<_, i32>(23)? != 0,
+        color_argb: r.get::<_, Option<i64>>(24)?.map(|v| v as u32),
+        last_location_json: r.get(25)?,
+        ocr_status: OcrStatus::parse(&ocr_s),
+        index_generation: r.get(27)?,
+        added_at_ms: r.get(28)?,
+        modified_at_ms: r.get(29)?,
+        last_read_at_ms: r.get(30)?,
+        deleted_hlc: r.get(31)?,
+    })
+}
+
 impl StudioStore {
     pub fn upsert_document(&self, doc: &Document) -> Result<()> {
         let csl_str = serde_json::to_string(&doc.csl_json)?;
@@ -195,56 +245,51 @@ impl StudioStore {
     pub fn get_document(&self, id: &str) -> Result<Option<Document>> {
         self.conn
             .query_row(
-                "SELECT id, library_id, doc_kind, content_blake3, legacy_qiqqa_fp, simhash64,
-                        file_size_bytes, page_or_spine_cnt, title, authors_display, year, venue,
-                        doi, arxiv_id, isbn, openalex_id, citekey, csl_json, bibtex_raw,
-                        abstract_text, reading_stage, rating, is_favourite, have_hardcopy,
-                        color_argb, last_location_json, ocr_status, index_generation,
-                        added_at_ms, modified_at_ms, last_read_at_ms, deleted_hlc
-                 FROM documents WHERE id = ?1",
+                &format!("SELECT {DOCUMENT_COLUMNS} FROM documents WHERE id = ?1"),
                 params![id],
-                |r| {
-                    let kind_s: String = r.get(2)?;
-                    let csl_s: String = r.get(17)?;
-                    let ocr_s: String = r.get(26)?;
-                    Ok(Document {
-                        id: r.get(0)?,
-                        library_id: r.get(1)?,
-                        doc_kind: DocKind::parse(&kind_s).unwrap_or(DocKind::Pdf),
-                        content_blake3: r.get(3)?,
-                        legacy_qiqqa_fp: r.get(4)?,
-                        simhash64: r.get::<_, Option<i64>>(5)?.map(|v| v as u64),
-                        file_size_bytes: r.get::<_, i64>(6)? as u64,
-                        page_or_spine_cnt: r.get::<_, i64>(7)? as u32,
-                        title: r.get(8)?,
-                        authors_display: r.get(9)?,
-                        year: r.get(10)?,
-                        venue: r.get(11)?,
-                        doi: r.get(12)?,
-                        arxiv_id: r.get(13)?,
-                        isbn: r.get(14)?,
-                        openalex_id: r.get(15)?,
-                        citekey: r.get(16)?,
-                        csl_json: serde_json::from_str(&csl_s).unwrap_or(serde_json::json!({})),
-                        bibtex_raw: r.get(18)?,
-                        abstract_text: r.get(19)?,
-                        reading_stage: r.get(20)?,
-                        rating: r.get::<_, i64>(21)? as u8,
-                        is_favourite: r.get::<_, i32>(22)? != 0,
-                        have_hardcopy: r.get::<_, i32>(23)? != 0,
-                        color_argb: r.get::<_, Option<i64>>(24)?.map(|v| v as u32),
-                        last_location_json: r.get(25)?,
-                        ocr_status: OcrStatus::parse(&ocr_s),
-                        index_generation: r.get(27)?,
-                        added_at_ms: r.get(28)?,
-                        modified_at_ms: r.get(29)?,
-                        last_read_at_ms: r.get(30)?,
-                        deleted_hlc: r.get(31)?,
-                    })
-                },
+                map_document,
             )
             .optional()
             .map_err(Into::into)
+    }
+
+    /// Fetches all live metadata in the same order as the startup page. CAS files stay on disk.
+    pub fn list_library_documents(&self, library_id: &str) -> Result<Vec<Document>> {
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT {DOCUMENT_COLUMNS} FROM documents
+             WHERE library_id = ?1 AND deleted_hlc IS NULL
+             ORDER BY added_at_ms DESC, id DESC"
+        ))?;
+        let rows = stmt.query_map([library_id], map_document)?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Fetches tags for the live records of one library in a single indexed read.
+    pub fn list_library_document_tags(
+        &self,
+        library_id: &str,
+    ) -> Result<BTreeMap<EntityId, DocumentTags>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT dt.doc_id, t.name, t.tag_kind, dt.score
+             FROM documents d
+             JOIN document_tags dt ON dt.doc_id = d.id
+             JOIN tags t ON t.id = dt.tag_id
+             WHERE d.library_id = ?1 AND d.deleted_hlc IS NULL
+             ORDER BY dt.doc_id, t.tag_kind, t.name",
+        )?;
+        let rows = stmt.query_map([library_id], |r| {
+            let kind: String = r.get(2)?;
+            Ok((
+                r.get::<_, EntityId>(0)?,
+                (r.get(1)?, TagKind::parse(&kind), r.get(3)?),
+            ))
+        })?;
+        let mut tags = BTreeMap::<_, DocumentTags>::new();
+        for row in rows {
+            let (id, tag) = row?;
+            tags.entry(id).or_default().push(tag);
+        }
+        Ok(tags)
     }
 
     pub fn find_by_blake3(&self, library_id: &str, blake3_hex: &str) -> Result<Option<EntityId>> {
@@ -332,6 +377,55 @@ impl StudioStore {
             out.push(row?);
         }
         Ok(out)
+    }
+
+    /// Id, DOI, title and year of every live document in a library, for duplicate checks
+    /// before a browser capture saves (the connector's "already in library" marks).
+    pub fn list_identity_rows(&self, library_id: &str) -> Result<Vec<IdentityRow>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, doi, title, year FROM documents
+             WHERE library_id = ?1 AND deleted_hlc IS NULL",
+        )?;
+        let rows = stmt.query_map([library_id], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, Option<String>>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, Option<i32>>(3)?,
+            ))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    }
+
+    /// The current library's live records in the candidate year, for strict reference matching.
+    pub fn list_reference_authors_in_year(
+        &self,
+        library_id: &str,
+        year: i32,
+    ) -> Result<Vec<(String, String, String)>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, title, authors_display FROM documents
+             WHERE library_id = ?1 AND year = ?2 AND deleted_hlc IS NULL
+             ORDER BY id DESC",
+        )?;
+        let rows = stmt.query_map(params![library_id, year], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        })?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
+    /// Citekeys of every live record, used to preserve imported keys without collisions.
+    pub fn list_reference_citekeys(&self, library_id: &str) -> Result<Vec<String>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT citekey FROM documents
+             WHERE library_id = ?1 AND citekey IS NOT NULL AND deleted_hlc IS NULL",
+        )?;
+        let rows = stmt.query_map([library_id], |r| r.get(0))?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
     }
 
     /// Keyset-paginated library query optimized for 100,000+ virtualized desktop rows.
@@ -668,3 +762,6 @@ impl StudioStore {
         Ok(())
     }
 }
+
+/// Id, DOI, title and year of one document (see `list_identity_rows`).
+pub type IdentityRow = (String, Option<String>, String, Option<i32>);

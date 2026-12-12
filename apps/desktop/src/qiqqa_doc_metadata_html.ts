@@ -202,7 +202,7 @@ export function renderDmPanelHtml(dc: DmPanelCtx): string {
                 ${doc.tags.length === 0 ? `<span class="is-8159b37">No manual tags</span>` : ''}
               </div>
               <div class="is-6264d03">
-                <input id="dm-tag-input" aria-label="Add a tag" placeholder="Add tag (Enter)..." class="is-c193a8d" />
+                <input id="dm-tag-input" data-catalog-doc="${escapeHtml(doc.id)}" aria-label="Add a tag" placeholder="Add tag (Enter)..." class="is-c193a8d" />
                 <button class="aug-small-btn" id="dm-tag-add" aria-label="Add tag" title="Add tag">+</button>
               </div>
               ${

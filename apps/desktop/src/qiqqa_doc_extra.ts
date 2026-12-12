@@ -27,6 +27,22 @@ export interface PdfHighlightItem {
   createdAt: string;
   /** How the mark is drawn; missing means a classic highlight. */
   style?: PdfMarkupStyle;
+  /** Set when the mark was imported from the PDF file itself (see reader_annot_pdf_core.ts). */
+  pdfSource?: PdfSourceTag;
+  /** For a mark imported from Zotero: hash of the values it was imported with (see import_merge_core). */
+  zoteroHash?: string;
+}
+
+/**
+ * Where an imported annotation came from: its import key (`page:ref`, ref = the PDF.js id of
+ * the annotation object) and a signature of the mark as imported, so export and print can tell
+ * an untouched original (left to the PDF) from one the user edited. `n`: how many Folio ink
+ * strokes the one PDF ink annotation became.
+ */
+export interface PdfSourceTag {
+  key: string;
+  sig: string;
+  n?: number;
 }
 
 export type PdfMarkupStyle = 'highlight' | 'underline' | 'strike' | 'squiggly';
@@ -52,17 +68,30 @@ export interface PdfBoxAnnotationItem {
   createdAt?: string;
   /** Callout leader-line anchor (page fractions); present only on callout boxes. */
   calloutAnchor?: { x: number; y: number };
+  pdfSource?: PdfSourceTag;
+  /** For a note imported from Zotero: hash of the values it was imported with (see import_merge_core). */
+  zoteroHash?: string;
 }
 
 export interface PdfInkStrokeItem {
   color: string;
   width?: number;
   points: { x: number; y: number }[];
+  pdfSource?: PdfSourceTag;
 }
 
 export interface PersistedOcrPage {
   text: string;
   words: { text: string; left: number; top: number; width: number; height: number }[];
+}
+
+/** A reader outline entry the user added (for PDFs without their own outline, or extra marks). */
+export interface UserOutlineEntry {
+  id: string;
+  title: string;
+  page: number;
+  /** 0 = top level; each step indents one level. */
+  level: number;
 }
 
 export interface DocExtraUserMeta {
@@ -85,6 +114,14 @@ export interface DocExtraUserMeta {
   /** Optional Deep OCR (local PaddleOCR-VL) Markdown per page; separate from the Tesseract text layer. */
   deepOcrPages?: Record<number, PersistedDeepOcrPage>;
   customBibFields?: { key: string; value: string }[];
+  /** Better BibTeX-style pinned citekey: pattern runs and clash fixes never change it. */
+  citekeyPinned?: boolean;
+  /** Outline entries the user added in the reader sidebar. */
+  userOutline?: UserOutlineEntry[];
+  /** Keys (`page:ref`) of annotations already imported from the PDF file, so a second import adds nothing twice. */
+  importedPdfAnnots?: string[];
+  /** Name of the primary file (used when it is opened in another app or exported); see rename_template.ts. */
+  primaryFileName?: string;
 }
 
 export function ensureDocExtraNormalized(ex: DocExtraUserMeta): DocExtraUserMeta {
@@ -121,4 +158,14 @@ export function formatDocBibtex(doc: DocRecord, extra: DocExtraUserMeta): string
   }
   lines.push('}');
   return lines.join('\n');
+}
+
+/**
+ * The item pane's item-type edit: the type is saved like every other field (it can be part of
+ * file names), and the BibTeX is rebuilt from the fields.
+ */
+export function applyItemTypeEdit(doc: DocRecord, extra: DocExtraUserMeta, bibType: string, save: (doc: DocRecord) => void): void {
+  extra.bibType = bibType;
+  extra.rawBibtexOverride = undefined;
+  save(doc);
 }

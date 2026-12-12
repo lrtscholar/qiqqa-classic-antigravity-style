@@ -15,7 +15,8 @@ export function renderMassDuplicateCheckingView(
   onMarkStageDuplicate: (docId: string) => void,
   onDeleteDuplicate: (docId: string) => void,
   onOpenDoc: (docId: string) => void,
-  onMerge?: (primaryId: string, duplicateId: string) => void
+  onMerge?: (primaryId: string, duplicateId: string) => void,
+  onNotDuplicates?: (primaryId: string, duplicateId: string) => void
 ) {
   container.innerHTML = `
     <div class="is-e259c91">
@@ -37,6 +38,7 @@ export function renderMassDuplicateCheckingView(
                   <span>Candidate Duplicate: <button class="q-hyperlink" data-dup-open="${escapeHtml(c.duplicate_id)}">${escapeHtml(c.duplicate_title)}</button></span>
                   <div style="display:flex;gap:5px;">
                     ${onMerge ? `<button class="aug-small-btn primary" data-dup-merge="${escapeHtml(c.primary_id)}|${escapeHtml(c.duplicate_id)}" title="Keep one record with the other's missing fields, tags, annotations and citekey alias">Merge…</button>` : ''}
+                    ${onNotDuplicates ? `<button class="aug-small-btn" data-dup-notdup="${escapeHtml(c.primary_id)}|${escapeHtml(c.duplicate_id)}" title="These are different works: hide the pair here, in Duplicate items, and in duplicate checks of browser saves">Not duplicates</button>` : ''}
                     <button class="aug-small-btn" data-dup-stage="${escapeHtml(c.duplicate_id)}">Mark Stage = Duplicate</button>
                     <button class="aug-small-btn" data-dup-del="${escapeHtml(c.duplicate_id)}" style="color:var(--accent-danger, #b91c1c);">Delete (DEL)</button>
                   </div>
@@ -59,6 +61,12 @@ export function renderMassDuplicateCheckingView(
     b.addEventListener('click', () => {
       const [a, d] = b.dataset.dupMerge!.split('|');
       onMerge?.(a, d);
+    })
+  );
+  container.querySelectorAll<HTMLButtonElement>('[data-dup-notdup]').forEach((b) =>
+    b.addEventListener('click', () => {
+      const [a, d] = b.dataset.dupNotdup!.split('|');
+      onNotDuplicates?.(a, d);
     })
   );
   container.querySelectorAll<HTMLButtonElement>('[data-dup-del]').forEach((b) =>
