@@ -32,7 +32,7 @@ import {
   type FolioClipDetail,
   type PasteFormatId,
 } from './clip_stack_core';
-import { dragCard, type ClipStackCtx, type ClipTarget } from './clip_stack_list';
+import { clipDropCaret, dragCard, type ClipStackCtx, type ClipTarget } from './clip_stack_list';
 import { openClipPicker } from './clip_stack_picker';
 import { nativeSaveWarning } from './native_close';
 import { advanceQueueCopy, captureClip, committedClipStack, confirmQueueCopy, getClipStack, clipClosePending, publishClipView, subscribeClipStack, unsavedClips } from './clip_stack_store';
@@ -99,11 +99,19 @@ function rememberField(el: HTMLElement) {
   setLastField({ el, label: fieldLabel(el), range: null });
 }
 
+type FieldTransfer = { target: HTMLElement; inputType: 'insertFromPaste' }
+  | { target: HTMLElement; inputType: 'insertFromDrop'; caret: ReturnType<typeof clipDropCaret> };
+
 function insertIntoField(text: string, captured: TextRange[] = [], clips: Clip[] = [],
-  transfer?: { target: HTMLElement; format: PasteFormatId; inputType: 'insertFromPaste' | 'insertFromDrop' }): boolean | 'blocked' {
+  transfer?: FieldTransfer & { format: PasteFormatId }): boolean | 'blocked' {
   const el = transfer?.target ?? lastField?.el;
   if (!el?.isConnected || !text) return false;
   if (el.matches('#aos-w-body-ta, #aos-w-abs, .rs-writing-editor, [data-wblock]') && !checkWritingSources(clips)) return 'blocked';
+  const drop = transfer?.inputType === 'insertFromDrop' ? transfer.caret : undefined;
+  const inserted = (ok: boolean) => {
+    if (ok && drop?.fallback) setToast('Drop position unavailable. Added the text at the end of the field.');
+    return ok;
+  };
   if (el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement) {
     // Split notes and memo fields lack the vault editor's captured ranges.
     const memo = el.matches('#not-peek-md, #not-peek-title');
@@ -114,6 +122,7 @@ function insertIntoField(text: string, captured: TextRange[] = [], clips: Clip[]
         return 'blocked';
       }
       el.focus();
+      if (drop) el.setSelectionRange(drop.offset, drop.offset);
       // Omit data so the editor's large-text shortcut leaves this insertion
       // to the captured-range path below.
       if (!el.dispatchEvent(new InputEvent('beforeinput', {
@@ -128,8 +137,8 @@ function insertIntoField(text: string, captured: TextRange[] = [], clips: Clip[]
       text = normalized;
       captured = [{ start: 0, text }];
     }
-    const start = el.selectionStart ?? el.value.length;
-    const end = el.selectionEnd ?? start;
+    const start = drop ? Math.min(drop.offset, before.length) : el.selectionStart ?? before.length;
+    const end = drop ? start : el.selectionEnd ?? start;
     if (memo || note) {
       const owned = clipSources(clips).owned.every(Boolean);
       if (!canPasteInNote(text, clips, transfer?.format ?? getClipStack().format, () => owned, before.slice(0, start), before.slice(end))) {
@@ -148,7 +157,7 @@ function insertIntoField(text: string, captured: TextRange[] = [], clips: Clip[]
         captured = compactCaptures(text, [...captured, ...protectExcept(text, captured)].sort((a, b) => a.start - b.start));
       }
       insertWritingText(el, { edit: { start, end, replacement: text }, captured });
-      return !transfer || el.value !== before;
+      return inserted(!transfer || el.value !== before);
     }
     el.focus();
     el.setRangeText(text, start, end, 'end');
@@ -159,12 +168,23 @@ function insertIntoField(text: string, captured: TextRange[] = [], clips: Clip[]
       registerWordPaste(event, { edit, captured, bindings }, wordPasteReferences(text, captured, bindings));
     }
     el.dispatchEvent(event);
-    return !transfer || el.value !== before;
+    return inserted(!transfer || el.value !== before);
   }
   el.focus();
   const sel = window.getSelection();
   const range = lastField?.el === el ? lastField.range : null;
-  if (sel && range && el.contains(range.startContainer)) {
+  if (drop) {
+    // An editor may remount on focus. Never issue an editing command
+    // against a stale position or another field's selection.
+    const refuse = () => {
+      setToast('Could not place the text. Click in the editor and paste the clip.');
+      return 'blocked' as const;
+    };
+    if (!sel || !el.isConnected || !el.contains(drop.node)) return refuse();
+    try { sel.collapse(drop.node, drop.offset); }
+    catch { return refuse(); }
+    if (!sel.isCollapsed || !el.contains(sel.anchorNode) || !el.contains(document.activeElement)) return refuse();
+  } else if (sel && range && el.contains(range.startContainer)) {
     sel.removeAllRanges();
     sel.addRange(range);
   }
@@ -172,7 +192,7 @@ function insertIntoField(text: string, captured: TextRange[] = [], clips: Clip[]
   // CodeMirror and other contenteditable editors handle the beforeinput/input this produces.
   // execCommand is deprecated but remains the only way to insert into an editor's undo history.
   // eslint-disable-next-line @typescript-eslint/no-deprecated
-  return document.execCommand('insertText', false, text) && (!transfer || el.textContent !== before);
+  return inserted(document.execCommand('insertText', false, text) && (!transfer || el.textContent !== before));
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -645,7 +665,7 @@ function onClipDrag(e: DragEvent): void {
     return;
   }
   const { format, separator } = getClipStack();
-  insertIntoField(text, clipCaptures(clips, format, text, separator), clips, { target, format, inputType: 'insertFromDrop' });
+  insertIntoField(text, clipCaptures(clips, format, text, separator), clips, { target, format, inputType: 'insertFromDrop', caret: clipDropCaret(target, e) });
 }
 
 // ---------------------------------------------------------------------------------------------

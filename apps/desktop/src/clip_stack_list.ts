@@ -19,6 +19,25 @@ export function dragCard(target: EventTarget | null): HTMLElement | null {
   return target.closest<HTMLElement>('.cs-card[draggable="true"]');
 }
 
+/** A drop identifies an insertion point, never a replacement selection.
+ * Legacy DOM ranges can position rich text but cannot address an input's
+ * value. Append when the webview cannot resolve a point in this editor. */
+export function clipDropCaret(editor: HTMLElement, { clientX: x, clientY: y }: Pick<DragEvent, 'clientX' | 'clientY'>) {
+  const doc = editor.ownerDocument;
+  const control = editor.matches('input, textarea');
+  const limit = (node: Node) => control ? (editor as HTMLInputElement | HTMLTextAreaElement).value.length
+    : node.nodeType === 3 ? node.textContent!.length : node.childNodes.length;
+  try {
+    const point = doc.caretPositionFromPoint?.(x, y);
+    const range = !point && !control ? doc.caretRangeFromPoint?.(x, y) : null;
+    const node = point?.offsetNode ?? range?.startContainer;
+    const offset = point?.offset ?? range?.startOffset;
+    if (node && (control ? node === editor : editor.contains(node)) && offset !== undefined &&
+        Number.isSafeInteger(offset) && offset >= 0 && offset <= limit(node)) return { node, offset, fallback: false };
+  } catch { /* Some webviews expose the caret API but reject the lookup. */ }
+  return { node: editor, offset: limit(editor), fallback: true };
+}
+
 /** A webview can refuse a custom type while accepting plain text. Never
  * start a whole-card drag if the passage would travel without its source. */
 export function setClipDragData(
