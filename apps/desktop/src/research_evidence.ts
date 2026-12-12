@@ -24,13 +24,13 @@ export function evidenceRows(entries: Evidence[], byId: Map<string, DocRecord>):
   ];
 }
 
-export function evidenceNote(project: ResearchProject, entries: Evidence[], byId: Map<string, DocRecord>): string {
+export function evidenceNote(project: ResearchProject, entries: Evidence[], byId: Map<string, DocRecord>, libraryId?: string): string {
   const parts = [`# ${project.title} — Evidence`, project.question];
   for (const [claim, items] of groupEvidence(entries)) {
     parts.push(`## ${claim || 'Unassigned evidence'}`);
     for (const e of items) {
       const doc = byId.get(e.docId);
-      const source = doc ? sourceLink(doc, e.page) : `${e.title}${e.page ? `, ${sourceLocator(e.page, e.locator === 'chapter')}` : ''} (source unavailable)`;
+      const source = doc ? sourceLink(doc, e.page, libraryId) : `${e.title}${e.page ? `, ${sourceLocator(e.page, e.locator === 'chapter')}` : ''} (source unavailable)`;
       parts.push(`**${STANCES[e.stance]}** · ${source} · ${e.kind} · ${e.checked ? 'Checked' : 'Needs checking'}`);
       parts.push(e.text.split('\n').map((line) => `> ${line}`).join('\n'));
       if (e.interpretation) parts.push(`My interpretation — ${e.interpretation}`);
@@ -259,7 +259,7 @@ export function mountEvidence(host: HTMLElement, studio: Studio, initialId?: str
     reset();
   }));
   host.querySelector('[data-to-note]')!.addEventListener('click', () =>
-    options.onNote(`${project.title} — Evidence`, evidenceNote(project, filtered, byId)));
+    options.onNote(`${project.title} — Evidence`, evidenceNote(project, filtered, byId, options.libraryId)));
   host.querySelector('[data-to-calc]')!.addEventListener('click', () =>
     options.onTable(`${project.title} evidence`, evidenceRows(filtered, byId)));
   host.querySelector('[data-csv]')!.addEventListener('click', () => {

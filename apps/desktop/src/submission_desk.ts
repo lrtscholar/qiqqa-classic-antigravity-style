@@ -109,7 +109,7 @@ export interface SubmissionDeskCtx {
   quickWordText: () => string;
   manuscriptText: () => string;
   papersReadSince: (isoDate: string) => number;
-  onAddTodos: (items: { text: string; due: string }[]) => void;
+  onAddTodos: (items: { text: string; due: string }[]) => Promise<boolean>;
   onOpenWriterPro: () => void;
   /** Opens a library record (Reference health "Open" buttons). */
   onOpenDoc?: (docId: string) => void;
@@ -424,10 +424,18 @@ export function renderSubmissionDeskTab(container: HTMLElement, ctx: SubmissionD
       patch({ milestones: cur.milestones });
     })
   );
-  container.querySelector('#sd-to-todos')?.addEventListener('click', () => {
+  container.querySelector('#sd-to-todos')?.addEventListener('click', async (event) => {
+    const button = event.currentTarget as HTMLButtonElement;
     const cur = loadDesk();
-    ctx.onAddTodos(cur.milestones.filter((m) => !m.done).map((m) => ({ text: `${cur.project ? `${cur.project}: ` : ''}${m.label}`, due: m.due })));
-    ctx.onToast('Milestones added to Home (F1) research to-dos');
+    const items = cur.milestones.filter((m) => !m.done).map((m) => ({ text: `${cur.project ? `${cur.project}: ` : ''}${m.label}`, due: m.due }));
+    if (!items.length) return ctx.onToast('There are no open milestones to add.');
+    button.disabled = true;
+    try {
+      const saved = await ctx.onAddTodos(items);
+      ctx.onToast(saved ? 'Milestones added to Home (F1) research to-dos' : 'Could not save the milestones to Home.');
+    } finally {
+      button.disabled = false;
+    }
   });
   container.querySelector<HTMLInputElement>('#sd-target')?.addEventListener('change', (e) => {
     const v = Number((e.target as HTMLInputElement).value);

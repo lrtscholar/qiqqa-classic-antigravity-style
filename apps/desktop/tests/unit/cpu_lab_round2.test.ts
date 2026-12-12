@@ -155,21 +155,21 @@ test('a model switch in the middle of a search fails and empties the cache', asy
   }
 });
 
-test('a fill writes one cell into fresh state and never overwrites a checked cell', () => {
+test('a fill writes one cell into fresh state and never overwrites a checked cell', async () => {
   const st = loadSynthesisMatrixState();
   st.columns.push({ id: 'c-x', label: 'Moderators', builtIn: false });
   st.cells = { d1: { 'c-x': { value: 'mine', verified: true, autoExtracted: false } } };
-  saveSynthesisMatrixState(st);
+  await saveSynthesisMatrixState(st);
 
   // Meanwhile the user typed into another cell: the write must keep it.
   const edited = loadSynthesisMatrixState();
   edited.cells.d2 = { objective: { value: 'typed by hand', verified: false, autoExtracted: false } };
-  saveSynthesisMatrixState(edited);
+  await saveSynthesisMatrixState(edited);
 
   const cell = { value: 'filled', verified: false, autoExtracted: true, fillMethod: 'sentence-match' as const };
-  assert.equal(writeMatrixCell('d1', 'c-x', cell), 'checked');
-  assert.equal(writeMatrixCell('d2', 'c-x', cell), 'saved');
-  assert.equal(writeMatrixCell('d2', 'gone', cell), 'column-gone');
+  assert.equal(await writeMatrixCell('d1', 'c-x', cell), 'checked');
+  assert.equal(await writeMatrixCell('d2', 'c-x', cell), 'saved');
+  assert.equal(await writeMatrixCell('d2', 'gone', cell), 'column-gone');
 
   const after = loadSynthesisMatrixState();
   assert.equal(after.cells.d1['c-x'].value, 'mine');

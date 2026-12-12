@@ -3,7 +3,7 @@
 import { isChapterSource } from './source_metadata';
 import type { DocRecord } from './bridge';
 import { buildCitationKeyLookup } from './citation_keys';
-import { readerProvenanceUrl } from './reader_clip_events';
+import { noteSourceUrl } from './reader_clip_events';
 import { countWords } from './submission_desk_core';
 import { WRITER_KEY, writingCitations, writingLines } from './writing_citations';
 
@@ -217,13 +217,13 @@ export function analyzeDraft(markdown: string, catalog: WritingCatalog) {
 
 /** Citation links are added only for an explicit, uniquely resolved key and page or chapter.
  * The editable draft, downloaded Markdown, and Writer use the original citation text. */
-export function markdownForNotes(markdown: string, catalog: WritingCatalog): string {
+export function markdownForNotes(markdown: string, catalog: WritingCatalog, libraryId?: string): string {
   const edits: { start: number; end: number; replacement: string }[] = [];
   for (const cite of draftCitations(markdown, catalog)) {
     if (!cite.doc || markdown[cite.start - 1] !== '[' || markdown[cite.end] !== ']') continue;
     const locator = writingLocator(markdown.slice(cite.end + 1, cite.end + 32), cite.doc);
     if (!locator) continue;
-    const url = readerProvenanceUrl(cite.doc.id, locator.page).replaceAll('(', '%28').replaceAll(')', '%29');
+    const url = noteSourceUrl(cite.doc.id, locator.page, libraryId);
     edits.push({ start: cite.end + 2, end: cite.end + 1 + locator.length, replacement: `[${locator.label}](${url})` });
   }
   let output = '';

@@ -26,13 +26,13 @@ import { quickCopyNow } from './main_cite';
 
 import { renameWordCitations, rewriteCitekeyInText } from './research_bus_core';
 
-export function rewriteCitekeyInMemory(from: string, to: string, libraryId: string): number {
+export async function rewriteCitekeyInMemory(from: string, to: string, libraryId: string): Promise<number> {
   if (libraryId !== state.activeLibraryId) return 0;
   const manuscript = rewriteCitekeyInText(state.manuscriptBody, from, to);
   if (manuscript.count) state.manuscriptBody = manuscript.text;
   const copy = structuredClone(state.wordDoc);
   const edits = renameWordCitations(copy, from, to);
-  if (!edits || !saveWordDocToStorage(copy)) return manuscript.count;
+  if (!edits || !await saveWordDocToStorage(copy)) return manuscript.count;
   return manuscript.count + edits;
 }
 
@@ -174,6 +174,13 @@ export function handleGlobalKeydown(e: KeyboardEvent) {
     if (drawerBackdrop) {
       e.preventDefault();
       drawerBackdrop.remove();
+      return;
+    }
+    const restore = document.querySelector<HTMLButtonElement>('.rs-root[data-expanded=true] [data-expand-studio]');
+    if (restore && !e.defaultPrevented && !isTyping && !e.isComposing) {
+      e.preventDefault();
+      restore.click();
+      restore.focus({ preventScroll: true });
       return;
     }
   }

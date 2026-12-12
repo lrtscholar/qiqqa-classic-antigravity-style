@@ -68,7 +68,10 @@ export interface ResearchData {
 
 export interface ResearchLayout {
   home: boolean;
-  accent: 'spruce' | 'blue' | 'plum' | 'clay';
+  accent: 'spruce' | 'blue' | 'plum' | 'clay' | 'ocean';
+  navigation: 'tabs' | 'sidebar';
+  typeSize: 'standard' | 'large';
+  compact: boolean;
   layout: 'balanced' | 'reading' | 'focus';
   showTasks: boolean;
   showChart: boolean;
@@ -77,7 +80,8 @@ export interface ResearchLayout {
 export const PROJECTS_KEY = 'folio_research_projects_v1';
 const LAYOUT_KEY = 'folio_research_layout_v1';
 export const DEFAULT_RESEARCH_LAYOUT: ResearchLayout = {
-  home: false, accent: 'spruce', layout: 'balanced', showTasks: true, showChart: true,
+  home: false, accent: 'spruce', layout: 'balanced', navigation: 'tabs', typeSize: 'standard', compact: false,
+  showTasks: true, showChart: true,
 };
 
 export function loadResearchLayout(): ResearchLayout {
@@ -87,7 +91,10 @@ export function loadResearchLayout(): ResearchLayout {
     const { accent, layout } = obj;
     return {
       home: obj.home === true,
-      accent: accent === 'blue' || accent === 'plum' || accent === 'clay' ? accent : 'spruce',
+      accent: accent === 'blue' || accent === 'plum' || accent === 'clay' || accent === 'ocean' ? accent : 'spruce',
+      navigation: obj.navigation === 'sidebar' ? 'sidebar' : 'tabs',
+      typeSize: obj.typeSize === 'large' ? 'large' : 'standard',
+      compact: obj.compact === true,
       layout: layout === 'reading' || layout === 'focus' ? layout : 'balanced',
       showTasks: obj.showTasks !== false,
       showChart: obj.showChart !== false,

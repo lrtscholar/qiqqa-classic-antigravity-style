@@ -11,6 +11,7 @@ import {
 import { inspectPaper, paperDetailHtml, type PaperSection } from './research_papers_detail';
 
 export interface ResearchPapersOptions {
+  libraryId: string;
   /** Active library, with trashed or hidden papers already removed by the shell. */
   docs: DocRecord[];
   /** Called only for visible papers in Annotations. */
@@ -210,7 +211,7 @@ export function mountResearchPapers(host: HTMLElement, options: ResearchPapersOp
       detail.replaceChildren();
       return;
     }
-    const matrix = view.section === 'matrix' ? loadSynthesisMatrixState() : undefined;
+    const matrix = view.section === 'matrix' ? loadSynthesisMatrixState(options.libraryId) : undefined;
     setHtml(detail, paperDetailHtml({
       sheets: papers.map((paper) => inspectPaper(
         paper, view.section === 'annotations' ? options.getExtra(paper.entry.doc) : undefined, matrix
@@ -240,6 +241,17 @@ export function mountResearchPapers(host: HTMLElement, options: ResearchPapersOp
     if (resetScroll) results.scrollTop = 0;
     paintDetail();
   }
+
+  // A peer saved notes without changing the catalog. Keep the search, filters and active
+  // project editor intact, and refresh only the annotation sheets showing that paper.
+  detail.addEventListener('folio:paper-details', (event) => {
+    const changed = (event as CustomEvent<Set<string>>).detail;
+    if (view.section !== 'annotations' || ![view.selected, view.comparison?.id].some((id) => id && changed.has(id))) return;
+    const active = detail.contains(document.activeElement) ? document.activeElement : null;
+    const section = active?.getAttribute('data-rp-section');
+    paintDetail();
+    if (section) detail.querySelector<HTMLButtonElement>('[data-rp-section][aria-pressed="true"]')?.focus({ preventScroll: true });
+  });
 
   function updateFilters(keepSelection = false) {
     const f = view.filters;

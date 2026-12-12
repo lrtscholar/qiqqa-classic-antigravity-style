@@ -1,5 +1,8 @@
 // Programmatic knowledge-suite actions used by the rest of the app: literature notes, Anki decks from highlights, quick capture, summary metrics.
 import type { DocRecord, SrsCardItem } from './bridge';
+import { noteSourceUrl } from './reader_clip_events';
+import { isChapterSource } from './source_metadata';
+import { sourceLocator } from './research_project';
 import {
   getActiveMountCtx,
   loadSuiteState,
@@ -47,6 +50,7 @@ export function createOrUpdateLiteratureNoteForDoc(
   const existing = state.obsidian.notes.find((note) => matchesLiteratureNote(note, doc, opts.libraryId));
 
   const hlLines: string[] = [];
+  const locator = (page: number) => sourceLocator(page, isChapterSource(doc));
   if (highlights && highlights.length > 0) {
     for (const h of highlights) {
       const label = (h.semanticLabel || 'evidence').toLowerCase();
@@ -58,8 +62,9 @@ export function createOrUpdateLiteratureNoteForDoc(
             : label.includes('quest')
               ? 'question'
               : 'evidence';
+      const url = h.provUrl || (opts.libraryId ? noteSourceUrl(doc.id, h.page, opts.libraryId) : undefined);
       hlLines.push(
-        `> [!${calloutType}] Highlight (${h.provUrl ? `[p. ${h.page} ↗](${h.provUrl})` : `p. ${h.page}`})${h.semanticLabel ? ` — ${h.semanticLabel}` : ''}\n> "${h.text.trim()}"${h.comment ? `\n> *Reader Commentary*: ${h.comment.trim()}` : ''}`
+        `> [!${calloutType}] Highlight (${url ? `[${locator(h.page)} ↗](${url})` : locator(h.page)})${h.semanticLabel ? ` — ${h.semanticLabel}` : ''}\n> "${h.text.trim()}"${h.comment ? `\n> *Reader Commentary*: ${h.comment.trim()}` : ''}`
       );
     }
   } else {
@@ -70,7 +75,7 @@ export function createOrUpdateLiteratureNoteForDoc(
 
   const portalFormulas = (doc.portals || [])
     .filter((p) => p.formula && p.formula.trim().length > 0)
-    .map((p) => `- **${p.label}** (p. ${p.page ?? 1}):\n$$${p.formula!.trim()}$$`)
+    .map((p) => `- **${p.label}** (${locator(p.page ?? 1)}):\n$$${p.formula!.trim()}$$`)
     .join('\n');
 
   const personalMarker = '## Personal Synthesis & Connections';

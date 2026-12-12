@@ -43,6 +43,8 @@ test('Writing labels sample references and can undo insertion, repair and a plan
   // Navigation rebuilds the textarea. The undo snapshot belongs to the project.
   const switchProject = async (id: string) => {
     await root.getByLabel('Current research project').selectOption(id);
+    await expect(root.locator('[data-section-nav="overview"]')).toHaveAttribute('aria-current', 'page');
+    await expect(root.getByLabel('Current research project')).toHaveValue(id);
     await root.locator('[data-section-nav="writing"]').click();
   };
   await switchProject('other');
@@ -197,7 +199,7 @@ test('Save to Notes transfers a linked draft with its originating library and le
     const data = JSON.parse(localStorage.getItem('folio_knowledge_suites_v1') ?? '{}');
     const note = data.obsidian?.notes?.[0];
     return [note?.citationLibraryId, note?.citationSource, note?.body];
-  })).toEqual(['default', 'draft', expect.stringMatching(/folio:\/\/doc\/[^)]+\?page=7\).*Contact x@Old\. `\[@Old\]` remains literal\./)]);
+  })).toEqual(['default', 'draft', expect.stringMatching(/folio:\/\/doc\/[^)]+\?page=7&library=default\).*Contact x@Old\. `\[@Old\]` remains literal\./)]);
   expect(pageErrors).toEqual([]);
 });
 
@@ -207,14 +209,12 @@ test('a manual matrix citation records the active library without assigning impo
   const cell = page.locator('.q-matrix-cell-ta').first();
   const text = 'Check the evidence [@ye2022stochastic].';
   await cell.fill(text);
-  const saved = await cell.evaluate((element) => {
+  await expect.poll(() => cell.evaluate((element) => {
     const doc = element.getAttribute('data-sm-doc')!;
     const col = element.getAttribute('data-sm-col')!;
     const matrix = JSON.parse(localStorage.getItem('folio_synthesis_matrix_v7') ?? '{}');
-    const row = matrix.cells[doc];
+    const row = matrix.cells?.[doc] ?? {};
     return { manual: row[col], others: Object.keys(row).filter((key) => key !== col && row[key].citationLibraryId) };
-  });
-  expect(saved.manual).toMatchObject({ value: text, citationLibraryId: 'default', autoExtracted: false });
-  expect(saved.others).toEqual([]);
+  })).toMatchObject({ manual: { value: text, citationLibraryId: 'default', autoExtracted: false }, others: [] });
   expect(pageErrors).toEqual([]);
 });

@@ -460,9 +460,10 @@ const TARGETS: ClipTarget[] = [
       if (!checkWritingSources(clips)) return;
       const libraryId = state.activeLibraryId;
       const docs = state.docs;
-      return import('./academic_office_and_stats_lab').then((o) => {
-        if (libraryId !== state.activeLibraryId || docs !== state.docs) throw new Error('The library changed. Paste again from the original library.');
-        const res = o.appendToWriterProManuscript(docs, formatted, libraryId);
+      return import('./academic_office_and_stats_lab').then(async (o) => {
+        const isCurrent = () => libraryId === state.activeLibraryId && docs === state.docs;
+        const res = await o.appendToWriterProManuscript(docs, formatted, libraryId, { isCurrent });
+        if (!isCurrent()) return;
         setToast(`Appended ${plural(clips.length)} (${res.words} words) to "${res.title}" in Writer Pro.`);
         shell.openOfficeStatsLabNow('writer', 'top-right');
       }).catch((error: unknown) => setToast(error instanceof Error ? error.message : 'Could not append to Writer.'));
@@ -472,11 +473,11 @@ const TARGETS: ClipTarget[] = [
     id: 'word',
     label: '📄 Word (.docx)',
     title: 'Append to the Word (.docx) document as quotes, bullets or a table',
-    run: (clips, formatted, format) => {
+    run: async (clips, formatted, format) => {
       if (!checkWritingSources(clips)) return;
       const copy = structuredClone(state.wordDoc);
       copy.blocks.push(...markdownToWordBlocks(formatted, format));
-      if (!saveWordDocToStorage(copy)) return;
+      if (!await saveWordDocToStorage(copy)) return;
       shell.openToolMdiTab('word', undefined, 'word', 'top-right');
       setToast(`Appended ${plural(clips.length)} to the Word (.docx) document.`);
     },

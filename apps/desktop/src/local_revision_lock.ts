@@ -7,6 +7,8 @@ export interface LocalRevisionLock {
   subject: string;
   /** A short identifier of the stored value, containing no document or draft text. */
   currentRevision: () => string | undefined;
+  /** Revalidate external references after a queued writer gets its turn. */
+  preflight?: () => Promise<boolean>;
 }
 
 const STORE = 'writers';
@@ -79,6 +81,7 @@ export async function localRevisionWrite<T>(lock: LocalRevisionLock, edit: () =>
   try {
     const acquire = async () => {
       for (let attempt = 0; attempt < 8; attempt++) {
+        if (lock.preflight && !await lock.preflight()) return failure;
         const value = await underIdbLock(lock, commit);
         if (value !== behind) return value;
         await new Promise((resolve) => setTimeout(resolve, 4 * 2 ** attempt));

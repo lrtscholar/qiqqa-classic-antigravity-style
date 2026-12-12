@@ -104,8 +104,8 @@ export function applySafeEpubHighlights(
               refreshRightMetadataInPlace?.();
               ctx.onToast('Saved EPUB highlight note & tags');
             },
-            onSendMatrixSlot: (colId, colName) => {
-              setSynthesisCellValue(ctx.doc.id, colId, `[ch.${hl.page}] ${hl.text}`, true);
+            onSendMatrixSlot: async (colId, colName) => {
+              if (await setSynthesisCellValue(ctx.doc.id, colId, `[ch.${hl.page}] ${hl.text}`, true, ctx.libraryId) !== 'saved') return;
               ctx.onToast(`Saved passage to Synthesis Matrix → "${colName}" (✓ Verified)`);
             },
             onMakeCard: () =>

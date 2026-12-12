@@ -3,7 +3,7 @@
 import { shell } from './app_shell';
 import { setToast, state } from './app_state';
 import { isTauriRuntime, type DocRecord } from './bridge';
-import { browserLibraryStatus } from './browser_library';
+import { browserLibraryStatus, browserSourcesAvailable } from './browser_library';
 import { setFocusGoal } from './focus_panel';
 import { html, setHtml } from './html_util';
 import { clearPendingEvidence, setPendingEvidence } from './reader_evidence';
@@ -39,6 +39,8 @@ function classicHome(): void {
 
 function openTool(tool: ResearchTool) {
   switch (tool) {
+    case 'commands': return shell.openUniversalCommandPaletteNow();
+    case 'quick': return shell.openQuickCaptureNow();
     case 'library': return shell.openToolMdiTab('library');
     case 'matrix': return shell.openToolMdiTab('matrix');
     case 'discourse': return shell.openToolMdiTab('discourse');
@@ -128,21 +130,24 @@ async function offerWriterAppend(markdown: string, libraryId: string, docs: DocR
           modal.close();
           shell.openOfficeStatsLabNow('writer');
         });
-        body.querySelector('[data-append]')!.addEventListener('click', () => {
+        const append = body.querySelector<HTMLButtonElement>('[data-append]')!;
+        append.addEventListener('click', async () => {
           const error = body.querySelector<HTMLElement>('[data-error]')!;
+          if (append.disabled) return;
+          append.disabled = true;
+          append.textContent = 'Appending…';
           try {
-            const current = isCurrent() && office.getWriterProSnapshot(docs, libraryId);
-            if (!current || current.bodyMarkdown !== snapshot.bodyMarkdown || current.title !== snapshot.title || current.isSample !== snapshot.isSample) {
-              error.textContent = 'The manuscript changed. Cancel and open this dialog again to check the latest version.';
-              error.hidden = false;
-              return;
-            }
-            office.appendToWriterProManuscript(docs, markdown, libraryId);
-          } catch {
-            error.textContent = 'Could not save the Writer manuscript. Your project draft is still available.';
+            await office.appendToWriterProManuscript(docs, markdown, libraryId, {
+              expected: snapshot, isCurrent: () => body.isConnected && isCurrent(),
+            });
+          } catch (reason) {
+            error.textContent = reason instanceof Error ? reason.message : 'Could not save the Writer manuscript. Your project draft is still available.';
             error.hidden = false;
+            append.disabled = false;
+            append.textContent = 'Append draft';
             return;
           }
+          if (!body.isConnected || !isCurrent()) return;
           modal.close();
           shell.openOfficeStatsLabNow('writer');
           setToast(`Appended the draft to “${title}”.`);
@@ -223,7 +228,20 @@ export function renderResearchHome(container: HTMLElement): boolean {
     pending = undefined;
     const docs = state.docs;
     module.mountResearchStudio(container, {
-      isCurrent: () => container.isConnected && state.activeLibraryId === libraryId && docs === state.docs && researchCatalogStatus() === 'ready',
+      isCurrent: (ids) => {
+        if (!container.isConnected || state.activeLibraryId !== libraryId || researchCatalogStatus() !== 'ready') return false;
+        // The browser can receive unrelated rows while this dialog is open.
+        // The live catalog is authoritative even while its redraw is deferred.
+        if (docs !== state.docs && (isTauriRuntime() || !document.getElementById('rs-editor'))) return false;
+        if (!ids?.length) return true;
+        const missing = new Set(ids);
+        for (const doc of state.docs) {
+          missing.delete(doc.id);
+          if (!missing.size) return true;
+        }
+        return false;
+      },
+      checkSources: async (ids) => isTauriRuntime() || browserSourcesAvailable(ids),
       libraryId, libraryTitle: state.libraries.find((l) => l.id === libraryId)?.title ?? 'Current library',
       docs, getExtra: shell.getDocExtra, section,
       initialDocId: target?.initialDocId, initialSource: target?.initialSource, incomingPapers: target?.incomingPapers,

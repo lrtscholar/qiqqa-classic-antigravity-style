@@ -152,6 +152,7 @@ export function createDefaultPdfReaderTabState(isNovice: boolean): PdfReaderTabS
 }
 
 export interface QiqqaReaderCtx {
+  libraryId: string;
   doc: DocRecord;
   allDocs: DocRecord[];
   rState: PdfReaderTabState;

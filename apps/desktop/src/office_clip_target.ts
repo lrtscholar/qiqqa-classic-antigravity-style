@@ -2,7 +2,7 @@
 // end of the manuscript body (Markdown with [@citekey] tokens, which Writer Pro renders and cites).
 
 import type { DocRecord } from './bridge';
-import { loadState, previousOfficeFile, saveState } from './office_state';
+import { changeOfficeState, previousOfficeFile, writerSnapshot } from './office_state';
 
 /** Keep both manuscripts byte-for-byte. Only complete the paragraph break between them. */
 export function appendWriterMarkdown(body: string, markdown: string): string {
@@ -13,12 +13,25 @@ export function appendWriterMarkdown(body: string, markdown: string): string {
   return body + newline.repeat(Math.max(0, 2 - before - after)) + markdown;
 }
 
-export function appendToWriterProManuscript(docs: DocRecord[], markdown: string, libraryId: string): { title: string; words: number } {
+export async function appendToWriterProManuscript(
+  docs: DocRecord[], markdown: string, libraryId: string,
+  options: { expected?: ReturnType<typeof writerSnapshot>; isCurrent?: () => boolean } = {},
+): Promise<{ title: string; words: number }> {
   if (previousOfficeFile(libraryId)) throw new Error('Open Writer and choose the Office file for this library before appending.');
-  const st = loadState(docs, libraryId);
-  st.writer.bodyMarkdown = appendWriterMarkdown(st.writer.bodyMarkdown, markdown);
-  st.activeSubSuite = 'writer';
-  if (!saveState(st)) throw new Error('The Writer manuscript could not be saved.');
-  const words = markdown.trim().split(/\s+/).filter(Boolean).length;
-  return { title: st.writer.title, words };
+  let problem = 'Could not save the Writer manuscript. Your original text is still available.';
+  const result = await changeOfficeState<{ title: string; words: number } | null>(docs, libraryId, (st) => {
+    if (options.isCurrent && !options.isCurrent()) {
+      problem = 'The library changed. Return to your project before appending.';
+      return;
+    }
+    if (options.expected && JSON.stringify(writerSnapshot(st)) !== JSON.stringify(options.expected)) {
+      problem = 'The manuscript changed. Cancel and open this dialog again to check the updated ending.';
+      return;
+    }
+    st.writer.bodyMarkdown = appendWriterMarkdown(st.writer.bodyMarkdown, markdown);
+    st.activeSubSuite = 'writer';
+    return { title: st.writer.title, words: markdown.trim().split(/\s+/).filter(Boolean).length };
+  }, null);
+  if (!result) throw new Error(problem);
+  return result;
 }

@@ -15,8 +15,8 @@ function currentRevision(): string | undefined {
   }
 }
 
-export function projectWrite<T>(edit: () => T, failure: T): Promise<T> {
+export function projectWrite<T>(edit: () => T, failure: T, preflight?: () => Promise<boolean>): Promise<T> {
   return localRevisionWrite({
-    name: 'folio-research-projects', subject: 'your research projects', currentRevision,
+    name: 'folio-research-projects', subject: 'your research projects', currentRevision, preflight,
   }, edit, failure);
 }

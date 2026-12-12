@@ -74,7 +74,7 @@ export function ideaEditor(studio: Studio, input: { prompt?: string; paperIds?: 
         stage: field(data, 'stage') as Idea['stage'],
       };
       const ideas = existing ? studio.project.ideas.map((i) => i.id === idea.id ? idea : i) : [idea, ...studio.project.ideas];
-      const ok = await studio.save({ ideas });
+      const ok = await studio.save({ ideas }, existing ? [] : idea.paperIds);
       if (!ok) formError(form, 'Could not save this idea. Your text is still here.');
       return ok;
     },
@@ -88,7 +88,7 @@ export function ideaEditor(studio: Studio, input: { prompt?: string; paperIds?: 
 function ideaNote(idea: Idea, studio: Studio): string {
   const sources = idea.paperIds.map((id) => {
     const doc = studio.byId.get(id);
-    return doc ? `- ${sourceLink(doc)}` : '- Source unavailable';
+    return doc ? `- ${sourceLink(doc, undefined, studio.options.libraryId)}` : '- Source unavailable';
   });
   return [
     `# ${studio.project.title} — Idea`, studio.project.question, idea.prompt ? `Prompt — ${idea.prompt}` : '',

@@ -2,9 +2,9 @@
    source list independently scrollable in wide panes. In a split, put the draft first. */
 .rs-writing {
   container: rs-writing / inline-size;
-  --writing-small: max(12px, calc(12px * var(--q-fs, 1)));
-  --writing-type: max(13px, calc(13px * var(--q-fs, 1)));
-  --writing-prose: max(16px, calc(16px * var(--q-fs, 1)));
+  --writing-small: var(--rs-fine);
+  --writing-type: var(--rs-type);
+  --writing-prose: var(--rs-lead);
   --writing-height: clamp(480px, calc(100dvh - 232px), 940px);
   color: var(--rs-ink);
   font-size: var(--writing-type);

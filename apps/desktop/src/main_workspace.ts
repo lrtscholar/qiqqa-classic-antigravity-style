@@ -75,7 +75,7 @@ import type { KnowledgeSubSuite } from './knowledge_productivity_suites';
 import { localYmd } from './date_local';
 import { html, setHtml } from './html_util';
 import { openOfficeStatsLabNow } from './main_suite_openers';
-import { loadHomeHubState, saveHomeHubState } from './qiqqa_start_hub_state';
+import { loadHomeHubState, persistHomeChanges } from './qiqqa_start_hub_state';
 import { countPapersReadSince } from './research_bus';
 import { withSuite } from './suite_loader';
 import { persistQiqqaConfigIfChosen } from './main_experience_mode';
@@ -85,6 +85,7 @@ import { doiUrl } from './doi_url';
 
 function renderSplitStudioView(container: HTMLElement) {
   const libraryId = state.activeLibraryId;
+  let openWord = state.wordDoc;
   mountSplitWorkspace(container, {
     libraryId: state.activeLibraryId,
     theme: state.theme === 'dark' ? 'dark' : 'light',
@@ -92,14 +93,16 @@ function renderSplitStudioView(container: HTMLElement) {
     docs: state.docs,
     notes: state.notesList,
     notebooks: state.notebooks,
-    wordDoc: state.wordDoc,
+    wordDoc: openWord,
     workbook: state.workbook,
     citationNet: state.liveCitationNet,
     wsState: state.splitWorkspace,
     onWordChange: (next) => {
       if (state.activeLibraryId !== libraryId) return;
+      if (state.wordDoc !== openWord) return setToast('Quick Word changed. Copy this edit before reopening the document.');
+      openWord = next;
       state.wordDoc = next;
-      saveWordDocToStorage(state.wordDoc);
+      void saveWordDocToStorage(state.wordDoc);
     },
     onWorkbookChange: (next) => {
       state.workbook = next;
@@ -135,9 +138,14 @@ export function renderWordTabView(container: HTMLElement) {
         <p data-word-choice-error role="alert"></p>
       </section>
     </div></div>`);
-    const choose = (copy: boolean) => {
-      if (state.activeLibraryId !== libraryId || !previous.choose(copy)) {
-        container.querySelector('[data-word-choice-error]')!.textContent = 'The document changed or could not be saved. Reopen Quick Word to try again.';
+    const choose = async (copy: boolean) => {
+      const prompt = container.querySelector('[data-word-choice-error]')!;
+      const current = () => prompt.isConnected && state.activeLibraryId === libraryId;
+      if (!current()) return;
+      const saved = await previous.choose(copy, current);
+      if (!current()) return;
+      if (!saved) {
+        prompt.textContent = 'The document changed or could not be saved. Reopen Quick Word to try again.';
         return;
       }
       renderWordTabView(container);
@@ -146,14 +154,17 @@ export function renderWordTabView(container: HTMLElement) {
     container.querySelector('[data-word-new]')!.addEventListener('click', () => choose(false));
     return;
   }
+  let openWord = state.wordDoc;
   mountWordEditorPane(container, {
     libraryId: state.activeLibraryId,
     docs: state.docs,
-    docModel: state.wordDoc,
+    docModel: openWord,
     onChange: (next) => {
       if (state.activeLibraryId !== libraryId) return;
+      if (state.wordDoc !== openWord) return setToast('Quick Word changed. Copy this edit before reopening the document.');
+      openWord = next;
       state.wordDoc = next;
-      saveWordDocToStorage(state.wordDoc);
+      void saveWordDocToStorage(state.wordDoc);
     },
     onToast: (msg) => setToast(msg),
   });
@@ -382,9 +393,10 @@ function renderPaneByDockTab(container: HTMLElement, tab: DockTab) {
         getDocExtra,
         (docId, page) => openDocInReader(docId, page),
         () => void handleGenerateAnnotationReport(),
-        (docs) => {
-          state.wordDoc.title = 'Qiqqa Annotation Report';
-          state.wordDoc.blocks = [
+        async (docs) => {
+          const copy = structuredClone(state.wordDoc);
+          copy.title = 'Qiqqa Annotation Report';
+          copy.blocks = [
             { kind: 'heading', level: 1, text: 'Qiqqa Annotation Report' },
             ...docs.flatMap((d) => [
               { kind: 'heading' as const, level: 2, text: `${d.title} (${d.year ?? 'n.d.'})` },
@@ -399,7 +411,7 @@ function renderPaneByDockTab(container: HTMLElement, tab: DockTab) {
               },
             ]),
           ];
-          saveWordDocToStorage(state.wordDoc);
+          if (!await saveWordDocToStorage(copy)) return;
           openToolMdiTab('word');
           setToast('Sent Annotation Report into built-in Word (.docx) editor.');
         },
@@ -452,12 +464,13 @@ function renderPaneByDockTab(container: HTMLElement, tab: DockTab) {
           setToast('Split PDF Reader (Left) | Synthesis Matrix (Right)');
         },
         onSendToIronCalc: (title, rows) => sendMatrixToIronCalcTab(title, rows),
-        onInsertIntoWord: (title, headers, rows, citekeys) => {
-          state.wordDoc.blocks.push(
+        onInsertIntoWord: async (title, headers, rows, citekeys) => {
+          const copy = structuredClone(state.wordDoc);
+          copy.blocks.push(
             { kind: 'heading', level: 2, text: title },
             { kind: 'table', rows: [headers, ...rows] }
           );
-          saveWordDocToStorage(state.wordDoc);
+          if (!await saveWordDocToStorage(copy)) return;
           if (citekeys.length > 0) {
             state.manuscriptBody += `\n\n// Literature Synthesis Matrix (${citekeys.map((k) => `@${k}`).join(' ')})`;
           }
@@ -472,22 +485,23 @@ function renderPaneByDockTab(container: HTMLElement, tab: DockTab) {
         docs: state.docs,
         getExtra: getDocExtra,
         onOpenDoc: (docId) => openDocInReader(docId),
-        onSendOutlineToWord: (markdownOutline, citekeys) => {
-          state.wordDoc.blocks.push({
+        onSendOutlineToWord: async (markdownOutline, citekeys) => {
+          const copy = structuredClone(state.wordDoc);
+          copy.blocks.push({
             kind: 'heading',
             level: 2,
             text: 'Questions–Claims–Evidence (QCE) Argument Outline',
           });
           for (const line of markdownOutline.split('\n').filter(Boolean)) {
             if (line.startsWith('### ')) {
-              state.wordDoc.blocks.push({ kind: 'heading', level: 3, text: line.slice(4) });
+              copy.blocks.push({ kind: 'heading', level: 3, text: line.slice(4) });
             } else if (line.startsWith('- ')) {
-              state.wordDoc.blocks.push({ kind: 'bullet', text: line.slice(2) });
+              copy.blocks.push({ kind: 'bullet', text: line.slice(2) });
             } else {
-              state.wordDoc.blocks.push({ kind: 'paragraph', text: line.replace(/\*\*/g, '') });
+              copy.blocks.push({ kind: 'paragraph', text: line.replace(/\*\*/g, '') });
             }
           }
-          saveWordDocToStorage(state.wordDoc);
+          if (!await saveWordDocToStorage(copy)) return;
           if (citekeys.length > 0) {
             state.manuscriptBody += `\n\n${markdownOutline}`;
           }
@@ -575,8 +589,8 @@ function renderPaneByDockTab(container: HTMLElement, tab: DockTab) {
               ? `Added @${brief.citekey} to the "Paper Briefs" database${res.createdDb ? ' (new database in the Notion suite)' : ''}.`
               : `Updated the brief in @${brief.citekey}'s row of "Paper Briefs"; your status, tags and other notes are unchanged.`;
           }),
-        onSendToMatrix: (docId, slot, text) => {
-          setSynthesisCellValue(docId, slot, text, true);
+        onSendToMatrix: async (docId, slot, text) => {
+          if (await setSynthesisCellValue(docId, slot, text, true, state.activeLibraryId) !== 'saved') return;
           recordResearchActivityPulse(1);
           setToast(`Pinned "${slot}" finding into Literature Synthesis Matrix.`);
         },
@@ -634,7 +648,7 @@ function renderPaneByDockTab(container: HTMLElement, tab: DockTab) {
           isCurrent: () => state.activeLibraryId === libraryId && state.docs === docs && container.isConnected,
           docs,
           onOpenDoc: (docId, page) => openDocInReader(docId, page),
-          onExportToMainWord: (blocks) => {
+          onExportToMainWord: async (blocks) => {
             if (libraryId !== state.activeLibraryId || state.docs !== docs) return;
             const copy = structuredClone(state.wordDoc);
             for (const b of blocks) {
@@ -645,12 +659,12 @@ function renderPaneByDockTab(container: HTMLElement, tab: DockTab) {
                 copy.blocks.push({ kind: 'paragraph', text: b.body });
               }
             }
-            if (!saveWordDocToStorage(copy)) return;
+            if (!await saveWordDocToStorage(copy)) return;
             recordResearchActivityPulse(2);
             openToolMdiTab('word', 'Word (.docx)', 'word', 'top-right');
             setToast('Exported Academic Writer Pro manuscript blocks into Main Word (.docx).');
           },
-          getSynthesisMatrix: () => loadSynthesisMatrixState(),
+          getSynthesisMatrix: () => loadSynthesisMatrixState(libraryId),
           getExtra: getDocExtra,
           getExtractionEffects: () => extractionEffectPapers(state.screeningPool, loadWorkflow(`review-${state.activeLibraryId}`)),
           getDocHighlights: (docId) => {
@@ -740,7 +754,7 @@ export function mountLazyV11Tab(container: HTMLElement, kind: 'open_discovery' |
             .join('\n\n'),
         manuscriptText: () => state.manuscriptBody,
         papersReadSince: (iso) => countPapersReadSince(iso),
-        onAddTodos: (items) => {
+        onAddTodos: async (items) => {
           const hh = loadHomeHubState();
           for (const it of items.slice().reverse()) {
             hh.todos.unshift({
@@ -754,7 +768,7 @@ export function mountLazyV11Tab(container: HTMLElement, kind: 'open_discovery' |
               createdAt: localYmd(),
             });
           }
-          saveHomeHubState(hh);
+          return persistHomeChanges(hh);
         },
         onOpenWriterPro: () => openOfficeStatsLabNow('writer'),
         onOpenDoc: (docId) => openDocInReader(docId),
