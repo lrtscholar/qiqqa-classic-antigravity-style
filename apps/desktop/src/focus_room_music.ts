@@ -73,6 +73,7 @@ export function bindMusic(dialog: HTMLDialogElement, actions: MusicActions) {
     const elapsed = musicTime(current), total = musicTime(seconds);
     if (find('elapsed').textContent !== elapsed) find('elapsed').textContent = elapsed;
     if (find('total').textContent !== total) find('total').textContent = total;
+    if (seconds <= 0 && document.activeElement === slider && queue.current) list.focus({ preventScroll: true });
     slider.disabled = seconds <= 0;
     slider.max = String(seconds);
     if (!slider.matches(':active')) slider.value = String(current);

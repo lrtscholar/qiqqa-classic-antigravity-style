@@ -186,7 +186,10 @@ function paintPanel(panel: HTMLElement): void {
     end.textContent = 'Finished';
   }
   panel.querySelector<HTMLElement>('[data-ff-retry]')!.hidden = !retryCompletion;
-  panel.querySelector<HTMLButtonElement>('[data-ff-reset]')!.disabled = !active || retryCompletion;
+  const reset = panel.querySelector<HTMLButtonElement>('[data-ff-reset]')!;
+  const disableReset = !active || retryCompletion;
+  if (disableReset && reset === document.activeElement) toggle.focus({ preventScroll: true });
+  reset.disabled = disableReset;
   const play = panel.querySelector<HTMLElement>('[data-ff-play]')!;
   const file = focusPlaylist.selected && focusPlaylist.current;
   play.textContent = playing ? file ? 'Pause' : 'Stop' : file && focusPlaylist.position ? 'Resume' : 'Play';

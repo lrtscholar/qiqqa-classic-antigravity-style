@@ -92,7 +92,8 @@ test('one room and Home clock, keyboard exit, panel toggle, settings and layout 
   await expect(ui.locator('[data-ff-goal]')).toBeFocused();
   await ui.getByLabel('Show goal beside the timer').uncheck();
   await expect(reminder).toBeHidden();
-  await ui.locator('[data-ff-reset]').click();
+  await ui.locator('[data-ff-reset]').press('Enter');
+  await expect(ui.locator('[data-ff-toggle]')).toBeFocused();
   await ui.getByRole('button', { name: 'Break', exact: true }).click();
   await expect(ui.getByRole('timer')).toHaveText('05:00');
   await ui.getByRole('combobox', { name: 'Scenery' }).selectOption('plain');
@@ -259,6 +260,22 @@ test('a bad track cannot skip into autoplay, a good track advances and the last 
   await expect(ui.locator('[data-fr-elapsed]')).toHaveText('0:00');
   expect(pageErrors).toEqual([]);
   expect(externalRequests).toEqual([]);
+});
+
+test('automatic track advance keeps keyboard focus when seeking becomes unavailable', async ({ page, pageErrors }) => {
+  await boot(page);
+  await enter(page);
+  const ui = room(page);
+  const queue = ui.locator('[data-fr-queue]'), seek = ui.locator('[data-fr-seek]');
+  await ui.locator('[data-fr-files]').setInputFiles([track('First.wav', 2.5), track('Last.wav', 30)]);
+  await ui.locator('[data-ff-play]').click();
+  await expect(seek).toBeEnabled();
+  await seek.focus();
+  await expect(queue).toHaveValue('1', { timeout: 12_000 });
+  await expect(seek).toBeEnabled();
+  await expect(queue).toBeFocused();
+  await ui.locator('[data-ff-play]').click();
+  expect(pageErrors).toEqual([]);
 });
 
 test('keyboard track changes at either end keep focus in the music queue', async ({ page, pageErrors }) => {
