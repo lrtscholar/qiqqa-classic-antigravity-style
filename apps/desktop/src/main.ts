@@ -189,7 +189,7 @@ bindAppShell({
 // ============================================================================
 
 if (isPortalWindowMode()) {
-  void mountTearOffPortalWindow();
+  void mountTearOffPortalWindow((id, file) => docExtraStore.savedPdfPassword(id, file));
 } else {
   window.addEventListener('keydown', handleGlobalKeydown);
   window.addEventListener('folio:draft-discarded', () => {

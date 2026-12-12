@@ -83,6 +83,22 @@ test('an equal-size different PDF owns its own OCR, marks, password, name and ou
   assert.equal(readableDocExtra({ otherPdfFiles: { constructor: {} } }), false);
 });
 
+test('a portal retrieves only the saved matching password without changing the displayed file', () => {
+  records.set(key, JSON.stringify({ a: extra({
+    browserPdfId: 'first', pdfPassword: 'original', otherPdfFiles: { second: { pdfPassword: 'replacement' } },
+  }) }));
+  const store = new DocExtraStore(key);
+  store.records.a.pdfPassword = 'pending';
+  assert.equal(store.savedPdfPassword('a', 'first'), 'original');
+  assert.equal(store.savedPdfPassword('a', 'second'), 'replacement');
+  assert.equal(store.savedPdfPassword('a', 'third'), undefined);
+  assert.equal(store.savedPdfPassword('a', '__proto__'), undefined);
+  assert.equal(store.savedPdfPassword('absent', 'first'), undefined);
+  assert.equal(store.records.a.browserPdfId, 'first');
+  assert.equal(store.records.a.pdfPassword, 'pending');
+  assert.equal(writes, 0);
+});
+
 test('Research Bus snapshots see only committed marks for the newly selected file', () => {
   const store = new DocExtraStore(key);
   store.selectFile('a', 'first', true);

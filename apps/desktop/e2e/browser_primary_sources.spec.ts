@@ -1,8 +1,8 @@
 import type { Page } from '@playwright/test';
-import { boot, clickToolbarButton, expect, test } from './fixtures';
+import { audit, AUDIT_SCRIPT, boot, clickToolbarButton, expect, expectAccessible, test } from './fixtures';
 import { pdfWithText } from './native_library_fixture';
 import {
-  details, inspect, layer, nativePdfPair, original, originalText, papers, promote, saved, setup,
+  details, inspect, layer, nativePdfPair, original, originalText, otherWindow, papers, promote, saved, setup,
   supplement, supplementText, underline,
 } from './browser_primary_fixture';
 
@@ -364,6 +364,139 @@ for (const native of [false, true]) {
       await page.locator('#pr-jump-portal').click();
       await expect(page.locator('#pr-page-input')).toHaveValue('2');
       await expect(page.locator('[data-pdf-text-layer="2"] span').first()).toBeInViewport();
+    }
+    expect(pageErrors).toEqual([]);
+  });
+}
+
+test('direct evidence from a selection across pages lets the reader choose one exact passage', async ({ page, pageErrors }) => {
+  await setup(page, supplement, report);
+  const { fileId } = await saved(page);
+  await open(page, start);
+  await select(page, start, end, 2);
+  await popup(page);
+  await page.getByRole('button', { name: 'Save as evidence in Research Studio' }).click();
+  await expect(page.locator('.aug-popup-menu button')).toHaveText(['Page 1 · ' + start, 'Page 2 · ' + end]);
+  await page.getByRole('button', { name: 'Page 2 · ' + end, exact: true }).click();
+  const form = page.locator('#rs-editor form');
+  await expect(form.locator('[name=text]')).toHaveValue(end);
+  await expect(form.locator('[name=page]')).toHaveValue('2');
+  await form.getByRole('button', { name: 'Save evidence' }).click();
+  await expect(form).toHaveCount(0);
+  expect(await evidence(page)).toMatchObject({ text: end, page: 2, pdfId: fileId, kind: 'Direct quote' });
+  expect(pageErrors).toEqual([]);
+});
+
+async function previewFigure(page: Page) {
+  await open(page, 'Figure 2');
+  expect(await select(page, 'Figure 2')).toBe('Figure 2');
+  await page.keyboard.press('Alt+Enter');
+  await expect(page.locator('#reader-portal-pop')).toContainText(caption);
+  return page.locator('[data-rp-pin]');
+}
+
+test('a portal preview cannot write to a replacement PDF after a missed peer update', async ({ page, pageErrors }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(window, 'BroadcastChannel', { value: undefined });
+    window.addEventListener('storage', (event) => event.stopImmediatePropagation(), true);
+  });
+  await setup(page, supplement, illustrated);
+  const peer = await otherWindow(page, pageErrors);
+  const pin = await previewFigure(page);
+  await promote(peer);
+  await expect(peer.locator('#status-toast')).toContainText('now the primary file');
+  await pin.click();
+  await expect(page.locator('#status-toast')).toContainText('Another tab changed the same paper');
+  await expect(pin).toBeEnabled();
+  await page.reload();
+  await loaded(page);
+  await inspect(page);
+  await open(page, supplementText);
+  await showPins(page);
+  await expect(page.locator('[data-portal-idx]')).toHaveCount(0);
+  await peer.close();
+  expect(pageErrors).toEqual([]);
+});
+
+for (const native of [false, true]) {
+  test('a ' + (native ? 'native' : 'browser') +
+    ' portal window opens the selected file and rejects stale or out-of-range requests', async ({ page, pageErrors }) => {
+    let id: string, fileId: string;
+    if (native) {
+      ({ id, pdfId: fileId } = await nativePdfPair(page, illustrated));
+      await boot(page);
+      await loaded(page, true);
+      await inspect(page);
+    } else {
+      await page.context().addInitScript(AUDIT_SCRIPT);
+      await page.context().route(/^https?:\/\/(?!127\.0\.0\.1|localhost)/,
+        (route) => route.abort('internetdisconnected'));
+      await setup(page, supplement, illustrated);
+      ({ id, fileId } = await saved(page));
+    }
+    const pin = await previewFigure(page);
+    await pin.click();
+    await expect(page.locator('#status-toast')).toContainText('Pinned Figure 2');
+    await showPins(page);
+    const button = page.locator('[data-open-portal]');
+    let portal: Page;
+    if (native) {
+      await button.click();
+      await expect(page.locator('#status-toast')).toContainText('Opened a portal window on page 2');
+      const args = await page.evaluate(() => JSON.parse(sessionStorage.getItem('portal-window')!));
+      expect(args).toMatchObject({ targetDocId: id, fileId, page: 2, libraryId: 'library-native' });
+      expect(args.portalId).toContain(fileId);
+      const params = new URLSearchParams({
+        view: 'portal', lib: args.libraryId, doc: args.targetDocId, file: args.fileId, page: String(args.page),
+      });
+      portal = page;
+      await portal.goto('/?' + params);
+    } else {
+      const opened = page.waitForEvent('popup');
+      await button.click();
+      portal = await opened;
+      portal.on('pageerror', (error) => pageErrors.push(error.message));
+    }
+    await expect(portal.locator('#pw-text')).toContainText(caption);
+    const link = new URL(portal.url());
+    expect(link.searchParams.get('file')).toBe(fileId);
+    expect(link.searchParams.get('doc')).toBe(id);
+    await expect(portal.locator('#pw-page')).toHaveText('p.2 / 2');
+    await expect(portal.locator('#pw-next')).toBeDisabled();
+    await portal.locator('#pw-prev').click();
+    await expect(portal.locator('#pw-text')).toContainText('See Figure 2 for results.');
+    await expect(portal.locator('#pw-prev')).toBeDisabled();
+    await expect(portal.locator('#pw-next')).toBeFocused();
+    await portal.keyboard.press('Enter');
+    await expect(portal.locator('#pw-text')).toContainText(caption);
+    await expect(portal.locator('#pw-prev')).toBeFocused();
+    await portal.setViewportSize({ width: 400, height: 640 });
+    expectAccessible(await audit(portal), 'Portal window');
+    const width = await portal.locator('#pw-canvas').evaluate((el) => el.clientWidth);
+    await portal.locator('#pw-zin').click();
+    await expect(portal.locator('#pw-text')).toContainText(caption);
+    expect(await portal.locator('#pw-canvas').evaluate((el) => el.clientWidth)).toBeGreaterThan(width);
+    await portal.locator('#pw-theme').click();
+    await expect(portal.locator('#pw-text')).toContainText(caption);
+    expectAccessible(await audit(portal), 'Dark portal window');
+    for (const [key, value, message] of [
+      ['page', '19', 'Page 19 is outside this PDF'], ['lib', 'another-library', 'Could not open this portal'],
+      ['file', 'file-incorrect', 'no longer the primary file'],
+    ]) {
+      const stale = new URL(link);
+      stale.searchParams.set(key, value);
+      await portal.goto(stale.toString());
+      await expect(portal.getByRole('alert')).toContainText(message);
+      await expect(portal.locator('#pw-canvas')).toHaveCount(0);
+    }
+    if (!native) {
+      await inspect(page);
+      await promote(page);
+      await expect(page.locator('#status-toast')).toContainText('now the primary file');
+      await portal.goto(link.toString());
+      await expect(portal.getByRole('alert')).toContainText('no longer the primary file');
+      await expect(portal.locator('#pw-canvas')).toHaveCount(0);
+      await portal.close();
     }
     expect(pageErrors).toEqual([]);
   });

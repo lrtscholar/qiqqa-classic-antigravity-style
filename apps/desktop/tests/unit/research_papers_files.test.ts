@@ -1,6 +1,6 @@
 import { strict as assert } from 'node:assert';
 import { afterEach, beforeEach, test } from 'node:test';
-import type { DocRecord } from '../../src/bridge.ts';
+import { mapNativeDocToRecord, type DocRecord } from '../../src/bridge.ts';
 import { mergeBrowserUpdate, selectBrowserPortals, storedVersion } from '../../src/browser_library_store.ts';
 import { SEED_DOCUMENTS } from '../../src/data.ts';
 import { resetLocalStoreForTests } from '../../src/local_store.ts';
@@ -58,6 +58,15 @@ test('native pages require the displayed hash, even after the same document open
   // Browser files saved before file IDs were introduced still have the original identity.
   assert.equal(pdfSourceAvailable({ ...a, browserStoredPdf: true }, { page: 1 }), true);
   assert.equal(pdfSourceAvailable({ ...a, browserStoredPdf: true, browserPdfId: 'revision' }, { page: 1 }), false);
+});
+
+test('a multipage native catalog row does not invent a figure before the saved targets load', () => {
+  const row = mapNativeDocToRecord({
+    id: 'native', library_id: library, doc_kind: 'pdf', content_blake3: hashA, page_or_spine_cnt: 3,
+    title: 'A multi-page report', authors_display: '', year: null, venue: '', doi: null, arxiv_id: null,
+    citekey: null, abstract_text: '', reading_stage: 'Unread', rating: 0, is_favourite: false,
+  }, []);
+  assert.deepEqual(row.portals, []);
 });
 
 test('a native file switch archives unverified marks, source names and credentials without relabelling them', () => {

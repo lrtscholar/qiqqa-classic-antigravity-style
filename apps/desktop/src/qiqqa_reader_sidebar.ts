@@ -268,8 +268,8 @@ export function wireLeftSidebarLinks(rv: ReaderSession) {
     rs.showPortalSplit = false;
     ctx.onRerender();
   });
-  container.querySelector('#pr-popout-portal')?.addEventListener('click', () =>
-    ctx.onPopOutPortal(doc, doc.portals[rs.activePortalIdx]?.page ?? rs.page)
+  container.querySelectorAll('#pr-popout-portal, [data-open-portal]').forEach((button) =>
+    button.addEventListener('click', () => ctx.onPopOutPortal(doc, doc.portals[rs.activePortalIdx]?.page ?? rs.page))
   );
   container.querySelector('#pr-jump-portal')?.addEventListener('click', () => {
     const page = doc.portals[rs.activePortalIdx]?.page;
