@@ -2,12 +2,11 @@
 // The draft comes from a local formula model (Deep OCR "Formula Recognition") when the user has
 // turned Deep OCR on, else from the region's text layer or local OCR; the dialog says which.
 import type { DocRecord } from './bridge';
-import { copyTextReporting } from './copy_text';
 import { loadDeepOcrSettings, runDeepOcrOnImage } from './deep_ocr';
 import { html, rawHtml, safeUrl, setHtml } from './html_util';
 import { runLocalCanvasOcr } from './pdf_reader';
 import { emitReaderClip } from './reader_clip_events';
-import { makeReaderClip } from './reader_copy';
+import { copyReaderText, makeReaderClip } from './reader_copy';
 import { cleanModelLatex, latexDraftFromText } from './reader_equation_core';
 import type { QiqqaReaderCtx } from './qiqqa_reader_types';
 
@@ -150,13 +149,11 @@ export function openEquationCropDialog(
   };
   modal.querySelector('#eq-copy')?.addEventListener('click', () => {
     if (!needTex()) return;
-    emitReaderClip(clip());
-    void copyTextReporting(ta.value.trim(), 'Copied LaTeX', ctx.onToast);
+    copyReaderText(clip(), ta.value.trim(), 'Copied LaTeX', ctx.onToast);
   });
   modal.querySelector('#eq-copy-md')?.addEventListener('click', () => {
     if (!needTex()) return;
-    emitReaderClip(clip());
-    void copyTextReporting(`$$${ta.value.trim()}$$`, 'Copied $$LaTeX$$ for Markdown', ctx.onToast);
+    copyReaderText(clip(), `$$${ta.value.trim()}$$`, 'Copied $$LaTeX$$ for Markdown', ctx.onToast);
   });
   modal.querySelector('#eq-clip-note')?.addEventListener('click', () => {
     if (!needTex()) return;
@@ -165,8 +162,8 @@ export function openEquationCropDialog(
   });
   modal.querySelector('#eq-stack')?.addEventListener('click', () => {
     if (!needTex()) return;
-    emitReaderClip(clip());
-    ctx.onToast(`Added equation (p.${page}) to the Clipboard Stack`);
+    const accepted = emitReaderClip(clip());
+    ctx.onToast(accepted ? `Added equation (p.${page}) to the Clipboard Stack` : 'Equation not saved to the stack. Use Copy LaTeX or retry.');
   });
   modal.querySelector('#eq-deep')?.addEventListener('click', () => void runDeep());
   ta.focus();

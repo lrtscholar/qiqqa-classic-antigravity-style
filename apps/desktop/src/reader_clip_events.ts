@@ -29,6 +29,10 @@ export interface ReaderClip {
 
 export const READER_CLIP_EVENT = 'folio:clip';
 
+// A native copy bubbles from the reader to the shell. Carry only the event's
+// disposition to that listener, never stage the same passage twice.
+export const readerCopies = new WeakMap<ClipboardEvent, boolean>();
+
 /** folio://doc/<id>?page=N link, matching research_bus_core's provenance format. */
 export function readerProvenanceUrl(docId: string, page: number): string {
   const p = Math.max(1, Math.floor(page) || 1);

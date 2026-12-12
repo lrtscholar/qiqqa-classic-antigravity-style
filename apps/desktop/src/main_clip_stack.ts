@@ -31,7 +31,8 @@ import { openClipPicker } from './clip_stack_picker';
 import { nativeSaveWarning } from './native_close';
 import { captureClip, commitClipStack, getClipStack, clipClosePending, subscribeClipStack, unsavedClips } from './clip_stack_store';
 import { copyQueueHead, renderClipStackPane } from './clip_stack_view';
-import { copyText, onTextCopied } from './copy_text';
+import { copyText, onTextCopied, type CopyOrigin } from './copy_text';
+import { readerCopies } from './reader_clip_events';
 import { openStudioModal } from './ui_modal';
 import { html, setHtml } from './html_util';
 import { withSuite } from './suite_loader';
@@ -53,8 +54,6 @@ function setLastField(next: FieldMemo | null): void {
   lastField = next;
   if (changed) for (const cb of [...cursorListeners]) cb();
 }
-/** True while the Clipboard Stack itself writes the clipboard, so its own copies are not recorded. */
-let internalCopy = false;
 
 function isClipUi(el: Element | null): boolean {
   return Boolean(el?.closest('.cs-pane, #cs-picker'));
@@ -237,7 +236,15 @@ function record(input: ClipInput, via: 'copy' | 'explicit' | 'event', at = Date.
 }
 
 function onCopyEvent(e: ClipboardEvent): void {
-  if (internalCopy) return;
+  const reader = readerCopies.get(e);
+  if (reader !== undefined) {
+    readerCopies.delete(e);
+    if (reader && automaticClipMode() === 'collection' && e.clipboardData) {
+      e.clipboardData.setData('text/plain', collectionText());
+      e.preventDefault();
+    }
+    return;
+  }
   const target = e.target instanceof Element ? e.target : null;
   const field = selectingTextField(document.activeElement);
   const anchor = window.getSelection()?.anchorNode ?? null;
@@ -258,10 +265,14 @@ function onCopyEvent(e: ClipboardEvent): void {
   }
 }
 
-function onProgrammaticCopy(text: string): void {
-  if (internalCopy) return;
+function onProgrammaticCopy(text: string, origin: CopyOrigin): void {
+  if (origin === 'internal') return;
   const mode = automaticClipMode();
   if (!mode) return;
+  if (origin === 'reader-captured') {
+    if (mode === 'collection') void writeInternal(collectionText());
+    return;
+  }
   const ctx = contextAt(document.activeElement);
   if (looksLikeCitation(text)) ctx.contentType = 'citation';
   const got = record({ ...ctx, text }, 'copy');
@@ -335,14 +346,9 @@ export function addSelectionToClipStackNow(): void {
 }
 
 async function writeInternal(text: string): Promise<boolean> {
-  internalCopy = true;
-  try {
-    const res = await copyText(text);
-    if (!res.ok) setToast(`Could not copy to the clipboard: ${res.error}`);
-    return res.ok;
-  } finally {
-    internalCopy = false;
-  }
+  const res = await copyText(text, undefined, 'internal');
+  if (!res.ok) setToast(`Could not copy to the clipboard: ${res.error}`);
+  return res.ok;
 }
 
 /** FIFO queue: a paste inside Folio of the clip on the clipboard moves the queue to the next clip. */
