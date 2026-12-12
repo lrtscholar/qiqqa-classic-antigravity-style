@@ -58,7 +58,7 @@
 .zl-sort2 { display: inline-flex; align-items: center; gap: 4px; }
 .zl-select { min-height: 24px; font: inherit; color: var(--q-text); background: var(--q-surface); border: 1px solid var(--q-verydark); border-radius: 4px; }
 .zl-items { flex: 1 1 auto; min-height: 0; overflow: auto; }
-.zl-table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+.zl-table { width: 100%; min-width: 28em; border-collapse: collapse; table-layout: fixed; }
 .zl-table thead th { position: sticky; top: 0; z-index: 1; background: var(--q-light); border-bottom: 1px solid var(--q-veryverydark); padding: 0; text-align: left; }
 .zl-th-title { width: auto; }
 .zl-th-author { width: 22%; }
@@ -77,7 +77,8 @@
 .zl-twisty-spacer, .zl-indent { flex: 0 0 24px; display: inline-block; width: 24px; }
 .zl-child { background: var(--q-surface); }
 .zl-child .zl-td { border-bottom-color: transparent; }
-.zl-child td { display: flex; align-items: center; padding: 0 6px; }
+.zl-child td { padding: 0 6px; }
+.zl-child-content { display: flex; align-items: center; }
 .zl-child-btn {
   display: inline-flex; align-items: center; gap: 6px; min-height: 24px; min-width: 0; max-width: 100%; padding: 0 6px; border: none; border-radius: 4px;
   background: transparent; color: var(--q-text); font: inherit; cursor: pointer; text-align: left;

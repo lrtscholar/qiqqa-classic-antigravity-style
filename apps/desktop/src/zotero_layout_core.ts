@@ -4,6 +4,7 @@
 // the notes linked to a paper. Saved per install in folio_library_layout_v1.
 
 import type { DocRecord } from './bridge';
+import type { IconName } from './icons';
 import { creatorsOf, formatItemDate, itemDateSortKey, itemOf, naturalCompare } from './csl_item';
 import { asRecord, loadLocalJson, readLocal, saveLocalJson } from './local_store';
 import type { DocExtraUserMeta } from './qiqqa_doc_extra';
@@ -29,14 +30,14 @@ export const ZOTERO_SORT_FIELDS: { id: ZoteroSortField; label: string }[] = [
 
 export type ItemPaneSectionId = 'info' | 'abstract' | 'attachments' | 'notes' | 'libraries' | 'tags' | 'related';
 
-export const ITEM_PANE_SECTIONS: { id: ItemPaneSectionId; label: string; icon: string }[] = [
-  { id: 'info', label: 'Info', icon: 'ⓘ' },
-  { id: 'abstract', label: 'Abstract', icon: '¶' },
-  { id: 'attachments', label: 'Attachments', icon: '📎' },
-  { id: 'notes', label: 'Notes', icon: '🗒' },
-  { id: 'libraries', label: 'Libraries and Collections', icon: '🗀' },
-  { id: 'tags', label: 'Tags', icon: '🏷' },
-  { id: 'related', label: 'Related', icon: '🔗' },
+export const ITEM_PANE_SECTIONS: { id: ItemPaneSectionId; label: string; icon: IconName }[] = [
+  { id: 'info', label: 'Info', icon: 'info' },
+  { id: 'abstract', label: 'Abstract', icon: 'report' },
+  { id: 'attachments', label: 'Attachments', icon: 'paperclip' },
+  { id: 'notes', label: 'Notes', icon: 'notes' },
+  { id: 'libraries', label: 'Libraries and Collections', icon: 'folder' },
+  { id: 'tags', label: 'Tags', icon: 'tag' },
+  { id: 'related', label: 'Related', icon: 'related' },
 ];
 
 export interface ZoteroLayoutPrefs {
