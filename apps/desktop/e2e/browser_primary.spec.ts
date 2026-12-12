@@ -390,6 +390,47 @@ test('Writing identities retain the Reader file through Evidence, Notes, Writer 
   expect(pageErrors).toEqual([]);
 });
 
+test('Writing retains the Reader file behind a bulleted Stack locator through undo and promotion', async ({ page, pageErrors }) => {
+  await page.context().addInitScript(() => {
+    let text = '';
+    Object.defineProperty(navigator, 'clipboard', { value: {
+      writeText: async (value: string) => { text = value; }, readText: async () => text,
+    } });
+  });
+  await setup(page);
+  const before = await saved(page);
+  await page.locator('#att-p-open').click();
+  await expect(layer(page)).toContainText(originalText);
+  await copyReaderText(page);
+  await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('folio_clip_stack_v1') ?? '{}').clips?.[0]?.sourcePdfId))
+    .toBe(before.fileId);
+  await runPaletteAction(page, 'Research Studio · Project draft');
+  const draft = page.locator('.rs-writing-editor');
+  await draft.press('Control+Shift+v');
+  await page.locator('#cs-picker-format').selectOption('bulleted');
+  await page.locator('#cs-picker-q').press('Enter');
+  await expect(draft).toHaveValue(/\[@test, p\. 1\]/);
+  await draft.press('Control+a');
+  await draft.press('Backspace');
+  await draft.press('Control+z');
+  await page.locator('[data-rw-preview]').click();
+  const source = page.locator('.rs-writing-preview [data-rw-open]');
+  await expect(source).toHaveAttribute('data-rw-pdf', before.fileId);
+  await expect(source).toHaveAttribute('data-rw-page', '1');
+  await page.locator('[data-rw-note]').click();
+  await expect(page.locator('#obs-live-preview [data-folio-prov]')).toHaveAttribute('data-folio-prov', new RegExp('pdf=' + before.fileId));
+  await inspect(page);
+  await promote(page);
+  await expect(page.locator('#status-toast')).toContainText('now the primary file');
+  await page.reload();
+  await expect(page.locator('#status-toast')).toContainText('Loaded 1 reference');
+  await runPaletteAction(page, 'Research Studio · Project draft');
+  await page.locator('[data-rw-preview]').click();
+  await expect(page.locator('.rs-writing-preview')).toContainText('Original PDF unavailable');
+  await expect(source).toHaveCount(0);
+  expect(pageErrors).toEqual([]);
+});
+
 test('a Reader clip keeps its PDF through a swap and can become Evidence when that file returns', async ({ page, pageErrors }) => {
   await setup(page);
   const before = await saved(page);

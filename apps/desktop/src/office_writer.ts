@@ -10,7 +10,8 @@ import { commentAnchor, commentRange, rebaseComments, type CommentAnchor } from 
 import { moveWriterSection, renderWriterBinder } from './office_writer_binder';
 import { writerToWord } from './word_transfer';
 import { appendWriterMarkdown } from './office_clip_target';
-import { editBindings, editCaptures, inputReplacement, portableMarkdown, replaceWriterBody, snapshotWriterBody, textEdit, watchWritingInput, type Replacement } from './writing_ranges';
+import { editBindings, editCaptures, inputReplacement, portableMarkdown, replaceWriterBody, snapshotWriterBody, textEdit, type Replacement } from './writing_ranges';
+import { insertWritingText, watchWritingHistory } from './writing_history';
 import { renderRrLetterStudio } from './office_writer_rr';
 import { followUntrackedEdit, recordLiveEdit, resolveWriterChange } from './office_writer_track';
 import { fmtNum } from './office_math';
@@ -439,11 +440,11 @@ export function renderWriterSubSuite(
             <label>Authors<br/><input class="is-0466783 aos-input" id="aos-w-authors" value="${w.authors}" /></label>
             <label>Affiliation &amp; Grant Note<br/><input class="is-0466783 aos-input" id="aos-w-affil" value="${w.affiliation}" /></label>
             <label class="is-4ddcfbe">Structured Abstract<br/>
-              <textarea class="is-fdf3e31 aos-textarea" id="aos-w-abs" aria-label="Structured abstract" rows="2">${w.abstractText}</textarea>
+              <textarea class="is-fdf3e31 aos-textarea" id="aos-w-abs" aria-label="Structured abstract" rows="2"></textarea>
             </label>
           </div>
           <div class="is-2e00326 aos-muted">${tplMeta.summary}</div>
-          <textarea class="aos-ms-editor" id="aos-w-body-ta" aria-label="Manuscript body (Markdown)" spellcheck="true">${w.bodyMarkdown}</textarea>
+          <textarea class="aos-ms-editor" id="aos-w-body-ta" aria-label="Manuscript body (Markdown)" spellcheck="true"></textarea>
         </div>
 
         <!-- Visual KaTeX Equation Builder Palette -->
@@ -663,15 +664,11 @@ export function renderWriterSubSuite(
     if (!event) rerenderAll();
   };
   const insertAtCursor = (snippet: string) => {
-    const start = bodyTa ? bodyTa.selectionStart : w.bodyMarkdown.length;
-    const end = bodyTa ? bodyTa.selectionEnd : start;
-    cursor.selection = { start: start + snippet.length, end: start + snippet.length };
-    applyBody(w.bodyMarkdown.slice(0, start) + snippet + w.bodyMarkdown.slice(end), { start, end, replacement: snippet });
+    if (!bodyTa || !snippet) return;
+    const edit = { start: bodyTa.selectionStart, end: bodyTa.selectionEnd, replacement: snippet };
+    insertWritingText(bodyTa, { edit, captured: [] });
   };
 
-  bodyTa?.addEventListener('input', (event) => {
-    applyBody(bodyTa.value, inputReplacement(w.bodyMarkdown, bodyTa.value, event, w.captured), event);
-  });
   const rememberSelection = () => {
     if (bodyTa) cursor.selection = { start: bodyTa.selectionStart, end: bodyTa.selectionEnd };
   };
@@ -686,17 +683,42 @@ export function renderWriterSubSuite(
     }
   });
   if (bodyTa) {
-    watchWritingInput(bodyTa);
+    // Initial newlines are significant to the source spans and are stripped by HTML parsing.
+    bodyTa.value = w.bodyMarkdown;
+    const history = watchWritingHistory(bodyTa, () => ({
+      captured: w.captured, bindings: w.bindings,
+      review: structuredClone({ trackedChanges: w.trackedChanges, marginComments: w.marginComments, pending: cursor.pending }),
+    }), ctx.onToast);
+    bodyTa.addEventListener('input', (event) => {
+      const restored = history.restored(event);
+      if (restored) {
+        if (restored.review) {
+          w.trackedChanges = restored.review.trackedChanges;
+          w.marginComments = restored.review.marginComments;
+          cursor.pending = restored.review.pending;
+        } else {
+          followUntrackedEdit(w.trackedChanges, w.bodyMarkdown, bodyTa.value);
+          rebaseComments(w.marginComments, w.bodyMarkdown, bodyTa.value, textEdit(w.bodyMarkdown, bodyTa.value));
+        }
+        w.bodyMarkdown = bodyTa.value;
+        w.bindings = restored.bindings;
+        w.captured = restored.captured;
+        saveState(state);
+      } else applyBody(bodyTa.value, inputReplacement(w.bodyMarkdown, bodyTa.value, event, w.captured), event);
+      rememberSelection();
+      refreshBinder?.();
+    });
     bodyTa.setSelectionRange(cursor.selection.start, cursor.selection.end);
   }
 
   // Binder: outline with word counts, jump, and section moves.
   const binderHost = stage.querySelector<HTMLElement>('#aos-w-binder');
+  let refreshBinder: (() => void) | undefined;
   if (binderHost) {
-    renderWriterBinder(
+    refreshBinder = renderWriterBinder(
       binderHost,
       {
-        getBody: () => w.bodyMarkdown, captured: w.captured,
+        getBody: () => w.bodyMarkdown, getCaptures: () => w.captured,
         move: (from, to, note) => {
           if (!isCurrent() || !moveWriterSection(w, from, to)) return ctx.onToast('Choose two sibling sections in the same chapter.');
           cursor.pending = undefined;
@@ -726,7 +748,7 @@ export function renderWriterSubSuite(
     // A pointer click moves focus before it fires. Rebuilding the toolbar
     // during that transition swallows Retry, Discard and other commands.
     if (document.getElementById('cs-picker') || (event.relatedTarget instanceof Element &&
-      event.relatedTarget.closest('.aos-root button, [data-unsaved-file], .cs-pane, .cs-picker, #aos-w-abs'))) return;
+      event.relatedTarget.closest('.aos-root button, [data-unsaved-file], .cs-pane, .cs-picker, #aos-w-abs, #aos-w-binder'))) return;
     rerenderAll();
   });
 
@@ -747,14 +769,16 @@ export function renderWriterSubSuite(
   });
   const absTa = stage.querySelector<HTMLTextAreaElement>('#aos-w-abs');
   if (absTa) {
+    absTa.value = w.abstractText;
     // Grow the abstract box to whole lines of its text (up to 10), so no line is ever cut in half.
     fitTextareaToLines(absTa, 2, 10);
-    watchWritingInput(absTa);
+    const history = watchWritingHistory(absTa, () => ({ captured: w.abstractCaptured, bindings: w.abstractBindings }), ctx.onToast);
     absTa.addEventListener('input', (event) => {
-      w.abstractBindings = editBindings(w.abstractText, absTa.value, w.abstractBindings, event, undefined, w.abstractCaptured);
-      w.abstractCaptured = editCaptures(w.abstractText, absTa.value, w.abstractCaptured, event);
+      const restored = history.restored(event);
+      const bindings = restored ? restored.bindings : editBindings(w.abstractText, absTa.value, w.abstractBindings, event, undefined, w.abstractCaptured);
+      w.abstractCaptured = restored ? restored.captured : editCaptures(w.abstractText, absTa.value, w.abstractCaptured, event);
       w.abstractText = absTa.value;
-      w.abstractBindings = bindCitations(w.abstractText, w.abstractCaptured, w.abstractBindings, scope, true);
+      w.abstractBindings = restored ? bindings : bindCitations(w.abstractText, w.abstractCaptured, bindings, scope, true);
       fitTextareaToLines(absTa, 2, 10);
       saveState(state);
     });

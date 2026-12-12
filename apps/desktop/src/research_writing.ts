@@ -6,9 +6,10 @@ import { downloadBlobFile } from './home_pro_util';
 import { html, setHtml, type SafeHtml } from './html_util';
 import { icon } from './icons';
 import { isSampleDoc } from './sample_library';
-import { writingInlineParts } from './writing_citations';
+import { citationLocator, writingInlineParts } from './writing_citations';
 import { bindingIndex, bindCitations, matchesBinding } from './writing_bindings';
-import { editBindings, type CitationBinding, type SourceTransfer, editCaptures, portableMarkdown, sliceCaptures, verifiedCaptures, watchWritingInput, type TextRange } from './writing_ranges';
+import { editBindings, type CitationBinding, editCaptures, portableMarkdown, sliceCaptures, transferAt, verifiedCaptures, type TextRange } from './writing_ranges';
+import { insertWritingText, watchWritingHistory } from './writing_history';
 import {
   STANCE_LABELS, analyzeDraft, argumentPlan, citationProblem, evidenceMarkdown, insertionText,
   isSourceExcerpt, keyCorrection, draftForNotes, sourceInsertionPoint, writingBlocks, writingCatalog, writingCitation,
@@ -45,6 +46,7 @@ const PAGE_SIZE = 20;
 // Keep one programmatic edit per library/project for this session. A remount loses
 // the textarea's native undo stack, and setRangeText does not create an undo item.
 interface WritingEdit {
+  id: symbol;
   before: string;
   after: string;
   beforeCaptured?: TextRange[];
@@ -71,6 +73,18 @@ function countLabel(n: number, what: string): string {
 function previewLine(line: string, catalog: WritingCatalog, captured: TextRange[], atBlock: number,
   bindings: Map<number, CitationBinding>): SafeHtml {
   const parts = writingInlineParts(line, 0, captured);
+  // A Stack locator such as [@Key, p. 2] shares its closing bracket with
+  // the key. Move the opening bracket inside the button too, without
+  // changing @key offsets or consuming delimiters from captured text.
+  for (const [i, part] of parts.entries()) {
+    const left = parts[i - 1], right = parts[i + 1];
+    if (part.kind !== 'citation' || !part.text.startsWith('@') || left?.kind !== 'text' ||
+      left.end !== part.start || !left.text.endsWith('[') || right?.kind !== 'text' ||
+      right.start !== part.end || !citationLocator(right.text)?.inside) continue;
+    left.text = left.text.slice(0, -1);
+    part.start--;
+    part.text = '[' + part.text;
+  }
   const markup = parts.map((part, index) => {
     let value = part.kind === 'code' ? html`<code>${part.text}</code>`
       : html`${part.kind === 'math' ? line.slice(part.start, part.end) : part.text}`;
@@ -81,15 +95,17 @@ function previewLine(line: string, catalog: WritingCatalog, captured: TextRange[
         const doc = cite.supported && catalog.resolve(cite.key);
         const binding = bindings.get(atBlock + cite.start);
         if (!doc || binding && !matchesBinding(binding, cite.key, doc, catalog.libraryId)) continue;
-        const single = part.text === `[@${cite.key}]`;
+        const inside = part.text === `[@${cite.key}`;
+        const single = inside || part.text === `[@${cite.key}]`;
         const at = single ? part.start : cite.start;
         const end = single ? part.end : cite.end;
         const next = parts[index + 1];
-        const locator = single && next?.kind === 'text' && next.start === end
+        const location = single && next?.kind === 'text' && next.start === end
           ? writingLocator(next.text, doc) : null;
+        const locator = location?.inside === inside ? location : null;
         const page = locator?.page ?? '';
         if (locator) next.text = next.text.slice(locator.length);
-        const label = line.slice(at, end) + (locator ? ` (${locator.label})` : '');
+        const label = line.slice(at, end) + (!locator ? '' : inside ? `, ${locator.label}]` : ` (${locator.label})`);
         const pdfId = binding?.page === page ? binding.pdfId : undefined;
         if (locator && !pdfSourceAvailable(doc, { page: locator.page, pdfId })) {
           pieces.push(line.slice(start, at), html`<span class="rs-writing-problem">${label} · Original PDF unavailable</span>`);
@@ -323,15 +339,20 @@ export function mountResearchWriting(host: HTMLElement, opts: ResearchWritingOpt
   let timer: number | undefined;
   let plan = '';
   let repair: DraftCitation | undefined;
-  let nativeEdit: WritingEdit | undefined;
-  let pendingTransfer: SourceTransfer | undefined;
-  let editCount = 0;
+  let label: WritingEdit['label'] = 'insertion';
   editor.value = opts.draft;
-  watchWritingInput(editor);
   let prior = editor.value;
   let captured = opts.captured && verifiedCaptures(prior, opts.captured);
   let bindings = bindCitations(prior, captured, opts.bindings, catalog);
-  if (projectEdits.get(opts.projectId)?.after !== editor.value) projectEdits.delete(opts.projectId);
+  // Keep only the latest full undo across remounts. Within a live editor
+  // the history cursor decides if that command is still active, even if it
+  // replaced one clip with the same text and identical source metadata.
+  const history = watchWritingHistory(editor, () => ({
+    captured, bindings, review: projectEdits.get(opts.projectId)?.id,
+  }), opts.onToast);
+  let latest = undoableEdit();
+  if (latest) history.seed(latest.before, { captured: latest.beforeCaptured, bindings: latest.beforeBindings }, latest);
+  else projectEdits.delete(opts.projectId);
   let review = analyzeDraft(editor.value, catalog, captured, bindings);
 
   function undoableEdit() {
@@ -348,19 +369,10 @@ export function mountResearchWriting(host: HTMLElement, opts: ResearchWritingOpt
   }
 
   function undoEdit() {
-    const edit = undoableEdit();
-    if (!edit) return;
-    projectEdits.delete(opts.projectId);
-    nativeEdit = undefined;
+    if (!undoableEdit()) return;
     setPreview(false);
-    editor.value = edit.before;
-    prior = edit.before;
-    captured = edit.beforeCaptured;
-    bindings = edit.beforeBindings;
     editor.focus();
-    editor.setSelectionRange(edit.start, edit.end);
-    editor.scrollTop = edit.scrollTop;
-    onEdit();
+    history.undo();
   }
 
   function updateSaveStatus(saved: boolean) {
@@ -464,18 +476,30 @@ export function mountResearchWriting(host: HTMLElement, opts: ResearchWritingOpt
     refreshCounts();
   }
 
-  function onEdit(event?: Event) {
-    if (prior !== editor.value || event || pendingTransfer) {
-      const at = pendingTransfer?.edit;
-      const transfer = at && editor.value === prior.slice(0, at.start) + at.replacement + prior.slice(at.end)
-        ? pendingTransfer : undefined;
-      pendingTransfer = undefined;
+  function onEdit(event: Event) {
+    const restored = history.restored(event);
+    if (restored) {
+      captured = restored.captured;
+      bindings = restored.bindings;
+      if (latest && latest.id === restored.review) projectEdits.set(opts.projectId, latest);
+      else projectEdits.delete(opts.projectId);
+    } else {
+      const transfer = transferAt(event, prior, editor.value);
+      if (!transfer && prior === editor.value) return;
+      const selection = history.insertion(event);
+      const beforeCaptured = captured, beforeBindings = bindings;
       bindings = editBindings(prior, editor.value, bindings, event, transfer, captured);
       captured = editCaptures(prior, editor.value, captured, event, transfer);
       bindings = bindCitations(editor.value, captured, bindings, catalog, true);
-      prior = editor.value;
+      if (transfer && selection) {
+        latest = {
+          id: Symbol(), before: prior, beforeCaptured, beforeBindings, label, ...selection,
+          after: editor.value, afterCaptured: captured, afterBindings: bindings,
+        };
+        projectEdits.set(opts.projectId, latest);
+      } else projectEdits.delete(opts.projectId);
     }
-    editCount++;
+    prior = editor.value;
     updateUndo();
     warning.hidden = true;
     if (repair) {
@@ -500,40 +524,15 @@ export function mountResearchWriting(host: HTMLElement, opts: ResearchWritingOpt
     }
   }
 
-  function editRange(start: number, end: number, value: string, label: WritingEdit['label'], docId?: string) {
-    const edit: WritingEdit = {
-      before: editor.value, beforeCaptured: captured, beforeBindings: bindings, after: '', label, start: editor.selectionStart, end: editor.selectionEnd, scrollTop: editor.scrollTop,
-    };
+  function editRange(start: number, end: number, value: string, action: WritingEdit['label'], docId?: string) {
     setPreview(false);
-    editor.setSelectionRange(start, start);
-    editor.focus();
-    editor.setSelectionRange(start, end);
-    // Native insertText keeps the edit in the browser's undo stack. Some webviews
-    // disable it or fire no input event. Check the value before trying a second write.
-    const count = editCount;
     const prior = bindings?.find((b) => b.start === start && b.docId === docId && b.libraryId === opts.libraryId);
-    pendingTransfer = {
+    label = action;
+    insertWritingText(editor, {
       edit: { start, end, replacement: value }, captured: [],
       bindings: docId ? [{ ...prior, start: 0, text: value, docId, libraryId: opts.libraryId }] : undefined,
-    };
-    // The chosen paper may now own the same spelling. This still changes
-    // the source and must be saved and undoable, without a fake text edit.
-    const unchanged = edit.before.slice(start, end) === value;
-    let native = false;
-    try {
-      native = !unchanged && document.execCommand?.('insertText', false, value) === true && editor.value !== edit.before;
-    } catch {
-      // A restricted webview can throw instead of reporting that insertText is disabled.
-    }
-    if (!unchanged && editor.value === edit.before) editor.setRangeText(value, start, end, 'end');
-    edit.after = editor.value;
-    if (edit.after === edit.before && !docId) { pendingTransfer = undefined; return; }
-    projectEdits.set(opts.projectId, edit);
-    nativeEdit = native ? edit : undefined;
-    if (editCount === count) onEdit();
-    edit.afterCaptured = captured;
-    edit.afterBindings = bindings;
-    updateUndo();
+    });
+    label = 'insertion';
   }
 
   function insert(text: string, append = false) {
@@ -609,15 +608,6 @@ export function mountResearchWriting(host: HTMLElement, opts: ResearchWritingOpt
   }
 
   editor.addEventListener('input', onEdit);
-  editor.addEventListener('keydown', (event) => {
-    if (event.isComposing || event.shiftKey || event.altKey || !(event.ctrlKey || event.metaKey)
-        || event.key.toLowerCase() !== 'z') return;
-    const edit = undoableEdit();
-    if (!edit || edit === nativeEdit) return;
-    event.preventDefault();
-    event.stopPropagation();
-    undoEdit();
-  });
   undo.addEventListener('click', undoEdit);
   target.addEventListener('change', () => {
     if (!target.checkValidity()) {

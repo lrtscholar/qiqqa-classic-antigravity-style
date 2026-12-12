@@ -4,7 +4,6 @@ import {
   buildVaultGraphModel,
   findNoteByTarget,
   renderObsidianMarkdownToHtml,
-  serializeNoteToMarkdownWithYaml,
 } from './knowledge_markdown';
 import type { KnowledgeSuiteCtx, ObsidianVaultState, VaultNote } from './knowledge_types';
 import { escapeHtml } from './knowledge_util';
@@ -233,9 +232,6 @@ export function renderObsidianCenterHtml({
     const matchedDoc = papers.resolve(activeNote);
     const previewHtml = renderObsidianMarkdownToHtml(activeNote.body, obs.notes, ctx.docs, 0,
       activeNote.citationLibraryId, { libraryId: ctx.libraryId, note: activeNote, index: papers });
-    const editorValue = obs.showRawYaml
-      ? serializeNoteToMarkdownWithYaml(activeNote)
-      : activeNote.body;
 
     centerHtml = `<div class="is-806bb34">
       <!-- Frontmatter Property Bar -->
@@ -310,7 +306,7 @@ export function renderObsidianCenterHtml({
           obs.workspaceMode !== 'preview'
             ? `<div class="fks-editor-col">
                 <div id="obs-editor-popover" class="fks-popover" style="display:none;"></div>
-                <textarea class="fks-editor-textarea" id="obs-md-textarea" aria-label="Note text (Markdown)" spellcheck="false" placeholder="Write Markdown, type '/' for commands or '[[' to autocomplete notes & @papers...">${escapeHtml(editorValue)}</textarea>
+                <textarea class="fks-editor-textarea" id="obs-md-textarea" aria-label="Note text (Markdown)" spellcheck="false" placeholder="Write Markdown, type '/' for commands or '[[' to autocomplete notes & @papers..."></textarea>
               </div>`
             : ''
         }

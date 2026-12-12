@@ -1,6 +1,6 @@
 // One pass over the source, before formatting or injecting metadata. Keep absolute UTF-16
 // offsets so diagnostics, one-key repairs, renames and exports agree with the textarea.
-import { verifiedCaptures, type TextRange } from './writing_ranges';
+import { quotedText, verifiedCaptures, type TextRange } from './writing_ranges';
 export interface WritingCitation {
   key: string;
   /** Includes the @ sign. The end offset is exclusive. */
@@ -28,6 +28,21 @@ export interface WritingLine {
 }
 
 export const WRITER_KEY = /^[A-Za-z0-9_:-]+$/;
+
+/** Parse the end of one authored citation. Studio appends a parenthetical
+ * locator, whereas Clipboard Stack puts it inside the closing bracket.
+ * Offsets include that bracket, so neither a bare key nor a cluster can
+ * acquire an unrelated location. A page range opens at its first page. */
+export function citationLocator(suffix: string) {
+  const inside = suffix.startsWith(',');
+  const match = inside ? /^, (p|ch|pp)\. ([1-9]\d*)(?:–([1-9]\d*))?\]/.exec(suffix)
+    : /^\] \((p|ch)\. ([1-9]\d*)\)/.exec(suffix);
+  if (!match || (match[1] === 'pp') !== !!match[3]) return null;
+  const page = Number(match[2]);
+  const last = Number(match[3] ?? match[2]);
+  if (!Number.isSafeInteger(page) || !Number.isSafeInteger(last) || last < page) return null;
+  return { page, last, chapter: match[1] === 'ch', inside, length: match[0].length };
+}
 
 /** Fenced and indented code must be recognized before a line is trimmed for display. */
 export function writingLines(markdown: string, captured?: TextRange[]): WritingLine[] {
@@ -98,21 +113,53 @@ function atBoundary(raw: string, at: number): boolean {
 /** Tokenize one non-code line. Escaped mentions, addresses, inline code, links, and
  * formulas are never reparsed as citations, even when a renderer removes their delimiters. */
 export function writingInlineParts(raw: string, offset = 0, captured?: TextRange[]): WritingPart[] {
+  const parts = parseParts(raw, offset, captured);
+  // Match the entire line, even when emphasis splits a quoted example into
+  // several runs. A quote in a copied passage or code cannot close an author's
+  // quotation. Preserve every source character and offset for DOCX comments.
+  if (!raw.includes('@') || !/["'“‘«「『]/.test(raw)) return parts;
+  let source = '', cursor = 0;
+  for (const part of parts) {
+    if (part.kind === 'citation' || part.kind === 'text') continue;
+    source += raw.slice(cursor, part.start - offset) + ' '.repeat(part.end - part.start);
+    cursor = part.end - offset;
+  }
+  const quotes = quotedText(source + raw.slice(cursor));
+  let q = 0;
+  for (const part of parts) {
+    if (part.kind !== 'citation') continue;
+    while (q < quotes.length && quotes[q].start + quotes[q].text.length <= part.start - offset) q++;
+    if (q < quotes.length && quotes[q].start < part.end - offset) {
+      part.kind = 'literal';
+      delete part.citations;
+    }
+  }
+  return parts;
+}
+
+function parseParts(raw: string, offset: number, captured?: TextRange[]): WritingPart[] {
   const parts: WritingPart[] = [];
   // Split first so a source delimiter cannot consume an authored citation or
   // let surrounding Markdown reformat measured values or quoted examples.
   if (captured?.length) {
     let at = offset;
-    for (const span of captured) {
+    let low = 0, high = captured.length;
+    while (low < high) {
+      const i = (low + high) >>> 1;
+      if (captured[i].start + captured[i].text.length <= offset) low = i + 1;
+      else high = i;
+    }
+    for (let i = low; i < captured.length; i++) {
+      const span = captured[i];
       if (span.start >= offset + raw.length) break;
       const left = Math.max(at, span.start);
       const end = Math.min(offset + raw.length, span.start + span.text.length);
       if (end <= left) continue;
-      if (left > at) parts.push(...writingInlineParts(raw.slice(at - offset, left - offset), at));
+      if (left > at) parts.push(...parseParts(raw.slice(at - offset, left - offset), at));
       parts.push({ kind: 'literal', text: raw.slice(left - offset, end - offset), start: left, end });
       at = end;
     }
-    if (at < offset + raw.length) parts.push(...writingInlineParts(raw.slice(at - offset), at));
+    if (at < offset + raw.length) parts.push(...parseParts(raw.slice(at - offset), at));
     return parts;
   }
   let cursor = 0;
@@ -134,7 +181,7 @@ export function writingInlineParts(raw: string, offset = 0, captured?: TextRange
     } else if (g.bold || g.italic) {
       textUntil(at);
       // Emphasis has no inner asterisks, so this recursion is limited to one level.
-      const inner = writingInlineParts(g.bold || g.italic, start + (g.bold ? 2 : 1), captured);
+      const inner = parseParts(g.bold || g.italic, start + (g.bold ? 2 : 1));
       for (const piece of inner) parts.push({ ...piece, bold: !!g.bold, italic: !!g.italic });
       cursor = end - offset;
       continue;

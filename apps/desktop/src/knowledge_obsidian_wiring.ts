@@ -28,7 +28,8 @@ import { copyTextReporting } from './copy_text';
 import { wireNotePropsGrid } from './knowledge_note_props';
 import { inNoteLibrary, notePaperIndex, noteProse } from './note_sources';
 import { bindCitations, citationScope } from './writing_bindings';
-import { editBindings, editCaptures, watchWritingInput } from './writing_ranges';
+import { editBindings, editCaptures, sliceCaptures, transferAt, verifiedCaptures, type SourceTransfer } from './writing_ranges';
+import { insertWritingText, watchWritingHistory } from './writing_history';
 
 const sourceHandlers = new WeakMap<HTMLElement, AbortController>();
 
@@ -415,13 +416,41 @@ export function wireObsidianLiveEditor({
   const popoverEl = host.querySelector<HTMLElement>('#obs-editor-popover');
   const previewContainer = host.querySelector<HTMLElement>('#obs-live-preview');
   const { editor, pending } = openNoteEditor(state, activeNote, obs.showRawYaml);
-  if (pending && mdTextarea) mdTextarea.value = pending.text;
+  // Parsing textarea HTML discards the first newline and shifts every source range.
+  if (mdTextarea) mdTextarea.value = pending?.text ?? (editor.yaml ? serializeNoteToMarkdownWithYaml(activeNote) : activeNote.body);
+  let previousText = mdTextarea?.value ?? '';
+  const history = mdTextarea && watchWritingHistory(mdTextarea, () => {
+    const { captured, bindings } = displayedNote(activeNote);
+    return { captured, bindings };
+  }, ctx.onToast);
   const saveEdit = (draft: VaultNote, text: string, event?: Event) => {
     const prior = displayedNote(activeNote);
-    const bindings = editBindings(prior.body, draft.body, prior.bindings, editor.yaml ? undefined : event, undefined, prior.captured);
-    draft.captured = editCaptures(prior.body, draft.body, prior.captured, editor.yaml ? undefined : event);
-    draft.bindings = draft.citationSource === 'draft' && ctx.libraryId && ctx.libraryId === draft.citationLibraryId
-      ? bindCitations(draft.body, draft.captured, bindings, citationScope(ctx.docs, ctx.libraryId), true) : bindings;
+    if (!event) history?.recordControlChange();
+    const restored = history?.restored(event);
+    if (restored) {
+      draft.captured = restored.captured;
+      draft.bindings = restored.bindings;
+    } else {
+      let transfer = transferAt(event, previousText, text);
+      if (transfer && editor.yaml) {
+        // Select-all spans the frontmatter too. Convert both old and new
+        // coordinates to body offsets before applying the clip's source.
+        const offset = previousText.length - prior.body.length;
+        const { start, end, replacement } = transfer.edit;
+        const skip = Math.max(0, text.length - draft.body.length - start);
+        const edit = { start: Math.max(0, start - offset), end: Math.max(0, end - offset), replacement: replacement.slice(skip) };
+        transfer = draft.body === prior.body.slice(0, edit.start) + edit.replacement + prior.body.slice(edit.end)
+          ? { edit, captured: sliceCaptures(transfer.captured, skip, replacement.length),
+            bindings: transfer.bindings?.filter((b) => b.start >= skip).map((b) => ({ ...b, start: b.start - skip })) }
+          : undefined;
+      }
+      const input = editor.yaml ? undefined : event;
+      const bindings = editBindings(prior.body, draft.body, prior.bindings, input, transfer, prior.captured);
+      draft.captured = editCaptures(prior.body, draft.body, prior.captured, input, transfer);
+      draft.bindings = draft.citationSource === 'draft' && ctx.libraryId && ctx.libraryId === draft.citationLibraryId
+        ? bindCitations(draft.body, draft.captured, bindings, citationScope(ctx.docs, ctx.libraryId), true) : bindings;
+    }
+    previousText = text;
     draft.updatedAt = new Date().toISOString();
     return saveLiveNote(state, activeNote, draft, text, editor.yaml, editor);
   };
@@ -490,16 +519,24 @@ export function wireObsidianLiveEditor({
     );
   });
 
-  const insertSnippetAtCursor = (snippet: string, replaceBackChars = 0) => {
+  const insertSnippetAtCursor = (snippet: string, replaceBackChars = 0, wrappedAt?: number) => {
     if (!mdTextarea) return;
     const start = Math.max(0, mdTextarea.selectionStart - replaceBackChars);
     const end = mdTextarea.selectionEnd;
-    const val = mdTextarea.value;
-    mdTextarea.value = val.slice(0, start) + snippet + val.slice(end);
-    mdTextarea.setSelectionRange(start + snippet.length, start + snippet.length);
-    mdTextarea.dispatchEvent(new Event('input', { bubbles: true }));
+    const transfer: SourceTransfer = { edit: { start, end, replacement: snippet }, captured: [] };
+    // A formatting control wraps the selection. Keep its exact source and
+    // citation ranges, even if the same words appear elsewhere in the note.
+    const note = displayedNote(activeNote);
+    const offset = mdTextarea.value.length - note.body.length;
+    if (wrappedAt !== undefined && start < end && start >= offset &&
+      snippet.startsWith(note.body.slice(start - offset, end - offset), wrappedAt)) {
+      transfer.captured = sliceCaptures(verifiedCaptures(note.body, note.captured), start - offset, end - offset)
+        .map((c) => ({ ...c, start: wrappedAt + c.start }));
+      transfer.bindings = note.bindings?.filter((b) => b.start + offset >= start && b.start + offset + b.text.length <= end)
+        .map((b) => ({ ...b, start: wrappedAt + b.start + offset - start }));
+    }
     if (popoverEl) popoverEl.style.display = 'none';
-    mdTextarea.focus();
+    insertWritingText(mdTextarea, transfer);
   };
 
   const showSlashCommandPopover = (replaceSlashChar: boolean) => {
@@ -564,15 +601,7 @@ export function wireObsidianLiveEditor({
         const idx = parseInt(btn.dataset.slashIdx || '0', 10);
         const cmd = commands[idx];
         if (!cmd) return;
-        if (cmd.trigger && mdTextarea) {
-          const end = mdTextarea.selectionEnd;
-          const start = Math.max(0, mdTextarea.selectionStart - (replaceSlashChar ? 1 : 0));
-          mdTextarea.setRangeText(cmd.trigger, start, end, 'end');
-          mdTextarea.focus();
-          mdTextarea.dispatchEvent(new Event('input'));
-          return;
-        }
-        insertSnippetAtCursor(cmd.snippet, replaceSlashChar ? 1 : 0);
+        insertSnippetAtCursor(cmd.trigger ?? cmd.snippet, replaceSlashChar ? 1 : 0);
       });
     });
   };
@@ -587,25 +616,24 @@ export function wireObsidianLiveEditor({
       const kind = btn.dataset.obsFmt;
       if (!mdTextarea) return;
       const sel = mdTextarea.value.slice(mdTextarea.selectionStart, mdTextarea.selectionEnd) || 'text';
-      if (kind === 'bold') insertSnippetAtCursor(`**${sel}**`);
-      else if (kind === 'italic') insertSnippetAtCursor(`*${sel}*`);
-      else if (kind === 'highlight') insertSnippetAtCursor(`==${sel}==`);
-      else if (kind === 'wikilink') insertSnippetAtCursor(`[[${sel === 'text' ? obs.notes[0]?.title || 'Note' : sel}]]`);
+      if (kind === 'bold') insertSnippetAtCursor(`**${sel}**`, 0, 2);
+      else if (kind === 'italic') insertSnippetAtCursor(`*${sel}*`, 0, 1);
+      else if (kind === 'highlight') insertSnippetAtCursor(`==${sel}==`, 0, 2);
+      else if (kind === 'wikilink') insertSnippetAtCursor(`[[${mdTextarea.selectionStart === mdTextarea.selectionEnd ? obs.notes[0]?.title || 'Note' : sel}]]`, 0, 2);
       else if (kind === 'blockref' || kind === 'cite') {
         // Type the trigger and let the autocomplete popover offer blocks or library papers.
         const trigger = kind === 'blockref' ? '((' : '[[@';
-        const at = mdTextarea.selectionStart;
-        mdTextarea.setRangeText(trigger, at, mdTextarea.selectionEnd, 'end');
-        mdTextarea.focus();
-        mdTextarea.dispatchEvent(new Event('input'));
+        insertSnippetAtCursor(trigger);
         return;
       } else if (kind === 'transclude') {
         const other = obs.notes.find((n) => n.id !== activeNote.id) ?? activeNote;
         insertSnippetAtCursor(`\n![[${other.title}]]\n`);
       } else if (kind === 'callout-claim') {
-        insertSnippetAtCursor(`\n> [!claim] Key Claim\n> ${sel}\n`);
+        const prefix = '\n> [!claim] Key Claim\n> ';
+        insertSnippetAtCursor(prefix + sel + '\n', 0, prefix.length);
       } else if (kind === 'callout-evidence') {
-        insertSnippetAtCursor(`\n> [!evidence] Empirical Evidence\n> ${sel}\n`);
+        const prefix = '\n> [!evidence] Empirical Evidence\n> ';
+        insertSnippetAtCursor(prefix + sel + '\n', 0, prefix.length);
       } else if (kind === 'math') {
         insertSnippetAtCursor(`\n$$\n\\sum_{i=1}^{n} w_i (Y_i - \\hat{\\mu}(X_i)) = 0\n$$\n`);
       } else if (kind === 'dataview') {
@@ -630,7 +658,6 @@ export function wireObsidianLiveEditor({
   };
   if (pending) refreshPreview(pending.draft);
 
-  if (mdTextarea) watchWritingInput(mdTextarea);
   mdTextarea?.addEventListener('input', (event) => {
     const draft = structuredClone(displayedNote(activeNote));
     if (editor.yaml) applyRawYamlFrontmatterToNote(draft, mdTextarea.value);
