@@ -644,7 +644,9 @@ export function renderWriterSubSuite(
   const bodyTa = stage.querySelector<HTMLTextAreaElement>('#aos-w-body-ta');
   host.querySelector('#aos-w-match-docx')?.addEventListener('click', async () => {
     if (!bodyTa || !isCurrent()) return;
-    const count = matchImportedKeys(w, ctx.docs, bodyTa.selectionStart, bodyTa.selectionEnd);
+    const count = matchImportedKeys(w, ctx.docs, bodyTa.selectionStart, bodyTa.selectionEnd, (passage, papers) =>
+      window.confirm('An apostrophe may end a quotation. Link this citation to the library?\n\n' +
+        passage + '\n\n' + papers + '\n\nChoose Cancel to keep the marker as literal text.'));
     if (!count) return ctx.onToast('Select complete, unambiguous citation keys in the imported Word text.');
     bindWriter(w, scope, true);
     if (await saveState(state) && isCurrent()) {

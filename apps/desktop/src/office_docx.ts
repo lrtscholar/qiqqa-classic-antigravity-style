@@ -14,7 +14,7 @@ import { html, type SafeHtml } from './html_util';
 import { readZip, xmlText, xmlUnescape } from './ooxml_zip';
 import { locatedLabel, writingCitationGroups, writingInlineParts, writingProtection } from './writing_citations';
 import { changeRange, commentRange } from './writing_changes';
-import { verifiedCaptures, type TextRange } from './writing_ranges';
+import { overlaps, verifiedCaptures, type TextRange } from './writing_ranges';
 
 interface Seg {
   text: string;
@@ -387,13 +387,15 @@ function paragraphsToMarkdown(content: Iterable<WordParagraph>): DocxImport {
 }
 
 /** Unlock only explicitly selected, unambiguous Word citations. */
-export function matchImportedKeys(w: WriterState, docs: DocRecord[], start: number, end: number) {
+export function matchImportedKeys(w: WriterState, docs: DocRecord[], start: number, end: number,
+  verify?: (passage: string, papers: string) => boolean) {
   const scope = citationScope(docs, '');
   const captures = verifiedCaptures(w.bodyMarkdown, w.captured);
   // Parse the complete manuscript with only the imported prose unlocked.
   // Selection boundaries, earlier matches and Word paragraphs cannot cut a
   // quotation or a verbatim environment in half. Other evidence stays opaque.
-  const groups = writingCitationGroups(w.bodyMarkdown, captures.filter((r) => r.imported !== 'docx'));
+  const uncertain: TextRange[] = [];
+  const groups = writingCitationGroups(w.bodyMarkdown, captures.filter((r) => r.imported !== 'docx'), uncertain);
   const retained: TextRange[] = [];
   let count = 0, next = 0;
   for (const span of captures) {
@@ -407,6 +409,11 @@ export function matchImportedKeys(w: WriterState, docs: DocRecord[], start: numb
       const part = groups[next++];
       if (part.start < span.start || part.end > until || !part.citations?.every((c) =>
           c.start >= start && c.end <= end && c.supported && scope.resolve(c.key))) continue;
+      if (overlaps(uncertain, part.start, part.end)) {
+        const passage = w.bodyMarkdown.slice(Math.max(0, part.start - 80), part.end + 40);
+        const papers = part.citations.map((c) => '@' + c.key + ' — ' + scope.resolve(c.key)!.title).join('\n');
+        if (!verify?.(passage, papers)) continue;
+      }
       keep(part.start);
       cursor = part.end;
       count += part.citations.length;

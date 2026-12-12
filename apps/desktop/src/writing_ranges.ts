@@ -269,27 +269,55 @@ export function portableMarkdown(body: string, ranges?: TextRange[]) {
 
 /** Extra protection for older user-entered quotes with no recorded ranges.
  * These spans can only suppress edits. They never authorize one. */
-export function quotedText(body: string): TextRange[] {
+export function quotedText(body: string, uncertain?: (start: number, end: number) => void): TextRange[] {
   // Pair across soft breaks. Scan once even for a file containing many
   // unclosed quotation marks. Apostrophes in words never close a quotation.
   const ends: Record<string, string> = { '“': '”', '‘': '’', '«': '»', '「': '」', '『': '』', '"': '"', "'": "'" };
   const pending = new Map<string, number[]>();
+  // A trailing s' can be either a possessive or the end of a quotation.
+  // Keep it as a fallback until a clearer closing mark or the next opener.
+  const possible = new Map<string, number>();
   const pairs: { start: number; end: number }[] = [];
+  function close(mark: string, end: number) {
+    const start = pending.get(mark)?.pop();
+    if (start !== undefined) pairs.push({ start, end });
+    possible.delete(mark);
+  }
+  function closePossessive(mark: string, until: number) {
+    const end = possible.get(mark);
+    if (end === undefined) return;
+    close(mark, end);
+    // Without a later closing mark the following sentence may still be
+    // part of the example. Let the author verify a proposed DOCX match.
+    if (uncertain) {
+      const stop = body.slice(end, until).search(/[.!?](?:["”’']|\s|$)/);
+      uncertain(end, stop < 0 ? until : end + stop);
+    }
+  }
   const letter = /[\p{L}\p{N}]/u;
   for (const m of body.matchAll(/\\[\s\S]|[“”‘’«»「」『』"']/gu)) {
     const mark = m[0], at = m.index!;
     if (mark.startsWith('\\')) continue;
     const left = letter.test(body[at - 1] ?? ''), right = letter.test(body[at + 1] ?? '');
-    if (left && right && (mark === "'" || mark === '’')) continue;
+    const single = mark === "'" || mark === '’';
+    if (left && right && single) continue;
+    if (mark === '‘' || mark === "'" && /[\s([{—]/.test(body[at - 1] ?? '') && /\S/.test(body[at + 1] ?? '')) {
+      closePossessive(ends[mark], at);
+    }
     const open = pending.get(mark);
     if (open?.length && (mark !== "'" || !right)) {
-      pairs.push({ start: open.pop()!, end: at + 1 });
+      if (single && /[sS]/.test(body[at - 1] ?? '') && /\s/.test(body[at + 1] ?? '')) possible.set(mark, at + 1);
+      else close(mark, at + 1);
     } else if (ends[mark] && (mark !== "'" || !left)) {
+      // An inch mark cannot open a quotation. A quotation already open
+      // can still end with a number, as in "see chapter 12".
+      if (mark === '"' && /\p{Nd}/u.test(body[at - 1] ?? '')) continue;
       const starts = pending.get(ends[mark]) ?? [];
       starts.push(at);
       pending.set(ends[mark], starts);
     }
   }
+  for (const mark of possible.keys()) closePossessive(mark, body.length);
   const spans: TextRange[] = [];
   for (const { start, end } of pairs.sort((a, b) => a.start - b.start)) {
     const prev = spans.at(-1);
@@ -391,9 +419,29 @@ function wordUndo(event: Event, block: WordSnapshot, next: string, edit?: Replac
 
 interface WordSpelling { start: number; text: string; key: string }
 
-function* wordSpellings(body: string): Generator<WordSpelling> {
-  for (const m of body.matchAll(/\{([A-Za-z0-9_:-]+)\}|@([A-Za-z0-9_:-]+)/g)) {
-    yield { start: m.index!, text: m[0], key: m[1] ?? m[2] };
+/** Share the renderer's token boundaries even when a quote, escape or
+ * code fence temporarily hides the marker. Delimiters make keys exact. */
+export const citationGroupPattern = /\[(?<group>[^\S\r\n]*@[A-Za-z0-9_:-]+(?:[^\S\r\n]*[,;][^\S\r\n]*@[A-Za-z0-9_:-]+)*[^\S\r\n]*)\]/;
+export function citationKeyAt(body: string, start: number, key: string) {
+  const end = start + key.length + 1;
+  if (body[start - 1] === '[' && (body[end] === ']' || /^,\s*(?:pp?|ch)\./.test(body.slice(end, end + 48)))) return key;
+  return key.replace(/[.:]+$/, '');
+}
+
+const markerPattern = new RegExp(citationGroupPattern.source + '|' + /\{@?[A-Za-z0-9_:-]+\}|@[A-Za-z0-9_:-]+/.source, 'gu');
+export function* wordMarkerRanges(body: string) {
+  for (const m of body.matchAll(markerPattern)) {
+    const text = m[0].startsWith('@') ? '@' + citationKeyAt(body, m.index!, m[0].slice(1)) : m[0];
+    if (text !== '@') yield { start: m.index!, text };
+  }
+}
+
+export function* wordSpellings(body: string): Generator<WordSpelling> {
+  for (const { start, text } of wordMarkerRanges(body)) {
+    if (text.startsWith('{') && text[1] !== '@') yield { start, text, key: text.slice(1, -1) };
+    else for (const m of text.matchAll(/@([A-Za-z0-9_:-]+)/g)) {
+      yield { start: start + m.index!, text: m[0], key: m[1] };
+    }
   }
 }
 
@@ -402,7 +450,10 @@ function* wordSpellings(body: string): Generator<WordSpelling> {
 export function wordMarkerTokens(ref: Pick<GeneratedReference, 'start' | 'text' | 'keys' | 'docIds' | 'source' | 'damaged'>): GeneratedReference[] {
   const suffix = ref.keys.map((key) => '[@' + key + ']').join(' ');
   const offset = ref.text.endsWith(' ' + suffix) ? ref.text.length - suffix.length : 0;
-  const all = [...wordSpellings(ref.text.slice(offset))];
+  // A detached token from a bracketed group has already been parsed.
+  // Its final colon, if present, still belongs to that exact key.
+  const all = ref.keys.length === 1 && ref.text === '@' + ref.keys[0]
+    ? [{ start: 0, text: ref.text, key: ref.keys[0] }] : [...wordSpellings(ref.text.slice(offset))];
   // Even if the closing bracket was removed, an @name in the display
   // prefix cannot displace the saved key at the end of a damaged label.
   const matches = ref.damaged ? all.slice(-ref.keys.length) : all;

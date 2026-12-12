@@ -1,6 +1,6 @@
 // Parse the source before formatting or injecting metadata. Keep absolute UTF-16
 // offsets so diagnostics, one-key repairs, renames and exports agree with the textarea.
-import { compactCaptures, quotedText, sliceCaptures, verifiedCaptures, type TextRange } from './writing_ranges';
+import { citationGroupPattern, citationKeyAt, compactCaptures, quotedText, sliceCaptures, verifiedCaptures, type TextRange } from './writing_ranges';
 export interface WritingCitation {
   key: string;
   /** Includes the @ sign. The end offset is exclusive. */
@@ -151,7 +151,8 @@ function scanCommands(
 /** Pair prose quotes only after masking complete verbatim examples. A
  * quoted command name with no body cannot eat the closing quotation mark.
  * Keep the outer command positions so a nested \cite cannot claim a rename. */
-export function writingProtection(body: string, captured?: TextRange[], lines = writingLines(body, captured), paired?: TextRange[]) {
+export function writingProtection(body: string, captured?: TextRange[], lines = writingLines(body, captured), paired?: TextRange[],
+  uncertain?: TextRange[]) {
   let opaque = verifiedCaptures(body, captured);
   let verbatim: TextRange[] = [];
   if (/\\(?:[vV]erb|begin|lstinline|mintinline)/.test(body)) {
@@ -170,7 +171,7 @@ export function writingProtection(body: string, captured?: TextRange[], lines = 
       lines = writingLines(body, opaque);
     }
   }
-  const quotes = paired ?? quoteRanges(body, opaque, lines);
+  const quotes = paired ?? quoteRanges(body, opaque, lines, uncertain);
   const outer = scanCommands(body, opaque, quotes, lines);
   const commands = verbatim.length ? outer.concat(verbatim).sort((a, b) => a.start - b.start) : outer;
   const literals = commands.length ? compactCaptures(body, [...quotes, ...commands].sort((a, b) => a.start - b.start)) : quotes;
@@ -275,7 +276,7 @@ const INLINE = new RegExp([
   /\$\$(?<display>[^$\n]+)\$\$|\$(?!\s)(?<math>[^$\n]+)(?<!\s)\$(?!\d)/,
   /(?<link>\]\((?:[^()\r\n]|\([^()\r\n]*\))*\)|\b(?:https?:\/\/|mailto:)\S+)/,
   /\*\*(?!\s)(?<bold>[^*\n]+)(?<!\s)\*\*|\*(?!\s)(?<italic>[^*\n]+)(?<!\s)\*/,
-  /\[(?<group>\s*@[A-Za-z0-9_:-]+(?:\s*[,;]\s*@[A-Za-z0-9_:-]+)*\s*)\]/,
+  citationGroupPattern,
   /@(?<key>[^\s[\](),;!?`*"'“”‘’]+)/,
 ].map((pattern) => pattern.source).join('|'), 'gu');
 
@@ -292,7 +293,7 @@ function atBoundary(raw: string, at: number): boolean {
 /** Pair quotation marks before splitting a manuscript into renderable lines.
  * Quotes inside copied passages, code, links and math belong to those parts.
  * Keep original offsets including CRLF and UTF-16 surrogate pairs. */
-function quoteRanges(markdown: string, captured: TextRange[], lines: WritingLine[]): TextRange[] {
+function quoteRanges(markdown: string, captured: TextRange[], lines: WritingLine[], uncertain?: TextRange[]): TextRange[] {
   if (!/["'“‘«「『]/.test(markdown)) return [];
   let source = '', cursor = 0;
   function mask(start: number, end: number) {
@@ -306,7 +307,10 @@ function quoteRanges(markdown: string, captured: TextRange[], lines: WritingLine
       if (part.kind !== 'citation' && part.kind !== 'text') mask(part.start, part.end);
     }
   }
-  return quotedText(source + markdown.slice(cursor)).map(({ start, text }) =>
+  const review = uncertain && ((start: number, end: number) => {
+    if (end > start) uncertain.push({ start, text: markdown.slice(start, end) });
+  });
+  return quotedText(source + markdown.slice(cursor), review).map(({ start, text }) =>
     ({ start, text: markdown.slice(start, start + text.length) }));
 }
 
@@ -391,8 +395,7 @@ function parseParts(raw: string, offset: number, captured?: TextRange[]): Writin
       part = { kind: 'citation', text: match[0], start, end, citations };
     } else {
       if (!atBoundary(raw, at)) continue;
-      const bracketed = raw[at - 1] === '[' && raw[end - offset] === ']';
-      const key = bracketed ? g.key : g.key.replace(/[.:]+$/, '');
+      const key = citationKeyAt(raw, at, g.key);
       if (!key) continue;
       const citation = tokenAt(key, start);
       end = citation.end;
@@ -422,9 +425,9 @@ function parseParts(raw: string, offset: number, captured?: TextRange[]): Writin
   return parts;
 }
 
-export function writingCitationGroups(markdown: string, captured?: TextRange[]): WritingPart[] {
+export function writingCitationGroups(markdown: string, captured?: TextRange[], uncertain?: TextRange[]): WritingPart[] {
   const groups: WritingPart[] = [];
-  const { opaque, lines, literals } = writingProtection(markdown, captured);
+  const { opaque, lines, literals } = writingProtection(markdown, captured, undefined, undefined, uncertain);
   for (const { raw, start, code } of lines) {
     if (code || !raw.includes('@')) continue;
     for (const part of writingInlineParts(raw, start, opaque, literals)) {
