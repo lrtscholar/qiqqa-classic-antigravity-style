@@ -210,3 +210,28 @@ test('restore saves can ask the vault to back up what they replace', async () =>
   assert.equal(h.saves[0].backUp, true);
   assert.equal(h.saves[0].prune, true);
 });
+
+test('opening a second window before a desktop flush preserves its peer’s newer stack and requests a backup', async () => {
+  const key = 'folio_clip_stack_v1';
+  const local = '{"clips":[{"id":"one","text":"saved passage","note":"new note"}]}';
+  for (const late of [false, true]) {
+    let resolveLoad!: (b: StudioSuitesBundle) => void;
+    const h = harness(() => new Promise((resolve) => { resolveLoad = resolve; }));
+    const pending = h.sync.hydrate(2500);
+    if (late) { h.timeout(); await pending; }
+    h.store.setItem(key, local);
+    resolveLoad(bundle({ [key]: '{"clips":[]}', folio_word_doc_v8: '{"blocks":[]}' }));
+    await pending;
+    await h.sync.lateLoad;
+    assert.equal(h.store.getItem(key), local);
+    assert.equal(h.store.getItem('folio_word_doc_v8'), '{"blocks":[]}');
+    assert.deepEqual(h.sync.keptOverVault, [key]);
+    assert.equal(h.sync.canPrune(), true);
+    await h.sync.flush();
+    assert.equal(h.saves[0].entries[key], local);
+    assert.equal(h.saves[0].backUp, true);
+  }
+  const fresh = harness(async () => bundle({ [key]: local }));
+  assert.equal((await fresh.sync.hydrate(2500)).written, 1);
+  assert.equal(fresh.store.getItem(key), local);
+});
