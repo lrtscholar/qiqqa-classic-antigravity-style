@@ -277,7 +277,8 @@ select option {
   flex: 0 1 auto;
   min-width: 92px;
   white-space: nowrap;
-  transition: background 110ms ease, color 110ms ease;
+  /* Shell controls change ink and paper in the same frame. A transition
+     through intermediate colors can lose contrast between light and dark. */
 }
 .dtl-tab.active,
 .dtl-tab[data-dtl-tab='start'] {
@@ -340,7 +341,6 @@ select option {
   color: var(--q-muted);
   cursor: pointer;
   padding: 0;
-  transition: background 100ms ease, color 100ms ease;
 }
 
 .dtl-tab-close:hover {
@@ -470,7 +470,7 @@ select option {
   line-height: 1.14;
   text-align: center;
   cursor: pointer;
-  transition: background 110ms ease, border-color 110ms ease, box-shadow 110ms ease;
+  transition: border-color 110ms ease, box-shadow 110ms ease;
 }
 
 .aug-tb-btn.icon-only {
@@ -543,7 +543,6 @@ select option {
   text-align: left;
   cursor: pointer;
   border-radius: 4px;
-  transition: background 90ms ease;
 }
 
 .aug-menu-item:hover {
@@ -613,7 +612,7 @@ select option {
   font-size: max(11px, calc(11.5px * var(--q-fs, 1)));
   font-weight: 500;
   cursor: pointer;
-  transition: background 100ms ease, border-color 100ms ease;
+  transition: border-color 100ms ease;
 }
 
 .aug-small-btn:hover {
@@ -622,8 +621,6 @@ select option {
 }
 
 .aug-small-btn.primary {
-  /* Restore the text and background as a pair when leaving a skin. */
-  transition-property: border-color;
   background: linear-gradient(180deg, var(--q-light), var(--q-base));
   border-color: var(--q-link);
   color: var(--q-link);
@@ -1818,7 +1815,6 @@ button.q-hyperlink {
   color: var(--q-text);
   font-family: inherit;
   cursor: pointer;
-  transition: background 100ms ease;
 }
 
 .q-manual-nav-btn:hover {
@@ -1973,7 +1969,7 @@ button.q-hyperlink {
   font-weight: 600;
   cursor: pointer;
   white-space: nowrap;
-  transition: background 110ms ease, border-color 110ms ease, transform 90ms ease;
+  transition: border-color 110ms ease, transform 90ms ease;
 }
 
 .dtl-top-pill:hover {
@@ -2118,7 +2114,7 @@ button.q-hyperlink {
   font-size: max(11px, calc(10.5px * var(--q-fs, 1)));
   font-weight: 700;
   cursor: pointer;
-  transition: background 100ms ease, color 100ms ease, border-color 100ms ease;
+  transition: border-color 100ms ease;
 }
 
 .q-sb-icon-btn:hover:not(:disabled) {
@@ -2183,7 +2179,6 @@ button.q-hyperlink {
   font-weight: 700;
   letter-spacing: 0.03em;
   cursor: pointer;
-  transition: background 100ms ease, color 100ms ease;
 }
 
 .q-collapsed-sidebar-rail:hover {
@@ -2896,7 +2891,6 @@ button.q-hyperlink {
 
 /* Prominent 1-Click Unsplit Pill & Compact Split Group Actions */
 .dtl-unsplit-pill {
-  transition: border-color 110ms ease, transform 90ms ease;
   background: var(--q-link) !important;
   color: var(--q-on-link, #ffffff) !important;
   border-color: var(--q-link) !important;

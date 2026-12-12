@@ -397,7 +397,7 @@ body,
   font-weight: 500;
   cursor: pointer;
   line-height: 1.25;
-  transition: background 100ms ease, border-color 100ms ease;
+  transition: border-color 100ms ease;
 }
 
 .btn:hover {
@@ -1974,7 +1974,6 @@ body,
   cursor: pointer;
   white-space: nowrap;
   flex-shrink: 0;
-  transition: background 100ms ease, color 100ms ease;
 }
 
 .q-mdi-tab:hover {
@@ -2188,7 +2187,7 @@ body,
   border-radius: 6px;
   padding: 12px 14px;
   cursor: pointer;
-  transition: border-color 110ms ease, background 110ms ease, transform 110ms ease;
+  transition: border-color 110ms ease, transform 110ms ease;
 }
 
 .q-lib-card:hover {
@@ -2275,7 +2274,7 @@ body,
   background: var(--bg-surface);
   color: var(--ink-primary);
   cursor: pointer;
-  transition: border-color 100ms ease, background 100ms ease;
+  transition: border-color 100ms ease;
 }
 
 .q-start-tile:hover {
@@ -2507,7 +2506,7 @@ body,
   color: var(--ink-primary);
   cursor: pointer;
   flex-shrink: 0;
-  transition: background 100ms ease, border-color 100ms ease;
+  transition: border-color 100ms ease;
 }
 
 .q-ribbon-btn:hover {
@@ -2873,7 +2872,6 @@ body,
   padding: 9px 12px;
   border-bottom: 1px solid var(--border-hairline);
   cursor: pointer;
-  transition: background 90ms ease;
 }
 
 .q-doc-row:hover {

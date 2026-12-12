@@ -107,7 +107,7 @@ export function ensureKnowledgeSuiteStyles(): void {
       font-weight: 600;
       font-size: 12.5px;
       cursor: pointer;
-      transition: background 0.14s ease, border-color 0.14s ease;
+      transition: border-color 0.14s ease;
     }
     .fks-suite-tab:hover {
       background: color-mix(in srgb, var(--q-base, #a8c8bb) 35%, var(--q-surface, #f8f5ee));

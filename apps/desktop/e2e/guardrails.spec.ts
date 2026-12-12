@@ -97,8 +97,11 @@ test('the Theme Gallery finds a theme by search, applies its skin and stays acce
   await expect(drawer.locator('[data-qad-gallery-theme="g-ed-latex"]')).toBeHidden();
   await drawer.locator('[data-tg-group="Retro Desktops"] summary').click();
   await drawer.locator('[data-qad-gallery-theme="g-rd-workbench"]').click();
+  await expect(page.locator('html')).toHaveAttribute('data-q-theme', 'g-rd-workbench');
   await expect(page.locator('html')).toHaveAttribute('data-skin', 'bevel');
   await expect(page.locator('html')).toHaveAttribute('data-color-scheme', 'dark');
+  // Audit both directions while the old controls remain mounted.
+  expectAccessible(await audit(page), 'Theme Gallery drawer · g-rd-workbench');
   expect(pageErrors).toEqual([]);
 });
 

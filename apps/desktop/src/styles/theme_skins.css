@@ -73,7 +73,8 @@
   border-radius: var(--sk-r);
   box-shadow: var(--sk-shadow);
   font-weight: var(--sk-btn-weight);
-  transition: transform 0.08s ease, box-shadow 0.12s ease, background-color 0.12s ease;
+  /* Pair text and fill immediately on palette switches. Keep the lift. */
+  transition: transform 0.08s ease, box-shadow 0.12s ease;
 }
 
 :root[data-skin]:not([data-skin='none'])
@@ -94,9 +95,6 @@
   color: var(--sk-on-primary) !important;
   border-color: var(--sk-edge) !important;
   font-weight: 700 !important;
-  /* Swap ink and fill together. White ink on the previous orange paper
-     drops below AA during a background-only transition. */
-  transition-property: transform, box-shadow;
 }
 
 :root[data-skin]:not([data-skin='none']) :is(.aug-small-btn.primary, .dtl-unsplit-pill) :is(span, strong, svg) {

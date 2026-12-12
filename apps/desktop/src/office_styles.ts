@@ -44,7 +44,7 @@ export function ensureOfficeStatsStyles(): void {
       font-weight: 600;
       font-size: 12.5px;
       cursor: pointer;
-      transition: background 0.14s ease, border-color 0.14s ease;
+      transition: border-color 0.14s ease;
     }
     .aos-suite-tab:hover {
       background: color-mix(in srgb, var(--q-base) 32%, var(--q-surface));
