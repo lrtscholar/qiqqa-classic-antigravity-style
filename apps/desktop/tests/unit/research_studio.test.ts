@@ -9,6 +9,7 @@ import {
 } from '../../src/research_project.ts';
 import { recallAnswer, recallQuestion, recallQueue, rateRecall } from '../../src/research_recall.ts';
 import { deliverSelection, selectionSources, sourceLink, type Studio, type VerifyDraft } from '../../src/research_shared.ts';
+import { verifyBriefPreview } from '../../src/research_brief.ts';
 import { claimQuestions, evidenceNote, evidenceRows, filterEvidence } from '../../src/research_evidence.ts';
 import { ideaPrompt } from '../../src/research_ideas.ts';
 import { renameProjectCitations, unambiguousChanges, updateDraftKeys } from '../../src/research_renames.ts';
@@ -115,6 +116,68 @@ test('project checks distinguish edits at the same timestamp, allowing reordered
   assert.equal(sameProjectVersion(shown, { ...shown, evidence: [{ ...evidence, checked: true }] }), false);
   assert.equal(sameProjectVersion(shown, { ...shown, id: second }), false);
   assert.equal(sameProjectVersion(shown, { ...shown, updatedAt: 'later' }), false);
+});
+
+test('a queued rating cannot follow a revised, removed or reassigned passage with an unchanged review list', () => {
+  const checked = { ...evidence, checked: true };
+  assert.ok(patchProject(first, current(), { evidence: [checked] }).ok);
+  const shown = current();
+  const reviews = rateRecall(shown.reviews, checked.id, 'recalled', 'Answer to the original');
+  for (const entries of [
+    [{ ...checked, text: 'Corrected passage' }], [{ ...checked, page: 4 }], [{ ...checked, docId: 'another' }],
+    [{ ...checked, checked: false }], [{ ...checked, interpretation: 'Corrected response' }], [],
+  ]) {
+    assert.ok(patchProject(first, current(), { evidence: entries }).ok);
+    const before = memory.get(PROJECTS_KEY);
+    assert.deepEqual(patchProject(first, shown, { reviews }), { ok: false, conflict: true });
+    assert.equal(memory.get(PROJECTS_KEY), before);
+    assert.deepEqual(current().reviews, []);
+  }
+});
+
+test('a rating saved first survives a stale editor, then a fresh correction clears only its own rating', () => {
+  const other = { ...evidence, id: 'other' };
+  assert.ok(patchProject(first, current(), {
+    evidence: [evidence, other], reviews: rateRecall([], other.id, 'partial', 'Unrelated answer'),
+  }).ok);
+  const shown = current();
+  const corrected = { ...evidence, text: 'Replacement passage' };
+  const reviews = rateRecall(shown.reviews, evidence.id, 'recalled', 'Original answer');
+  assert.ok(patchProject(first, shown, { reviews }).ok);
+  assert.deepEqual(patchProject(first, shown, saveEvidencePatch(shown, corrected)), { ok: false, conflict: true });
+  assert.deepEqual(current().reviews, reviews);
+  assert.deepEqual(current().evidence[0], evidence);
+  const latest = current();
+  assert.ok(patchProject(first, latest, saveEvidencePatch(latest, corrected)).ok);
+  assert.deepEqual(current().reviews, shown.reviews);
+  assert.deepEqual(current().evidence[0], corrected);
+});
+
+test('a queued brief checks the displayed version, selection and frozen sources at the receiving writer', async () => {
+  assert.ok(patchProject(first, current(), { evidence: [{ ...evidence, checked: true }] }).ok);
+  const shown = current();
+  let visible = true, source = true, invalidations = 0, writes = 0;
+  const guard = verifyBriefPreview(async (commit) => {
+    await Promise.resolve();
+    return source && commit();
+  }, () => visible, () => sameProjectVersion(shown, current()), () => { invalidations++; });
+  const save = () => guard(() => { writes++; return true; });
+  assert.ok(await save());
+  const delayed = save();
+  visible = false;
+  assert.equal(await delayed, false);
+  assert.equal(invalidations, 0, 'a new selection keeps its own preview');
+  visible = true;
+  assert.equal(await guard(() => false), false);
+  assert.equal(invalidations, 0, 'a failed destination write can be retried');
+  source = false;
+  assert.equal(await save(), false);
+  assert.equal(invalidations, 1);
+  source = true;
+  assert.ok(patchProject(first, shown, { evidence: [evidence] }).ok);
+  assert.equal(await save(), false);
+  assert.equal(invalidations, 2);
+  assert.equal(writes, 1);
 });
 
 test('malformed projects, broken source locators and duplicate identities are never silently accepted', () => {

@@ -2,13 +2,13 @@ import { isChapterSource } from './source_metadata';
 import { pdfPageWarning, pdfSourceAvailable, UNAVAILABLE_PDF } from './pdf_file_details';
 import { html, setHtml } from './html_util';
 import { icon } from './icons';
-import { STANCES, type RecallRating, type RecallReview } from './research_project';
+import { STANCES, type Evidence, type RecallRating, type RecallReview } from './research_project';
 import { sourceLocator, verbatimText } from './research_project';
 import { rateRecall, recallAnswer, recallQuestion, recallQueue, RATING_LABELS } from './research_recall';
-import { canFollowStep, emptyPanel, formError, paperTitle, plural, sampleTag, type Studio } from './research_shared';
+import { canFollowStep, emptyPanel, formError, paperTitle, plural, sampleTag, selectionSources, type Studio } from './research_shared';
 
 const ratings = Object.keys(RATING_LABELS) as RecallRating[];
-const attempts = new Map<string, string>();
+const attempts = new Map<string, { entry: Evidence; answer: string }>();
 
 function progress(reviews: RecallReview[], total: number) {
   const counts = ratings.map((key) => reviews.filter((r) => r.rating === key).length);
@@ -74,17 +74,22 @@ export function mountPractice(host: HTMLElement, studio: Studio): void {
     const prompt = recallQuestion(e, title, isChapterSource(doc) || e.locator === 'chapter');
     const prior = reviews.find((r) => r.evidenceId === e.id);
     const key = JSON.stringify([options.libraryId, project.id, e.id]);
+    // A corrected passage can keep the same ID. Never offer the earlier
+    // answer as an attempt at the replacement.
+    const attempt = attempts.get(key);
+    const text = attempt && JSON.stringify(attempt.entry) === JSON.stringify(e) ? attempt.answer : '';
+    const verifySource = selectionSources(studio, [e.docId]);
     setHtml(panel, html`<div class="rs-heading-row">
       <span class="rs-kicker">Passage ${index + 1} of ${queue.length}</span>
       <span class="rs-muted">${sampleTag(e.docId)} ${prior ? `${plural(prior.attempts, 'attempt')} · ${RATING_LABELS[prior.rating]}` : 'First attempt'}</span></div>
       <progress class="rs-progress" value="${index}" max="${queue.length}" aria-label="Passages practiced in this session"></progress>
       <h3 class="rs-prompt-text" tabindex="-1">${prompt}</h3>
-      <label>Your answer (optional)<textarea rows="4" data-answer placeholder="Recall the finding and one limitation, or answer aloud.">${attempts.get(key) ?? ''}</textarea></label>
+      <label>Your answer (optional)<textarea rows="4" data-answer placeholder="Recall the finding and one limitation, or answer aloud.">${text}</textarea></label>
       <button class="rs-button is-primary" data-show>Reveal evidence ${icon('arrow_right', 16)}</button>
       <div data-solution hidden></div>`);
     const answer = panel.querySelector('textarea')!;
     answer.addEventListener('input', () => {
-      if (answer.value) attempts.set(key, answer.value);
+      if (answer.value) attempts.set(key, { entry: e, answer: answer.value });
       else attempts.delete(key);
     });
     const reveal = panel.querySelector<HTMLButtonElement>('[data-show]')!;
@@ -103,9 +108,12 @@ export function mountPractice(host: HTMLElement, studio: Studio): void {
       </article>
       <p>How much did you remember? Your rating saves this answer.</p>
       <p data-rs-error hidden role="alert" class="rs-error"></p>
+      <button class="rs-button" data-review-latest hidden>Review latest evidence</button>
       <div class="rs-actions">${ratings.map((r) => html`<button class="rs-button" data-rating="${r}">${RATING_LABELS[r]}</button>`)}</div>`);
       solution.querySelector('h4')?.focus();
       const ready = () => canFollowStep(studio, studio.project, '[data-answer]');
+      const latest = solution.querySelector<HTMLButtonElement>('[data-review-latest]')!;
+      latest.addEventListener('click', () => studio.refresh('[data-answer]'));
       solution.querySelector('[data-source]')?.addEventListener('click', () => {
         if (ready()) options.onOpen(e.docId, e.page, verbatimText(e), e.pdfId);
       });
@@ -117,12 +125,17 @@ export function mountPractice(host: HTMLElement, studio: Studio): void {
           if (solution.getAttribute('aria-busy') === 'true' || !ready()) return;
           solution.setAttribute('aria-busy', 'true');
           const updated = rateRecall(reviews, e.id, button.dataset.rating as RecallRating, answer.value);
-          if (!await studio.save({ reviews: updated })) {
+          const saved = await studio.save({ reviews: updated }, [], undefined,
+            (commit) => verifySource(() => solution.isConnected && commit()));
+          if (!saved) {
             solution.removeAttribute('aria-busy');
-            formError(solution, 'Could not save this answer. It stays in this window until you close it.');
+            formError(solution, 'Could not save this rating. Your answer is still here. Copy it before reviewing the latest evidence.');
+            latest.hidden = false;
+            latest.focus();
             return;
           }
           attempts.delete(key);
+          if (!solution.isConnected || !ready()) return;
           index++;
           render(true);
         }));

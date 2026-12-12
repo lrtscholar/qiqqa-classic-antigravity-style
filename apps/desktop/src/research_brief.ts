@@ -14,7 +14,7 @@ import { mapQuestion, type ClaimRow } from './research_map_core';
 import {
   BRIEF_FIELDS, emptyBrief, PROJECTS_KEY, verifiedProject, STANCES, type BriefField, type Evidence, type ProjectBrief, type ResearchProject,
 } from './research_project';
-import { canFollowStep, clipText, formError, paperButton, plural, sampleTag, wirePaperButtons, type Studio } from './research_shared';
+import { canFollowStep, clipText, formError, paperButton, plural, sampleTag, wirePaperButtons, type Studio, type VerifyDraft } from './research_shared';
 import { projectWrite } from './research_store_lock';
 import { writingLocation } from './research_writing_core';
 
@@ -247,6 +247,24 @@ function watchExport(panel: Element, check: () => void) {
   });
 }
 
+/** A Notes insert can wait behind other vault writes. Keep the exact preview
+ * and frozen source versions through the final synchronous insertion. */
+export function verifyBriefPreview(sources: VerifyDraft, visible: () => boolean, current: () => boolean,
+  invalidate: () => void): VerifyDraft {
+  return async (commit) => {
+    if (!visible()) return false;
+    let accepted = false;
+    const ok = await sources(() => {
+      if (!visible() || !current()) return false;
+      accepted = true;
+      return commit();
+    });
+    // A failed insert can be retried. Never clear a newer selection.
+    if (!accepted && visible()) invalidate();
+    return ok;
+  };
+}
+
 function mountExport(host: HTMLElement, studio: Studio, verified: ResearchProject | null) {
   const { options } = studio;
   const latest = () => verifiedProject(options.libraryId, studio.project);
@@ -397,35 +415,42 @@ function mountExport(host: HTMLElement, studio: Studio, verified: ResearchProjec
   // event can arrive after the click in another window. A changed selection
   // or a detached preview must never deliver the old (or new) text by mistake.
   let delivering = false;
-  const deliver = async (action: () => void) => {
+  const deliver = async (button: HTMLButtonElement, action: (guard: VerifyDraft) => void | Promise<void>) => {
     if (!output.value || stale || delivering) return;
     const version = generation;
+    const visible = () => panel.isConnected && version === generation && !stale;
+    const guard = verifyBriefPreview(verify, visible, current, invalidate);
     delivering = true;
+    button.setAttribute('aria-busy', 'true');
     try {
-      const allowed = await projectWrite(current, false);
-      const ok = allowed && await verify(() => {
-        if (!panel.isConnected || version !== generation) return true;
-        if (!current()) return false;
-        action();
+      if (!await projectWrite(current, false)) {
+        if (visible()) invalidate();
+        return;
+      }
+      // Never hold the catalog read transaction while waiting for Notes.
+      let pending: void | Promise<void> = undefined;
+      await guard(() => {
+        pending = action(guard);
         return true;
       });
-      if (!ok && version === generation) invalidate();
+      await pending;
     } finally {
       delivering = false;
+      button.removeAttribute('aria-busy');
     }
   };
-  save.addEventListener('click', () => void deliver(() => {
+  save.addEventListener('click', () => void deliver(save, () => {
     try {
       downloadBlobFile(`${filename}-brief.${csl ? 'csl.json' : 'md'}`, output.value, csl ? 'application/json' : 'text/markdown;charset=utf-8');
     } catch {
       formError(host, 'The file could not be saved. Copy the preview instead.');
     }
   }));
-  copy.addEventListener('click', () => void deliver(() => {
-    void copyTextReporting(output.value, csl ? 'Copied the references.' : 'Copied the brief.', options.onToast);
+  copy.addEventListener('click', () => void deliver(copy, async () => {
+    await copyTextReporting(output.value, csl ? 'Copied the references.' : 'Copied the brief.', options.onToast);
   }));
-  note.addEventListener('click', () => void deliver(() => {
-    if (!csl) options.onNote(`${project.title} — Brief`, output.value);
+  note.addEventListener('click', () => void deliver(note, (guard) => {
+    if (!csl) return options.onNote(`${project.title} — Brief`, output.value, undefined, undefined, undefined, guard);
   }));
   save.disabled = copy.disabled = note.disabled = true;
   if (!current()) return invalidate();
