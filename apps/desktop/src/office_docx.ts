@@ -1,6 +1,6 @@
 // Academic Writer ↔ Word: builds a real Office Open XML .docx (styles, comments, tracked
 // changes) from the manuscript, and reads paragraphs and headings back from a .docx file.
-import type { DocRecord } from './bridge';
+import type { DocRecord, WordDocumentModelDto } from './bridge';
 import type { CitationStyleId, TrackedChangeItem, WriterState } from './office_types';
 import {
   formatBibliographyEntryHtml,
@@ -316,6 +316,23 @@ export function buildWriterDocx(w: DocumentFields, docs: DocRecord[], sampleNote
   }
 
   const bodyXml = paras.map((p, i) => paraXml(p, marks[i], ins[i], dels[i]));
+  const bytes = packageDocument(w, bodyXml, commentXml);
+  return { bytes, comments: commentXml.length, insertions, deletions, unplaced };
+}
+
+/** Annotations are quoted material. Do not interpret their Markdown or citekeys. */
+export function buildReportDocx(report: WordDocumentModelDto): Uint8Array {
+  const paragraphs: Para[] = [{ kind: 'Title', segs: [{ text: report.title }] }];
+  for (const block of report.blocks) {
+    const kind = block.kind === 'heading' ? 'Heading1' : block.kind === 'quote' ? 'Quote' : 'Normal';
+    const body = block.kind === 'table' ? block.rows.map((r) => r.join('\t')).join('\n') : block.text;
+    const bold = block.kind === 'paragraph' && block.bold;
+    for (const text of body.split(/\r\n?|\n/)) paragraphs.push({ kind, segs: [{ text, bold }] });
+  }
+  return packageDocument({ title: report.title, authors: '' }, paragraphs.map((p) => paraXml(p, [], [], [])), []);
+}
+
+function packageDocument(w: { title: string; authors: string }, bodyXml: SafeHtml[], commentXml: SafeHtml[]) {
   const documentXml = html`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:document ${W_NS}><w:body>${bodyXml}<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr></w:body></w:document>`;
 
@@ -366,7 +383,7 @@ ${pStyle('CommentText', 'annotation text', html`<w:pPr><w:spacing w:line="240" w
   if (hasComments) {
     files.push({ name: 'word/comments.xml', data: html`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<w:comments ${W_NS}>${commentXml}</w:comments>`.toString() });
   }
-  return { bytes: buildZip(files), comments: commentXml.length, insertions, deletions, unplaced };
+  return buildZip(files);
 }
 
 export interface DocxImport {

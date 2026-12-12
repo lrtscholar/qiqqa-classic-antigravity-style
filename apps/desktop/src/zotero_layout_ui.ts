@@ -307,7 +307,7 @@ function wireToolbar(container: HTMLElement, o: ZoteroFrameOpts) {
     { label: 'Export RIS…', onClick: ctx.onExportRis },
     { label: 'Export Word (.docx)…', onClick: ctx.onExportWordDocx },
     { label: 'Export the citation matrix (Excel)…', onClick: ctx.onExportCitationMatrixExcel },
-    { label: 'Export annotations (JSON)…', onClick: ctx.onExportAnnotationsJson },
+    { label: 'Export annotations (JSON)…', onClick: () => ctx.onExportAnnotationsJson(docs()) },
     { kind: 'header', label: 'Library' },
     { label: 'Sync details…', onClick: ctx.onOpenSyncDetails },
     { label: 'Edit library…', onClick: ctx.onEditLibrary },

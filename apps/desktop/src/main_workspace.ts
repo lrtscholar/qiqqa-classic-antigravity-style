@@ -6,7 +6,7 @@ import { newId } from './new_id';
 import {
   createFlashcardFromExcerpt,
   handleEnrichDoi,
-  handleGenerateAnnotationReport,
+  saveAnnotationFile,
   handleOpenDocRefsSplit,
   importSniffCandidateToLibrary,
   popOutDockTabFloating,
@@ -44,7 +44,7 @@ import { renderBrainstormTabView } from './main_notes_views';
 import { buildNamedLayoutMenuEntries, buildPaletteActions } from './main_palette';
 import { refreshRustCslBibliography, renderPublishView } from './main_publish_view';
 import { refreshReviewTabFromRust, renderReviewView } from './main_study_views';
-import { desktopStep, isTauriRuntime } from './bridge';
+import { desktopStep, isTauriRuntime, triggerBrowserDownload } from './bridge';
 import { mountSpreadsheetPane, mountWordEditorPane } from './office_panes';
 import { renderMassDuplicateCheckingView, renderQiqqaPivotView } from './qiqqa_discovery_modules';
 import { openDuplicateMergeDialog } from './library_dupes_ui';
@@ -353,39 +353,30 @@ function renderPaneByDockTab(container: HTMLElement, tab: DockTab) {
         }
       );
       break;
-    case 'annreport':
+    case 'annreport': {
+      const current = new Set(state.docs);
+      const library = state.activeLibraryId;
       renderAnnotationReportViewerTab(
         container,
-        state.annReportDocs.length > 0 ? state.annReportDocs : state.docs,
+        state.annReportDocs.filter((doc) => current.has(doc)),
         state.annReportCfg,
         state.marginNotes,
         getDocExtra,
         (docId, page) => openDocInReader(docId, page),
-        () => void handleGenerateAnnotationReport(),
-        (docs) => {
-          state.wordDoc.title = 'Qiqqa Annotation Report';
-          state.wordDoc.blocks = [
-            { kind: 'heading', level: 1, text: 'Qiqqa Annotation Report' },
-            ...docs.flatMap((d) => [
-              { kind: 'heading' as const, level: 2, text: `${d.title} (${d.year ?? 'n.d.'})` },
-              {
-                kind: 'paragraph' as const,
-                text: `${d.authors_display} — ${d.venue} (@${d.citekey}) · Stage: ${d.reading_stage}`,
-                italic: true,
-              },
-              {
-                kind: 'quote' as const,
-                text: (state.marginNotes[d.id] ?? [d.abstract_text]).join(' | '),
-              },
-            ]),
-          ];
-          saveWordDocToStorage(state.wordDoc);
-          openToolMdiTab('word');
-          setToast('Sent Annotation Report into built-in Word (.docx) editor.');
+        (text, expired) => void saveAnnotationFile(text, 'md', () => expired() || library !== state.activeLibraryId),
+        (report) => {
+          const button = container.querySelector('#rep-word');
+          void withSuite('office', (office) => {
+            if (!button?.isConnected || state.activeLibraryId !== library) return setToast('Reopen the report to export it.');
+            const bytes = office.buildReportDocx(report);
+            triggerBrowserDownload('Qiqqa_Annotation_Report.docx', bytes, 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
+            setToast('Prepared the Word report for download.');
+          }).catch(() => setToast('Could not prepare the report. Try again or choose Save Markdown.'));
         },
         setToast
       );
       break;
+    }
     case 'crosssearch':
       renderCrossLibrarySearchView(
         container,
