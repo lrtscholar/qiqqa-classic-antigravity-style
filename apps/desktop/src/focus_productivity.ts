@@ -1,7 +1,9 @@
 // Focus intention, distraction parking lot and the 365-day research contribution heatmap.
 // The heatmap model is year_heatmap.ts; this file keeps the saved state and its markup.
 
+import { textHash } from './auto_export_core';
 import { localYmd } from './date_local';
+import { localRevisionWrite } from './local_revision_lock';
 import { loadFocusSessions } from './focus_clock';
 import { html, type SafeHtml } from './html_util';
 import { newId } from './new_id';
@@ -117,26 +119,45 @@ export function readScratchpad(): string | null {
   return currentText('quickScratchpad');
 }
 
-/** Each live editor owns one key. An explicit empty string clears the field, including old text. */
-export function saveFocusIntention(value: string): boolean {
-  const { key, label } = textFields.sprintIntention;
-  if (currentText('sprintIntention') === null) return false;
-  return saveLocalJson(key, value, label);
+/** The receipt detects stale localStorage reads between windows. Always compare the
+ * full saved text during the transaction, including an intentional empty string. */
+export function withFocusTextLock(field: FocusTextField, commit: () => void): Promise<boolean> {
+  const { key, label } = textFields[field];
+  return localRevisionWrite({
+    name: `folio-focus-${field}`,
+    subject: `the ${label}`,
+    currentRevision: () => {
+      const raw = readLocal(key, undefined, label);
+      return raw === null ? undefined : `${raw.length}-${textHash(raw)}`;
+    },
+  }, () => {
+    commit();
+    return true;
+  }, false);
 }
 
-export type ScratchpadWrite =
+export type FocusTextWrite =
   | { status: 'saved'; text: string }
   | { status: 'conflict'; current: string }
   | { status: 'unsaved' };
 
 /** Compare inside the editor's write lock. Explicit resolutions also check the reviewed version. */
-export function saveScratchpadDraft(base: string, text: string): ScratchpadWrite {
-  const current = readScratchpad();
+function saveTextDraft(field: FocusTextField, base: string, text: string): FocusTextWrite {
+  const current = currentText(field);
   if (current === null) return { status: 'unsaved' };
   if (current === text) return { status: 'saved', text };
   if (current !== base) return { status: 'conflict', current };
-  if (!saveLocalJson(FOCUS_SCRATCHPAD_KEY, text, 'research scratchpad')) return { status: 'unsaved' };
+  const { key, label } = textFields[field];
+  if (!saveLocalJson(key, text, label)) return { status: 'unsaved' };
   return { status: 'saved', text };
+}
+
+export function saveFocusIntention(base: string, text: string): FocusTextWrite {
+  return saveTextDraft('sprintIntention', base, text);
+}
+
+export function saveScratchpadDraft(base: string, text: string): FocusTextWrite {
+  return saveTextDraft('quickScratchpad', base, text);
 }
 
 /** Read-only projection. An interrupted finish needs no second write to the activity store. */

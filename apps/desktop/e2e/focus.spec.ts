@@ -1,4 +1,4 @@
-import { audit, boot, expect, expectAccessible, test } from './fixtures';
+import { audit, boot, clickToolbarButton, expect, expectAccessible, runPaletteAction, test } from './fixtures';
 import type { Page } from '@playwright/test';
 
 async function denyWrites(page: Page, ...blocked: string[]) {
@@ -15,6 +15,165 @@ async function denyWrites(page: Page, ...blocked: string[]) {
 async function allowWrites(page: Page) {
   await page.evaluate(() => window.dispatchEvent(new Event('storage-freed')));
 }
+
+for (const withoutLocks of [false, true]) {
+  test(`focused and failed goal drafts compare with remote edits using ${withoutLocks ? 'IndexedDB alone' : 'Web Locks'}`, async ({ page, context, pageErrors }) => {
+    if (withoutLocks) await context.addInitScript(() => Object.defineProperty(navigator, 'locks', { value: undefined }));
+    await boot(page);
+    const other = await context.newPage();
+    other.on('pageerror', (error) => pageErrors.push(error.message));
+    await other.route(/^https?:\/\/(?!127\.0\.0\.1|localhost)/, (route) => route.abort('internetdisconnected'));
+    await other.goto('/');
+    const stored = (tab: Page) => tab.evaluate(() => JSON.parse(localStorage.getItem('folio_focus_goal_v1') ?? 'null'));
+    const mine = page.locator('#sp-sprint-intention');
+    const theirs = other.locator('#sp-sprint-intention');
+    const reviewed = page.locator('[data-ff-goal-other]');
+    const conflict = page.locator('[data-ff-goal-conflict]');
+    const canClose = () => page.evaluate(() => window.dispatchEvent(new Event('beforeunload', { cancelable: true })));
+    await expect(theirs).toBeVisible();
+    await mine.fill('My goal');
+    await expect(theirs).toHaveValue('My goal');
+    await theirs.fill('Their goal');
+    await expect.poll(() => stored(page)).toBe('Their goal');
+    await expect(mine).toHaveValue('My goal');
+    await mine.press('End');
+    await mine.press('!');
+    await expect(reviewed).toHaveText('Their goal');
+    await expect(mine).toHaveValue('My goal!');
+    expect(await canClose()).toBe(false);
+    expect(await stored(page)).toBe('Their goal');
+    await conflict.scrollIntoViewIfNeeded();
+    expectAccessible(await audit(page), 'Conflicting focus goals');
+
+    // A further save during review must be compared before either version can be discarded.
+    await theirs.fill('Third goal');
+    await expect.poll(() => stored(page)).toBe('Third goal');
+    await page.locator('[data-ff-goal-both]').click();
+    await expect(reviewed).toHaveText('Third goal');
+    expect(await stored(page)).toBe('Third goal');
+    await page.locator('[data-ff-goal-both]').click();
+    await expect.poll(() => stored(other)).toBe('Third goal · My goal!');
+    await theirs.blur();
+    await expect(theirs).toHaveValue('Third goal · My goal!');
+    expect(await canClose()).toBe(true);
+
+    // The failed edit retains its base across blur, two Home redraws and explicit retry.
+    await denyWrites(page, 'folio_focus_goal_v1');
+    await mine.fill('Pending goal');
+    await expect(page.locator('[data-ff-goal-error]')).toBeVisible();
+    await page.locator('#sp-q-shuffle').click();
+    await expect(mine).toHaveValue('Pending goal');
+    await theirs.fill('Fresh remote goal');
+    await expect.poll(() => stored(page)).toBe('Fresh remote goal');
+    await allowWrites(page);
+    if (withoutLocks) await page.locator('[data-ff-goal-retry]').click();
+    else await mine.fill('Pending goal!');
+    await expect(reviewed).toHaveText('Fresh remote goal');
+    await page.locator('#sp-q-shuffle').click();
+    await expect(mine).toHaveValue(withoutLocks ? 'Pending goal' : 'Pending goal!');
+    await expect(reviewed).toHaveText('Fresh remote goal');
+    expect(await stored(page)).toBe('Fresh remote goal');
+    await page.locator('[data-ff-goal-saved]').click();
+    await expect(mine).toHaveValue('Fresh remote goal');
+    await expect(conflict).toBeHidden();
+    expect(await canClose()).toBe(true);
+
+    // Both writers start with exactly the same displayed text. One must see a conflict.
+    await Promise.all([mine.focus(), theirs.focus()]);
+    await Promise.all([mine.fill('First contender'), theirs.fill('Second contender')]);
+    const rival = other.locator('[data-ff-goal-conflict]');
+    await expect.poll(async () => Number(await conflict.isVisible()) + Number(await rival.isVisible())).toBe(1);
+    const loser = await conflict.isVisible() ? page : other;
+    const winner = loser === page ? 'Second contender' : 'First contender';
+    await expect(loser.locator('[data-ff-goal-other]')).toHaveText(winner);
+    expect(await stored(loser)).toBe(winner);
+    await loser.locator('[data-ff-goal-mine]').click();
+    await expect.poll(() => stored(loser)).toBe(loser === page ? 'First contender' : 'Second contender');
+    await other.close();
+    expect(pageErrors).toEqual([]);
+  });
+}
+
+test('a paper can set a durable goal after a pending Home edit has been resolved', async ({ page, pageErrors }) => {
+  await boot(page);
+  const saved = () => page.evaluate(() => JSON.parse(localStorage.getItem('folio_focus_goal_v1') ?? 'null'));
+  await denyWrites(page, 'folio_focus_goal_v1');
+  await page.locator('#sp-sprint-intention').fill('Unsent Home goal');
+  await expect(page.locator('[data-ff-goal-error]')).toBeVisible();
+  await allowWrites(page);
+  await clickToolbarButton(page, '#sp-btn-research');
+  const paper = async () => {
+    await page.locator('[data-section-nav="papers"]').click();
+    await page.locator('[data-rp-view="doc-fsrs"]').first().click();
+    await page.locator('[data-rp-focus="doc-fsrs"]').click();
+  };
+  await paper();
+  await expect(page.locator('[data-rp-focus="doc-fsrs"]')).toBeVisible();
+  expect(await saved()).toBeNull();
+  await page.locator('[data-section-nav="overview"]').click();
+  const goal = page.locator('.rs-root [data-ff-goal]');
+  await expect(goal).toHaveValue('Unsent Home goal');
+  await page.locator('.rs-root [data-ff-goal-retry]').click();
+  await expect.poll(saved).toBe('Unsent Home goal');
+  await paper();
+  await expect(goal).toBeFocused();
+  await expect(goal).toHaveValue(/^Read .+/);
+  expect(await saved()).toBe(await goal.inputValue());
+  expect(pageErrors).toEqual([]);
+});
+
+test('Quick Capture confirms Home, board and note writes before success or points', async ({ page, pageErrors }) => {
+  await boot(page);
+  const line = 'Verify @methods before the review';
+  const editor = page.locator('#qcm-editor');
+  const task = page.locator('#qcm-to-todo');
+  const note = page.locator('#qcm-to-obsidian');
+  const result = page.locator('#qcm-result');
+  const capture = () => page.evaluate((text) => {
+    const get = (key: string) => JSON.parse(localStorage.getItem(key) ?? '{}');
+    const home = get('folio_home_hub_v10');
+    const suite = get('folio_knowledge_suites_v1');
+    const days = get('folio_focus_productivity_v10').dailyActivityByYmd ?? {};
+    const tasks = home.todos?.filter((t: { text: string }) => t.text === text) ?? [];
+    const dbs = suite.notion?.databases ?? [];
+    const rows = dbs.flatMap((db: { rows: unknown[] }) => db.rows).filter((row: { cells: { title: string } }) => row.cells.title === text);
+    const notes = suite.obsidian?.notes?.filter((n: { body: string }) => n.body.includes(text)) ?? [];
+    return {
+      tasks: tasks.length, rows: rows.length, notes: notes.length,
+      points: (Object.values(days) as number[]).reduce((a, b) => a + b, 0),
+    };
+  }, line);
+  await page.keyboard.press('Alt+n');
+  await editor.fill(line);
+  await expect(page.locator('#qcm-wc')).toContainText('Saved locally');
+  await denyWrites(page, 'folio_home_hub_v10');
+  await task.click();
+  await expect(result).toContainText('Task not saved on Home');
+  await expect(editor).toHaveValue(line);
+  expect(await capture()).toEqual({ tasks: 0, rows: 0, notes: 0, points: 0 });
+  await allowWrites(page);
+
+  await denyWrites(page, 'folio_knowledge_suites_v1');
+  await task.click();
+  await expect(result).toContainText('The board copy failed');
+  await expect(task).toHaveText('Retry board copy');
+  expect(await capture()).toEqual({ tasks: 1, rows: 0, notes: 0, points: 0 });
+  await note.click();
+  await expect(result).toContainText('Note not saved');
+  await expect(editor).toHaveValue(line);
+  expect(await capture()).toEqual({ tasks: 1, rows: 0, notes: 0, points: 0 });
+  expectAccessible(await audit(page), 'Quick Capture failure');
+  await allowWrites(page);
+  await task.click();
+  await expect(result).toContainText('Added to Home and the board');
+  expect(await capture()).toEqual({ tasks: 1, rows: 1, notes: 0, points: 1 });
+  await note.click();
+  await expect(editor).toHaveCount(0);
+  await page.reload();
+  await expect(page.locator('.qiqqa-statusbar')).toBeVisible();
+  expect(await capture()).toEqual({ tasks: 1, rows: 1, notes: 1, points: 3 });
+  expect(pageErrors).toEqual([]);
+});
 
 test('one focus clock survives reload, pauses, and credits exactly once across windows', async ({ page, pageErrors, context }) => {
   await page.clock.install({ time: new Date(2026, 11, 10, 12, 0) });
@@ -357,4 +516,59 @@ test('scratchpad protects both versions in a stale editor, on retry, and after d
   await expect(saved).toBeHidden();
   await other.close();
   expect([...errors, ...pageErrors]).toEqual([]);
+});
+
+test('Quick Capture never recreates a Home task changed before retrying its board copy', async ({ page, pageErrors }) => {
+  await boot(page);
+  await page.keyboard.press('Alt+n');
+  const editor = page.locator('#qcm-editor');
+  const task = page.locator('#qcm-to-todo');
+  await editor.fill('Original task');
+  await denyWrites(page, 'folio_knowledge_suites_v1');
+  await task.click();
+  await expect(task).toHaveText('Retry board copy');
+  await allowWrites(page);
+  await page.evaluate(() => {
+    const key = 'folio_home_hub_v10';
+    const hub = JSON.parse(localStorage.getItem(key)!);
+    hub.todos[0].text = 'Another window edited this task';
+    localStorage.setItem(key, JSON.stringify(hub));
+  });
+  await task.click();
+  await expect(page.locator('#qcm-result')).toContainText('The Home task changed');
+  await expect(editor).toHaveValue('Original task');
+  const tasks = await page.evaluate(() =>
+    JSON.parse(localStorage.getItem('folio_home_hub_v10')!).todos.map((t: { text: string }) => t.text));
+  expect(tasks).toEqual(['Another window edited this task']);
+  expect(pageErrors).toEqual([]);
+});
+
+test('Quick Capture in the knowledge suite retains failed notes, board tasks and flashcard input', async ({ page, pageErrors }) => {
+  await boot(page);
+  await runPaletteAction(page, 'Notion');
+  const input = page.locator('#fks-quick-input');
+  const destination = page.locator('#fks-quick-kind');
+  const key = 'folio_knowledge_suites_v1';
+  const counts = () => page.evaluate((store) => {
+    const suite = JSON.parse(localStorage.getItem(store)!);
+    const rows = suite.notion.databases.flatMap((db: { rows: unknown[] }) => db.rows);
+    return [suite.obsidian.notes.length, rows.length, suite.anki.cards.length];
+  }, key);
+  await expect(input).toBeVisible();
+  const expected = await counts();
+  for (const [index, kind] of ['fleeting_note', 'kanban_task', 'anki_card'].entries()) {
+    const text = `Recover this ${kind}`;
+    await destination.selectOption(kind);
+    await input.fill(text);
+    await denyWrites(page, key);
+    await input.press('Enter');
+    await expect(input).toHaveValue(text);
+    expect(await counts()).toEqual(expected);
+    await allowWrites(page);
+    await input.press('Enter');
+    expected[index]++;
+    await expect.poll(counts).toEqual(expected);
+    await expect(input).toHaveValue('');
+  }
+  expect(pageErrors).toEqual([]);
 });

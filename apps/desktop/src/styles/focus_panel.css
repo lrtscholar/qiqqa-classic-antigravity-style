@@ -41,6 +41,10 @@
   gap: 5px;
   font-weight: 550;
 }
+.ff-goal label { display: grid; grid-template-columns: minmax(0, 1fr); gap: 5px; }
+.ff-goal p { margin: 3px 0; overflow-wrap: anywhere; font-weight: 400; }
+.ff-goal [data-ff-goal-other] { color: var(--q-text); font-weight: 600; }
+.ff-goal-choices { display: flex; flex-wrap: wrap; gap: 5px; }
 .ff-goal input, .ff-controls select, .ff-controls input[type=number] {
   min-width: 0;
   width: 100%;
@@ -72,7 +76,7 @@
   letter-spacing: -0.035em;
   line-height: 1.12;
 }
-.ff-controls button, .ff-status-button {
+.ff-controls button, .ff-goal button, .ff-status-button {
   min-width: 30px;
   min-height: 31px;
   font: inherit;

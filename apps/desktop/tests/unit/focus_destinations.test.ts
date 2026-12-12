@@ -1,0 +1,161 @@
+import assert from 'node:assert/strict';
+import { beforeEach, test } from 'node:test';
+import { captureHomeTask } from '../../src/focus_tasks';
+import { loadFocusProductivityState } from '../../src/focus_productivity';
+import { buildResearchTodosDatabase, rowFields, todoFields } from '../../src/home_todo_sync';
+import { appendQuickCaptureToVault } from '../../src/knowledge_actions';
+import { invalidateKnowledgeSuiteCache, loadSuiteState, saveSuiteState, STORAGE_KEY } from '../../src/knowledge_state';
+import { resetLocalStoreForTests } from '../../src/local_store';
+import { loadHomeHubState, saveHomeHubState, type ResearchTodoItem } from '../../src/qiqqa_start_hub_state';
+
+const home = 'folio_home_hub_v10';
+const line = 'Evaluate the baseline in @methods';
+const board = async (task: ResearchTodoItem) => appendQuickCaptureToVault(task.text, 'kanban_task', task);
+const rows = () => loadSuiteState().notion.databases.flatMap((d) => d.rows);
+const points = () => Object.values(loadFocusProductivityState().dailyActivityByYmd).reduce((sum, n) => sum + n, 0);
+let data: Map<string, string>;
+let denied = '';
+
+beforeEach(() => {
+  resetLocalStoreForTests();
+  invalidateKnowledgeSuiteCache();
+  denied = '';
+  data = new Map();
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    value: {
+      getItem: (key: string) => data.get(key) ?? null,
+      setItem(key: string, value: string) {
+        if (key === denied) throw new DOMException('full', 'QuotaExceededError');
+        data.set(key, value);
+      },
+    },
+  });
+});
+
+for (const kind of ['fleeting_note', 'kanban_task', 'anki_card'] as const) {
+  test(`a failed ${kind} insert never leaks through the live cache or a later unrelated save`, () => {
+    const live = loadSuiteState();
+    assert.equal(saveSuiteState(live), true);
+    const before = JSON.stringify(live);
+    denied = STORAGE_KEY;
+    assert.equal(appendQuickCaptureToVault(line, kind), false);
+    assert.equal(JSON.stringify(live), before);
+    assert.equal(data.get(STORAGE_KEY), before);
+    denied = '';
+    assert.equal(saveSuiteState(live), true);
+    invalidateKnowledgeSuiteCache();
+    assert.equal(JSON.stringify(loadSuiteState()), before);
+    assert.equal(appendQuickCaptureToVault(line, kind), true);
+    invalidateKnowledgeSuiteCache();
+    const after = loadSuiteState();
+    if (kind === 'fleeting_note') {
+      assert.equal(after.obsidian.notes.length, 1);
+      assert.equal(after.obsidian.activeNoteId, after.obsidian.notes[0].id);
+      assert.ok(after.obsidian.notes[0].body.includes(line));
+    } else if (kind === 'kanban_task') {
+      assert.equal(rows().length, 1);
+      assert.equal(rows()[0].cells.title, line);
+    } else {
+      assert.equal(after.anki.cards.length, 1);
+      assert.deepEqual(Object.keys(after.anki.cardMeta), [after.anki.cards[0].id]);
+    }
+  });
+}
+
+test('a failed Home write creates neither a board row nor an activity point', async () => {
+  denied = home;
+  assert.equal((await captureHomeTask(line, board)).status, 'home-failed');
+  assert.deepEqual(loadHomeHubState().todos, []);
+  assert.equal(data.has(STORAGE_KEY), false);
+  assert.equal(points(), 0);
+});
+
+test('board failure keeps exactly one Home task across retries, reload and a successful copy', async () => {
+  denied = STORAGE_KEY;
+  assert.equal((await captureHomeTask(line, board)).status, 'board-failed');
+  const task = loadHomeHubState().todos[0];
+  assert.equal(task.quickCaptureBoardPending, true);
+  assert.deepEqual(task.linkedCitekeys, ['methods']);
+  assert.equal(rows().length, 0);
+  assert.equal(points(), 0);
+  invalidateKnowledgeSuiteCache();
+  assert.equal((await captureHomeTask(line, async () => { throw new Error('Chunk unavailable'); })).status, 'board-failed');
+  assert.equal(loadHomeHubState().todos.length, 1);
+  denied = '';
+  assert.equal((await captureHomeTask(line, board)).status, 'saved');
+  assert.equal(loadHomeHubState().todos[0].quickCaptureBoardPending, undefined);
+  assert.deepEqual(loadHomeHubState().todos.map((t) => t.id), [task.id]);
+  invalidateKnowledgeSuiteCache();
+  assert.deepEqual(rows().map((r) => r.id), [task.id]);
+  assert.equal(points(), 1);
+});
+
+test('a retry cannot recreate a task changed or removed in another tab', async () => {
+  const first = await captureHomeTask(line, async () => false);
+  assert.equal(first.status, 'board-failed');
+  const hub = loadHomeHubState();
+  hub.todos[0].text = 'Edited in the other window';
+  saveHomeHubState(hub);
+  assert.equal((await captureHomeTask(line, board, first.taskId)).status, 'home-changed');
+  assert.deepEqual(loadHomeHubState().todos.map((t) => t.text), ['Edited in the other window']);
+  hub.todos = [];
+  saveHomeHubState(hub);
+  assert.equal((await captureHomeTask(line, board, first.taskId)).status, 'home-changed');
+  assert.deepEqual(loadHomeHubState().todos, []);
+  assert.equal(points(), 0);
+  assert.equal(rows().length, 0);
+});
+
+test('an already confirmed retry never adds a duplicate task or awards the same point twice', async () => {
+  const first = await captureHomeTask(line, async () => false);
+  assert.equal(first.status, 'board-failed');
+  assert.equal((await captureHomeTask(line, board, first.taskId)).status, 'saved');
+  assert.equal((await captureHomeTask(line, board, first.taskId)).status, 'saved');
+  assert.equal(rows().length, 1);
+  assert.equal(loadHomeHubState().todos.length, 1);
+  assert.equal(points(), 1);
+});
+
+test('a lost Home acknowledgement after a board save retries without duplicating either record', async () => {
+  assert.equal((await captureHomeTask(line, async (task) => {
+    const saved = await board(task);
+    denied = home;
+    return saved;
+  })).status, 'confirmation-failed');
+  assert.equal(points(), 0);
+  assert.equal(rows().length, 1);
+  invalidateKnowledgeSuiteCache();
+  denied = '';
+  assert.equal((await captureHomeTask(line, board)).status, 'saved');
+  assert.equal(rows().length, 1);
+  assert.equal(loadHomeHubState().todos.length, 1);
+  assert.equal(points(), 1);
+});
+
+test('a late board acknowledgement never rolls back a different Home change or restores a removed task', async () => {
+  assert.equal((await captureHomeTask(line, async (task) => {
+    const changed = loadHomeHubState();
+    changed.todos = [];
+    changed.quoteIdx = 2;
+    assert.equal(saveHomeHubState(changed), true);
+    return board(task);
+  })).status, 'home-changed');
+  assert.deepEqual(loadHomeHubState().todos, []);
+  assert.equal(loadHomeHubState().quoteIdx, 2);
+  assert.equal(points(), 0);
+});
+
+test('a missing target is recoverable and an active Research To-Dos board shares the Home id and fields', async () => {
+  const state = loadSuiteState();
+  state.notion.databases = [];
+  assert.equal((await captureHomeTask(line, board)).status, 'board-failed');
+  const db = buildResearchTodosDatabase();
+  state.notion.databases.push(db);
+  state.notion.activeDbId = db.id;
+  assert.equal((await captureHomeTask(line, board)).status, 'saved');
+  const task = loadHomeHubState().todos[0];
+  assert.equal(db.rows[0].id, task.id);
+  assert.deepEqual(rowFields(db.rows[0]), todoFields(task));
+  assert.equal(points(), 1);
+});

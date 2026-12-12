@@ -163,7 +163,7 @@ export function renderKnowledgeProductivitySuiteTab(
 
         <div class="fks-quickbar">
           <input class="is-4854a4d fks-input" id="fks-quick-input" aria-label="Quick capture" placeholder="Quick capture thought, task, or Front :: Back…" />
-          <select class="fks-select" id="fks-quick-kind">
+          <select class="fks-select" id="fks-quick-kind" aria-label="Quick capture destination">
             <option value="fleeting_note">→ Fleeting Note</option>
             <option value="kanban_task">→ Kanban Task</option>
             <option value="anki_card">→ Anki Card</option>
@@ -198,7 +198,12 @@ export function renderKnowledgeProductivitySuiteTab(
     const qKind = container.querySelector<HTMLSelectElement>('#fks-quick-kind');
     if (!qInp || !qInp.value.trim()) return;
     const kind = (qKind?.value || 'fleeting_note') as 'fleeting_note' | 'kanban_task' | 'anki_card';
-    appendQuickCaptureToVault(qInp.value, kind);
+    if (!appendQuickCaptureToVault(qInp.value, kind)) {
+      ctx.onToast(kind === 'kanban_task'
+        ? 'Task not saved. Check that a board is available, then retry.'
+        : 'Quick Capture could not save. Your text is still in the input.');
+      return;
+    }
     ctx.onToast(
       kind === 'fleeting_note'
         ? 'Captured into 00 Inbox / Fleeting!'

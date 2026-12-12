@@ -10,6 +10,9 @@ import {
 import type { AnkiCardExtraMeta, DbCellValue, ResearchDatabase, VaultNote } from './knowledge_types';
 import { offsetIsoDate, todayIsoDate, uid, DEFAULT_ANKI_DECK } from './knowledge_util';
 import { mergeDatabaseInPlace } from './notion_db_merge';
+import { RESEARCH_TODOS_DB_ID, rowFromTodo } from './home_todo_sync';
+import type { ResearchTodoItem } from './qiqqa_start_hub_state';
+import { reportLocalStoreProblem } from './local_store';
 import { conflictReason, mergeImported, noteImportHash, type ConflictReason } from './import_merge_core';
 
 // ============================================================================
@@ -324,12 +327,15 @@ export function autoGenerateAnkiDeckFromDocHighlights(
 
 export function appendQuickCaptureToVault(
   text: string,
-  kind: 'fleeting_note' | 'kanban_task' | 'anki_card'
-): void {
+  kind: 'fleeting_note' | 'kanban_task' | 'anki_card',
+  homeTask?: ResearchTodoItem,
+): boolean {
   const trimmed = text.trim();
-  if (!trimmed) return;
+  if (!trimmed) return false;
   const state = loadSuiteState();
   const nowIso = new Date().toISOString();
+  // Keep live editors attached to the same objects. Undo just the staged insert on failure.
+  let undo: () => void;
 
   if (kind === 'fleeting_note') {
     const headline = trimmed.split('\n')[0].slice(0, 48).trim();
@@ -348,12 +354,27 @@ export function appendQuickCaptureToVault(
       createdAt: nowIso,
       updatedAt: nowIso,
     };
+    const previousNote = state.obsidian.activeNoteId;
     state.obsidian.notes.unshift(newNote);
     state.obsidian.activeNoteId = newNote.id;
+    undo = () => {
+      state.obsidian.notes.shift();
+      state.obsidian.activeNoteId = previousNote;
+    };
   } else if (kind === 'kanban_task') {
+    // A retry can follow a confirmed board save and failed Home acknowledgement.
+    if (homeTask) {
+      for (const database of state.notion.databases) {
+        const existing = database.rows.find((r) => r.id === homeTask.id);
+        if (existing) return existing.cells.title === trimmed;
+      }
+    }
     const targetDb =
       state.notion.databases.find((d) => d.id === state.notion.activeDbId) ?? state.notion.databases[0];
-    if (targetDb) {
+    if (!targetDb) return false;
+    if (homeTask && targetDb.id === RESEARCH_TODOS_DB_ID) {
+      targetDb.rows.unshift(rowFromTodo(homeTask, nowIso));
+    } else {
       const statusProp = targetDb.properties.find((p) => p.type === 'status');
       const prioProp = targetDb.properties.find((p) => p.type === 'priority');
       const dateProp = targetDb.properties.find((p) => p.type === 'date');
@@ -362,13 +383,14 @@ export function appendQuickCaptureToVault(
       if (prioProp) cells[prioProp.id] = 'High';
       if (dateProp) cells[dateProp.id] = offsetIsoDate(7);
       targetDb.rows.unshift({
-        id: uid('dbrow'),
+        id: homeTask?.id ?? uid('dbrow'),
         cells,
         notesMd: `Quick-captured task on ${todayIsoDate()}.`,
         checklist: [],
         createdAt: nowIso,
       });
     }
+    undo = () => { targetDb.rows.shift(); };
   } else {
     const now = Date.now();
     let front = trimmed;
@@ -406,14 +428,24 @@ export function appendQuickCaptureToVault(
       buriedUntilDay: null,
       createdAtMs: now,
     };
-    const mountedCtx = getActiveMountCtx();
-    if (mountedCtx) {
-      mountedCtx.onMutateSrsCards?.([...state.anki.cards]);
-    }
+    undo = () => {
+      state.anki.cards.shift();
+      delete state.anki.cardMeta[cid];
+    };
   }
 
-  saveSuiteState(state);
-  refreshActiveMountIfConnected();
+  if (!saveSuiteState(state)) {
+    undo();
+    return false;
+  }
+  try {
+    if (kind === 'anki_card') getActiveMountCtx()?.onMutateSrsCards?.([...state.anki.cards]);
+    refreshActiveMountIfConnected();
+  } catch (error) {
+    // The insert is durable. Never invite a duplicate retry for a display failure.
+    reportLocalStoreProblem(`Quick Capture saved, but the view could not refresh. ${String(error)}`);
+  }
+  return true;
 }
 
 export function computeAnkiStreakDays(historyByDay: Record<string, number>): number {

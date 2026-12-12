@@ -1,6 +1,6 @@
 # Research focus sessions
 
-Implemented on `codex/research-focus`. The first independent review found eight issues. The second found one blocker, two major issues and one minor issue. All four now have fixes and regression coverage awaiting fresh review.
+Implemented on `codex/research-focus`. The first two independent reviews found twelve issues. The third found one blocker and one major issue. Both have fixes and regression coverage awaiting fresh review.
 
 | Area | Behavior | Desktop files |
 | --- | --- | --- |
@@ -23,8 +23,17 @@ The shell imports `styles/focus_panel.css` and mounts `mountFocusStatus`. Dashbo
 - `qiqqa_start_hub_state.ts` distinguishes missing Home data from a failed read of either v10 or v7. An unavailable source defers migration and leaves the completed timer retryable.
 - `focus_panel.ts` refreshes the open library chart and heatmap together, without redrawing Home. `qiqqa_start_format.ts` and `quick_capture.ts` now use safe templates and shared CSS. The guardrail baselines dropped by three raw interpolations, one direct HTML write and ten inline styles.
 
+## Third review fixes
+
+- `focus_goal.ts` tracks what each editor displayed. A quota failure, blur, redraw or attempted paper shortcut preserves the pending draft. A conflicting goal shows both versions and offers to keep either or combine them. Each choice checks the reviewed text again. Research Studio waits for a confirmed goal before navigating.
+- `local_revision_lock.ts` shares the existing project lock with goals and scratchpads. Each store has its own name and receipt. IndexedDB serializes edits even without Web Locks. The receipt detects delayed storage events before comparing the full text.
+- `quick_capture.ts` and `main_feature_atlas.ts` wait for the destination before announcing success, closing a note or awarding activity. A failed note keeps its draft open. `focus_tasks.ts` saves a Home marker and reuses the task id for the board row. Retrying cannot recreate a changed or deleted task or award a second point.
+- `knowledge_actions.ts` rolls failed note, board and flashcard inserts out of the live cache. Knowledge, Reader, ink and copilot actions now check the Quick Capture result before announcing success.
+
 ## Verification
 
-Node 22 typecheck, the integrated Vite build, the npm license gate and 164 targeted unit and guardrail checks passed. Storage tests interrupt both preference and completion writes, deny reads of both legacy sources and exercise stale drafts. Offline Chrome passed 70 `e2e/focus.spec.ts` checks across ten personas, including competing windows with and without Web Locks, reloads, storage failures, draft conflict recovery, live charts, accessibility and actual Web Audio gain. All eight Home checks passed for Mateo and Arthur.
+Node 22 typecheck, the Vite build, the npm license gate and 356 targeted unit and guardrail checks passed. Storage tests cover competing edits, interrupted saves, both legacy Home sources, failed destination writes and a lost Home confirmation after a board save.
 
-Web Locks serialize timer and scratchpad writes where supported. Older WebViews use fresh reads and a completion ID to prevent repeat credit. Scratchpad comparisons there cannot serialize truly simultaneous edits. Unsaved drafts survive modal dismissal in the same window. Copy them before reloading or closing the app. Browser clocks simulated sleep. Physical audio devices and native WebViews still need desktop testing.
+Offline Chrome passed 110 Focus checks across ten personas. After strengthening board retries I rebuilt and ran all 30 Quick Capture checks, including 10 reruns. All 24 Home, Knowledge and Research Catalog checks passed for Mateo and Arthur. These included project edits across windows both with Web Locks and with IndexedDB alone.
+
+Timer writes use Web Locks where available, fresh reads and a completion ID to prevent repeat credit. Goals and scratchpads require local IndexedDB access for safe writes. Unsaved drafts survive modal dismissal in the same window. Copy them before reloading or closing the app. Browser clocks simulated sleep. Physical audio devices and native WebViews still need desktop testing.

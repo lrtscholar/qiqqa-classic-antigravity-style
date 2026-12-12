@@ -11,9 +11,10 @@ import {
   stopFocusSoundscape, type FocusTrack,
 } from './focus_soundscape';
 import {
-  FOCUS_GOAL_KEY, FOCUS_PROD_KEY, loadFocusProductivityState, loadFocusText,
-  render365DayContributionHeatmapHtml, saveFocusIntention,
+  FOCUS_GOAL_KEY, FOCUS_PROD_KEY, loadFocusProductivityState, render365DayContributionHeatmapHtml,
 } from './focus_productivity';
+import { bindGoal, goalHtml, updateGoal } from './focus_goal';
+export { setFocusGoal } from './focus_goal';
 import { html, setHtml, type SafeHtml } from './html_util';
 import { icon } from './icons';
 import { formatPomoClock, renderWeeklyActivityHtml } from './qiqqa_start_format';
@@ -21,14 +22,6 @@ import { loadHomeHubState } from './qiqqa_start_hub_state';
 
 type Toast = (message: string) => void;
 const PRESETS = { focus: [10, 25, 50], break: [5, 10, 15] } as const;
-
-function goalHtml(): SafeHtml {
-  return html`<label class="ff-goal">
-    <span>Focus sprint goal</span>
-    <input data-ff-goal aria-label="Focus sprint goal" type="text" placeholder="What will you finish?" />
-    <span class="ff-save-error" data-ff-goal-error role="status" hidden>Goal not saved. Edit it to try again.</span>
-  </label>`;
-}
 
 function controlsHtml(): SafeHtml {
   return html`
@@ -113,29 +106,10 @@ let wakeup: number | undefined;
 let savingCompletion = false;
 let retryCompletion = false;
 let dayAtPaint = '';
-let unsavedGoal: string | undefined;
 let localVolume: number | undefined;
 let volumeUnsaved = false;
 let soundRequest = 0;
 const refitStatus = new WeakMap<HTMLElement, () => void>();
-
-function showGoal(panel: HTMLElement, text: string, force = false) {
-  const input = panel.querySelector<HTMLInputElement>('[data-ff-goal]')!;
-  if (input.value !== text && (force || document.activeElement !== input)) input.value = text;
-  panel.querySelector<HTMLElement>('[data-ff-goal-error]')!.hidden = unsavedGoal === undefined;
-}
-
-function updateGoal(text = unsavedGoal ?? loadFocusText('sprintIntention'), force = false) {
-  document.querySelectorAll<HTMLElement>('[data-ff-root]').forEach((panel) => showGoal(panel, text, force));
-}
-
-/** Called by article and project actions as well as both timer panels. */
-export function setFocusGoal(goal: string): boolean {
-  const saved = saveFocusIntention(goal);
-  unsavedGoal = saved ? undefined : goal;
-  if (typeof document !== 'undefined') updateGoal(goal, true);
-  return saved;
-}
 
 function silence(): void {
   soundRequest++;
@@ -387,10 +361,7 @@ function bindPanel(panel: HTMLElement, onToast: Toast): void {
   panel.querySelectorAll<HTMLButtonElement>('[data-pomo-min]').forEach((button) => {
     button.addEventListener('click', () => changeTimer(run.phase, Number(button.dataset.pomoMin)));
   });
-  const goal = panel.querySelector<HTMLInputElement>('[data-ff-goal]')!;
-  showGoal(panel, unsavedGoal ?? loadFocusText('sprintIntention'));
-  goal.addEventListener('input', () => setFocusGoal(goal.value));
-  goal.addEventListener('blur', () => updateGoal());
+  bindGoal(panel);
   const form = panel.querySelector<HTMLFormElement>('[data-ff-settings]')!;
   form.addEventListener('input', (event) => {
     if (event.target instanceof HTMLInputElement) event.target.dataset.dirty = '1';
