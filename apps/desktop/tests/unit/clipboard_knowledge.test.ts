@@ -7,7 +7,8 @@ import { renderObsidianMarkdownToHtml } from '../../src/knowledge_markdown';
 import { addClipClozeCards, appendClipsToNotionRow, appendClipsToVault, listNotionRowTargets } from '../../src/knowledge_clip_targets';
 import { mergeDisplayedEdit } from '../../src/knowledge_changes';
 import { notesLinkedTo } from '../../src/local_api_core';
-import { saveVaultNoteRecord, vaultNoteRecords } from '../../src/knowledge_productivity_suites';
+import { saveVaultNoteRecord, upsertVaultNotes, vaultNoteRecords } from '../../src/knowledge_productivity_suites';
+import { buildLibraryNote } from '../../src/zotero_layout_core';
 import { invalidateKnowledgeSuiteCache, loadSuiteState, persistSuiteView, saveSuiteState } from '../../src/knowledge_state';
 import { KNOWLEDGE_KEY, knowledgeRevision } from '../../src/knowledge_store_lock';
 import { resetLocalStoreForTests } from '../../src/local_store';
@@ -38,6 +39,33 @@ beforeEach(() => {
 
 const doc = { id: paper.docId, title: paper.title, citekey: paper.citekey, reading_stage: 'Read' } as DocRecord;
 const current = { libraryId: paper.libraryId, isCurrent: () => true };
+
+test('Library child drafts are untouched by clipping or refreshing the generated literature note', async () => {
+  const notes = ['child-a', 'child-b'].map((id) => {
+    const note = buildLibraryNote(doc, paper.libraryId, id, new Date().toISOString());
+    note.body += `My own analysis in ${id}.\n`;
+    return note;
+  });
+  assert.equal((await upsertVaultNotes(notes, notes[0].id)).saved, true);
+  const drafts = () => read().obsidian.notes.filter((n) => n.id.startsWith('child-'));
+  const before = drafts();
+  assert.equal(before.length, 2);
+  assert.equal(await createOrUpdateLiteratureNoteForDoc(doc, [], { ...current, existingOnly: true }), null);
+  await send('First passage');
+  assert.deepEqual(drafts(), before);
+  const literature = read().obsidian.notes.find((n) => n.citationSource === 'literature');
+  assert.ok(literature);
+  assert.match(literature.body, /First passage/);
+  const result = await createOrUpdateLiteratureNoteForDoc(doc, [{ page: 2, text: 'Second passage' }], current);
+  assert.equal(result?.noteId, literature.id);
+  await send('Third passage');
+  assert.deepEqual(drafts(), before);
+  const updated = read().obsidian.notes.find((n) => n.id === literature.id)!;
+  assert.match(updated.body, /First passage/);
+  assert.match(updated.body, /Second passage/);
+  assert.match(updated.body, /Third passage/);
+  assert.equal(read().obsidian.notes.length, 3);
+});
 
 test('a literature refresh replaces only the recorded source, preserving the entire personal section', async () => {
   await send('Kept quote @ye2022stochastic');
