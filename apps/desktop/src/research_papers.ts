@@ -241,6 +241,17 @@ export function mountResearchPapers(host: HTMLElement, options: ResearchPapersOp
     paintDetail();
   }
 
+  // A peer saved notes without changing the catalog. Keep the search, filters and active
+  // project editor intact, and refresh only the annotation sheets showing that paper.
+  detail.addEventListener('folio:paper-details', (event) => {
+    const changed = (event as CustomEvent<Set<string>>).detail;
+    if (view.section !== 'annotations' || ![view.selected, view.comparison?.id].some((id) => id && changed.has(id))) return;
+    const active = detail.contains(document.activeElement) ? document.activeElement : null;
+    const section = active?.getAttribute('data-rp-section');
+    paintDetail();
+    if (section) detail.querySelector<HTMLButtonElement>('[data-rp-section][aria-pressed="true"]')?.focus({ preventScroll: true });
+  });
+
   function updateFilters(keepSelection = false) {
     const f = view.filters;
     if (search.value !== f.query) search.value = f.query;

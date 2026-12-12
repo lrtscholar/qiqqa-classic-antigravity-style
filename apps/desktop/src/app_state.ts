@@ -63,6 +63,7 @@ import type { InkHitWithLibrary } from './ink_view_actions';
 import { createDefaultStartPageState } from './qiqqa_start';
 import type { StartPageState } from './qiqqa_start';
 import type { DocExtraUserMeta } from './qiqqa_widgets';
+import { DocExtraStore } from './doc_extra_store';
 import { DEFAULT_MODEL_PACKS } from './settings';
 import type { AutoTagRuleState, ModelPackRow } from './settings';
 import { createDefaultSplitWorkspaceState } from './split_workspace';
@@ -77,14 +78,7 @@ type StudioTheme = 'qiqqa' | 'parchment' | 'dark';
 
 export const DOC_EXTRAS_STORAGE_KEY = catalogKey('folio_qiqqa_doc_extra_v5');
 
-function loadSavedDocExtras(): Record<string, DocExtraUserMeta> {
-  return loadLocalJson(
-    DOC_EXTRAS_STORAGE_KEY,
-    'extra document details',
-    (v) => asRecord(v) as Record<string, DocExtraUserMeta> | null,
-    () => ({})
-  );
-}
+export const docExtraStore = new DocExtraStore(DOC_EXTRAS_STORAGE_KEY);
 
 const WORD_DOC_STORAGE_KEY = 'folio_word_doc_v8';
 const WORKBOOK_STORAGE_KEY = 'folio_workbook_v8';
@@ -282,7 +276,7 @@ export const state: AppState = {
     selectedTags: new Set<string>(),
   },
   crossSearchQuery: '',
-  docExtras: loadSavedDocExtras(),
+  docExtras: docExtraStore.records,
 
   theme: 'qiqqa',
   touchMode: false,

@@ -1,8 +1,8 @@
 # Research Studio · Papers
 
 The Papers view uses the active library supplied by Research Studio. It adds no network requests,
-models, storage keys or background work. The host handles project writes, the evidence editor,
-Reader, Focus and the full synthesis matrix. Two review rounds requested fixes. Independent re-review is pending.
+models or background polling. The host handles project writes, the evidence editor,
+Reader, Focus and the full synthesis matrix. Three review rounds requested fixes. Independent re-review is pending.
 
 | Workflow | Implementation | Checks |
 | --- | --- | --- |
@@ -85,3 +85,36 @@ TypeScript and the production Vite build passed. All 73 targeted unit and guardr
 The four new Playwright tests passed in all ten personas on port 45891 (40 cases). Five existing
 Mateo checks also passed for PDF persistence across reloads, failed imports, trash and restore,
 permanent deletion and cleanup retries, and cross-tab collection recovery.
+
+## Round 3 reading notes and annotations
+
+The first finding in the third review was reproduced in Chrome on the previous lane build.
+Opening a stale record and importing an unrelated bibliography each erased the other tab's note.
+The archive, chapter locator and abstract findings are tracked on the integration branch.
+
+- `doc_extra_store.ts` compares the last observed fields, the editor's current values and the
+  latest saved data. A clean field takes the saved value. Changes to different papers, fields,
+  marks and OCR pages can commit together. A competing edit or deletion keeps its original
+  comparison point, so a later import cannot turn the unresolved draft into an overwrite.
+- `browser_library.ts` uses the shared `local_revision_lock.ts` writer per catalog, including
+  during cleanup. The catalog's `folio-document-details` IndexedDB receipt contains a hash
+  and timestamp. Notes keep their original storage key. A window with a delayed
+  storage update retries before editing. Completed permanent deletion markers still take
+  precedence. Native and staged Zotero saves retain their synchronous result.
+- Storage notifications refresh open Papers annotations even without a tag change. Refresh waits
+  for unfinished text and open annotation dialogs. The classic editor shows competing reading
+  notes and lets the reader keep both. A newer edit during that choice prompts a fresh review.
+  Other competing fields stay open for copying. Browser close protection applies during writes
+  and while edits are unresolved. Recovery in this window cannot survive a forced process exit.
+- `tests/unit/doc_extra_store.test.ts` exercises 12 cases including stale defaults, overlapping edits,
+  deleted marks, independent fields of the same mark, cleanup, legacy rows, blocked storage,
+  quotas and atomic Zotero replacements. TypeScript, the production Vite build and all 126
+  targeted unit and guardrail checks passed. Vite reported the existing mixed static and dynamic
+  import of `main_library_actions.ts`.
+- The final production Chrome run on port 45705 passed all 28 targeted cases across Mateo
+  and Arthur. `e2e/browser_library_tabs.spec.ts` checks the two review sequences through
+  reload, delayed storage reads with notifications disabled, a stale open after permanent
+  deletion, an active selection during a competing edit, keeping both notes, retrying a
+  quota failure and eight rounds of simultaneous writes in two windows without Web Locks.
+  Existing cleanup retries, unavailable IndexedDB and simulated native saves also passed.
+  This lane did not run an installed desktop executable or the full suite.

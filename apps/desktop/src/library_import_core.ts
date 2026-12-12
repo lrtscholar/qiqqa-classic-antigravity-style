@@ -11,6 +11,8 @@ export interface ImportOutcome {
   incompleteError?: string;
   /** A browser save failed after adding records to the current tab. */
   browserSaveError?: string;
+  /** References can commit even while a reading note or another detail is still unsaved. */
+  detailsUnsaved?: boolean;
 }
 
 /** One line for the status bar: added, skipped, failed and incomplete records. */
@@ -23,5 +25,6 @@ export function describeImport(o: ImportOutcome, what: string): string {
   const browserSave = o.browserSaveError
     ? ` Browser storage failed (${o.browserSaveError}). The references are open in this tab.`
     : '';
-  return `${parts.join('; ')}.${browserSave}`;
+  const details = o.detailsUnsaved ? ' Some document details are unsaved. Copy your edits before reloading.' : '';
+  return `${parts.join('; ')}.${browserSave}${details}`;
 }

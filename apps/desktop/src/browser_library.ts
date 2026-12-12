@@ -2,7 +2,7 @@
 // whenever it changes. Saving starts only after a successful restore, so a failed or slow load
 // can never make a save delete records the browser still holds.
 
-import { setToast, state } from './app_state';
+import { DOC_EXTRAS_STORAGE_KEY, docExtraStore, setToast, state } from './app_state';
 import { BROWSER_CATALOG_KEY, browserCatalogId, browserCatalogUrl, browserDirectory, catalogKey, catalogLibraries } from './browser_catalog';
 import { shell } from './app_shell';
 import { isTauriRuntime, type DocRecord } from './bridge';
@@ -15,6 +15,7 @@ import {
   mergeRestoredDocs,
   purgeStoredTrash,
   requestPersistentStorage,
+  retiredBrowserPapers,
   setStoredTrashState,
   saveStoredDocs,
   idsDeletedByThisTab,
@@ -22,6 +23,8 @@ import {
 } from './browser_library_store';
 import { SEED_DOCUMENTS } from './data';
 import { browserTrashDocs, setBrowserTrash, takeFromBrowserTrash } from './library_trash';
+import { localRevisionWrite } from './local_revision_lock';
+import { reportLocalStoreProblem } from './local_store';
 
 const SEED_IDS = new Set(SEED_DOCUMENTS.map((d) => d.id));
 const CHECK_EVERY_MS = 5000;
@@ -59,6 +62,10 @@ function splitTrashed(docs: DocRecord[]): DocRecord[] {
 
 export async function startBrowserLibrary(): Promise<void> {
   if (isTauriRuntime()) return;
+  window.addEventListener('storage', (event) => {
+    if (event.key === DOC_EXTRAS_STORAGE_KEY || event.key === null) refreshExtras();
+  });
+  refreshExtras();
   if (!browserStorageAvailable()) {
     status = 'unavailable';
     setToast('This browser cannot store data for Folio Studio, so imports last only until the tab closes.');
@@ -102,6 +109,7 @@ export async function startBrowserLibrary(): Promise<void> {
   window.addEventListener('pageshow', (event) => {
     if (!event.persisted) return;
     state.libraries = catalogLibraries();
+    refreshExtras();
     shell.renderApp();
   });
   // Another tab saved. Read its committed rows and keep this tab's own edits pending.
@@ -110,11 +118,110 @@ export async function startBrowserLibrary(): Promise<void> {
   });
 }
 
+const restorable = '#lc-quick-search, #zl-tag-filter, #zl-add-tag, #dm-tag-input, [data-rp-search]';
+
+/** Property fields commit on change, just before blur. Never advance their baseline or
+ * destroy a live editor while the user's text is still only in the control. */
+function editing(): HTMLElement | null {
+  const input = document.activeElement;
+  if (!(input instanceof HTMLElement) || input.matches(restorable)) return null;
+  if (input.isContentEditable || input instanceof HTMLTextAreaElement) return input;
+  return input instanceof HTMLInputElement &&
+    !input.matches('[type=button],[type=checkbox],[type=radio],[type=submit],[type=range]') ? input : null;
+}
+
+/** These dialogs commit on Save or close, rather than on blur of an individual control. */
+function deferForEditor(retry: () => void): boolean {
+  const dialog = document.querySelector('#qiqqa-box-annot-editor, #qiqqa-hl-popover, #qiqqa-bib-popup-modal');
+  if (dialog) {
+    const observer = new MutationObserver(() => {
+      if (dialog.isConnected) return;
+      observer.disconnect();
+      retry();
+    });
+    observer.observe(document.body, { childList: true });
+    return true;
+  }
+  const input = editing();
+  if (!input) return false;
+  input.addEventListener('blur', retry, { once: true });
+  return true;
+}
+
+let unsavedDetails = false;
+let detailsWriteFailed = false;
+const pendingDetails = new Set<Promise<boolean>>();
+function guardDetails(event: BeforeUnloadEvent) {
+  event.preventDefault();
+  event.returnValue = true;
+}
+
+function protectDetails(unsaved = unsavedDetails) {
+  unsavedDetails = unsaved;
+  if (unsaved || pendingDetails.size) window.addEventListener('beforeunload', guardDetails);
+  else window.removeEventListener('beforeunload', guardDetails);
+}
+
+function redrawExtras(changed: Set<string>) {
+  if (!changed.size) return;
+  if (deferForEditor(() => redrawExtras(changed))) return;
+  for (const pane of document.querySelectorAll('[data-rp-detail]')) {
+    pane.dispatchEvent(new CustomEvent('folio:paper-details', { detail: changed }));
+  }
+  if (!document.querySelector('#lc-listview, .doc-meta-panel') && state.tab !== 'reader') return;
+  redrawBrowserCatalog();
+}
+
+function refreshExtras() {
+  if (deferForEditor(refreshExtras)) return;
+  const result = docExtraStore.refresh();
+  if (result.saved || result.conflicts.size) protectDetails(detailsWriteFailed || result.conflicts.size > 0);
+  redrawExtras(result.changed);
+}
+
+/** Browser saves and permanent deletion share one lock per library. The receipt catches
+ * a window whose local storage is still stale even though it obtained the writer lock. */
+export async function saveBrowserExtras(cleanup?: ReadonlySet<string>): Promise<boolean> {
+  const pending = commitBrowserExtras(cleanup);
+  pendingDetails.add(pending);
+  protectDetails();
+  try {
+    return await pending;
+  } finally {
+    pendingDetails.delete(pending);
+    protectDetails();
+  }
+}
+
+async function commitBrowserExtras(cleanup?: ReadonlySet<string>): Promise<boolean> {
+  let purged: ReadonlySet<string>;
+  try {
+    purged = cleanup ?? await retiredBrowserPapers();
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    reportLocalStoreProblem(`Your changes are open in this tab but NOT saved in this browser. Folio could not check for deleted papers (${reason}).`);
+    detailsWriteFailed = true;
+    protectDetails(true);
+    return false;
+  }
+  const saved = await localRevisionWrite({
+    name: catalogKey('folio-document-details'), subject: 'your document details', currentRevision: docExtraStore.revision,
+  }, () => {
+    const input = editing();
+    const editingNote = input?.id === 'dm-comments' ? input.dataset.catalogDoc : undefined;
+    if (editingNote) input!.addEventListener('blur', refreshExtras, { once: true });
+    return docExtraStore.save({ purged, cleanup: !!cleanup, editingNote });
+  }, null);
+  if (!cleanup) detailsWriteFailed = !saved?.saved && !saved?.conflicts.size;
+  if (!cleanup || saved?.conflicts.size) protectDetails(detailsWriteFailed || !!saved?.conflicts.size);
+  if (saved) redrawExtras(saved.changed);
+  return saved?.saved ?? false;
+}
+
 /** Keep a draft tag and the search cursor on their original control, never on a different paper. */
 function redrawBrowserCatalog(): void {
   const input = document.activeElement;
-  const control = input instanceof HTMLInputElement &&
-    input.matches('#lc-quick-search, #zl-tag-filter, #zl-add-tag, #dm-tag-input, [data-rp-search]') ? input : null;
+  const control = input instanceof HTMLInputElement && input.matches(restorable) ? input : null;
   const selection = control && [control.selectionStart, control.selectionEnd] as const;
   shell.renderWorkspace();
   if (!control || !selection) return;
@@ -132,12 +239,7 @@ function refreshFromOtherTab(deleted: string[]): Promise<void> {
   if (saving) return saving.then(() => refreshFromOtherTab(deleted));
   const run = loadStoredDocs().then(({ docs, skipped }) => {
     // Property fields commit on change. Let their binding run before replacing the catalog.
-    const input = document.activeElement;
-    if ((input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement) &&
-      input.id.startsWith('dm-') && input.id !== 'dm-tag-input' && input.value !== input.defaultValue) {
-      input.addEventListener('blur', () => void refreshFromOtherTab(deleted), { once: true });
-      return;
-    }
+    if (deferForEditor(() => void refreshFromOtherTab(deleted))) return;
     const trash = browserTrashDocs();
     const merged = mergeBrowserUpdate(
       [...state.docs, ...trash], userDocs(docs), baseline, new Set(deleted), skipped === 0,
@@ -182,6 +284,11 @@ export async function openBrowserCatalog(id: string): Promise<void> {
     return;
   }
   if (saving) await saving;
+  if (pendingDetails.size) await Promise.all(pendingDetails);
+  if (unsavedDetails) {
+    setToast('Some document edits are only in this window. Copy or save them before switching libraries.');
+    return;
+  }
   if (!restored) {
     setToast(`Cannot switch libraries because ${notSavedReason()}.`);
     return;
