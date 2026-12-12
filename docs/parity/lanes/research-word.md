@@ -1,6 +1,6 @@
 # Quick Word and source-linked writing
 
-Local branch `codex/research-native` for `codex/research-studio`. This lane covers findings 5 and 6 of the sixth writing review, the [first](judge-research-word-r1.md), [second](judge-research-word-r2.md), [third](judge-research-word-r3.md), [fourth](judge-research-word-r4.md), [fifth](judge-research-word-r5.md), [sixth](judge-research-word-r6.md) and [seventh](judge-research-word-r7.md) Quick Word reviews, and the Quick Word paths in findings 4 and 7 of the eighth Project Writing review. The latest repairs await independent review.
+Local branch `codex/research-native` for `codex/research-studio`. This lane covers findings 5 and 6 of the sixth writing review, the [first](judge-research-word-r1.md), [second](judge-research-word-r2.md), [third](judge-research-word-r3.md), [fourth](judge-research-word-r4.md), [fifth](judge-research-word-r5.md), [sixth](judge-research-word-r6.md), [seventh](judge-research-word-r7.md) and [eighth](judge-research-word-r8.md) Quick Word reviews, and the Quick Word paths in findings 4 and 7 of the eighth Project Writing review. The latest repairs await independent review.
 
 ## Workflow
 
@@ -13,6 +13,19 @@ Local branch `codex/research-native` for `codex/research-studio`. This lane cove
 - Choose **Cited → Edit citation** to change a locator or affix. For a repeated source, jump to the desired occurrence first. Hand-editing a generated label or its separator pauses formatted export. Select **to check** in the footer, then **Review label**. Check the saved fields against the current text before applying them, or keep the exact passage as literal text.
 - If a key now identifies another paper, review the source titles. Restore the saved source under its current unique key or explicitly accept the current key owner. If the original match was ambiguous, making the key unique still requires review. Choose **Use current key owner** or **Keep as literal text**. Text inside quotation marks or captured ranges stays literal. Removing quotation marks from a previously cited passage rechecks the saved paper.
 - **Annotation Report → Export to Word** writes a separate DOCX of the selected text. It leaves the Quick Word draft unchanged. The export includes requested comments, abstracts, visible box text, ink counts, highlights and BibTeX. Use Print / Save PDF for snapshots.
+
+## Eighth Word review repairs
+
+| Finding | Repair and verification path |
+| --- | --- |
+| 1 | **Done.** In Quick Word, import an example with matching off, then type a real citation using the same key. Swap the sentences while adding or removing a third occurrence. The original citation still supplies the reference and the example stays literal through undo, redo and export. `writing_ranges.ts` compares each passage even when the counts differ, including words after abbreviated page locators. If the same occurrence could be either live or literal, formatted export pauses for review. `word_review.ts` lets the author resolve identical markers independently. Writer uses the same comparison for imported text. |
+| 2 | **Done.** In a quoted instruction, type a measurement, a marker and a trial number before adding a closing straight quote. `word_citation_plan.ts` rechecks the provisional citation even if the editor already saved its paper ID. Review the passage and choose **Keep as literal text** or **Use current key owner**. The original identity remains available if the key has changed. `word_review.ts` and `writing_markers.ts` keep explicit approval with the reviewed occurrence. A lone chapter number still closes a quotation. |
+
+## Eighth review checks
+
+- Source commits `b6a8cc2` and `f280abf` and test commit `aad1103` passed TypeScript and all 192 serial Node 22.24.0 tests across 15 focused Word, writing, InCite and layer suites. `word_roundtrip.test.ts` covers incremental entry, individual review, repeated keys, key ownership, page numbers, history and DOCX XML.
+- The first Chrome run passed all 16 selected Mateo and Arthur cases. The final run of `e2e/word_integrity.spec.ts` included accepting one ambiguous duplicate and keeping the other literal. Eleven of 12 cases passed immediately. The earlier quotation reorder case on Mateo hit the eight-second app startup timeout before reaching Word. Both isolated reruns passed without changing timeouts or assertions.
+- In-memory checks passed 384 Quick Word and 192 Writer insertion and removal cases, plus 480 quotation entry cases across typing chunk sizes, measurements, locators, soft breaks and definite closing marks. These checks used disposable data, a loopback Vite development server on port 45817 and mocked clipboard access. No native app, OS clipboard or production build was used. Surrounding prose is still compared within a bounded range, so repeated passages can require individual review.
 
 ## Seventh Word review repairs
 
