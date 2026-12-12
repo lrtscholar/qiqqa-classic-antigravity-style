@@ -954,7 +954,7 @@ test('a quoted prefix in the citation editor leaves a verified span and a biblio
   await page.locator('[data-ww-suffix]').fill(' «Table 1»');
   await page.locator('[data-ww-choice=original]').click();
   await expect(field(page)).toHaveValue('First see “Results” [1] «Table 1» ' + marker + '.');
-  await expect.poll(async () => (await draft(page)).blocks[0].formatted[0].cluster.items[0].prefix).toBe('see “Results”');
+  await expect.poll(async () => (await draft(page)).blocks?.[0]?.formatted?.[0]?.cluster?.items?.[0]?.prefix).toBe('see “Results”');
   await page.reload();
   await expect(page.locator('#sp-btn-research').first()).toBeAttached();
   await runPaletteAction(page, 'Open Built-In Word');

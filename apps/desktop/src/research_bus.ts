@@ -120,6 +120,7 @@ export interface ResearchBusCtx {
   onRefreshVisibleSuites: () => void;
   onOpenProvenance: (prov: Provenance) => void;
   onToast: (msg: string) => void;
+  onSynced?: (msg: string) => void;
 }
 
 let ctxRef: ResearchBusCtx | null = null;
@@ -348,7 +349,7 @@ async function propagate(events: ResearchEvent[], previous: ResearchSnapshot, ne
     b.journal = [...journal.reverse(), ...b.journal].slice(0, 150);
     saveBus(b);
     const msg = journal[0];
-    ctx.onToast(`Synced ${msg.summary} → ${msg.targets.join(', ')}`);
+    (ctx.onSynced ?? ctx.onToast)(`Synced ${msg.summary} → ${msg.targets.join(', ')}`);
   }
   for (const l of listeners) l(events);
   if (needsSuiteRefresh || journal.length) ctx.onRefreshVisibleSuites();

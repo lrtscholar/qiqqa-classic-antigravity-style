@@ -440,16 +440,12 @@ function renderPaneByDockTab(container: HTMLElement, tab: DockTab) {
     case 'crosssearch':
       renderCrossLibrarySearchView(
         container,
-        state.crossSearchQuery,
-        state.groundedHits,
-        state.groundedExcerpts,
+        state.searchSheet?.libraryId === state.activeLibraryId ? state.searchSheet : undefined,
         state.docs,
-        (q) => {
-          state.crossSearchQuery = q;
-          state.searchQuery = q;
-          void runGroundedSearchQa(true);
-        },
-        (docId) => openDocInReader(docId)
+        (q) => void runGroundedSearchQa(true, q),
+        (docId) => {
+          if (state.docs.some((doc) => doc.id === docId)) openDocInReader(docId);
+        }
       );
       break;
     case 'journals':

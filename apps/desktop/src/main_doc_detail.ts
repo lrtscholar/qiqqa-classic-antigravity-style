@@ -1,4 +1,5 @@
-// Native document detail loading and grounded cross-library search Q&A.
+// Native document detail loading and search in the active library.
+import { refreshLibrarySearch, type LibrarySearchSheet } from './qiqqa_dock_layout';
 
 import { openToolMdiTab } from './main_shell_actions';
 import { setToast, state } from './app_state';
@@ -159,67 +160,61 @@ export async function readAnnotationReportSource(docs: DocRecord[]): Promise<Ann
   }
 }
 
-export async function runGroundedSearchQa(stayOnCrossSearch = false) {
-  const q = state.searchQuery.trim();
-  if (!q) {
-    state.groundedDrawerOpen = false;
-    shell.renderWorkspace();
-    return;
-  }
-  let desktopFailure = '';
+let drawerRequest = 0;
+
+export async function runGroundedSearchQa(stayOnCrossSearch = false, query = state.searchQuery) {
+  const q = query.trim();
+  const libraryId = state.activeLibraryId;
+  const sheet: LibrarySearchSheet = { query: q, libraryId, source: 'pending', hits: [], excerpts: [] };
+  const request = stayOnCrossSearch ? 0 : ++drawerRequest;
+  const current = () => libraryId === state.activeLibraryId && (stayOnCrossSearch
+    ? state.searchSheet === sheet : request === drawerRequest && state.searchQuery.trim() === q);
+  if (stayOnCrossSearch) state.searchSheet = q ? sheet : undefined;
+  else state.groundedDrawerOpen = false;
+  const render = (submitted = false) => {
+    const root = document.querySelector<HTMLElement>('.cls-workspace');
+    if (!root) return;
+    if (submitted) root.querySelector<HTMLInputElement>('#cls-input')!.value = q;
+    refreshLibrarySearch(root, state.searchSheet, state.docs);
+  };
+  if (stayOnCrossSearch) render(true);
+  else if (!q) shell.renderWorkspace();
+  if (!q) return;
+  const show = (hits: SearchHitDto[], excerpts: GroundedExcerptDto[], source: 'index' | 'catalog') => {
+    if (!current()) return;
+    if (!stayOnCrossSearch) {
+      state.groundedExcerpts = excerpts;
+      state.groundedDrawerOpen = true;
+      if (state.tab === 'library') openToolMdiTab('library');
+      return;
+    }
+    Object.assign(sheet, { hits, excerpts, source });
+    render();
+  };
   if (isTauriRuntime()) {
     const step = await desktopStep<[SearchHitDto[], GroundedExcerptDto[]]>(
       'search_grounded_qa',
-      { libraryId: state.activeLibraryId, question: q, maxExcerpts: 5 },
+      { libraryId, question: q, maxExcerpts: 5 },
       'run the full-text search',
       () => {}
     );
-    if (!step.ok) desktopFailure = step.error;
-    else {
-      const res = step.value;
-      state.groundedHits = res[0];
-      state.groundedExcerpts = res[1];
-      state.groundedDrawerOpen = !stayOnCrossSearch;
-      if (!stayOnCrossSearch) openToolMdiTab('library');
-      else shell.renderWorkspace();
-      setToast(
-        `Hybrid BM25F + Vector RRF found ${res[0].length} hit(s) and ${res[1].length} grounded excerpt(s)`
-      );
-      return;
-    }
+    if (!current()) return;
+    if (step.ok) return show(step.value[0], step.value[1], 'index');
+    setToast(`Full-text search failed (${step.error}). Showing matches in loaded records.`);
   }
-  const terms = q
-    .toLowerCase()
-    .split(/\s+/)
-    .filter((t) => t.length > 2);
+  const terms = [...new Set(q.toLowerCase().split(/\s+/).filter(Boolean))];
   const scored = state.docs
     .map((d) => {
-      const text = `${d.title} ${d.abstract_text} ${d.tags.join(' ')}`.toLowerCase();
+      const text = `${d.title} ${d.authors_display} ${d.abstract_text} ${d.tags.join(' ')}`.toLowerCase();
       const hits = terms.reduce((acc, t) => acc + (text.includes(t) ? 1 : 0), 0);
-      return { d, score: hits / Math.max(1, terms.length) };
+      return { d, score: hits / terms.length };
     })
     .filter((x) => x.score > 0)
     .sort((a, b) => b.score - a.score);
-  state.groundedHits = scored.map((x) => ({
-    doc_id: x.d.id,
-    title: x.d.title,
-    location: 'abstract',
-    snippet_html: x.d.abstract_text.slice(0, 180),
-    score: x.score,
-  }));
-  state.groundedExcerpts = scored.slice(0, 4).map((x) => ({
-    doc_id: x.d.id,
-    title: x.d.title,
-    location: `@${x.d.citekey}`,
-    sentence: x.d.abstract_text,
-    score: x.score,
-  }));
-  state.groundedDrawerOpen = !stayOnCrossSearch;
-  if (!stayOnCrossSearch) openToolMdiTab('library');
-  else shell.renderWorkspace();
-  setToast(
-    desktopFailure
-      ? `Full-text search failed (${desktopFailure}). Searched titles, abstracts and tags instead: ${state.groundedExcerpts.length} passage(s).`
-      : `Grounded extractive Q&A matched ${state.groundedExcerpts.length} passage(s)`
-  );
+  show(scored.map(({ d, score }) => ({
+    doc_id: d.id, title: d.title, location: 'abstract', score,
+    snippet_html: d.abstract_text.length <= 180 ? d.abstract_text : d.abstract_text.slice(0, 180).replace(/\s+\S*$/, '') + '…',
+  })), scored.filter(({ d }) => d.abstract_text.trim()).slice(0, 4).map(({ d, score }) => ({
+    doc_id: d.id, title: d.title, location: `@${d.citekey}`, sentence: d.abstract_text, score,
+  })), 'catalog');
 }

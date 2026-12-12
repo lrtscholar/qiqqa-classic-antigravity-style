@@ -130,7 +130,8 @@ export async function copyReaderText(page: Page) {
   // Exercise Reader's copy listener without writing to the system clipboard.
   const text = page.locator('#pr-stage [data-pdf-text-layer="1"] span').filter({ hasText: originalText }).first();
   await expect(text).toBeVisible();
-  await text.scrollIntoViewIfNeeded();
+  // A trial click scrolls to the current text layer and retries if PDF.js
+  // replaces that layer while preparing the page.
   await text.click({ trial: true });
   await expect.poll(() => text.evaluate((span, expected) => {
     const range = document.createRange();

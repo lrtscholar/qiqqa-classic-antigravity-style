@@ -78,6 +78,7 @@
 [data-ll-style="1"] :is(.dtl-top-pill, .dtl-quick-btn, .dtl-tab-list-btn) {
   height: auto;
   min-height: 28px;
+  min-width: 24px;
   padding-inline: 7px;
   color: var(--ll-text);
   border: 1px solid transparent;

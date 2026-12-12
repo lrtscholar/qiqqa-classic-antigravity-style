@@ -18,7 +18,6 @@ import type {
   LibraryRecord,
   NoteRecord,
   ScreeningDoc,
-  SearchHitDto,
   SpreadsheetWorkbookDto,
   SrsCardItem,
   StylusTelemetrySnapshot,
@@ -44,7 +43,7 @@ import {
 } from './qiqqa_discovery_modules';
 import type { QiqqaBrainstormState, QiqqaExpeditionState, QiqqaPivotState } from './qiqqa_discovery_modules';
 import { createInitialDockLayoutState } from './qiqqa_dock_layout';
-import type { DockLayoutState, DockTabKind } from './qiqqa_dock_layout';
+import type { DockLayoutState, DockTabKind, LibrarySearchSheet } from './qiqqa_dock_layout';
 import {
   createDefaultInCiteState,
   createDefaultQiqqaConfigState,
@@ -150,7 +149,7 @@ export interface AppState {
   webState: QiqqaWebBrowserState;
   annReportDocs: DocRecord[];
   annReportCfg: AnnotationReportConfig;
-  crossSearchQuery: string;
+  searchSheet?: LibrarySearchSheet;
   docExtras: Record<string, DocExtraUserMeta>;
 
   theme: StudioTheme;
@@ -175,7 +174,6 @@ export interface AppState {
 
   searchQuery: string;
   groundedDrawerOpen: boolean;
-  groundedHits: SearchHitDto[];
   groundedExcerpts: GroundedExcerptDto[];
   duplicateDrawerOpen: boolean;
   duplicateClusters: DuplicateClusterDto[];
@@ -296,7 +294,6 @@ export const state: AppState = {
     stageFilter: '',
     selectedTags: new Set<string>(),
   },
-  crossSearchQuery: '',
   docExtras: docExtraStore.records,
 
   theme: 'qiqqa',
@@ -331,7 +328,6 @@ export const state: AppState = {
 
   searchQuery: '',
   groundedDrawerOpen: false,
-  groundedHits: [],
   groundedExcerpts: [],
   duplicateDrawerOpen: false,
   duplicateClusters: [],
@@ -478,7 +474,16 @@ export const state: AppState = {
     : 'Ready (browser preview). Right-click a tab to split it.',
 };
 
+// The sync journal retains every background update. A delayed confirmation
+// should leave the user's last action (and any Undo button) on screen.
+let lastActionAt = -Infinity;
+export function setSyncNotice(msg: string) {
+  if (performance.now() - lastActionAt < 4000 || document.querySelector('#status-toast .status-toast-action')) return;
+  setToast(msg);
+}
+
 export function setToast(msg: string) {
+  lastActionAt = performance.now();
   state.toast = msg;
   const el = document.getElementById('status-toast');
   if (el) {

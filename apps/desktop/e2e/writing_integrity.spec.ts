@@ -260,7 +260,7 @@ test('a Reader selection reaches a visible Matrix column and the literature note
   await page.mouse.up();
   const mark = page.locator('[data-pdf-hl-layer="1"] .pdf-mark-underline').first();
   await expect(mark).toBeVisible();
-  await mark.click({ force: true });
+  await mark.click();
   await page.locator('#hlp-matrix-col').selectOption('methodology');
   await page.locator('#hlp-send-matrix').click();
   await expect.poll(() => page.evaluate(({ key, id }) =>

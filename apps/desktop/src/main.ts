@@ -70,7 +70,7 @@ import {
   unsplitAllPanesNow,
 } from './main_shell_actions';
 import { bindAppShell } from './app_shell';
-import { docExtraStore, setToast, state } from './app_state';
+import { docExtraStore, setSyncNotice, setToast, state } from './app_state';
 import { isPortalWindowMode, mountTearOffPortalWindow } from './portal_window';
 import { prefetchSuitesWhenIdle } from './suite_loader';
 import { syncKnowledgeMirrors } from './main_knowledge_sync';
@@ -249,6 +249,7 @@ if (isPortalWindowMode()) {
       if (!prov.documentOnly) flashProvenanceRect({ ...prov, docId: doc.id }, state.activeLibraryId);
     },
     onToast: setToast,
+    onSynced: setSyncNotice,
   });
   configureAttachmentScreens();
   renderApp();

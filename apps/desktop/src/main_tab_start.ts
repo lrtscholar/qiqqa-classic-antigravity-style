@@ -45,16 +45,12 @@ export function renderQiqqaStartTab(container: HTMLElement) {
       shell.renderApp();
     },
     onCrossLibrarySearch: (q) => {
-      state.crossSearchQuery = q;
-      state.searchQuery = q;
-      shell.openToolMdiTab('crosssearch', `Search: ${q.slice(0, 22)}`, 'search');
-      void shell.runGroundedSearchQa(true);
+      shell.openToolMdiTab('crosssearch');
+      void shell.runGroundedSearchQa(true, q);
     },
     onRunGroundedQa: (q) => {
-      state.crossSearchQuery = q;
-      state.searchQuery = q;
-      shell.openToolMdiTab('crosssearch', `Q&A: ${q.slice(0, 22)}`, 'sparkles');
-      void shell.runGroundedSearchQa(true);
+      shell.openToolMdiTab('crosssearch');
+      void shell.runGroundedSearchQa(true, q);
     },
     onOpenLibraryTab: async (libId) => {
       if (isTauriRuntime()) {
@@ -115,7 +111,7 @@ export function renderQiqqaStartTab(container: HTMLElement) {
         `Background Daemons: OCR ${state.qConfig.ocrPaused ? 'Paused' : 'Active'} · Watch Folders (${state.watchFolders.length}) · ${state.daemonStatus.browserCapture}`
       );
     },
-    onConvertDocxToPdf: () => shell.openToolMdiTab('publish', 'Typst & DOCX Publisher', 'pdf'),
+    onOpenPublisher: () => shell.openToolMdiTab('publish', 'Typst & DOCX Publisher', 'pdf'),
     onBackupRestore: () => shell.openUnifiedVaultNow(),
     onOpenManualTab: () => shell.openToolMdiTab('manual', 'The Qiqqa Manual', 'book'),
     onOpenAbout: () => {
