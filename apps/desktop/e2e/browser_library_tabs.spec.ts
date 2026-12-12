@@ -33,17 +33,21 @@ async function tagsOnDisk(page: Page, title = first): Promise<string[] | undefin
 async function secondTab(page: Page, errors: string[], receiveBroadcasts: boolean) {
   const tab = await page.context().newPage();
   tab.on('pageerror', (error) => errors.push(error.message));
+  await tab.route(/^https?:\/\/(?!127\.0\.0\.1|localhost)/, (route) => route.abort('internetdisconnected'));
   if (!receiveBroadcasts) {
     // A suspended tab may not see the other tab's message before its own save.
-    await tab.addInitScript(() => Object.defineProperty(window, 'BroadcastChannel', { value: undefined }));
+    await tab.addInitScript(() => {
+      Object.defineProperty(window, 'BroadcastChannel', { value: undefined });
+      window.addEventListener('storage', (event) => event.stopImmediatePropagation(), true);
+    });
   }
   await boot(tab);
   return tab;
 }
 
-async function showTagEditor(page: Page) {
+async function showTagEditor(page: Page, title = first) {
   await runPaletteAction(page, 'Open Active Research Library');
-  await page.locator('#lc-listview').getByText(first, { exact: true }).first().click();
+  await page.locator('#lc-listview').getByText(title, { exact: true }).first().click();
   await page.locator('[data-dm-tab="annotations"]').click();
   await expect(page.locator('#dm-tag-input')).toBeVisible();
 }
@@ -56,10 +60,223 @@ async function addTag(page: Page, text: string) {
 }
 
 async function showPapers(page: Page) {
+  await expect(page.locator('#sp-btn-research').first()).toBeAttached();
   await clickToolbarButton(page, '#sp-btn-research');
   await page.locator('[data-section-nav="papers"]').click();
   await expect(page.locator('[data-rp-results]')).toContainText(first);
 }
+
+async function showAnnotations(page: Page) {
+  await showPapers(page);
+  await page.locator('[data-rp-search]').fill(first);
+  await page.locator('[data-rp-section="annotations"]').click();
+  return (await page.locator('[data-rp-open]').first().getAttribute('data-rp-open'))!;
+}
+
+const readingNote = 'Review the case definitions in the appendix.';
+
+async function readDetails(page: Page, id: string) {
+  return page.evaluate((id) => JSON.parse(localStorage.getItem('folio_qiqqa_doc_extra_v5') ?? '{}')[id], id);
+}
+
+async function writeNote(page: Page, text: string) {
+  const input = page.getByLabel('Personal review comments');
+  await input.fill(text);
+  await input.press('Tab');
+}
+
+for (const action of ['open', 'import'] as const) {
+  test(`a reading note refreshes Papers and survives ${action} and reload in the other tab`, async ({ page, pageErrors }) => {
+    await boot(page);
+    await importReference(page, first);
+    const tab = await secondTab(page, pageErrors, true);
+    const id = await showAnnotations(tab);
+    const detail = tab.locator('[data-rp-detail]');
+    await expect(detail).toContainText('No notes or highlights');
+    await showTagEditor(page);
+    await writeNote(page, readingNote);
+    await expect.poll(() => readDetails(page, id)).toMatchObject({ comments: readingNote });
+    // An extras-only save must refresh even before the catalog row changes.
+    await expect(detail).toContainText(readingNote);
+    await addTag(page, remoteTag);
+    await expect.poll(() => tagsOnDisk(page)).toEqual(['imported', remoteTag]);
+    await tab.locator('[data-rp-search]').fill(remoteTag);
+    await expect(tab.locator('[data-rp-results]')).toContainText(first);
+    if (action === 'open') {
+      await tab.getByRole('button', { name: 'Open record' }).click();
+      await expect.poll(() => readDetails(tab, id)).toMatchObject({ dateLastRead: expect.stringMatching(/^\d{4}-/) });
+    } else {
+      await importReference(tab, other);
+      await expect.poll(() => tagsOnDisk(tab, other)).toEqual(['imported']);
+    }
+    await tab.reload();
+    await showAnnotations(tab);
+    await expect(detail).toContainText(readingNote);
+    expect((await readDetails(tab, id)).comments).toBe(readingNote);
+    expect(await tagsOnDisk(tab)).toEqual(['imported', remoteTag]);
+    await tab.close();
+    expect(pageErrors).toEqual([]);
+  });
+}
+
+test('a suspended window merges a stale open and later import without any notifications', async ({ page, pageErrors }) => {
+  await boot(page);
+  await importReference(page, first);
+  const tab = await secondTab(page, pageErrors, false);
+  const id = await showAnnotations(tab);
+  const stale = await tab.evaluate(() => localStorage.getItem('folio_qiqqa_doc_extra_v5'));
+  await showTagEditor(page);
+  await writeNote(page, readingNote);
+  await expect.poll(() => readDetails(tab, id)).toMatchObject({ comments: readingNote });
+  await expect(tab.locator('[data-rp-detail]')).toContainText('No notes or highlights');
+  // Chrome can grant a writer lock before its storage cache has caught up. Force the
+  // next two reads to return the older value even after the peer's save was acknowledged.
+  await tab.evaluate((stale) => {
+    const get = Storage.prototype.getItem;
+    let delayed = 2;
+    Storage.prototype.getItem = function (key) {
+      if (key === 'folio_qiqqa_doc_extra_v5' && delayed-- > 0) return stale;
+      return get.call(this, key);
+    };
+  }, stale);
+  await tab.getByRole('button', { name: 'Open record' }).click();
+  await expect.poll(() => readDetails(tab, id)).toMatchObject({ comments: readingNote, dateLastRead: expect.stringMatching(/^\d{4}-/) });
+  const later = 'Another edit after the stale open';
+  await writeNote(page, later);
+  await expect.poll(() => readDetails(tab, id)).toMatchObject({ comments: later });
+  await importReference(tab, other);
+  await tab.reload();
+  await showAnnotations(tab);
+  await expect(tab.locator('[data-rp-detail]')).toContainText(later);
+  await tab.close();
+  expect(pageErrors).toEqual([]);
+});
+
+test('a missed permanent deletion cannot be undone by opening a stale copy and importing a paper', async ({ page, pageErrors }) => {
+  await boot(page);
+  await importReference(page, first);
+  await showTagEditor(page);
+  const id = (await page.locator('#dm-tag-input').getAttribute('data-catalog-doc'))!;
+  await writeNote(page, readingNote);
+  await expect.poll(() => readDetails(page, id)).toMatchObject({ comments: readingNote });
+  const stale = await secondTab(page, pageErrors, false);
+  await showAnnotations(stale);
+  await page.locator('#lc-listview').getByText(first, { exact: true }).first().click({ button: 'right' });
+  await page.getByText('Move to trash').first().click();
+  const confirmMove = page.locator('#del-ok');
+  if (await confirmMove.isVisible()) await confirmMove.click();
+  await expect(page.locator('#status-toast')).toContainText('Moved 1 paper to the trash');
+  await page.locator('[data-lm-scope="trash"]').click();
+  await page.locator('[data-purge-doc]').click();
+  await page.locator('#lm-confirm-ok').click();
+  await expect(page.locator('#status-toast')).toContainText('Deleted 1 paper permanently');
+  await expect.poll(() => readDetails(page, id)).toBeUndefined();
+  await stale.getByRole('button', { name: 'Open record' }).click();
+  await importReference(stale, other);
+  await expect.poll(() => tagsOnDisk(stale, other)).toEqual(['imported']);
+  expect(await readDetails(stale, id)).toBeUndefined();
+  expect(await tagsOnDisk(stale)).toBeUndefined();
+  await stale.close();
+  await page.reload();
+  await expect.poll(() => readDetails(page, id)).toBeUndefined();
+  expect(pageErrors).toEqual([]);
+});
+
+test('the active reading note keeps its selection, then remains a local draft on conflict', async ({ page, pageErrors }) => {
+  await boot(page);
+  await importReference(page, first);
+  const tab = await secondTab(page, pageErrors, true);
+  await Promise.all([showTagEditor(tab), showTagEditor(page)]);
+  const id = (await tab.locator('#dm-tag-input').getAttribute('data-catalog-doc'))!;
+  const note = tab.getByLabel('Personal review comments');
+  const mine = 'My conflicting draft';
+  await note.fill(mine);
+  await note.evaluate((input: HTMLTextAreaElement) => input.setSelectionRange(1, 8, 'backward'));
+  await writeNote(page, readingNote);
+  await expect.poll(() => readDetails(tab, id)).toMatchObject({ comments: readingNote });
+  await addTag(page, remoteTag);
+  await expect.poll(() => tagsOnDisk(tab)).toEqual(['imported', remoteTag]);
+  await expect(note).toBeFocused();
+  await expect(note).toHaveValue(mine);
+  expect(await note.evaluate((input: HTMLTextAreaElement) =>
+    [input.selectionStart, input.selectionEnd, input.selectionDirection])).toEqual([1, 8, 'backward']);
+  await note.press('Tab');
+  const warning = tab.getByRole('alert').filter({ hasText: 'Another tab changed this reading note' });
+  await expect(warning).toBeVisible();
+  await expect(tab.locator(`[data-rm-tag="${remoteTag}"]`)).toBeVisible();
+  await expect(note).toHaveValue(mine);
+  await importReference(tab, other);
+  expect((await readDetails(tab, id)).comments).toBe(readingNote);
+  await showTagEditor(tab);
+  await expect(note).toHaveValue(mine);
+  await expect(warning).toBeVisible();
+  await tab.getByText('Review the saved note', { exact: true }).click();
+  await expect(tab.getByLabel('Saved reading note')).toHaveValue(readingNote);
+  await tab.getByRole('button', { name: 'Keep both notes' }).click();
+  await expect.poll(() => readDetails(tab, id)).toMatchObject({ comments: readingNote + '\n\n' + mine });
+  await expect(warning).toHaveCount(0);
+  await tab.close();
+  await page.reload();
+  await showAnnotations(page);
+  await expect(page.locator('[data-rp-detail]')).toContainText(readingNote);
+  await expect(page.locator('[data-rp-detail]')).toContainText(mine);
+  expect(pageErrors).toEqual([]);
+});
+
+test('a note save denied by storage keeps the draft and can be retried', async ({ page, pageErrors }) => {
+  await boot(page);
+  await importReference(page, first);
+  await showTagEditor(page);
+  const id = (await page.locator('#dm-tag-input').getAttribute('data-catalog-doc'))!;
+  await page.evaluate(() => {
+    const set = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (key === 'folio_qiqqa_doc_extra_v5') {
+        Storage.prototype.setItem = set;
+        throw new DOMException('test quota failure', 'QuotaExceededError');
+      }
+      set.call(this, key, value);
+    };
+  });
+  await writeNote(page, readingNote);
+  await expect(page.locator('#status-toast')).toContainText('the storage area is full');
+  await expect(page.getByLabel('Personal review comments')).toHaveValue(readingNote);
+  expect((await readDetails(page, id)).comments).toBe('');
+  await writeNote(page, readingNote + ' Revised.');
+  await expect.poll(() => readDetails(page, id)).toMatchObject({ comments: readingNote + ' Revised.' });
+  expect(pageErrors).toEqual([]);
+});
+
+test('simultaneous notes on separate papers survive in two Chrome windows without Web Locks', async ({ page, pageErrors }) => {
+  await page.context().addInitScript(() => {
+    Object.defineProperty(navigator, 'locks', { value: undefined });
+  });
+  await boot(page);
+  await importReference(page, first);
+  await importReference(page, other);
+  const opened = page.waitForEvent('popup');
+  await page.evaluate(() => { window.open('about:blank', '_blank', 'popup,width=1280,height=800'); });
+  const peer = await opened;
+  peer.on('pageerror', (error) => pageErrors.push(error.message));
+  await peer.route(/^https?:\/\/(?!127\.0\.0\.1|localhost)/, (route) => route.abort('internetdisconnected'));
+  await boot(peer);
+  await Promise.all([showTagEditor(page), showTagEditor(peer, other)]);
+  const firstId = (await page.locator('#dm-tag-input').getAttribute('data-catalog-doc'))!;
+  const otherId = (await peer.locator('#dm-tag-input').getAttribute('data-catalog-doc'))!;
+  for (let i = 1; i <= 8; i++) {
+    const firstNote = `First window ${i}`, otherNote = `Second window ${i}`;
+    await Promise.all([writeNote(page, firstNote), writeNote(peer, otherNote)]);
+    await expect.poll(async () => [(await readDetails(page, firstId)).comments, (await readDetails(page, otherId)).comments])
+      .toEqual([firstNote, otherNote]);
+  }
+  await peer.close();
+  await page.reload();
+  await showAnnotations(page);
+  await expect(page.locator('[data-rp-detail]')).toContainText('First window 8');
+  await page.locator('[data-rp-search]').fill(other);
+  await expect(page.locator('[data-rp-detail]')).toContainText('Second window 8');
+  expect(pageErrors).toEqual([]);
+});
 
 test('a classic tag refreshes open Papers and survives an unrelated import in the other tab', async ({ page, pageErrors }) => {
   await boot(page);

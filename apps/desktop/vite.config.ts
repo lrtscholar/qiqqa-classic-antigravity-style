@@ -34,7 +34,7 @@ export default defineConfig({
             ['shell-core', ['bridge', 'native_document_writes', 'open_external', 'sample_library', 'doi_url', 'reader_evidence', 'desktop_step', 'copy_text', 'local_store', 'new_id', 'home_counts', 'deep_ocr_core', 'deep_ocr', 'icons', 'data', 'settings', 'html_util', 'style_sheets', 'ui_modal', 'qiqqa_widgets', 'synthetic_pdf', 'theme_and_layout', 'theme_palettes', 'theme_gallery', 'theme_skin', 'theme_appearance',
               'sidebar_layouts', 'adaptive_sidebar_stage', 'quick_appearance_drawer', 'theme_picker', 'a11y_contrast', 'svg_text_scale', 'crossref_core', 'citation_format',
               'pdf_reader', 'epub_reader', 'office_panes', 'ink', 'discovery', 'scroll_cue',
-              'qiqqa_widgets_core', 'qiqqa_lucene_help', 'qiqqa_doc_extra', 'qiqqa_annotation_editor', 'qiqqa_doc_metadata_panel', 'qiqqa_doc_metadata_html',
+              'qiqqa_widgets_core', 'qiqqa_lucene_help', 'qiqqa_doc_extra', 'doc_extra_store', 'local_revision_lock', 'qiqqa_annotation_editor', 'qiqqa_doc_metadata_panel', 'qiqqa_doc_metadata_html',
               'qiqqa_doc_metadata_preview', 'qiqqa_catalog_panels', 'office_models', 'office_word_pane', 'office_sheet_pane',
               'date_local', 'synthetic_pdf_core', 'fit_textarea', 'citation_link', 'citation_keys', 'weekly_activity', 'drag_mime',
               'reader_clip_events', 'reader_view_core', 'reader_ref_index', 'reader_equation_core',

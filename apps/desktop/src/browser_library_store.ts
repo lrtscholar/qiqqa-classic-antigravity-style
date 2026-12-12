@@ -340,6 +340,13 @@ export async function pendingBrowserPurges(ids?: readonly string[]): Promise<Bro
     .map(({ id, revision }) => ({ id, revision: revision ?? 0 }));
 }
 
+/** A completed cleanup is still a tombstone, including for tabs that missed the broadcast. */
+export async function retiredBrowserPapers(): Promise<Set<string>> {
+  const db = await openDb();
+  const ids = await request(db.transaction(PURGES, 'readonly').objectStore(PURGES).getAllKeys());
+  return new Set(ids.map(String));
+}
+
 /** Clears only the work this cleanup saw; another tab may have scheduled newer work. */
 export async function completeBrowserPurges(work: readonly BrowserPurgeCleanup[]): Promise<boolean> {
   const db = await openDb();
