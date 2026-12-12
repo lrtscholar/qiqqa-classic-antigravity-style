@@ -1,4 +1,4 @@
-import { beginExpedition } from './qiqqa_expedition_core';
+import { beginExpedition, expeditionPayload } from './qiqqa_expedition_core';
 // Library and document actions behind the shell's buttons and menus: create/import/export, DOI enrichment, annotation reports, flashcards, read-aloud and expeditions.
 import { openReferenceLookup } from './main_metadata_lookup';
 import { changeBrowserDirectory, catalogLibraries } from './browser_catalog';
@@ -635,13 +635,7 @@ export async function refreshExpeditionFromRust(numThemes: number, updateTags = 
   try {
     const exp = await desktopStep<ExpeditionDto>(
       'run_expedition_and_autotags',
-      {
-        libraryId,
-        numThemes,
-        whitelist: state.autoTagRules.whitelist,
-        blacklist: state.autoTagRules.blacklist,
-        persistTags: updateTags,
-      },
+      expeditionPayload(libraryId, numThemes, state.autoTagRules, updateTags),
       'run Expedition',
       message => { if (current()) setToast(message); }
     );

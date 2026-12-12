@@ -1,5 +1,6 @@
 // Reader left InfoBar: duplicates, online databases, links, citations, keywords, themes and portals.
-import { escapeHtml, getQiqqaTopicColour } from './qiqqa_widgets';
+import { escapeHtml } from './qiqqa_widgets';
+import { readerExpeditionSections } from './qiqqa_reader_expedition';
 import type { SidebarSectionMeta } from './theme_and_layout';
 import { runInPdfSearch } from './qiqqa_reader_search';
 import { scrollReaderToPage } from './qiqqa_reader_nav';
@@ -37,7 +38,7 @@ export function buildReaderLeftSidebar(rv: ReaderSession): { sectionsMeta: Sideb
         .map((w) => w.toLowerCase()),
     ])
   ).slice(0, 20);
-  const relevantDocs = ctx.allDocs.filter((d) => d.id !== doc.id).slice(0, 6);
+  const expedition = readerExpeditionSections(doc.id, ctx.allDocs, ctx.themes);
   const duplicateDocs = ctx.allDocs.filter(
     (d) =>
       d.id !== doc.id &&
@@ -49,7 +50,7 @@ export function buildReaderLeftSidebar(rv: ReaderSession): { sectionsMeta: Sideb
     const open = !!rs.leftOpenAccordions[key];
     return `
       <div class="infobar-item">
-        <button class="infobar-header" data-pr-acc="${key}">
+        <button class="infobar-header" data-pr-acc="${key}" aria-expanded="${String(open)}">
           <span>${escapeHtml(title)}</span>
           <span>${open ? '−' : '+'}</span>
         </button>
@@ -58,45 +59,6 @@ export function buildReaderLeftSidebar(rv: ReaderSession): { sectionsMeta: Sideb
     `;
   };
 
-  const themesBodyHtml = (() => {
-    if (!ctx.themes || ctx.themes.length === 0) {
-      return `<span style="color:var(--q-muted);">Run Expedition to view paper theme pie chart.</span>`;
-    }
-    const sliceCount = Math.min(5, ctx.themes.length);
-    let cumAngle = 0;
-    const paths: string[] = [];
-    for (let i = 0; i < sliceCount; i++) {
-      const weight = i === 0 ? 0.36 : (1 - 0.36) / Math.max(1, sliceCount - 1);
-      const startAngle = cumAngle * 2 * Math.PI;
-      cumAngle += weight;
-      const endAngle = cumAngle * 2 * Math.PI;
-      const x1 = 50 + 42 * Math.cos(startAngle);
-      const y1 = 50 + 42 * Math.sin(startAngle);
-      const x2 = 50 + 42 * Math.cos(endAngle);
-      const y2 = 50 + 42 * Math.sin(endAngle);
-      const largeArc = weight > 0.5 ? 1 : 0;
-      const col = getQiqqaTopicColour(i, ctx.themes.length);
-      paths.push(
-        `<path d="M50,50 L${x1.toFixed(1)},${y1.toFixed(1)} A42,42 0 ${largeArc},1 ${x2.toFixed(1)},${y2.toFixed(1)} Z" fill="${col}" stroke="#334155" stroke-width="1"/>`
-      );
-    }
-    return `
-      <div style="display:flex;justify-content:center;margin-bottom:6px;">
-        <svg width="96" height="96" viewBox="0 0 100 100">${paths.join('')}</svg>
-      </div>
-      ${ctx.themes
-        .slice(0, sliceCount)
-        .map(
-          (t, idx) =>
-            `<div style="display:flex;align-items:center;gap:5px;margin-bottom:3px;">
-              <span style="width:9px;height:9px;border-radius:2px;background:${getQiqqaTopicColour(idx, ctx.themes!.length)};display:inline-block;flex-shrink:0;"></span>
-              <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(t.label)}</span>
-            </div>`
-        )
-        .join('')}
-    `;
-  })();
-
   const readerLeftSectionsMeta: SidebarSectionMeta[] = [
     { id: 'duplicates', label: `Duplicates (${duplicateDocs.length})` },
     { id: 'online', label: 'Online Databases' },
@@ -104,8 +66,8 @@ export function buildReaderLeftSidebar(rv: ReaderSession): { sectionsMeta: Sideb
     { id: 'citations', label: `Citations (${outboundDocs.length + inboundDocs.length})` },
     { id: 'also_by', label: `Also by (${alsoByDocs.length})` },
     { id: 'keywords', label: 'Keywords' },
-    { id: 'themes', label: 'Themes Pie Chart' },
-    { id: 'relevant', label: 'Relevant other PDFs' },
+    { id: 'themes', label: expedition.themesTitle },
+    { id: 'relevant', label: expedition.relatedTitle },
     { id: 'portals', label: `Sioyek Portals (${doc.portals.length})` },
   ];
   // Annotations, pages, outline and references (PDFs only).
@@ -138,7 +100,7 @@ export function buildReaderLeftSidebar(rv: ReaderSession): { sectionsMeta: Sideb
       'linked',
       'Linked Docs',
       `
-        <select id="pr-link-doc-sel" style="width:100%;font-size:max(11px, calc(11px * var(--q-fs, 1)));margin-bottom:4px;">
+        <select id="pr-link-doc-sel" aria-label="Paper to link" style="width:100%;font-size:max(11px, calc(11px * var(--q-fs, 1)));margin-bottom:4px;">
           <option value="">Link another paper...</option>
           ${ctx.allDocs
             .filter((d) => d.id !== doc.id)
@@ -203,17 +165,8 @@ export function buildReaderLeftSidebar(rv: ReaderSession): { sectionsMeta: Sideb
           .join(' ')}
       </div>`
     ),
-    themes: infoAcc('themes', 'Themes', themesBodyHtml),
-    relevant: infoAcc(
-      'relevant',
-      'Relevant other PDFs',
-      relevantDocs
-        .map(
-          (d) =>
-            `<div style="margin-bottom:4px;"><button class="q-hyperlink" data-open-other="${escapeHtml(d.id)}" style="text-align:left;">${escapeHtml(d.title.slice(0, 50))}</button></div>`
-        )
-        .join('')
-    ),
+    themes: infoAcc('themes', expedition.themesTitle, expedition.themesBody.toString()),
+    relevant: infoAcc('relevant', expedition.relatedTitle, expedition.relatedBody.toString()),
     portals: infoAcc(
       'portals',
       `Sioyek Portals (${doc.portals.length})`,
@@ -237,6 +190,9 @@ export function wireLeftSidebarLinks(rv: ReaderSession) {
       rs.leftOpenAccordions[k] = !rs.leftOpenAccordions[k];
       ctx.onRerender();
     })
+  );
+  container.querySelectorAll<HTMLButtonElement>('[data-reader-expedition]').forEach((button) =>
+    button.addEventListener('click', () => ctx.onOpenExpedition(doc))
   );
   container.querySelectorAll<HTMLButtonElement>('[data-open-other]').forEach((b) =>
     b.addEventListener('click', () => ctx.onOpenOtherDoc(b.dataset.openOther!))

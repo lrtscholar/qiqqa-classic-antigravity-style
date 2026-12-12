@@ -1,6 +1,7 @@
 // Expedition uses the last desktop run. Catalog rows can be reordered or removed
 // while a run is in flight, so only the run's doc_order can identify its members.
 import type { DocRecord, ExpeditionDto } from './bridge';
+import type { AutoTagRuleState } from './settings';
 import type { DocumentMetadataPanelState } from './qiqqa_widgets';
 
 export interface QiqqaExpeditionState {
@@ -71,4 +72,23 @@ export function expeditionLinks(themes: ExpeditionDto['themes'], selected: numbe
     }
   });
   return { memberships, related: [...shared].sort(([, a], [, b]) => b.length - a.length) };
+}
+
+/** Rust compares ignored terms to lowercased candidates, then gives preferred
+ * matches priority. Resolve conflicts before sending so ignore always wins. */
+export function normalizeAutoTagRules(rules: AutoTagRuleState): AutoTagRuleState {
+  const blocked = new Set(rules.blacklist.map(term => term.trim().toLowerCase()).filter(Boolean));
+  const preferred = new Map<string, string>();
+  for (const raw of rules.whitelist) {
+    const term = raw.trim();
+    const key = term.toLowerCase();
+    // Preserve the entered capitalization of preferred tags such as "ESG".
+    if (key && !blocked.has(key) && !preferred.has(key)) preferred.set(key, term);
+  }
+  return { whitelist: [...preferred.values()], blacklist: [...blocked] };
+}
+
+/** The desktop command also accepts rules set earlier in this session. */
+export function expeditionPayload(libraryId: string, numThemes: number, rules: AutoTagRuleState, persistTags: boolean) {
+  return { libraryId, numThemes, ...normalizeAutoTagRules(rules), persistTags };
 }

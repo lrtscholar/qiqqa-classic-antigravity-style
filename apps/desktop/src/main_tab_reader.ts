@@ -156,7 +156,6 @@ export function renderQiqqaReaderTab(container: HTMLElement, tab: DockTab) {
     onOpenParentLibrary: () => shell.openToolMdiTab('library'),
     onOpenExpedition: (d) => {
       state.expeditionState.selectedDocId = d.id;
-      void shell.refreshExpeditionFromRust(state.expeditionState.numThemes);
       shell.openToolMdiTab('expedition', 'Expedition', 'expedition');
     },
     onOpenBrainstorm: (d) => {

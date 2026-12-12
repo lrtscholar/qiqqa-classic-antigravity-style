@@ -6,7 +6,11 @@ import {
   catalogThemes,
   createDefaultQiqqaExpeditionState,
   expeditionLinks,
+  expeditionPayload,
+  normalizeAutoTagRules,
 } from '../../src/qiqqa_expedition_core';
+
+import { readerExpeditionSections } from '../../src/qiqqa_reader_expedition';
 
 const papers = (...ids: string[]) => ids.map(id => ({ id }));
 const run: ExpeditionDto = {
@@ -64,4 +68,38 @@ test('a superseded preview or a result from before a round trip between librarie
   assert.ok(fresh());
   assert.equal(preview(), false);
   assert.equal(refresh(), false);
+});
+
+test('the desktop payload normalizes prior exclusions before writes and previews without mutating input', () => {
+  const rules = { whitelist: ['  Trust Repair ', 'trust repair', 'eSG', 'CEO', '  '], blacklist: [' ESG ', 'esg', 'ESG', '  ', 'FIGURE'] };
+  const before = structuredClone(rules);
+  const cleaned = { whitelist: ['Trust Repair', 'CEO'], blacklist: ['esg', 'figure'] };
+  assert.deepEqual(normalizeAutoTagRules(rules), cleaned);
+  for (const persistTags of [false, true]) {
+    const payload = expeditionPayload('active Library', 13, rules, persistTags);
+    assert.deepEqual(payload, { libraryId: 'active Library', numThemes: 13, persistTags, ...cleaned });
+    assert.ok(payload.blacklist.includes('ESG'.toLowerCase()));
+    assert.deepEqual(expeditionPayload('active Library', 13, cleaned, persistTags), payload);
+  }
+  assert.deepEqual(rules, before);
+});
+
+test('Reader shows actual memberships beyond five themes and links only to matching papers', () => {
+  const docs = Array.from({ length: 8 }, (_, i) => ({ id: `paper-${i}`, title: `Paper <${i}>`, citekey: '' }));
+  const themes = docs.slice(0, 6).map((_, i) => ({
+    theme_id: i, label: `Topic <${i}>`, top_terms: [], doc_indices: i === 5 ? [5, 7] : [i],
+  }));
+  const result = readerExpeditionSections('paper-5', docs, themes);
+  assert.equal(result.themesTitle, 'Themes (1)');
+  assert.match(String(result.themesBody), /Topic &lt;5&gt;/);
+  assert.match(String(result.themesBody), /2 papers in the library/);
+  assert.doesNotMatch(String(result.themesBody), /Topic &lt;[0-4]|<svg|%/);
+  assert.match(String(result.relatedBody), /data-open-other="paper-7">Paper &lt;7&gt;/);
+  assert.doesNotMatch(String(result.relatedBody), /data-open-other="paper-[0-6]"/);
+  const unmatched = readerExpeditionSections('paper-6', docs, themes);
+  assert.equal(unmatched.themesTitle, 'Themes (0)');
+  assert.match(String(unmatched.themesBody), /No themes included/);
+  assert.doesNotMatch(String(unmatched.relatedBody), /data-open-other/);
+  assert.match(String(readerExpeditionSections('paper-0', docs, themes).relatedBody), /No other available papers/);
+  assert.match(String(readerExpeditionSections('paper-0', docs).themesBody), /Run Expedition/);
 });

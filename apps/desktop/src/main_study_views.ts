@@ -1,3 +1,4 @@
+import { normalizeAutoTagRules } from './qiqqa_expedition_core';
 // The Review tab (citation network, screening queue).
 import { getSelectedDoc, setToast, state } from './app_state';
 import { html, rawHtml, setHtml } from './html_util';
@@ -508,24 +509,24 @@ export function renderReviewView(container: HTMLElement) {
     void shell.refreshExpeditionFromRust(state.expeditionState.numThemes);
   });
 
-  document.getElementById('btn-add-whitelist')?.addEventListener('click', () => {
-    const inp = document.getElementById('input-whitelist-term') as HTMLInputElement | null;
-    const term = inp?.value.trim().toLowerCase();
-    if (term && !state.autoTagRules.whitelist.includes(term)) {
-      state.autoTagRules.whitelist.push(term);
-      setToast(`Added "${term}" to AutoTags whitelist`);
-      shell.renderWorkspace();
+  const addRule = (list: 'whitelist' | 'blacklist') => {
+    const input = document.getElementById(`input-${list}-term`) as HTMLInputElement | null;
+    const term = input?.value.trim();
+    if (!term) return;
+    const rules = normalizeAutoTagRules(state.autoTagRules);
+    if (list === 'whitelist' && rules.blacklist.includes(term.toLowerCase())) {
+      setToast('This term is ignored. Remove it from the ignore list in Expedition first.');
+      return;
     }
-  });
-  document.getElementById('btn-add-blacklist')?.addEventListener('click', () => {
-    const inp = document.getElementById('input-blacklist-term') as HTMLInputElement | null;
-    const term = inp?.value.trim().toLowerCase();
-    if (term && !state.autoTagRules.blacklist.includes(term)) {
-      state.autoTagRules.blacklist.push(term);
-      setToast(`Suppressed "${term}" in AutoTags blacklist`);
-      shell.renderWorkspace();
-    }
-  });
+    rules[list].push(term);
+    state.autoTagRules = normalizeAutoTagRules(rules);
+    setToast(list === 'whitelist'
+      ? 'Matching terms will be preferred on the next run.'
+      : 'The next run will skip this exact term. Existing tags stay in place.');
+    shell.renderWorkspace();
+  };
+  document.getElementById('btn-add-whitelist')?.addEventListener('click', () => addRule('whitelist'));
+  document.getElementById('btn-add-blacklist')?.addEventListener('click', () => addRule('blacklist'));
 
   if (state.reviewSubtab === 'citations') {
     const canvas = document.getElementById('citation-canvas') as HTMLCanvasElement | null;
