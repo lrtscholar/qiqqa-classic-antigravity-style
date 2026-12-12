@@ -2,7 +2,7 @@
 
 The Papers view uses the active library supplied by Research Studio. It adds no network requests,
 models, storage keys or background work. The host handles project writes, the evidence editor,
-Reader, Focus and the full synthesis matrix. The independent review is pending.
+Reader, Focus and the full synthesis matrix. The first review requested fixes. Independent re-review is pending.
 
 | Workflow | Implementation | Checks |
 | --- | --- | --- |
@@ -19,9 +19,9 @@ Reader, Focus and the full synthesis matrix. The independent review is pending.
 - Search scans catalog metadata. Annotations are loaded for the displayed papers on the Annotations tab. Matrix opens saved cells without generating or verifying answers.
 - The last project view is remembered in memory. An explicit jump to a paper clears filters. A project switch starts a fresh view.
 - The stage menu shows up to 40 stages. Additional imported stages remain searchable.
-- Vite layers belong to Research Studio integration. `research_papers_core` belongs in `shell-services` and `research_papers` and `research_papers_detail` belong in `shell-views`.
+- The integrated Vite configuration places `research_papers_core`, `research_papers` and `research_papers_detail` in `shell-research`.
 
-## Verification
+## Initial lane verification
 
 `apps/desktop/tests/unit/research_papers.test.ts` covers the ranking, filtering, comparison, rendering and source rules.
 The isolated Chromium exercise uses a temporary host with the Research Studio callback contract, local test records
@@ -33,3 +33,25 @@ The first full run hit a journal timing assertion and the existing unreachable-O
 The serial rerun passed 611 tests, including the journal timing test. The 11 Deep OCR tests passed separately
 with Node's `--no-experimental-fetch` flag to exercise the unreachable-server path without stopping Ollama.
 The isolated Chromium exercise passed 21 audit states across 330–1180 px viewports.
+
+## Round 1 fixes on the integrated branch
+
+[The first independent review](judge-research-papers-r1.md) identified two explorer changes.
+
+- Finding 3. The matrix answer and its saved source each have a Capture button and an independent
+  source record. Model answers keep their verification status and model label. Saved text retains its
+  recorded origin, document ID and real location. This also distinguishes a reader’s notes from article
+  text. Selections spanning two passages or using the other passage’s button are rejected.
+- Finding 6. `apps/desktop/e2e/research_papers.spec.ts` opens Papers through Home and uses the real
+  project store and evidence editor. It checks a failed write, keyboard focus through the final removal,
+  search caret stability, comparison restoration, two narrow layouts and persisted evidence after
+  selecting a substring in each matrix passage. Removing the current paper focuses its neighbor.
+- For finding 4, Papers labels EPUB links and saved matrix origins by chapter. The cold native Reader
+  jump and the shared shell changes for findings 1, 2 and 5 belong to the integration branch.
+
+After fast-forwarding to `fa76908`, TypeScript and the production Vite build passed. All 43 targeted
+tests passed across the Papers, HTML safety, inline style, Vite layers, local store and Reader evidence
+matrix suites. The 15 Papers tests include separate model and saved-text captures, unsupported sources,
+unpaged notes and both EPUB types. The new Playwright spec passed 30 cases across all ten personas
+against the production bundle in Chrome on port 45891. The lane’s browser tests do not exercise native
+library hydration or cold EPUB loading.

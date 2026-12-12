@@ -214,8 +214,17 @@ export interface PaperMatrixCell {
   label: string;
   source: PaperSource;
   unsupported: boolean;
-  quote?: string;
+  quote?: PaperSource;
   sourceKind?: string;
+}
+
+/** The matrix's location field is shared by PDF pages and EPUB spine entries. */
+function matrixSourceKind(doc: DocRecord, kind?: string): string | undefined {
+  const origin = typeof kind === 'string' ? kind.trim() : '';
+  if (!origin) return undefined;
+  if (!doc.doc_kind.startsWith('epub')) return origin;
+  return origin.replace(/^(highlight|box) p\. (\d+)$/i, '$1 chapter $2')
+    .replace(/^page (\d+) text$/i, 'chapter $1 text');
 }
 
 /** Read only saved rows. Opening this view never triggers matrix fills or verifies a suggestion. */
@@ -227,19 +236,25 @@ export function savedMatrixCells(doc: DocRecord, matrix: SynthesisMatrixPersiste
     if (!column || typeof column.id !== 'string') continue;
     const cell = row[column.id];
     if (typeof cell?.value !== 'string' || placeholder(cell.value)) continue;
-    const kind = cell.verified === true ? 'Verified matrix'
+    const status = cell.verified === true ? 'Verified matrix'
       : cell.autoExtracted === false ? 'Unchecked matrix' : 'Matrix suggestion';
+    const fromModel = cell.fillMethod === 'local-model' || cell.unverifiedModelAnswer;
+    const kind = fromModel ? `${status} · Local model answer` : status;
     // The matrix stores a synthetic page 1 on abstracts and unpaged notes.
-    const sourceKind = typeof cell.sourceKind === 'string' ? cell.sourceKind.trim() : undefined;
+    const sourceKind = matrixSourceKind(doc, cell.sourceKind);
     const page = /^(abstract|your notes)$/i.test(sourceKind ?? '') ? undefined : cell.sourcePage;
     const quote = typeof cell.sourceQuote === 'string' && !placeholder(cell.sourceQuote) ? cell.sourceQuote : undefined;
     const missingQuote = cell.unverifiedModelAnswer || (cell.fillMethod === 'local-model' && !quote);
+    // A matrix can cite a reader's notes, a box or OCR. Preserve the recorded origin without
+    // presenting every saved passage as a verified quotation from the published article.
+    const origin = sourceKind ? `Saved matrix text · ${sourceKind}` : 'Saved matrix text';
     cells.push({
       columnId: column.id,
       label: column.label || column.id,
       source: paperSource(doc, cell.value, kind, page),
       unsupported: missingQuote && cell.verified !== true,
-      quote, sourceKind,
+      quote: quote && !missingQuote ? paperSource(doc, quote, origin, page) : undefined,
+      sourceKind,
     });
   }
   return cells;

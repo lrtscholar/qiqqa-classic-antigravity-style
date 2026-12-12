@@ -106,13 +106,19 @@ function emptyResults(view: PapersView): string {
   return 'No other papers available.';
 }
 
-/** Accept a selection only if both ends are in this source's own passage. */
-function selectedPassage(button: HTMLButtonElement): string {
-  const passage = button.closest('.rs-papers-source')?.querySelector('.rs-papers-passage');
+/** Empty means capture the whole passage. A conflicting selection must never fall back to another text. */
+function selectedPassage(button: HTMLButtonElement): string | null {
+  const passage = button.closest('[data-rp-origin]')?.querySelector('.rs-papers-passage');
   const selection = button.ownerDocument.getSelection();
-  if (!passage || !selection || selection.isCollapsed || selection.rangeCount !== 1) return '';
+  if (!selection || selection.isCollapsed) return '';
+  if (!passage || selection.rangeCount !== 1) return null;
   const range = selection.getRangeAt(0);
-  return passage.contains(range.commonAncestorContainer) ? range.toString().trim() : '';
+  if (passage.contains(range.commonAncestorContainer)) {
+    const selected = range.toString();
+    return selected.trim() ? selected : null;
+  }
+  const passages = button.closest('[data-rp-detail]')?.querySelectorAll('.rs-papers-passage') ?? [];
+  return [...passages].some((node) => range.intersectsNode(node)) ? null : '';
 }
 
 function revealResult(results: HTMLElement, target: HTMLElement | null) {
@@ -281,13 +287,22 @@ export function mountResearchPapers(host: HTMLElement, options: ResearchPapersOp
     if (!saved) return;
     if (include) members.add(id);
     else members.delete(id);
+    const leavesList = (!include && view.filters.scope === 'project')
+      || (include && view.filters.scope === 'discover' && !view.comparison);
+    const index = leavesList ? rows.findIndex((row) => row.entry.doc.id === id) : -1;
+    const adjacent = index < 0 ? undefined : (rows[index + 1] ?? rows[index - 1])?.entry.doc.id;
+    if (leavesList && !view.comparison && view.selected === id) {
+      view.selected = adjacent;
+      view.sourcePage = 0;
+    }
     if (!view.comparison) rank();
     updateFilters(true);
     const buttons = (fromList ? results : detail).querySelectorAll<HTMLButtonElement>('[data-rp-member]');
+    const visible = results.querySelectorAll<HTMLButtonElement>('[data-rp-view]');
     const nextFocus = [...buttons].find((button) => button.dataset.rpMember === id)
-      ?? results.querySelector<HTMLButtonElement>('[data-rp-view]') ?? search;
+      ?? [...visible].find((button) => button.dataset.rpView === adjacent) ?? visible[0] ?? search;
     revealResult(results, nextFocus);
-    nextFocus.focus({ preventScroll: true });
+    nextFocus.focus();
   }
 
   search.addEventListener('input', () => {
@@ -305,7 +320,7 @@ export function mountResearchPapers(host: HTMLElement, options: ResearchPapersOp
   // Keep the range intact when clicking Capture in browsers that clear selection on focus.
   detail.addEventListener('mousedown', (event) => {
     const capture = (event.target as Element).closest<HTMLButtonElement>('[data-rp-capture]');
-    if (event.button === 0 && capture && selectedPassage(capture)) event.preventDefault();
+    if (event.button === 0 && capture && selectedPassage(capture) !== '') event.preventDefault();
   });
   root.addEventListener('click', (event) => {
     const button = (event.target as Element).closest<HTMLButtonElement>('button');
@@ -369,6 +384,10 @@ export function mountResearchPapers(host: HTMLElement, options: ResearchPapersOp
     } else if (action.rpCapture !== undefined) {
       const source = sources[Number(action.rpCapture)];
       const passage = selectedPassage(button);
+      if (passage === null) {
+        options.onToast('Select text in one passage and use its own Capture button.');
+        return;
+      }
       options.onCapture(passage ? { ...source, text: passage } : source);
     } else if (action.rpNote) {
       options.onCapture({ docId: action.rpNote, text: '', kind: 'Reading note' });
