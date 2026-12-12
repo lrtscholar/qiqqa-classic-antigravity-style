@@ -25,6 +25,9 @@ import { SEED_DOCUMENTS } from './data';
 import { browserTrashDocs, setBrowserTrash, takeFromBrowserTrash } from './library_trash';
 import { localRevisionWrite } from './local_revision_lock';
 import { reportLocalStoreProblem } from './local_store';
+import { bindReadingNotes } from './qiqqa_doc_metadata_panel';
+import { html, setHtml } from './html_util';
+import { openStudioModal } from './ui_modal';
 
 const SEED_IDS = new Set(SEED_DOCUMENTS.map((d) => d.id));
 const CHECK_EVERY_MS = 5000;
@@ -61,6 +64,15 @@ function splitTrashed(docs: DocRecord[]): DocRecord[] {
 }
 
 export async function startBrowserLibrary(): Promise<void> {
+  docExtraStore.onNoteProtectionChanged = () => {
+    protectDetails();
+    if (isTauriRuntime()) void protectDesktopNotes();
+  };
+  bindReadingNotes(docExtraStore, () => {
+    // Reading notes live in document extras. Saving them should never issue a
+    // metadata write for a row that was just replaced or belongs to another tab.
+    if (shell.saveDocExtrasToStorage() === false) shell.renderWorkspace();
+  });
   if (isTauriRuntime()) return;
   window.addEventListener('storage', (event) => {
     if (event.key === DOC_EXTRAS_STORAGE_KEY || event.key === null) refreshExtras();
@@ -158,8 +170,78 @@ function guardDetails(event: BeforeUnloadEvent) {
 
 function protectDetails(unsaved = unsavedDetails) {
   unsavedDetails = unsaved;
-  if (unsaved || pendingDetails.size) window.addEventListener('beforeunload', guardDetails);
+  if (unsaved || pendingDetails.size || docExtraStore.hasPendingNotes) window.addEventListener('beforeunload', guardDetails);
   else window.removeEventListener('beforeunload', guardDetails);
+}
+
+let stopCloseListener: (() => void) | undefined;
+let registeringCloseListener = false;
+
+function recoverDesktopNote() {
+  const note = docExtraStore.unsavedNote();
+  if (!note) {
+    setToast('Save your reading note before closing Folio. Press Tab to save your edits.');
+    return;
+  }
+  if (document.getElementById('unsaved-reading-note')) return;
+  const title = state.docs.find((doc) => doc.id === note.id)?.title;
+  let confirming = false;
+  openStudioModal({
+    id: 'unsaved-reading-note', title: 'Unsaved reading note', width: '500px',
+    render(body, modal) {
+      setHtml(body, html`
+        <p>${title ?? 'This paper'} has a reading note that could not be saved. Copy it before discarding it.</p>
+        <textarea class="is-c57c25b" aria-label="Unsaved reading note" readonly></textarea>
+        <button type="button" class="aug-small-btn" data-return>Return to editing</button>
+        <button type="button" class="aug-small-btn" data-retry>Retry save</button>
+        <button type="button" class="aug-small-btn" data-discard>${confirming ? 'Discard unsaved note' : 'Discard…'}</button>
+        <p role="status"></p>
+      `);
+      body.querySelector('textarea')!.value = note.text;
+      body.querySelector('[data-return]')!.addEventListener('click', modal.close);
+      body.querySelector('[data-retry]')!.addEventListener('click', () => {
+        if (shell.saveDocExtrasToStorage() === true) modal.close();
+        else body.querySelector('[role=status]')!.textContent = 'Save failed. Return to editing to review any conflicting notes.';
+      });
+      body.querySelector('[data-discard]')!.addEventListener('click', () => {
+        if (!confirming) {
+          confirming = true;
+          modal.rerender();
+          body.querySelector<HTMLButtonElement>('[data-return]')!.focus();
+          return;
+        }
+        if (!docExtraStore.discardNote(note)) setToast('The note changed again. Review the latest version before discarding.');
+        modal.close();
+        shell.renderWorkspace();
+      });
+    },
+  });
+}
+
+/** Tauri closes do not rely on beforeunload. Only intercept while notes are at
+ * risk, so a normal close can use the shell's other close handlers. */
+async function protectDesktopNotes() {
+  if (!docExtraStore.hasPendingNotes) {
+    stopCloseListener?.();
+    stopCloseListener = undefined;
+    return;
+  }
+  if (registeringCloseListener || stopCloseListener) return;
+  registeringCloseListener = true;
+  try {
+    const { getCurrentWindow } = await import('@tauri-apps/api/window');
+    if (!docExtraStore.hasPendingNotes) return;
+    const off = await getCurrentWindow().onCloseRequested((event) => {
+      event.preventDefault();
+      if (docExtraStore.hasPendingNotes) recoverDesktopNote();
+    });
+    if (docExtraStore.hasPendingNotes) stopCloseListener = off;
+    else off();
+  } catch {
+    reportLocalStoreProblem('Folio could not protect your reading note on close. Save or copy the note before closing.');
+  } finally {
+    registeringCloseListener = false;
+  }
 }
 
 function redrawExtras(changed: Set<string>) {
@@ -285,7 +367,7 @@ export async function openBrowserCatalog(id: string): Promise<void> {
   }
   if (saving) await saving;
   if (pendingDetails.size) await Promise.all(pendingDetails);
-  if (unsavedDetails) {
+  if (unsavedDetails || docExtraStore.hasPendingNotes) {
     setToast('Some document edits are only in this window. Copy or save them before switching libraries.');
     return;
   }

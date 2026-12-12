@@ -254,6 +254,100 @@ test('an earlier save finishing while typing cannot advance the unseen note base
   assert.equal(readingNoteConflict(b.records.a), undefined);
 });
 
+test('focused input is protected immediately and undo compares with the last committed note', () => {
+  records.set(key, JSON.stringify({ a: extra({ comments: 'saved' }), b: extra() }));
+  const store = new DocExtraStore(key);
+  const changes: boolean[] = [];
+  store.onNoteProtectionChanged = () => changes.push(store.hasPendingNotes);
+  store.editNote('a', '', 'typing');
+  assert.equal(store.hasPendingNotes, true, 'clearing a note is an edit');
+  store.editNote('a', 'saved', 'typing');
+  assert.equal(store.hasPendingNotes, false);
+  store.editNote('a', 'new version', 'typing');
+  store.records.b.volume = '3';
+  assert.equal(store.save().saved, true);
+  assert.equal(disk().a.comments, 'saved', 'an unrelated save cannot publish unfinished text');
+  assert.equal(disk().b.volume, '3');
+  assert.equal(store.records.a.comments, 'new version');
+  assert.equal(store.hasPendingNotes, true);
+  store.editNote('a', 'new version', 'submitted');
+  failWrites = true;
+  assert.equal(store.save().saved, false);
+  assert.equal(store.hasPendingNotes, true);
+  failWrites = false;
+  store.refresh();
+  assert.equal(store.hasPendingNotes, true);
+  assert.equal(store.save().saved, true);
+  assert.equal(disk().a.comments, 'new version');
+  assert.equal(store.hasPendingNotes, false);
+  store.editNote('a', 'saved', 'typing');
+  assert.equal(store.hasPendingNotes, true);
+  store.editNote('a', 'new version', 'typing');
+  assert.deepEqual(changes, [true, false, true, false, true, false]);
+});
+
+test('a newer focused edit survives a queued save, competing note, and failed attempt to keep both', () => {
+  const a = new DocExtraStore(key), b = new DocExtraStore(key);
+  a.editNote('a', 'earlier text', 'submitted');
+  a.editNote('a', 'local draft', 'typing');
+  b.records.a.comments = 'peer text';
+  b.save();
+  assert.equal(a.save().saved, false);
+  assert.equal(a.hasPendingNotes, true);
+  assert.equal(a.records.a.comments, 'local draft');
+  assert.equal(disk().a.comments, 'peer text');
+  a.editNote('a', 'local draft', 'submitted');
+  assert.equal(a.save().saved, false);
+  assert.equal(readingNoteConflict(a.records.a)?.combine(), true);
+  failWrites = true;
+  assert.equal(a.save().saved, false);
+  assert.equal(a.hasPendingNotes, true);
+  assert.equal(a.records.a.comments, 'peer text\n\nlocal draft');
+  failWrites = false;
+  assert.equal(a.save().saved, true);
+  assert.equal(a.hasPendingNotes, false);
+  assert.equal(disk().a.comments, 'peer text\n\nlocal draft');
+});
+
+test('a new paper keeps its unsaved first note through independent saves and a second draft', () => {
+  const store = new DocExtraStore(key);
+  store.records.c = extra();
+  store.rememberDefaults('c', store.records.c);
+  store.editNote('c', 'unfinished', 'typing');
+  store.editNote('b', 'other', 'submitted');
+  assert.equal(store.save().saved, true);
+  assert.equal(disk().c.comments, '');
+  assert.equal(disk().b.comments, 'other');
+  assert.equal(store.hasPendingNotes, true);
+  store.editNote('c', 'finished', 'submitted');
+  assert.equal(store.save().saved, true);
+  assert.equal(disk().c.comments, 'finished');
+  assert.equal(store.hasPendingNotes, false);
+});
+
+test('a stale import or discard cannot overwrite a later edit and discarding restores the peer note without writing', () => {
+  const store = new DocExtraStore(key), peer = new DocExtraStore(key);
+  store.editNote('a', 'draft', 'typing');
+  assert.equal(store.save({ replacements: { a: extra({ comments: 'staged before typing' }) } }).saved, false);
+  assert.equal(store.records.a.comments, 'draft');
+  assert.equal(disk().a.comments, '');
+  peer.records.a.comments = 'other window';
+  peer.save();
+  store.editNote('a', 'draft', 'submitted');
+  assert.equal(store.save().saved, false);
+  const stale = store.unsavedNote()!;
+  store.editNote('a', 'latest draft', 'submitted');
+  assert.equal(store.discardNote(stale), false);
+  assert.equal(store.records.a.comments, 'latest draft');
+  assert.equal(store.hasPendingNotes, true);
+  const count = writes;
+  assert.equal(store.discardNote(store.unsavedNote()!), true);
+  assert.equal(writes, count);
+  assert.equal(store.records.a.comments, 'other window');
+  assert.equal(store.hasPendingNotes, false);
+  assert.equal(readingNoteConflict(store.records.a), undefined);
+});
+
 test('sparse legacy details do not become writes and unknown fields survive old window saves', () => {
   const source = { a: { comments: 'legacy', unknown: { value: 'future field' } }, b: { highlights: [highlight('only')] } };
   records.set(key, JSON.stringify(source));

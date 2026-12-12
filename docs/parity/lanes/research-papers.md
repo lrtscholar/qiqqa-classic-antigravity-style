@@ -2,7 +2,7 @@
 
 The Papers view uses the active library supplied by Research Studio. It adds no network requests,
 models or background polling. The host handles project writes, the evidence editor,
-Reader, Focus and the full synthesis matrix. Three review rounds requested fixes. Independent re-review is pending.
+Reader, Focus and the full synthesis matrix. Four review rounds requested fixes. Independent re-review is pending.
 
 | Workflow | Implementation | Checks |
 | --- | --- | --- |
@@ -118,3 +118,30 @@ The archive, chapter locator and abstract findings are tracked on the integratio
   quota failure and eight rounds of simultaneous writes in two windows without Web Locks.
   Existing cleanup retries, unavailable IndexedDB and simulated native saves also passed.
   This lane did not run an installed desktop executable or the full suite.
+
+## Round 4 focused reading notes
+
+Finding 1 concerned a reload before the Personal review comments field lost focus.
+The evidence editor, catalog refresh around the editor and classic chapter labels are tracked on
+the integration branch.
+
+- `qiqqa_doc_metadata_panel.ts` records each input against its paper and submits on change, blur
+  or removal of the inspector. Redrawing the panel preserves the draft, including a leading blank line.
+- `doc_extra_store.ts` compares input with the last acknowledged text. A queued write or unrelated
+  import cannot publish unfinished text or replace it with older comments. Saving the exact revision
+  or undoing the change clears its protection. A competing note keeps the two versions separate.
+- `browser_library.ts` guards reload and catalog changes from the first edit through the write.
+  A desktop close request during editing tells the reader how to save. After a failed desktop save,
+  the close dialog lets the reader copy the draft, retry, or confirm discarding that revision.
+  Drafts remain in this window and cannot survive a forced process exit or a confirmed browser reload.
+
+The lane merged `9b72812` before these changes. TypeScript, the production Vite build and 126 targeted
+unit and guardrail checks passed, including the new `tests/unit/doc_extra_store.test.ts` cases.
+Vite reported the existing mixed import of `main_library_actions.ts`.
+
+All 30 cases in `e2e/browser_library_tabs.spec.ts` passed in production Chrome on port 45722
+across Mateo and Arthur. The tests cancel real reloads before blur, exercise simultaneous edits
+and a queued writer, replace the inspector, switch rows, and verify the saved text after reload.
+Four additional desktop close checks passed across those profiles with both the pinned and updated
+simulated Tauri fixtures, including the recovery dialog accessibility audit, retry and confirmed
+discard. This lane did not run an installed desktop executable or the full suite.
