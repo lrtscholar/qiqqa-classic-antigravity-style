@@ -1,7 +1,7 @@
 // Clean-sheet port of Classic Qiqqa Annotation Report Options & Viewer (`AnnotationReportOptionsWindow.xaml`).
 
 import { html, rawHtml, safeUrl, setHtml } from './html_util';
-import { type DocRecord } from './bridge';
+import { type DocRecord, type WordDocumentModelDto } from './bridge';
 import { icon } from './icons';
 import { ensureDocExtraNormalized, formatDocBibtex, hexToRgba, QIQQA_READING_STAGES, renderToolbarButtonHtml, type DocExtraUserMeta } from './qiqqa_widgets';
 import { formatSingleAuthorShort } from './qiqqa_incite';
@@ -207,15 +207,6 @@ export function openAnnotationReportOptionsModal(
       if (cfg.onlyFavourites && !d.is_favourite) return false;
       if ((d.rating ?? 0) < cfg.minRating) return false;
       if (cfg.stageFilter && d.reading_stage !== cfg.stageFilter) return false;
-      if (getExtra && !cfg.includeAllDocs) {
-        const ex = ensureDocExtraNormalized(getExtra(d));
-        const hasAny =
-          ex.boxAnnotations.length > 0 ||
-          (ex.highlights?.length ?? 0) > 0 ||
-          Object.values(ex.inkStrokes ?? {}).some((arr) => arr.length > 0) ||
-          Boolean(ex.comments);
-        if (!hasAny) return false;
-      }
       if (cfg.selectedTags.size > 0) {
         const docTags = new Set(d.tags);
         if (getExtra) {
@@ -235,24 +226,60 @@ export function openAnnotationReportOptionsModal(
   document.body.appendChild(backdrop);
 }
 
+/** Preserve the displayed text as text, including literal links, markup and line breaks. */
+function annotationMarkdown(report: WordDocumentModelDto): string {
+  const literal = (line: string) => line
+    .replace(/([\\`*_\[\]<>~|])/g, '\\$1')
+    .replace(/^(\s*)([#>+-]|\d+[.)])(?=\s)/, '$1\\$2');
+  const entries = report.blocks.map((block) => {
+    const body = block.kind === 'table' ? block.rows.map((r) => r.join('\t')).join('\n') : block.text;
+    const lines = body.split(/\r\n?|\n/).map(literal);
+    if (block.kind === 'heading') return '## ' + lines.join(' ');
+    if (block.kind === 'quote') return lines.map((line) => '> ' + line).join('  \n');
+    const value = lines.join('  \n');
+    return block.kind === 'paragraph' && block.bold ? '**' + value + '**' : value;
+  });
+  return ['# ' + report.title, ...entries].join('\n\n') + '\n';
+}
+
+/** A tag on another mark cannot expose the paper's independent margin notes. */
+export function reportIncludesMarginNotes(doc: DocRecord, cfg: AnnotationReportConfig): boolean {
+  return cfg.includeHighlights && (!cfg.selectedTags.size || doc.tags.some((tag) => cfg.selectedTags.has(tag)));
+}
+
 export function renderAnnotationReportViewerTab(
   container: HTMLElement,
   reportDocs: DocRecord[],
   cfg: AnnotationReportConfig,
-  marginNotes: Record<string, string[]>,
+  getMarginNotes: (d: DocRecord) => string[],
   getExtra: (d: DocRecord) => DocExtraUserMeta,
   onOpenDocAtPage: (docId: string, page: number) => void,
-  onExportMarkdown: () => void,
-  onSendToWord: (docs: DocRecord[]) => void,
+  onExportMarkdown: (content: string, expired: () => boolean) => void,
+  onExportWord: (report: WordDocumentModelDto) => void,
   onToast: (message: string) => void = () => {}
 ) {
+  const reportNotes = (doc: DocRecord) => reportIncludesMarginNotes(doc, cfg) ? getMarginNotes(doc) : [];
+  if (cfg.includeAllDocs === false) {
+    reportDocs = reportDocs.filter((doc) => {
+      const ex = ensureDocExtraNormalized(getExtra(doc));
+      return ex.boxAnnotations.length > 0 || (ex.highlights?.length ?? 0) > 0 ||
+        Object.values(ex.inkStrokes ?? {}).some((arr) => arr.length > 0) ||
+        Boolean(ex.comments) || reportNotes(doc).length > 0;
+    });
+  }
+  // Take a text snapshot alongside the viewer so exporting honors exactly
+  // the selected papers, visibility settings, notes and page filters.
+  const report: WordDocumentModelDto = { title: 'Qiqqa Annotation Report', blocks: [] };
+  const line = (text: string, bold = false) => report.blocks.push({ kind: 'paragraph', text, bold });
+  const generated = `Generated ${new Date().toLocaleString()} · ${reportDocs.length} document(s)`;
+  line(generated);
   setHtml(container, html`
     <div style="display:flex;flex-direction:column;width:100%;height:100%;min-height:0;overflow:hidden;">
       <div class="aug-toolbar-tray">
         <div class="aug-toolbar-left">
           ${rawHtml(renderToolbarButtonHtml({ id: 'rep-print', iconName: 'print', caption: 'Print /\nSave PDF', tooltip: 'Print or save Annotation Report as PDF.' }))}
-          ${rawHtml(renderToolbarButtonHtml({ id: 'rep-word', iconName: 'word', caption: 'Export to\nWord (.docx)', tooltip: 'Open & export this Annotation Report inside the built-in Word (.docx) editor!' }))}
-          ${rawHtml(renderToolbarButtonHtml({ id: 'rep-md', iconName: 'export', caption: 'Save\nMarkdown', tooltip: 'Export Markdown Annotation Report via Rust core.' }))}
+          ${rawHtml(renderToolbarButtonHtml({ id: 'rep-word', iconName: 'word', caption: 'Export to\nWord (.docx)', tooltip: 'Save the report text as a separate Word file. Quick Word stays unchanged.' }))}
+          ${rawHtml(renderToolbarButtonHtml({ id: 'rep-md', iconName: 'export', caption: 'Save\nMarkdown', tooltip: 'Save the displayed report text as a Markdown file.' }))}
         </div>
       </div>
 
@@ -260,13 +287,15 @@ export function renderAnnotationReportViewerTab(
         <div style="max-width:880px;margin:0 auto;background:var(--q-surface);color:var(--q-text);border:1px solid var(--q-veryverydark);padding:26px 34px;box-shadow:0 3px 12px rgba(0,0,0,0.08);">
           <h1 style="margin:0 0 4px;font-size:21px;color:var(--q-link);">Qiqqa Annotation Report</h1>
           <div style="font-size:max(11px, calc(11.5px * var(--q-fs, 1)));color:var(--q-muted);border-bottom:2px solid var(--q-veryverydark);padding-bottom:10px;margin-bottom:20px;">
-            Generated ${new Date().toLocaleString()} · ${reportDocs.length} document(s)
+            ${generated}
+            <p>${reportDocs.length ? 'Word export saves a separate text report. Use Print / Save PDF to include snapshots.' :
+              'No matching papers in this library. Generate a report with different filters.'}</p>
           </div>
 
           ${reportDocs
             .map((d) => {
               const ex = ensureDocExtraNormalized(getExtra(d));
-              const notes = marginNotes[d.id] ?? [];
+              const notes = reportNotes(d);
               const inkByPage = ex.inkStrokes ?? {};
               const inkPages = Object.keys(inkByPage)
                 .map((k) => Number(k))
@@ -289,6 +318,32 @@ export function renderAnnotationReportViewerTab(
                 return true;
               });
 
+              report.blocks.push({ kind: 'heading', level: 1, text: d.title });
+              line([d.year ?? 'n.d.', d.authors_display, d.venue].filter(Boolean).join(' · '));
+              if (cfg.includeComments && ex.comments) line('Document review comments: ' + ex.comments);
+              if (cfg.includeAbstract && d.abstract_text) line('Abstract: ' + d.abstract_text);
+              if (cfg.includeBoxNotes) for (const b of boxes) {
+                line('Page ' + b.page, true);
+                if (b.text) line(b.text);
+                if (b.tags.length) line('Tags: #' + b.tags.join(' #'));
+                if (b.rating) line('Rating: ' + b.rating);
+                if (b.followUpDate) line('Follow-up: ' + b.followUpDate);
+                if (b.extractedText && (cfg.textOverride === 'show_all' ||
+                    cfg.textOverride !== 'hide_all' && !b.suppressText)) report.blocks.push({ kind: 'quote', text: b.extractedText });
+              }
+              if (cfg.includeInks && totalInkStrokes) {
+                line('Freehand ink annotations', true);
+                for (const pg of inkPages) line(`Page ${pg} · ${inkByPage[pg].length} strokes`);
+              }
+              if (cfg.includeHighlights) {
+                for (const hl of visualHls) {
+                  line([hl.semanticLabel || 'Highlight', 'Page ' + hl.page, ...hl.tags.map((t) => '#' + t)].join(' · '), true);
+                  report.blocks.push({ kind: 'quote', text: hl.text });
+                  if (hl.comment) line('Note: ' + hl.comment);
+                }
+                for (const note of notes) line(note);
+              }
+              if (cfg.includeBibtex) line(formatDocBibtex(d, ex));
               return html`
                 <div style="margin-bottom:28px;padding-bottom:18px;border-bottom:1px solid var(--q-verydark);">
                   <!-- Qiqqa Exhibit image017 #1: Centered Silver Document Header Banner -->
@@ -385,7 +440,10 @@ export function renderAnnotationReportViewerTab(
                   ${
                     cfg.includeHighlights && (visualHls.length > 0 || notes.length > 0)
                       ? html`<div style="margin-top:10px;">
-                          <div style="font-weight:700;font-size:12px;margin-bottom:6px;">Highlights (${visualHls.length + notes.length}):</div>
+                          <div style="font-weight:700;font-size:12px;margin-bottom:6px;">${[
+                            visualHls.length ? `Highlights (${visualHls.length})` : '',
+                            notes.length ? `Margin notes (${notes.length})` : '',
+                          ].filter(Boolean).join(' · ')}:</div>
                           ${visualHls
                             .map(
                               (hl) => html`
@@ -399,16 +457,9 @@ export function renderAnnotationReportViewerTab(
                             </div>`
                             )
                             }
-                          ${
-                            visualHls.length === 0
-                              ? notes
-                                  .map(
-                                    (n) =>
-                                      html`<div style="padding:5px 9px;margin-bottom:4px;background:color-mix(in srgb, #ffd700 18%, var(--q-surface));border-left:4px solid #eab308;color:var(--q-text);font-size:12px;">${n}</div>`
-                                  )
-                                  
-                              : ''
-                          }
+                          ${notes.map((n) =>
+                            html`<div style="padding:5px 9px;margin-bottom:4px;background:color-mix(in srgb, #ffd700 18%, var(--q-surface));border-left:4px solid #eab308;color:var(--q-text);font-size:12px;">${n}</div>`
+                          )}
                         </div>`
                       : ''
                   }
@@ -427,8 +478,15 @@ export function renderAnnotationReportViewerTab(
   `);
 
   container.querySelector('#rep-print')?.addEventListener('click', () => window.print());
-  container.querySelector('#rep-md')?.addEventListener('click', onExportMarkdown);
-  container.querySelector('#rep-word')?.addEventListener('click', () => onSendToWord(reportDocs));
+  const markdown = container.querySelector('#rep-md');
+  markdown?.addEventListener('click', () => {
+    if (!reportDocs.length) return onToast('Choose papers for the annotation report before exporting.');
+    onExportMarkdown(annotationMarkdown(report), () => !markdown.isConnected);
+  });
+  container.querySelector('#rep-word')?.addEventListener('click', () => {
+    if (!reportDocs.length) return onToast('Choose papers for the annotation report before exporting.');
+    onExportWord(report);
+  });
   container.querySelectorAll<HTMLButtonElement>('[data-rep-open]').forEach((btn) =>
     btn.addEventListener('click', () =>
       onOpenDocAtPage(btn.dataset.repOpen!, Number(btn.dataset.repPage) || 1)

@@ -2,12 +2,11 @@
 // The draft comes from a local formula model (Deep OCR "Formula Recognition") when the user has
 // turned Deep OCR on, else from the region's text layer or local OCR; the dialog says which.
 import type { DocRecord } from './bridge';
-import { copyTextReporting } from './copy_text';
 import { loadDeepOcrSettings, runDeepOcrOnImage } from './deep_ocr';
 import { html, rawHtml, safeUrl, setHtml } from './html_util';
 import { runLocalCanvasOcr } from './pdf_reader';
 import { emitReaderClip } from './reader_clip_events';
-import { makeReaderClip } from './reader_copy';
+import { checkCrop, copyReaderText, makeReaderClip } from './reader_copy';
 import { cleanModelLatex, latexDraftFromText } from './reader_equation_core';
 import type { QiqqaReaderCtx } from './qiqqa_reader_types';
 
@@ -62,6 +61,7 @@ export function openEquationCropDialog(
     </div>`
   );
   document.body.appendChild(modal);
+  const cropReady = checkCrop(modal, '#eq-stack', snap.imageDataUrl);
   const ta = modal.querySelector<HTMLTextAreaElement>('#eq-latex')!;
   const src = modal.querySelector<HTMLElement>('#eq-source')!;
   const preview = modal.querySelector<HTMLElement>('#eq-preview')!;
@@ -91,9 +91,15 @@ export function openEquationCropDialog(
     .catch(() => {
       src.textContent += ' (Preview unavailable: the math renderer did not load.)';
     });
-  ta.addEventListener('input', renderPreview);
+  let revision = 0;
+  ta.addEventListener('input', () => {
+    revision++;
+    src.textContent = 'Your edited LaTeX. Check it against the image.';
+    renderPreview();
+  });
 
   const setDraft = (tex: string, how: string) => {
+    revision++;
     ta.value = tex;
     src.textContent = how;
     renderPreview();
@@ -101,9 +107,10 @@ export function openEquationCropDialog(
 
   const runDeep = async () => {
     if (!snap.imageDataUrl) return;
+    const requested = ++revision;
     src.textContent = 'Asking the local formula model…';
     const res = await runDeepOcrOnImage(deep, snap.imageDataUrl, 'formula');
-    if (!modal.isConnected) return;
+    if (!modal.isConnected || revision !== requested) return;
     if (res.ok) setDraft(cleanModelLatex(res.markdown), 'Draft from the local Deep OCR formula model. Check it against the image.');
     else src.textContent = `Deep OCR: ${res.error}`;
   };
@@ -116,12 +123,12 @@ export function openEquationCropDialog(
     void imageToCanvas(snap.imageDataUrl)
       .then((cv) => (cv ? runLocalCanvasOcr(cv) : null))
       .then((ocr) => {
-        if (!modal.isConnected) return;
+        if (!modal.isConnected || revision !== 0) return;
         if (ocr && ocr.text.trim()) setDraft(latexDraftFromText(ocr.text), 'Draft from local OCR (text OCR, not a formula model): check symbols carefully.');
         else setDraft('', 'No text found. Type the LaTeX, or turn on Deep OCR in Configuration for formula recognition.');
       })
       .catch((e: unknown) => {
-        if (modal.isConnected) setDraft('', `Local OCR failed (${e instanceof Error ? e.message : String(e)}). Type the LaTeX.`);
+        if (modal.isConnected && revision === 0) setDraft('', `Local OCR failed (${e instanceof Error ? e.message : String(e)}). Type the LaTeX.`);
       });
   }
 
@@ -150,13 +157,11 @@ export function openEquationCropDialog(
   };
   modal.querySelector('#eq-copy')?.addEventListener('click', () => {
     if (!needTex()) return;
-    emitReaderClip(clip());
-    void copyTextReporting(ta.value.trim(), 'Copied LaTeX', ctx.onToast);
+    copyReaderText(cropReady() ? clip() : null, ta.value.trim(), 'Copied LaTeX', ctx.onToast);
   });
   modal.querySelector('#eq-copy-md')?.addEventListener('click', () => {
     if (!needTex()) return;
-    emitReaderClip(clip());
-    void copyTextReporting(`$$${ta.value.trim()}$$`, 'Copied $$LaTeX$$ for Markdown', ctx.onToast);
+    copyReaderText(cropReady() ? clip() : null, `$$${ta.value.trim()}$$`, 'Copied $$LaTeX$$ for Markdown', ctx.onToast);
   });
   modal.querySelector('#eq-clip-note')?.addEventListener('click', () => {
     if (!needTex()) return;
@@ -165,8 +170,12 @@ export function openEquationCropDialog(
   });
   modal.querySelector('#eq-stack')?.addEventListener('click', () => {
     if (!needTex()) return;
-    emitReaderClip(clip());
-    ctx.onToast(`Added equation (p.${page}) to the Clipboard Stack`);
+    if (!cropReady()) {
+      ctx.onToast('Equation not saved. The image could not be read. Copy the LaTeX or try another crop.');
+      return;
+    }
+    const accepted = emitReaderClip(clip());
+    ctx.onToast(accepted ? `Added equation (p.${page}) to the Clipboard Stack` : 'Equation not saved to the stack. Use Copy LaTeX or retry.');
   });
   modal.querySelector('#eq-deep')?.addEventListener('click', () => void runDeep());
   ta.focus();

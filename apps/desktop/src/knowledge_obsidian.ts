@@ -2,6 +2,7 @@
 import {
   computeUnlinkedMentions,
   findDocByCitekeyOrId,
+  documentsForNote,
   findNoteByTarget,
 } from './knowledge_markdown';
 import type { KnowledgeSuiteCtx, PersistedKnowledgeSuitesState } from './knowledge_types';
@@ -146,7 +147,8 @@ export function renderObsidianSubSuite(
     (m) => m[1].split('|')[0].split('#')[0].trim()
   );
   const uniqueOutgoing = Array.from(new Set(outgoingMatches));
-  const unlinkedHits = computeUnlinkedMentions(activeNote, obs.notes, ctx.docs);
+  const candidates = documentsForNote(activeNote, ctx.docs, ctx.libraryId);
+  const unlinkedHits = computeUnlinkedMentions(activeNote, obs.notes, candidates);
 
   const pinnedNotes = filteredNotes.filter((n) => n.pinned);
 
@@ -306,7 +308,7 @@ export function renderObsidianSubSuite(
                 ${uniqueOutgoing
                   .map((target) => {
                     if (target.startsWith('@')) {
-                      const doc = findDocByCitekeyOrId(ctx.docs, target);
+                      const doc = findDocByCitekeyOrId(candidates, target);
                       return doc
                         ? `<div class="is-9bb10f9"><span>📄 ${escapeHtml(target)}</span><button class="fks-btn fks-btn-xs" data-fks-open-doc="${escapeHtml(doc.id)}">↗ PDF</button></div>`
                         : `<div class="is-d85a8c0">📄 ${escapeHtml(target)}</div>`;

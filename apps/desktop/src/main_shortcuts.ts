@@ -8,7 +8,7 @@ import {
   openToolMdiTab,
   openUniversalCommandPaletteNow,
 } from './main_shell_actions';
-import { getSelectedDoc, saveWordDocToStorage, state } from './app_state';
+import { changeWordDoc, getSelectedDoc, state } from './app_state';
 import { shell } from './app_shell';
 import { openPopupInCiteModal } from './qiqqa_incite_sniffer_config';
 import { getActiveKeymap } from './ui_customization';
@@ -23,23 +23,17 @@ import {
   saveCurrentLayoutNow,
 } from './main_suite_openers';
 import { quickCopyNow } from './main_cite';
+import { renameWordSources } from './office_word_citations';
+import { renameOfficeText, type OfficeRename } from './office_citations';
 
-export function rewriteCitekeyInMemory(from: string, to: string): number {
-  const re = new RegExp(`@${from.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![A-Za-z0-9_:-])`, 'g');
-  let count = 0;
-  const swap = (t: string) =>
-    t.replace(re, () => {
-      count += 1;
-      return `@${to}`;
-    });
-  state.manuscriptBody = swap(state.manuscriptBody);
-  const before = count;
-  for (const b of state.wordDoc.blocks) {
-    if (b.kind === 'table') b.rows = b.rows.map((r) => r.map(swap));
-    else b.text = swap(b.text);
-  }
-  if (count > before) saveWordDocToStorage(state.wordDoc);
-  return count;
+export async function rewriteCitekeyInMemory(rename: OfficeRename): Promise<number | null> {
+  const libraryId = state.activeLibraryId;
+  const saved = await changeWordDoc((doc) =>
+    state.activeLibraryId === libraryId ? renameWordSources(doc, libraryId, rename) : null);
+  if (saved === null || state.activeLibraryId !== libraryId) return null;
+  const manuscript = renameOfficeText(state.manuscriptBody, { libraryId }, rename);
+  state.manuscriptBody = manuscript.text;
+  return saved + manuscript.count;
 }
 
 function runShortcutAction(action: ShortcutActionId, isTyping: boolean): boolean {

@@ -8,6 +8,8 @@ import { cslEngineAvailable } from './csl_render';
 import { renderWriterBinder } from './office_writer_binder';
 import { renderRrLetterStudio } from './office_writer_rr';
 import { recordLiveEdit, resolveLiveChange } from './office_writer_track';
+import { editWriterBody, officeInsertion } from './office_citations';
+import { writerWordBlocks } from './office_word_citations';
 import { fmtNum } from './office_math';
 import { SAMPLE_MARK_TEXT, isSampleContent, saveState } from './office_state';
 import type {
@@ -33,6 +35,7 @@ import {
   renderSentenceSparklineSvg,
   renderTargetRingSvg,
   safeRenderKatex,
+  writerSource,
 } from './office_writer_core';
 
 // ============================================================================
@@ -63,7 +66,8 @@ export function renderWriterSubSuite(
   const w = state.writer;
   const tplMeta = WRITER_TEMPLATES.find((t) => t.id === w.templateId) ?? WRITER_TEMPLATES[0];
   const diag = analyzeAcademicProse(w.bodyMarkdown);
-  const renderedPreview = renderRichScholarlyMarkdown(w.bodyMarkdown, w.citationStyle, ctx.docs, w.trackedChanges);
+  const renderedPreview = renderRichScholarlyMarkdown(w.bodyMarkdown, w.citationStyle, ctx.docs, w.trackedChanges,
+    { libraryId: ctx.libraryId, passages: w.passages });
   const pendingChanges = w.trackedChanges.filter((c) => c.status === 'pending');
   const openComments = w.marginComments.filter((c) => !c.resolved);
   const addressedRr = w.rrRows.filter((r) => r.status === 'Addressed').length;
@@ -169,6 +173,7 @@ export function renderWriterSubSuite(
     const c1 = ctx.docs[0]?.citekey || 'bloom2013management';
     const c2 = ctx.docs[1]?.citekey || 'angrist2009mostly';
     w.bodyMarkdown = tplMeta.starterSections(c1, c2);
+    delete w.passages;
     w.baselineSnapshot = w.bodyMarkdown;
     saveState(state);
     ctx.onToast(`Loaded ${tplMeta.label} manuscript structure`);
@@ -268,7 +273,10 @@ export function renderWriterSubSuite(
     let via = '';
     if (w.docxCslStyle && cslEngineAvailable()) {
       try {
-        const clusters = citationClustersOf(`${w.abstractText}\n${w.bodyMarkdown}`);
+        const clusters = [
+          ...citationClustersOf(w.abstractText, ctx.docs),
+          ...citationClustersOf(w.bodyMarkdown, ctx.docs, { libraryId: ctx.libraryId, passages: w.passages }),
+        ];
         const r = await renderKeyClustersWithCsl(clusters, ctx.docs, ctx.getExtra ?? (() => null), w.docxCslStyle, true);
         const citations = new Map<string, string>();
         clusters.forEach((c, i) => {
@@ -285,7 +293,7 @@ export function renderWriterSubSuite(
         via = ` with the built-in ${w.citationStyle.toUpperCase()} style, because the CSL style could not render (${e instanceof Error ? e.message : String(e)})`;
       }
     }
-    const out = buildWriterDocx(w, ctx.docs, isSample ? SAMPLE_MARK_TEXT : '', csl);
+    const out = buildWriterDocx(w, ctx.docs, isSample ? SAMPLE_MARK_TEXT : '', csl, ctx.libraryId);
     triggerBinaryDownload(`${slug}.docx`, out.bytes, 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
     const extras = [
       out.comments ? `${out.comments} comment${out.comments === 1 ? '' : 's'}` : '',
@@ -304,18 +312,19 @@ export function renderWriterSubSuite(
       const isSample = isSampleContent();
       const slug = `${isSample ? 'SAMPLE_' : ''}${w.title.toLowerCase().replace(/[^a-z0-9]+/g, '_').slice(0, 36) || 'manuscript'}`;
       if (fmt === 'fodt') {
-        triggerBlobDownload(`${slug}.fodt`, buildWriterFodtXml(w, ctx.docs), 'application/vnd.oasis.opendocument.text+xml');
+        triggerBlobDownload(`${slug}.fodt`, buildWriterFodtXml(w, ctx.docs, ctx.libraryId), 'application/vnd.oasis.opendocument.text+xml');
         ctx.onToast('Exported LibreOffice Writer Flat OpenDocument (.fodt)');
       } else if (fmt === 'docx') {
         void exportDocx(slug, isSample);
       } else if (fmt === 'tex') {
-        triggerBlobDownload(`${slug}.tex`, `${isSample ? `% ${SAMPLE_MARK_TEXT}\n` : ''}${buildWriterLatex(w, ctx.docs)}`, 'application/x-tex');
+        triggerBlobDownload(`${slug}.tex`, `${isSample ? `% ${SAMPLE_MARK_TEXT}\n` : ''}${buildWriterLatex(w, ctx.docs, ctx.libraryId)}`, 'application/x-tex');
         ctx.onToast('Exported journal-formatted LaTeX (.tex)');
       } else if (fmt === 'typ') {
-        triggerBlobDownload(`${slug}.typ`, `${isSample ? `// ${SAMPLE_MARK_TEXT}\n` : ''}${buildWriterTypst(w, ctx.docs)}`, 'text/plain;charset=utf-8');
+        triggerBlobDownload(`${slug}.typ`, `${isSample ? `// ${SAMPLE_MARK_TEXT}\n` : ''}${buildWriterTypst(w, ctx.docs, ctx.libraryId)}`, 'text/plain;charset=utf-8');
         ctx.onToast('Exported Typst (.typ) manuscript');
       } else if (fmt === 'md') {
-        const mdOut = `${isSample ? `> **${SAMPLE_MARK_TEXT}**\n\n` : ''}# ${w.title}\n\n**${w.authors}**  \n*${w.affiliation}*\n\n## Abstract\n${w.abstractText}\n\n**Keywords:** ${w.keywords}\n\n${w.bodyMarkdown}\n`;
+        const body = writerSource(w, ctx.docs, ctx.libraryId, 'md').body;
+        const mdOut = `${isSample ? `> **${SAMPLE_MARK_TEXT}**\n\n` : ''}# ${w.title}\n\n**${w.authors}**  \n*${w.affiliation}*\n\n## Abstract\n${w.abstractText}\n\n**Keywords:** ${w.keywords}\n\n${body}\n`;
         triggerBlobDownload(`${slug}.md`, mdOut, 'text/markdown;charset=utf-8');
         ctx.onToast('Exported Markdown (.md) manuscript');
       }
@@ -338,7 +347,7 @@ export function renderWriterSubSuite(
       const added = imp.title && !wasEmpty ? `# ${imp.title}\n\n${imp.markdown}` : imp.markdown;
       const next = wasEmpty ? added : `${w.bodyMarkdown.replace(/\s*$/, '')}\n\n${added}\n`;
       if (w.trackChangesEnabled) recordLiveEdit(w.trackedChanges, w.bodyMarkdown, next, w.currentAuthor, localYmdHm(), () => uid('tc'));
-      w.bodyMarkdown = next;
+      editWriterBody(w, next);
       if (!w.trackChangesEnabled) w.baselineSnapshot = next;
       saveState(state);
       ctx.onToast(`Imported ${imp.paragraphs} paragraph${imp.paragraphs === 1 ? '' : 's'} from ${f.name}${wasEmpty ? '' : ' at the end of the manuscript'}.`);
@@ -349,26 +358,7 @@ export function renderWriterSubSuite(
   });
 
   host.querySelector<HTMLButtonElement>('#aos-w-push-word')?.addEventListener('click', () => {
-    if (!ctx.onExportToMainWord) return;
-    const blocks: { heading?: string; body: string }[] = [
-      { heading: w.title, body: `${w.authors} (${w.affiliation})\n\nAbstract: ${w.abstractText}` },
-    ];
-    let curHeading: string | undefined = 'Introduction';
-    let curLines: string[] = [];
-    for (const line of w.bodyMarkdown.split('\n')) {
-      if (line.startsWith('#')) {
-        if (curLines.length > 0) {
-          blocks.push({ heading: curHeading, body: curLines.join('\n').trim() });
-          curLines = [];
-        }
-        curHeading = line.replace(/^#+\s*/, '').trim();
-      } else {
-        curLines.push(line);
-      }
-    }
-    if (curLines.length > 0) blocks.push({ heading: curHeading, body: curLines.join('\n').trim() });
-    ctx.onExportToMainWord(blocks);
-    ctx.onToast('Sent manuscript sections to Main Folio Word Studio.');
+    ctx.onExportToMainWord?.(writerWordBlocks(w));
   });
 
   // --- Sub-view A: R&R Point-by-Point Letter Builder ---
@@ -622,7 +612,7 @@ export function renderWriterSubSuite(
     if (w.trackChangesEnabled) {
       recordLiveEdit(w.trackedChanges, w.bodyMarkdown, next, w.currentAuthor, localYmdHm(), () => uid('tc'));
     }
-    w.bodyMarkdown = next;
+    editWriterBody(w, next);
     saveState(state);
     rerenderAll();
   };
@@ -633,11 +623,11 @@ export function renderWriterSubSuite(
     setBody(w.bodyMarkdown.slice(0, start) + snippet + w.bodyMarkdown.slice(end));
   };
 
-  bodyTa?.addEventListener('input', () => {
+  bodyTa?.addEventListener('input', (event) => {
     if (w.trackChangesEnabled) {
       recordLiveEdit(w.trackedChanges, w.bodyMarkdown, bodyTa.value, w.currentAuthor, localYmdHm(), () => uid('tc'));
     }
-    w.bodyMarkdown = bodyTa.value;
+    editWriterBody(w, bodyTa.value, officeInsertion.get(event));
     saveState(state);
   });
   const rememberSelection = () => {
@@ -682,11 +672,18 @@ export function renderWriterSubSuite(
       w.targetWords
     );
   }
-  bodyTa?.addEventListener('blur', () => rerenderAll());
+  bodyTa?.addEventListener('blur', (event) => {
+    // Retain the textarea and its selection while the clipboard picker is open.
+    if (event.relatedTarget instanceof Element && event.relatedTarget.closest('.cs-pane, #cs-picker')) return;
+    // Keep the recovery button mounted until its click or keypress runs.
+    if (event.relatedTarget instanceof Element && event.relatedTarget.closest('[data-office-recovery]')) return;
+    rerenderAll();
+  });
 
-  stage.querySelector<HTMLInputElement>('#aos-w-title')?.addEventListener('change', (e) => { w.title = (e.target as HTMLInputElement).value; saveState(state); });
-  stage.querySelector<HTMLInputElement>('#aos-w-authors')?.addEventListener('change', (e) => { w.authors = (e.target as HTMLInputElement).value; saveState(state); });
-  stage.querySelector<HTMLInputElement>('#aos-w-affil')?.addEventListener('change', (e) => { w.affiliation = (e.target as HTMLInputElement).value; saveState(state); });
+  // Opening Clipboard can remount the editor before a focused field blurs.
+  stage.querySelector<HTMLInputElement>('#aos-w-title')?.addEventListener('input', (e) => { w.title = (e.target as HTMLInputElement).value; saveState(state); });
+  stage.querySelector<HTMLInputElement>('#aos-w-authors')?.addEventListener('input', (e) => { w.authors = (e.target as HTMLInputElement).value; saveState(state); });
+  stage.querySelector<HTMLInputElement>('#aos-w-affil')?.addEventListener('input', (e) => { w.affiliation = (e.target as HTMLInputElement).value; saveState(state); });
   // Scrolling lists show a whole number of rows, never a row cut in half.
   stage.querySelectorAll<HTMLElement>('[data-snap-rows]').forEach((list) => {
     const rows = Array.from(list.children) as HTMLElement[];
@@ -704,7 +701,7 @@ export function renderWriterSubSuite(
     // Grow the abstract box to whole lines of its text (up to 10), so no line is ever cut in half.
     fitTextareaToLines(absTa, 2, 10);
     absTa.addEventListener('input', () => fitTextareaToLines(absTa, 2, 10));
-    absTa.addEventListener('change', () => { w.abstractText = absTa.value; saveState(state); });
+    absTa.addEventListener('input', () => { w.abstractText = absTa.value; saveState(state); });
   }
   stage.querySelector<HTMLInputElement>('#aos-w-target')?.addEventListener('change', (e) => {
     w.targetWords = Math.max(250, Number((e.target as HTMLInputElement).value) || 8000);
@@ -768,17 +765,17 @@ export function renderWriterSubSuite(
   // Track changes actions
   const applyTcDecision = (tc: TrackedChangeItem, decision: 'accept' | 'reject') => {
     if (tc.live) {
-      w.bodyMarkdown = resolveLiveChange(w.trackedChanges, tc, decision, w.bodyMarkdown);
+      editWriterBody(w, resolveLiveChange(w.trackedChanges, tc, decision, w.bodyMarkdown));
       w.baselineSnapshot = w.bodyMarkdown;
       return;
     }
     tc.status = decision === 'accept' ? 'accepted' : 'rejected';
     if (tc.kind === 'insert' && decision === 'reject') {
-      w.bodyMarkdown = w.bodyMarkdown.replace(tc.text, '');
+      editWriterBody(w, w.bodyMarkdown.replace(tc.text, ''));
     } else if (tc.kind === 'delete' && decision === 'accept') {
-      w.bodyMarkdown = w.bodyMarkdown.replace(tc.text, '');
+      editWriterBody(w, w.bodyMarkdown.replace(tc.text, ''));
     } else if (tc.kind === 'delete' && decision === 'reject' && !w.bodyMarkdown.includes(tc.text)) {
-      w.bodyMarkdown += `\n${tc.text}`;
+      editWriterBody(w, w.bodyMarkdown + `\n${tc.text}`);
     }
     w.baselineSnapshot = w.bodyMarkdown;
   };

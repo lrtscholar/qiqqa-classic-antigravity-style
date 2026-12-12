@@ -29,6 +29,10 @@ export interface ReaderClip {
 
 export const READER_CLIP_EVENT = 'folio:clip';
 
+// A native copy bubbles from the reader to the shell. Carry only the event's
+// disposition to that listener, never stage the same passage twice.
+export const readerCopies = new WeakMap<ClipboardEvent, boolean>();
+
 /** folio://doc/<id>?page=N link, matching research_bus_core's provenance format. */
 export function readerProvenanceUrl(docId: string, page: number): string {
   const p = Math.max(1, Math.floor(page) || 1);
@@ -36,7 +40,9 @@ export function readerProvenanceUrl(docId: string, page: number): string {
 }
 
 /** Short author-year label such as "Ye et al., 2022" for a clip. */
-export function clipCitationLabel(clip: Pick<ReaderClip, 'authors' | 'year' | 'page'>): string {
+export function clipCitationLabel(
+  clip: Pick<ReaderClip, 'authors' | 'year' | 'page' | 'pageEnd'> & { origin?: ReaderClip['origin'] },
+): string {
   const names = clip.authors
     .split(/;|\band\b|&/)
     .map((s) => s.trim())
@@ -50,7 +56,10 @@ export function clipCitationLabel(clip: Pick<ReaderClip, 'authors' | 'year' | 'p
         : names.length === 2
           ? `${surname(names[0])} & ${surname(names[1])}`
           : `${surname(names[0])} et al.`;
-  return `${who}, ${clip.year ?? 'n.d.'}, p. ${clip.page}`;
+  const { page, pageEnd } = clip;
+  const range = pageEnd !== undefined && Number.isSafeInteger(pageEnd) && pageEnd > page;
+  const unit = clip.origin === 'EPUB' ? 'ch.' : range ? 'pp.' : 'p.';
+  return `${who}, ${clip.year ?? 'n.d.'}, ${unit} ${range ? `${page}–${pageEnd}` : page}`;
 }
 
 /** Dispatches a clip. Returns true when a listener (e.g. the Clipboard Manager) took it via preventDefault(). */

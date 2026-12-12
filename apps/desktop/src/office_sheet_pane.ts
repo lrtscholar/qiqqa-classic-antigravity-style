@@ -11,6 +11,8 @@ import {
   type SpreadsheetWorkbookDto,
 } from './bridge';
 import { escapeHtml } from './html_util';
+import { mountOfficeRecovery } from './office_file';
+import { OFFICE_WRITERS } from './office_store_lock';
 import { colIndexToLetters, createDefaultSpreadsheet, evaluateWorkbookFallback } from './office_models';
 
 export interface SpreadsheetPaneContext {
@@ -31,10 +33,16 @@ export function mountSpreadsheetPane(host: HTMLElement, ctx: SpreadsheetPaneCont
 
   const evalAndRender = async () => {
     if (isTauriRuntime()) {
+      // A native evaluation can return after a new sheet has opened or
+      // another cell has changed. Save the input before waiting for Rust.
+      ctx.onChange(ctx.workbook);
+      const before = JSON.stringify(ctx.workbook);
+      const pane = host.querySelector('.office-pane-shell');
       const evaluated = await invokeDesktop<SpreadsheetWorkbookDto>(
         'evaluate_spreadsheet_workbook',
         { workbook: ctx.workbook }
       );
+      if (!pane?.isConnected || before !== JSON.stringify(ctx.workbook)) return;
       if (evaluated) {
         ctx.workbook = evaluated;
         ctx.onChange(evaluated);
@@ -47,18 +55,25 @@ export function mountSpreadsheetPane(host: HTMLElement, ctx: SpreadsheetPaneCont
     render();
   };
 
-  const setCellInput = async (r: number, c: number, val: string) => {
+  const editCell = (r: number, c: number, val: string) => {
     const sheet = ctx.workbook.sheets[activeSheetIdx];
     if (!sheet) return;
     const existing = sheet.cells.find((x) => x.row === r && x.col === c);
+    const mode = host.querySelector<HTMLSelectElement>('[data-sact="cell-mode"]');
+    const literal = mode?.value === 'text';
     if (existing) {
+      existing.literal = val !== '' && literal;
       existing.input = val;
       existing.display = val;
     } else if (val !== '') {
-      sheet.cells.push({ row: r, col: c, input: val, display: val });
+      sheet.cells.push({ row: r, col: c, input: val, display: val, literal });
     }
     if (r > sheet.rows) sheet.rows = r;
     if (c > sheet.cols) sheet.cols = c;
+  };
+
+  const setCellInput = async (r: number, c: number, val: string) => {
+    editCell(r, c, val);
     await evalAndRender();
   };
 
@@ -95,7 +110,11 @@ export function mountSpreadsheetPane(host: HTMLElement, ctx: SpreadsheetPaneCont
         <div class="sheet-formula-bar">
           <span class="sheet-ref-badge">${escapeHtml(refLabel)}</span>
           <span class="is-9ed4715">fx</span>
-          <input class="sheet-fx-input" data-sact="fx-input" value="${escapeHtml(activeCell?.input || '')}" placeholder="Type value or Excel formula, e.g. =SUM(D2:D8), =AVERAGE(D2:D8), =IF(D2>=4,&quot;High&quot;,&quot;Low&quot;)" />
+          <select data-sact="cell-mode" aria-label="Cell format" title="Text preserves quotes. Auto calculates formulas and recognizes numbers.">
+            <option value="auto">Auto</option>
+            <option value="text">Text</option>
+          </select>
+          <textarea rows="1" class="sheet-fx-input" data-sact="fx-input" aria-label="Cell ${escapeHtml(refLabel)} value or formula" placeholder="Value or formula · Shift+Enter for a new line"></textarea>
           <button class="btn" data-sact="fx-apply">Apply</button>
         </div>
 
@@ -116,11 +135,11 @@ export function mountSpreadsheetPane(host: HTMLElement, ctx: SpreadsheetPaneCont
                     const c = ci + 1;
                     const cell = cellMap.get(`${r}:${c}`);
                     const selected = r === selRow && c === selCol;
-                    const isFormula = cell?.input.trim().startsWith('=');
+                    const isFormula = !cell?.literal && cell?.input.trim().startsWith('=');
                     const isHdr = r === 1;
                     if (selected && inlineEditing) {
                       return `<td class="is-41d7d7e sheet-cell selected${isHdr ? ' hdr' : ''}" data-sr="${r}" data-sc="${c}">
-                        <input id="sheet-inline-editor" value="${escapeHtml(cell?.input || '')}" class="is-d7f7e98" />
+                        <textarea id="sheet-inline-editor" aria-label="Edit ${escapeHtml(refLabel)}" rows="1" class="is-d7f7e98"></textarea>
                       </td>`;
                     }
                     return `<td class="sheet-cell${selected ? ' selected' : ''}${isFormula ? ' formula' : ''}${isHdr ? ' hdr' : ''}" data-sr="${r}" data-sc="${c}">${escapeHtml(cell?.display || '')}</td>`;
@@ -142,7 +161,27 @@ export function mountSpreadsheetPane(host: HTMLElement, ctx: SpreadsheetPaneCont
       </div>
     `;
 
-    const fxInput = host.querySelector<HTMLInputElement>('[data-sact="fx-input"]');
+    mountOfficeRecovery(host.querySelector<HTMLElement>('.office-pane-shell')!, OFFICE_WRITERS.workbook, render);
+    const fxInput = host.querySelector<HTMLTextAreaElement>('[data-sact="fx-input"]');
+    // Set the property after mounting. HTML drops an initial line break in a textarea.
+    if (fxInput) fxInput.value = activeCell?.input ?? '';
+    const mode = host.querySelector<HTMLSelectElement>('[data-sact="cell-mode"]');
+    if (mode) {
+      mode.value = activeCell?.literal ? 'text' : 'auto';
+      mode.addEventListener('change', () => {
+        if (fxInput && (activeCell || fxInput.value)) {
+          void setCellInput(selRow, selCol, fxInput.value).then(() => {
+            host.querySelector<HTMLSelectElement>('[data-sact="cell-mode"]')?.focus({ preventScroll: true });
+          });
+        }
+      });
+    }
+    // The toolbar or the Clipboard shortcut can remount this pane before
+    // Apply. Save the exact text now and leave recalculation to Apply.
+    fxInput?.addEventListener('input', () => {
+      editCell(selRow, selCol, fxInput.value);
+      ctx.onChange(ctx.workbook);
+    });
     const commitFx = () => {
       if (!fxInput) return;
       inlineEditing = false;
@@ -150,6 +189,7 @@ export function mountSpreadsheetPane(host: HTMLElement, ctx: SpreadsheetPaneCont
     };
     host.querySelector('[data-sact="fx-apply"]')?.addEventListener('click', commitFx);
     fxInput?.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && e.shiftKey) return;
       if (e.key === 'Enter') {
         e.preventDefault();
         const curR = selRow;
@@ -167,8 +207,9 @@ export function mountSpreadsheetPane(host: HTMLElement, ctx: SpreadsheetPaneCont
       }
     });
 
-    const inlineInp = host.querySelector<HTMLInputElement>('#sheet-inline-editor');
+    const inlineInp = host.querySelector<HTMLTextAreaElement>('#sheet-inline-editor');
     if (inlineInp) {
+      inlineInp.value = activeCell?.input ?? '';
       inlineInp.focus();
       inlineInp.select();
       let committed = false;
@@ -191,7 +232,10 @@ export function mountSpreadsheetPane(host: HTMLElement, ctx: SpreadsheetPaneCont
         }
       };
       inlineInp.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter') {
+        if (e.key === 'Enter' && e.shiftKey) return;
+        if (e.ctrlKey && e.altKey && e.key.toLowerCase() === 'v') {
+          finishInline(true);
+        } else if (e.key === 'Enter') {
           e.preventDefault();
           finishInline(true, 1, 0);
         } else if (e.key === 'Tab') {
@@ -226,7 +270,7 @@ export function mountSpreadsheetPane(host: HTMLElement, ctx: SpreadsheetPaneCont
     const focusShell = host.querySelector<HTMLElement>('#sheet-focus-shell');
     focusShell?.addEventListener('keydown', (e) => {
       const tag = (e.target as HTMLElement | null)?.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || tag === 'BUTTON') return;
       if (e.key === 'ArrowDown') {
         e.preventDefault();
         selRow = Math.min(rows, selRow + 1);
@@ -269,10 +313,12 @@ export function mountSpreadsheetPane(host: HTMLElement, ctx: SpreadsheetPaneCont
 
     host.querySelector('[data-sact="add-row"]')?.addEventListener('click', () => {
       sheet.rows += 4;
+      ctx.onChange(ctx.workbook);
       render();
     });
     host.querySelector('[data-sact="add-col"]')?.addEventListener('click', () => {
       sheet.cols += 2;
+      ctx.onChange(ctx.workbook);
       render();
     });
     host.querySelector('[data-sact="add-sheet"]')?.addEventListener('click', () => {

@@ -1,6 +1,6 @@
 // Academic Writer ↔ Word: builds a real Office Open XML .docx (styles, comments, tracked
 // changes) from the manuscript, and reads paragraphs and headings back from a .docx file.
-import type { DocRecord } from './bridge';
+import type { DocRecord, WordDocumentModelDto } from './bridge';
 import type { CitationStyleId, TrackedChangeItem, WriterState } from './office_types';
 import {
   formatBibliographyEntryHtml,
@@ -9,6 +9,7 @@ import {
 } from './office_writer_core';
 import { html, rawHtml, type SafeHtml } from './html_util';
 import { buildZip, readZip, xmlText, xmlUnescape } from './ooxml_zip';
+import { officeLines, officeParts, type OfficePart, type OfficeScope } from './office_citations';
 
 interface Seg {
   text: string;
@@ -40,11 +41,8 @@ export interface DocxCslOutput {
 }
 
 /** Every citation cluster in a writer text, as citekey lists (same syntax as inlineSegments). */
-export function citationClustersOf(text: string): string[][] {
-  const out: string[][] = [];
-  const re = /\[((?:@[A-Za-z0-9_:-]+(?:\s*[;,]\s*)?)+)\]|(?<![\w@])@([A-Za-z0-9_:-]+)/g;
-  for (const m of text.matchAll(re)) out.push(m[1] !== undefined ? Array.from(m[1].matchAll(/@([A-Za-z0-9_:-]+)/g)).map((k) => k[1]) : [m[2]]);
-  return out;
+export function citationClustersOf(text: string, docs: DocRecord[] = [], scope: OfficeScope = {}): string[][] {
+  return officeParts(text, docs, scope).flatMap((p) => p.keys ? [p.keys] : []);
 }
 
 function citationSeg(keys: string[], style: CitationStyleId, docs: DocRecord[], order: Map<string, number>, csl?: DocxCslOutput): Seg {
@@ -55,9 +53,19 @@ function citationSeg(keys: string[], style: CitationStyleId, docs: DocRecord[], 
 }
 
 /** Turns one markdown line into formatted runs: **bold**, *italic*, $math$ and [@citations]. */
-export function inlineSegments(line: string, style: CitationStyleId, docs: DocRecord[], order: Map<string, number>, csl?: DocxCslOutput): Seg[] {
+export function inlineSegments(line: string | OfficePart[], style: CitationStyleId, docs: DocRecord[], order: Map<string, number>, csl?: DocxCslOutput): Seg[] {
+  const parts = typeof line === 'string' ? officeParts(line, docs) : line;
+  return parts.flatMap((p) => {
+    if (p.literal) return [{ text: p.text }];
+    if (!p.keys) return proseSegments(p.text);
+    const seg = citationSeg(p.keys, style, docs, order, csl);
+    return p.locator ? [seg, { text: ' ' + p.locator }] : [seg];
+  });
+}
+
+function proseSegments(line: string): Seg[] {
   const out: Seg[] = [];
-  const re = /\*\*([^*]+)\*\*|\*([^*]+)\*|\$([^$\n]+)\$|\[((?:@[A-Za-z0-9_:-]+(?:\s*[;,]\s*)?)+)\]|(?<![\w@])@([A-Za-z0-9_:-]+)/g;
+  const re = /\*\*([^*]+)\*\*|\*([^*]+)\*|\$([^$\n]+)\$/g;
   let last = 0;
   let m: RegExpExecArray | null;
   while ((m = re.exec(line)) !== null) {
@@ -65,10 +73,6 @@ export function inlineSegments(line: string, style: CitationStyleId, docs: DocRe
     if (m[1] !== undefined) out.push({ text: m[1], bold: true });
     else if (m[2] !== undefined) out.push({ text: m[2], italic: true });
     else if (m[3] !== undefined) out.push({ text: m[3], math: true, italic: true });
-    else if (m[4] !== undefined) {
-      const keys = Array.from(m[4].matchAll(/@([A-Za-z0-9_:-]+)/g)).map((k) => k[1]);
-      out.push(citationSeg(keys, style, docs, order, csl));
-    } else if (m[5] !== undefined) out.push(citationSeg([m[5]], style, docs, order, csl));
     last = m.index + m[0].length;
   }
   if (last < line.length) out.push({ text: line.slice(last) });
@@ -176,11 +180,23 @@ export interface DocxBuildResult {
   unplaced: number;
 }
 
+type DocumentFields = Pick<WriterState, 'title' | 'subtitle' | 'authors' | 'affiliation' | 'abstractText' | 'keywords'
+  | 'bodyMarkdown' | 'passages' | 'citationStyle' | 'marginComments' | 'trackedChanges'>;
+
+/** The Library export never needs to replace or read either open manuscript. */
+export function buildReferenceDocx(entries: string[], sample: boolean): Uint8Array {
+  return buildWriterDocx({
+    title: sample ? 'Sample library' : 'Research library', subtitle: '', authors: '', affiliation: '',
+    abstractText: '', keywords: '', bodyMarkdown: '', citationStyle: 'apa7', marginComments: [], trackedChanges: [],
+  }, [], '', { citations: new Map(), entries }).bytes;
+}
+
 /** Builds a Word .docx of the manuscript with its open comments and pending tracked changes. */
-export function buildWriterDocx(w: WriterState, docs: DocRecord[], sampleNote = '', csl?: DocxCslOutput): DocxBuildResult {
-  const { entries, order } = writerReferenceOrder(w.bodyMarkdown, docs);
+export function buildWriterDocx(w: DocumentFields, docs: DocRecord[], sampleNote = '', csl?: DocxCslOutput, libraryId?: string): DocxBuildResult {
+  const body = officeParts(w.bodyMarkdown, docs, { libraryId, passages: w.passages });
+  const { entries, order } = writerReferenceOrder([...officeParts(w.abstractText, docs), ...body], docs);
   const style = w.citationStyle;
-  const seg = (line: string) => inlineSegments(line, style, docs, order, csl);
+  const seg = (line: string | OfficePart[]) => inlineSegments(line, style, docs, order, csl);
 
   const paras: Para[] = [];
   if (sampleNote) paras.push({ kind: 'Normal', segs: [{ text: sampleNote, bold: true }] });
@@ -194,16 +210,16 @@ export function buildWriterDocx(w: WriterState, docs: DocRecord[], sampleNote = 
   }
   if (w.keywords.trim()) paras.push({ kind: 'Normal', segs: [{ text: 'Keywords: ', bold: true }, { text: w.keywords, italic: true }] });
   const bodyStart = paras.length;
-  for (const raw of w.bodyMarkdown.split('\n')) {
-    const t = raw.trim();
+  for (const { kind, runs } of officeLines(body)) {
+    const t = runs.map((p) => p.text).join('').trim();
     if (!t) continue;
-    if (t.startsWith('$$') && t.endsWith('$$') && t.length > 4) paras.push({ kind: 'Equation', segs: [{ text: t.slice(2, -2).trim(), math: true, italic: true }] });
-    else if (t.startsWith('### ')) paras.push({ kind: 'Heading3', segs: seg(t.slice(4)) });
-    else if (t.startsWith('## ')) paras.push({ kind: 'Heading2', segs: seg(t.slice(3)) });
-    else if (t.startsWith('# ')) paras.push({ kind: 'Heading1', segs: seg(t.slice(2)) });
-    else if (t.startsWith('> ')) paras.push({ kind: 'Quote', segs: seg(t.slice(2)) });
-    else if (/^[-*] /.test(t)) paras.push({ kind: 'ListBullet', segs: [{ text: '•\t' }, ...seg(t.slice(2))] });
-    else paras.push({ kind: 'Normal', segs: seg(t) });
+    if (!runs.some((p) => p.literal || p.keys) && t.startsWith('$$') && t.endsWith('$$') && t.length > 4) paras.push({ kind: 'Equation', segs: [{ text: t.slice(2, -2).trim(), math: true, italic: true }] });
+    else if (kind === '###') paras.push({ kind: 'Heading3', segs: seg(runs) });
+    else if (kind === '##') paras.push({ kind: 'Heading2', segs: seg(runs) });
+    else if (kind === '#') paras.push({ kind: 'Heading1', segs: seg(runs) });
+    else if (kind === '>') paras.push({ kind: 'Quote', segs: seg(runs) });
+    else if (kind === '-' || kind === '*') paras.push({ kind: 'ListBullet', segs: [{ text: '•\t' }, ...seg(runs)] });
+    else paras.push({ kind: 'Normal', segs: seg(runs) });
   }
   if (style === 'apa7' || style === 'amj' || style === 'chicago' || style === 'harvard') entries.sort((a, b) => a.authors.localeCompare(b.authors));
   if (csl && csl.entries.length) {
@@ -233,7 +249,7 @@ export function buildWriterDocx(w: WriterState, docs: DocRecord[], sampleNote = 
   const commentXml: SafeHtml[] = [];
   const openComments = w.marginComments.filter((c) => !c.resolved);
   openComments.forEach((c, ci) => {
-    const needle = plain(seg(c.anchorQuote.trim()));
+    const needle = findIn(c.anchorQuote.trim()) ? c.anchorQuote.trim() : plain(seg(c.anchorQuote.trim()));
     let hit = findIn(needle) ?? findIn(needle, 0);
     let len = needle.length;
     if (!hit) {
@@ -283,7 +299,7 @@ export function buildWriterDocx(w: WriterState, docs: DocRecord[], sampleNote = 
       else unplaced++;
       continue;
     }
-    const needle = plain(seg(tc.text.trim()));
+    const needle = findIn(tc.text.trim()) ? tc.text.trim() : plain(seg(tc.text.trim()));
     const hit = findIn(needle);
     if (!hit) {
       unplaced++;
@@ -300,6 +316,23 @@ export function buildWriterDocx(w: WriterState, docs: DocRecord[], sampleNote = 
   }
 
   const bodyXml = paras.map((p, i) => paraXml(p, marks[i], ins[i], dels[i]));
+  const bytes = packageDocument(w, bodyXml, commentXml);
+  return { bytes, comments: commentXml.length, insertions, deletions, unplaced };
+}
+
+/** Annotations are quoted material. Do not interpret their Markdown or citekeys. */
+export function buildReportDocx(report: WordDocumentModelDto): Uint8Array {
+  const paragraphs: Para[] = [{ kind: 'Title', segs: [{ text: report.title }] }];
+  for (const block of report.blocks) {
+    const kind = block.kind === 'heading' ? 'Heading1' : block.kind === 'quote' ? 'Quote' : 'Normal';
+    const body = block.kind === 'table' ? block.rows.map((r) => r.join('\t')).join('\n') : block.text;
+    const bold = block.kind === 'paragraph' && block.bold;
+    for (const text of body.split(/\r\n?|\n/)) paragraphs.push({ kind, segs: [{ text, bold }] });
+  }
+  return packageDocument({ title: report.title, authors: '' }, paragraphs.map((p) => paraXml(p, [], [], [])), []);
+}
+
+function packageDocument(w: { title: string; authors: string }, bodyXml: SafeHtml[], commentXml: SafeHtml[]) {
   const documentXml = html`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:document ${W_NS}><w:body>${bodyXml}<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr></w:body></w:document>`;
 
@@ -350,7 +383,7 @@ ${pStyle('CommentText', 'annotation text', html`<w:pPr><w:spacing w:line="240" w
   if (hasComments) {
     files.push({ name: 'word/comments.xml', data: html`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<w:comments ${W_NS}>${commentXml}</w:comments>`.toString() });
   }
-  return { bytes: buildZip(files), comments: commentXml.length, insertions, deletions, unplaced };
+  return buildZip(files);
 }
 
 export interface DocxImport {

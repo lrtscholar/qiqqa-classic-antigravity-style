@@ -6,13 +6,14 @@ import { newId } from './new_id';
 import {
   createFlashcardFromExcerpt,
   handleEnrichDoi,
-  handleGenerateAnnotationReport,
+  saveAnnotationFile,
   handleOpenDocRefsSplit,
   importSniffCandidateToLibrary,
   popOutDockTabFloating,
   sendMatrixToIronCalcTab,
   stopTimers,
 } from './main_actions';
+import { refreshKnowledgeMirrors } from './main_knowledge_sync';
 import { hydrateFromNativeDesktop } from './main_native';
 import {
   appendQuickCaptureToVaultLazy,
@@ -37,13 +38,13 @@ import {
   renderQiqqaReaderTab,
   renderQiqqaStartTab,
 } from './main_qiqqa_tabs';
-import { manualViewState, saveWordDocToStorage, saveWorkbookToStorage, setToast, state } from './app_state';
+import { changeWordDoc, loadSavedWordDoc, loadSavedWorkbook, manualViewState, saveWordDocToStorage, saveWorkbookToStorage, setToast, state } from './app_state';
 import { renderInkView } from './main_ink_view';
 import { renderBrainstormTabView } from './main_notes_views';
 import { buildNamedLayoutMenuEntries, buildPaletteActions } from './main_palette';
 import { refreshRustCslBibliography, renderPublishView } from './main_publish_view';
 import { refreshReviewTabFromRust, renderReviewView } from './main_study_views';
-import { desktopStep, isTauriRuntime } from './bridge';
+import { desktopStep, isTauriRuntime, triggerBrowserDownload } from './bridge';
 import { mountSpreadsheetPane, mountWordEditorPane } from './office_panes';
 import { renderMassDuplicateCheckingView, renderQiqqaPivotView } from './qiqqa_discovery_modules';
 import { openDuplicateMergeDialog } from './library_dupes_ui';
@@ -53,6 +54,7 @@ import { applyMergeNow } from './main_library_actions';
 import { renderCrossLibrarySearchView, renderDualTabbedLayout, type DockTab } from './qiqqa_dock_layout';
 import {
   renderAnnotationReportViewerTab,
+  reportIncludesMarginNotes,
   renderQiqqaBibTexSnifferView,
   renderQiqqaWebBrowserView,
 } from './qiqqa_incite_sniffer_config';
@@ -69,7 +71,7 @@ import { mountSuite } from './suite_loader';
 import { saveLocalJson } from './local_store';
 import { mountPinnedToolsBar, refreshChordLabels } from './ui_customization';
 import { observeResearchGraph } from './research_bus';
-import { loadNativeDocumentDetail, runGroundedSearchQa } from './main_doc_detail';
+import { loadNativeDocumentDetail, prepareAnnotationExport, runGroundedSearchQa } from './main_doc_detail';
 import { takePendingKnowledgeSub, takePendingOfficeSub, takePendingShelf3dSub } from './main_suite_openers';
 import type { KnowledgeSubSuite } from './knowledge_productivity_suites';
 import { localYmd } from './date_local';
@@ -84,6 +86,8 @@ import { setPendingEvidence } from './reader_evidence';
 import { doiUrl } from './doi_url';
 
 function renderSplitStudioView(container: HTMLElement) {
+  let wordDoc = state.wordDoc = loadSavedWordDoc();
+  let workbook = state.workbook = loadSavedWorkbook();
   mountSplitWorkspace(container, {
     libraryId: state.activeLibraryId,
     theme: state.theme === 'dark' ? 'dark' : 'light',
@@ -91,22 +95,27 @@ function renderSplitStudioView(container: HTMLElement) {
     docs: state.docs,
     notes: state.notesList,
     notebooks: state.notebooks,
-    wordDoc: state.wordDoc,
-    workbook: state.workbook,
+    wordDoc,
+    workbook,
     citationNet: state.liveCitationNet,
     wsState: state.splitWorkspace,
     onWordChange: (next) => {
-      state.wordDoc = next;
-      saveWordDocToStorage(state.wordDoc);
+      void saveWordDocToStorage(next, wordDoc);
+      wordDoc = state.wordDoc = next;
     },
     onWorkbookChange: (next) => {
-      state.workbook = next;
-      saveWorkbookToStorage(state.workbook);
+      void saveWorkbookToStorage(next, workbook);
+      workbook = state.workbook = next;
     },
     onCitationNetChange: (next) => {
       state.liveCitationNet = next;
     },
-    onSaveNote: (rec) => withSuite('knowledge', (k) => k.saveVaultNoteRecord(rec)),
+    onSaveNote: async (rec) => withSuite('knowledge', async (k) => {
+      const saved = await k.saveVaultNoteRecord(rec);
+      // Replace the list so the Library cannot reuse counts for the prior note.
+      refreshKnowledgeMirrors(k);
+      return saved;
+    }),
     onToast: (msg) => setToast(msg),
     onPersistState: () => {
       saveLocalJson('folio_split_workspace_v1', state.splitWorkspace, 'the split workspace layout');
@@ -115,36 +124,41 @@ function renderSplitStudioView(container: HTMLElement) {
 }
 
 export function renderWordTabView(container: HTMLElement) {
+  let wordDoc = state.wordDoc = loadSavedWordDoc();
   mountWordEditorPane(container, {
     libraryId: state.activeLibraryId,
     docs: state.docs,
-    docModel: state.wordDoc,
+    docModel: wordDoc,
     onChange: (next) => {
-      state.wordDoc = next;
-      saveWordDocToStorage(state.wordDoc);
+      void saveWordDocToStorage(next, wordDoc);
+      wordDoc = state.wordDoc = next;
     },
     onToast: (msg) => setToast(msg),
   });
 }
 
 function renderSheetTabView(container: HTMLElement) {
+  let workbook = state.workbook = loadSavedWorkbook();
   mountSpreadsheetPane(container, {
     libraryId: state.activeLibraryId,
-    workbook: state.workbook,
+    workbook,
     getLibraryDocs: () => state.docs,
     onChange: (next) => {
-      state.workbook = next;
-      saveWorkbookToStorage(state.workbook);
+      void saveWorkbookToStorage(next, workbook);
+      workbook = state.workbook = next;
     },
     onToast: (msg) => setToast(msg),
   });
 }
 
 function renderKnowledgeSuite(container: HTMLElement, sub: KnowledgeSubSuite | undefined) {
+  const libraryId = state.activeLibraryId;
+  const docs = state.docs;
   mountSuite(container, 'knowledge', (km) => km.renderKnowledgeProductivitySuiteTab(
     container,
     {
-      docs: state.docs,
+      docs, libraryId,
+      isCurrent: () => state.activeLibraryId === libraryId && docs === state.docs,
       getDocHighlights: (docId) => {
         const d = state.docs.find((x) => x.id === docId);
         if (!d) return [];
@@ -237,6 +251,36 @@ export function renderWorkspace() {
   });
   refreshChordLabels(host);
   observeResearchGraph();
+}
+
+async function renderAnnotationReportPane(container: HTMLElement) {
+  const { annReportDocs: docs, annReportCfg: cfg } = state;
+  const canceled = () => !container.isConnected || state.annReportDocs !== docs || state.annReportCfg !== cfg;
+  if (state.usingNativeVaultDocs) setHtml(container, html`<p role="status">Loading saved annotations…</p>`);
+  const snapshot = await prepareAnnotationExport(docs, (doc) => reportIncludesMarginNotes(doc, cfg), canceled);
+  if (canceled()) return;
+  if (!snapshot.ok) {
+    setToast(snapshot.error);
+    setHtml(container, html`<p role="alert">${snapshot.error}</p>
+      <button class="aug-small-btn" id="rep-retry">Retry loading annotations</button>`);
+    container.querySelector('#rep-retry')?.addEventListener('click', () => void renderAnnotationReportPane(container));
+    return;
+  }
+  renderAnnotationReportViewerTab(
+    container, docs, cfg, snapshot.notesFor, getDocExtra,
+    (docId, page) => openDocInReader(docId, page),
+    (text, expired) => void saveAnnotationFile(text, 'md', () => expired() || snapshot.expired()),
+    (report) => {
+      const button = container.querySelector('#rep-word');
+      void withSuite('office', (office) => {
+        if (!button?.isConnected || snapshot.expired()) return setToast('Reopen the report to export it.');
+        const bytes = office.buildReportDocx(report);
+        triggerBrowserDownload('Qiqqa_Annotation_Report.docx', bytes, 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
+        setToast('Prepared the Word report for download.');
+      }).catch(() => setToast('Could not prepare the report. Try again or choose Save Markdown.'));
+    },
+    setToast
+  );
 }
 
 function renderPaneByDockTab(container: HTMLElement, tab: DockTab) {
@@ -341,37 +385,7 @@ function renderPaneByDockTab(container: HTMLElement, tab: DockTab) {
       );
       break;
     case 'annreport':
-      renderAnnotationReportViewerTab(
-        container,
-        state.annReportDocs.length > 0 ? state.annReportDocs : state.docs,
-        state.annReportCfg,
-        state.marginNotes,
-        getDocExtra,
-        (docId, page) => openDocInReader(docId, page),
-        () => void handleGenerateAnnotationReport(),
-        (docs) => {
-          state.wordDoc.title = 'Qiqqa Annotation Report';
-          state.wordDoc.blocks = [
-            { kind: 'heading', level: 1, text: 'Qiqqa Annotation Report' },
-            ...docs.flatMap((d) => [
-              { kind: 'heading' as const, level: 2, text: `${d.title} (${d.year ?? 'n.d.'})` },
-              {
-                kind: 'paragraph' as const,
-                text: `${d.authors_display} — ${d.venue} (@${d.citekey}) · Stage: ${d.reading_stage}`,
-                italic: true,
-              },
-              {
-                kind: 'quote' as const,
-                text: (state.marginNotes[d.id] ?? [d.abstract_text]).join(' | '),
-              },
-            ]),
-          ];
-          saveWordDocToStorage(state.wordDoc);
-          openToolMdiTab('word');
-          setToast('Sent Annotation Report into built-in Word (.docx) editor.');
-        },
-        setToast
-      );
+      void renderAnnotationReportPane(container);
       break;
     case 'crosssearch':
       renderCrossLibrarySearchView(
@@ -594,17 +608,11 @@ function renderPaneByDockTab(container: HTMLElement, tab: DockTab) {
         container,
         {
           docs: state.docs,
+          libraryId: state.activeLibraryId,
           onOpenDoc: (docId, page) => openDocInReader(docId, page),
-          onExportToMainWord: (blocks) => {
-            for (const b of blocks) {
-              if (b.heading) {
-                state.wordDoc.blocks.push({ kind: 'heading', level: 2, text: b.heading });
-              }
-              if (b.body) {
-                state.wordDoc.blocks.push({ kind: 'paragraph', text: b.body });
-              }
-            }
-            saveWordDocToStorage(state.wordDoc);
+          onExportToMainWord: async (blocks) => {
+            const saved = await changeWordDoc((doc) => doc.blocks.push(...blocks));
+            if (saved === null) return setToast('Word document not saved. Check storage and unsaved edits, then retry.');
             recordResearchActivityPulse(2);
             openToolMdiTab('word', 'Word (.docx)', 'word', 'top-right');
             setToast('Exported Academic Writer Pro manuscript blocks into Main Word (.docx).');

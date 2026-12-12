@@ -2,6 +2,7 @@
 
 import { computeColumnAggregation, evaluateDbFormula } from './knowledge_db_engine';
 import { wipCount, wipLimitFor } from './knowledge_db_wip';
+import { memoSources } from './knowledge_memo_sources';
 import { renderObsidianMarkdownToHtml } from './knowledge_markdown';
 import type {
   DbAggregationKind,
@@ -362,11 +363,14 @@ export function renderNotionPeekDrawerHtml({
   // --- Side-Peek Rich Page Drawer HTML ---
   let peekDrawerHtml = '';
   if (peekRow) {
+    const source = memoSources(peekRow);
+    const unlinked = source && (!ctx.libraryId || ctx.libraryId !== source.citationLibraryId);
     const renderedMemo = renderObsidianMarkdownToHtml(
       peekRow.notesMd || '*Write markdown research memos, equations ($\\alpha$), or `[[WikiLinks]]` below…*',
       state.obsidian.notes,
-      ctx.docs,
-      0
+      unlinked ? [] : ctx.docs,
+      0,
+      { libraryId: ctx.libraryId, note: source },
     );
     peekDrawerHtml = `<aside class="fks-peek-drawer">
       <div class="is-533ebe2">
@@ -408,6 +412,7 @@ export function renderNotionPeekDrawerHtml({
         <div class="fks-section-title"><span>📝 Rich Page Markdown &amp; KaTeX Memo</span></div>
         <textarea class="fks-textarea" id="not-peek-md" rows="5" placeholder="Markdown notes, equations, [[WikiLinks]]…">${escapeHtml(peekRow.notesMd)}</textarea>
         <div class="is-e770dc0">
+          ${unlinked ? 'Source library unverified. Paper links in this memo are inactive.' : ''}
           ${renderedMemo}
         </div>
       </div>

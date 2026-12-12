@@ -75,10 +75,12 @@ export function apiNoteFor(d: DocRecord, markdown: string, id: string, nowIso: s
 }
 
 /** Notes about a record: linked by docId, or citing its citekey (`@key`). */
-export function notesLinkedTo(notes: NoteRecord[], d: DocRecord): NoteRecord[] {
+export function notesLinkedTo(notes: NoteRecord[], d: DocRecord, libraryId?: string): NoteRecord[] {
   const key = d.citekey?.trim();
   const re = key ? new RegExp(`@${key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![A-Za-z0-9_:.-]*[A-Za-z0-9_])`, 'i') : null;
-  return notes.filter((n) => n.doc_id === d.id || (re !== null && re.test(n.markdown_cache)));
+  return notes.filter((n) => n.source_scope
+    ? !!libraryId && n.source_scope.libraryId === libraryId && n.source_scope.docIds.includes(d.id)
+    : n.doc_id === d.id || (re !== null && re.test(n.markdown_cache)));
 }
 
 const ok = (body: unknown): ApiAnswer => ({ status: 200, body });

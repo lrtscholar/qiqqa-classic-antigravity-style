@@ -18,6 +18,8 @@ export interface DocHighlightSnippet {
 
 export interface KnowledgeSuiteCtx {
   docs: DocRecord[];
+  libraryId?: string;
+  isCurrent?: () => boolean;
   getDocHighlights?: (
     docId: string
   ) => { page: number; text: string; color: string; semanticLabel?: string; comment?: string }[];
@@ -50,6 +52,15 @@ export interface VaultNoteFrontmatter {
   propTypes?: Record<string, VaultPropType>;
 }
 
+export interface LiteratureSource {
+  title: string;
+  beforeKey: string;
+  citekey: string;
+  afterKey: string;
+  aliases: string[];
+  tags: string[];
+}
+
 export interface VaultNote {
   id: string;
   title: string;
@@ -59,6 +70,12 @@ export interface VaultNote {
   body: string;
   createdAt: string;
   updatedAt: string;
+  /** Clipboard provenance. A paper identifier is local to one library. */
+  citationLibraryId?: string;
+  citationSource?: 'literature' | 'snapshot';
+  /** Only this exact generated prefix may be refreshed. */
+  literatureSource?: LiteratureSource;
+  capturedPapers?: { libraryId?: string; docId: string | null; citekey: string }[];
   /** Id of the same note in the desktop SQLite store (kept in step so graph backlinks work). */
   nativeId?: string;
   /** For a note imported from Zotero: hash of the values it was imported with (see import_merge_core). */
@@ -77,6 +94,10 @@ export interface JsonCanvasNode {
   noteId?: string;
   url?: string;
   docId?: string;
+  /** Original clip provenance, separate from the optional local paper link. */
+  sourceLibraryId?: string;
+  sourceDocId?: string;
+  sourceCitekey?: string;
   label?: string;
   color?: string; // '1'..'6' or hex
   /** Kind label the classic Brainstorm tab shows on the card (IDEA, PAPER, THEME...). */
@@ -186,6 +207,8 @@ export interface DbRowRecord {
   id: string;
   cells: Record<string, DbCellValue>;
   notesMd: string;
+  /** Empty for mixed or unverified clips. Undefined on ordinary rows. */
+  memoPapers?: VaultNote['capturedPapers'];
   checklist: DbChecklistItem[];
   createdAt: string;
 }

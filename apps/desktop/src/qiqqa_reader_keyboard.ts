@@ -129,8 +129,9 @@ export function wireReaderKeyboard(rv: ReaderSession) {
       if (text && sel && sel.rangeCount > 0) {
         e.preventDefault();
         const page = rv.isEpub ? rs.epubChapterIdx + 1 : pageOfRange(sel.getRangeAt(0), rs.page);
-        emitReaderClip(makeReaderClip(doc, rv.isEpub, text, page, 'quote'));
-        ctx.onToast(`Added to Clipboard Stack (p.${page})`);
+        e.stopPropagation();
+        const accepted = emitReaderClip(makeReaderClip(doc, rv.isEpub, text, page, 'quote'));
+        ctx.onToast(accepted ? `Added to Clipboard Stack (p.${page})` : 'Passage not saved to the stack. Copy the text or retry.');
         return;
       }
     }

@@ -7,6 +7,11 @@
 // - the vault copies any value such a save replaces into suite-backups/overwritten-<ms>.json.
 // Once the vault loads (even late) every rule lifts and saves are full snapshots again.
 
+import { withRestoreRevisions } from './local_revision_lock';
+import { KNOWLEDGE_KEY } from './knowledge_store_lock';
+import { OFFICE_WRITERS } from './office_store_lock';
+import { restoredRevisions } from './clip_stack_restore';
+import { CLIP_STACK_KEY } from './clip_stack_store';
 import { applyBundleToStore, collectSuiteEntries, type KeyValueStore, type StudioSuitesBundle } from './studio_vault_core';
 
 export type HydrationState = 'pending' | 'ok' | 'timed-out' | 'failed';
@@ -67,11 +72,20 @@ export class SuiteVaultSync {
   }
 
   /**
-   * Loads the vault into the store (vault values win, as at every start). On timeout the load keeps
-   * going in the background; if it then succeeds, every suite not changed in this window takes the
-   * vault's value (suites changed here keep theirs) and full saves are allowed from then on.
+   * Load missing suites and refresh unguarded preferences. Writing, Notes
+   * and Clipboard can be newer in another window even on a fresh launch.
+   * The same policy applies when a timed-out read finishes later.
    */
   async hydrate(timeoutMs: number): Promise<{ state: HydrationState; written: number }> {
+    // Other windows can edit this storage even before our listener is installed.
+    let starting: Record<string, string>;
+    try {
+      starting = collectSuiteEntries(this.deps.store);
+    } catch {
+      this.hydration = 'failed';
+      this.deps.report('Cannot read saved work on this device. The desktop vault was left unchanged.');
+      return { state: this.hydration, written: 0 };
+    }
     const load: Promise<LoadOutcome> = this.deps.load().then(
       (bundle) => ({ bundle }),
       (err) => ({ error: describe(err) })
@@ -84,13 +98,13 @@ export class SuiteVaultSync {
       this.deps.report(
         'The desktop vault is taking a long time to load, so suites show what this window had saved. Nothing in the vault will be deleted until it has loaded.'
       );
-      this.lateLoad = load.then((late) => this.finishLate(late));
+      this.lateLoad = load.then((late) => this.finishLate(late, starting));
       return { state: this.hydration, written: 0 };
     }
-    return this.finish(first, 'merge-all');
+    return this.finish(first, starting);
   }
 
-  private finish(outcome: LoadOutcome, mode: 'merge-all' | 'untouched-only'): { state: HydrationState; written: number } {
+  private async finish(outcome: LoadOutcome, starting: Record<string, string>): Promise<{ state: HydrationState; written: number }> {
     if ('error' in outcome) {
       this.hydration = 'failed';
       this.deps.report(
@@ -104,13 +118,62 @@ export class SuiteVaultSync {
       this.deps.report('The desktop vault answered without any suite data, so nothing in it will be deleted. Restart the app to try again.');
       return { state: this.hydration, written: 0 };
     }
-    let toApply = entries;
-    if (mode === 'untouched-only') {
-      toApply = Object.fromEntries(Object.entries(entries).filter(([k]) => !this.touched.has(k)));
-      this.keptOverVault = [...this.touched].filter((k) => k in entries && entries[k] !== this.deps.store.getItem(k));
-      if (this.keptOverVault.length > 0) this.backUpNextFullSave = true;
-    }
-    const applied = applyBundleToStore(this.deps.store, { entries: toApply }, 'merge');
+    // A second window may arrive before a peer's clips, notes and Office edits reach
+    // SQLite. Keep existing local data and snapshot any differing vault copy
+    // on flush. Initial imports use the same writer as normal edits.
+    const guarded = [CLIP_STACK_KEY, KNOWLEDGE_KEY, ...Object.values(OFFICE_WRITERS).map((writer) => writer.key)];
+    // An import only fills a previously empty guarded key. Drop a key
+    // permanently from this load if another window writes it while we wait.
+    // Abort every staged receipt and prepare the remaining imports again.
+    const skipped = new Set<string>();
+    const hydrate = async (): Promise<{ written: number; error?: string }> => {
+      const local = collectSuiteEntries(this.deps.store);
+      const first = { ...local };
+      for (const key of guarded) {
+        if (entries[key] !== undefined && local[key] === undefined && starting[key] === undefined && !skipped.has(key) && !this.touched.has(key)) {
+          first[key] = entries[key];
+        }
+      }
+      const revisions = typeof window === 'undefined' ? [] : restoredRevisions(local, first);
+      const apply = () => {
+        const current = collectSuiteEntries(this.deps.store);
+        const toApply = { ...entries };
+        this.keptOverVault = [];
+        for (const key of Object.keys(entries)) {
+          // Re-read after acquiring the locks. Retain edits and removals made
+          // while waiting. Never publish a receipt for a value we skipped.
+          const skip = this.touched.has(key) || current[key] !== starting[key] ||
+            (guarded.includes(key) && (current[key] !== undefined || first[key] !== entries[key]));
+          if (!skip) continue;
+          delete toApply[key];
+          if (current[key] !== entries[key]) this.keptOverVault.push(key);
+        }
+        if (this.keptOverVault.length) this.backUpNextFullSave = true;
+        return applyBundleToStore(this.deps.store, { entries: toApply }, 'merge');
+      };
+      if (!revisions.length) return apply();
+      const changed = () => guarded.filter((key) => first[key] !== local[key] &&
+        (this.deps.store.getItem(key) !== null || this.touched.has(key)));
+      let started = false;
+      try {
+        return await withRestoreRevisions(revisions, async (check) => {
+          check();
+          if (changed().length) throw new Error('Another window saved a newer local copy.');
+          started = true;
+          const result = apply();
+          if (result.error) throw new Error(result.error);
+          return result;
+        });
+      } catch (error) {
+        // Never retry a partial write. Every retry removes at least one
+        // reservation, so even continuous peer edits cannot loop forever.
+        const omit = started ? [] : changed();
+        if (!omit.length) throw error;
+        for (const key of omit) skipped.add(key);
+        return hydrate();
+      }
+    };
+    const applied = await hydrate().catch((error: unknown) => ({ written: 0, error: describe(error) }));
     if (applied.error) {
       this.hydration = 'failed';
       this.deps.report(
@@ -119,20 +182,20 @@ export class SuiteVaultSync {
       return { state: this.hydration, written: 0 };
     }
     this.hydration = 'ok';
+    if (this.keptOverVault.length) {
+      this.deps.inform?.(
+        `The desktop vault held a different copy of ${this.keptOverVault.length} suite(s). Your local changes are kept. The next full save will back up the vault copy.`
+      );
+    }
     return { state: this.hydration, written: applied.written };
   }
 
-  private finishLate(outcome: LoadOutcome): void {
-    const { state, written } = this.finish(outcome, 'untouched-only');
+  private async finishLate(outcome: LoadOutcome, starting: Record<string, string>): Promise<void> {
+    const { state, written } = await this.finish(outcome, starting);
     if (state !== 'ok') return;
     if (written > 0) {
       this.deps.inform?.(
         `The desktop vault finished loading and updated ${written} suite(s) you had not changed in this window. Reopen them to see the saved data.`
-      );
-    }
-    if (this.keptOverVault.length > 0) {
-      this.deps.inform?.(
-        `The desktop vault held a different copy of ${this.keptOverVault.length} suite(s) you changed in this window. Your changes are kept, and the vault's copy is saved as a backup you can restore from Vault & Backup.`
       );
     }
   }

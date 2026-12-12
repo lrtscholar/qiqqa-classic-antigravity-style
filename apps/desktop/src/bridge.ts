@@ -184,6 +184,8 @@ export interface NoteRecord {
   modified_at_ms?: number;
   /** The library record the note is about (vault notes with a `docId` in their frontmatter). */
   doc_id?: string;
+  /** A captured note has a closed set of paper identities, including none. */
+  source_scope?: { libraryId?: string; docIds: string[] };
 }
 
 export interface CanvasBoardRecord {
@@ -304,6 +306,8 @@ export interface ExpeditionDto {
 }
 
 export interface SpreadsheetCellDto {
+  /** Exact evidence text, even when it starts with an equals sign. */
+  literal?: boolean;
   row: number;
   col: number;
   input: string;
@@ -322,12 +326,13 @@ export interface SpreadsheetWorkbookDto {
   sheets: SpreadsheetSheetDto[];
 }
 
-export type WordBlockDto =
+export type WordBlockDto = (
   | { kind: 'heading'; level: number; text: string }
   | { kind: 'paragraph'; text: string; bold?: boolean; italic?: boolean }
   | { kind: 'bullet'; text: string }
   | { kind: 'quote'; text: string }
-  | { kind: 'table'; rows: string[][] };
+  | { kind: 'table'; rows: string[][]; sourceCells?: Record<string, import('./office_citations').OfficePassage[]> }
+) & { passages?: import('./office_citations').OfficePassage[] };
 
 export interface WordDocumentModelDto {
   title: string;
@@ -381,11 +386,11 @@ export interface NativeBootstrapPayload {
 }
 
 export interface NativeDocDetailPayload {
-  document: NativeDocumentDto;
+  document: NativeDocumentDto & { deleted_hlc?: string | null };
   tags: [string, string, number][];
   annotations: [
-    { id: string; body_md: string; color_argb: number },
-    { id: string; quote: { exact: string } | null; locator: Record<string, unknown> }
+    { id: string; body_md: string; color_argb: number; library_id?: string; anchor_id?: string; suppress_in_report?: boolean; deleted_hlc?: string | null },
+    { id: string; quote: { exact: string } | null; locator: Record<string, unknown>; library_id?: string; target_id?: string; deleted_hlc?: string | null }
   ][];
   portals: { id: string; label: string; target_anchor_id: string }[];
   epub_chapters: EpubChapterPayload[];

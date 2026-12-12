@@ -8,6 +8,7 @@
 // export/restore as a single file.
 
 export const STUDIO_BUNDLE_FORMAT = 'folio-studio-suites';
+export const OFFICE_DRAFT_FORMAT = 'folio-office-draft';
 export const STUDIO_BUNDLE_VERSION = 1;
 export const SUITE_KEY_PREFIX = 'folio_';
 
@@ -211,6 +212,7 @@ export function applyBundleToStore(
   mode: 'merge' | 'replace'
 ): ApplyBundleResult {
   const before = collectSuiteEntries(store);
+  const applied = { ...before };
   let written = 0;
   let removed = 0;
   try {
@@ -218,6 +220,8 @@ export function applyBundleToStore(
       for (const k of Object.keys(before)) {
         if (!(k in bundle.entries)) {
           store.removeItem(k);
+          delete applied[k];
+          if (store.getItem(k) !== null) throw new Error('A suite could not be removed.');
           removed++;
         }
       }
@@ -226,38 +230,83 @@ export function applyBundleToStore(
       if (!isSyncableSuiteKey(k)) continue;
       if (store.getItem(k) !== v) {
         store.setItem(k, v);
+        applied[k] = v;
+        if (store.getItem(k) !== v) throw new Error('A restored suite could not be verified.');
         written++;
       }
     }
     return { written, removed };
   } catch (err) {
     const error = err instanceof Error && err.name === 'QuotaExceededError' ? 'the storage area is full' : String((err as Error)?.message ?? err);
-    return { written: 0, removed: 0, error, rollbackIncomplete: !restoreSuiteEntries(store, before) };
+    return { written: 0, removed: 0, error, rollbackIncomplete: !restoreSuiteEntries(store, before, applied) };
   }
 }
 
 /**
- * Puts the syncable entries of `store` back to exactly `snapshot` (removing keys added since).
- * Returns false if any write or remove failed.
+ * Restore only values this operation wrote if an expected state is supplied.
+ * A later edit from another window always wins over a delayed rollback.
  */
-export function restoreSuiteEntries(store: KeyValueStore, snapshot: Record<string, string>): boolean {
+export function restoreSuiteEntries(store: KeyValueStore, snapshot: Record<string, string>, applied?: Record<string, string>): boolean {
   let ok = true;
-  for (const k of Object.keys(collectSuiteEntries(store))) {
+  for (const k of Object.keys(applied ?? collectSuiteEntries(store))) {
     if (k in snapshot) continue;
     try {
+      if (applied && store.getItem(k) !== applied[k]) continue;
       store.removeItem(k);
+      if (store.getItem(k) !== null) ok = false;
     } catch {
       ok = false;
     }
   }
   for (const [k, v] of Object.entries(snapshot)) {
+    if (!isSyncableSuiteKey(k)) continue;
     try {
-      if (store.getItem(k) !== v) store.setItem(k, v);
+      const current = store.getItem(k);
+      if (applied && current !== (applied[k] ?? null)) continue;
+      if (current !== v) {
+        store.setItem(k, v);
+        if (store.getItem(k) !== v) ok = false;
+      }
     } catch {
       ok = false;
     }
   }
   return ok;
+}
+
+/** A backup may be older than a privacy choice. Prepare the exact bytes
+ * before taking receipts, writing storage or notifying peers. In particular,
+ * replacing a stack with no stack would otherwise turn on default capture.
+ * A restore may turn a switch off but never enables it on this device. */
+export function respectCaptureOptOut(
+  before: Record<string, string>, incoming: Record<string, string>,
+): Record<string, string> | undefined {
+  const key = 'folio_clip_stack_v1';
+  if (before[key] === incoming[key]) return incoming;
+  function options(raw: string | undefined) {
+    if (raw === undefined) return { version: 1, clips: [], captureAll: true, collectionMode: false };
+    try {
+      const record: Record<string, unknown> = JSON.parse(raw);
+      if (!record || !Array.isArray(record.clips)
+        || (record.captureAll !== undefined && typeof record.captureAll !== 'boolean')
+        || (record.collectionMode !== undefined && typeof record.collectionMode !== 'boolean')) return undefined;
+      return record;
+    } catch {
+      // Leave malformed stacks untouched. Parsing must not reset a privacy preference.
+      return undefined;
+    }
+  }
+  const previous = options(before[key]);
+  const next = options(incoming[key]);
+  if (!next) return;
+  const captureAll = !!previous && previous.captureAll !== false && next.captureAll !== false;
+  const collectionMode = previous?.collectionMode === true && next.collectionMode === true;
+  if (captureAll === (next.captureAll !== false) && collectionMode === (next.collectionMode === true)) return incoming;
+  return { ...incoming, [key]: JSON.stringify({ ...next, captureAll, collectionMode }) };
+}
+
+export function sameSuiteEntries(left: Record<string, string>, right: Record<string, string>): boolean {
+  return Object.keys(left).length === Object.keys(right).length && Object.keys(left).every((key) => left[key] === right[key]);
 }
 
 export interface SuiteInventoryRow {

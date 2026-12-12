@@ -109,6 +109,8 @@ export interface DocExtraUserMeta {
   dateLastCited: string;
   boxAnnotations: PdfBoxAnnotationItem[];
   highlights?: PdfHighlightItem[];
+  /** Native copies of Reader marks. Keep their IDs after erasure so refresh cannot turn them into notes. */
+  nativeHighlightMirrors?: { libraryId: string; id: string }[];
   inkStrokes?: Record<number, PdfInkStrokeItem[]>;
   ocrPages?: Record<number, PersistedOcrPage>;
   /** Optional Deep OCR (local PaddleOCR-VL) Markdown per page; separate from the Tesseract text layer. */
@@ -127,6 +129,7 @@ export interface DocExtraUserMeta {
 export function ensureDocExtraNormalized(ex: DocExtraUserMeta): DocExtraUserMeta {
   if (!Array.isArray(ex.boxAnnotations)) ex.boxAnnotations = [];
   if (!Array.isArray(ex.highlights)) ex.highlights = [];
+  if (ex.nativeHighlightMirrors !== undefined && !Array.isArray(ex.nativeHighlightMirrors)) delete ex.nativeHighlightMirrors;
   if (!Array.isArray(ex.customBibFields)) ex.customBibFields = [];
   if (!ex.inkStrokes || typeof ex.inkStrokes !== 'object') ex.inkStrokes = {};
   if (!ex.ocrPages || typeof ex.ocrPages !== 'object') ex.ocrPages = {};

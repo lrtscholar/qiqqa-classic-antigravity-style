@@ -34,6 +34,7 @@ import type { RenderedGraphNode } from './discovery';
 import type { EpubTypographyState } from './epub_reader';
 import type { InkLayer, PaperModeType } from './ink';
 import { createDefaultSpreadsheet, createDefaultWordDocument } from './office_panes';
+import { wordFile, workbookFile } from './office_documents';
 import {
   createDefaultBrainstormState,
   createDefaultPivotState,
@@ -85,38 +86,35 @@ function loadSavedDocExtras(): Record<string, DocExtraUserMeta> {
   );
 }
 
-const WORD_DOC_STORAGE_KEY = 'folio_word_doc_v8';
-const WORKBOOK_STORAGE_KEY = 'folio_workbook_v8';
+const firstWord = () => createDefaultWordDocument(SEED_DOCUMENTS);
+const firstWorkbook = () => createDefaultSpreadsheet(SEED_DOCUMENTS);
 
-function loadSavedWordDoc(docs: DocRecord[]): WordDocumentModelDto {
-  // An empty document (no blocks) is a real saved state, not a reason to bring the sample back.
-  return loadLocalJson(
-    WORD_DOC_STORAGE_KEY,
-    'Word document',
-    (v) => (Array.isArray(asRecord(v)?.blocks) ? (v as WordDocumentModelDto) : null),
-    () => createDefaultWordDocument(docs)
-  );
+export function loadSavedWordDoc(): WordDocumentModelDto {
+  return wordFile.open(firstWord);
 }
 
-export function saveWordDocToStorage(doc: WordDocumentModelDto) {
-  saveLocalJson(WORD_DOC_STORAGE_KEY, doc, 'the Word document');
+export function saveWordDocToStorage(doc: WordDocumentModelDto, previous = doc) {
+  return wordFile.save(doc, previous);
 }
 
-function loadSavedWorkbook(docs: DocRecord[]): SpreadsheetWorkbookDto {
-  // A workbook always has at least one sheet; anything else is kept aside as unreadable.
-  return loadLocalJson(
-    WORKBOOK_STORAGE_KEY,
-    'spreadsheet',
-    (v) => {
-      const sheets = asRecord(v)?.sheets;
-      return Array.isArray(sheets) && sheets.length > 0 ? (v as SpreadsheetWorkbookDto) : null;
-    },
-    () => createDefaultSpreadsheet(docs)
-  );
+export async function changeWordDoc<R>(update: (doc: WordDocumentModelDto) => R): Promise<R | null> {
+  const result = await wordFile.change(firstWord, update);
+  if (result !== null) state.wordDoc = loadSavedWordDoc();
+  return result;
 }
 
-export function saveWorkbookToStorage(wb: SpreadsheetWorkbookDto) {
-  saveLocalJson(WORKBOOK_STORAGE_KEY, wb, 'the spreadsheet');
+export function loadSavedWorkbook(): SpreadsheetWorkbookDto {
+  return workbookFile.open(firstWorkbook);
+}
+
+export function saveWorkbookToStorage(wb: SpreadsheetWorkbookDto, previous = wb) {
+  return workbookFile.save(wb, previous);
+}
+
+export async function changeWorkbook<R>(update: (book: SpreadsheetWorkbookDto) => R): Promise<R | null> {
+  const result = await workbookFile.change(firstWorkbook, update);
+  if (result !== null) state.workbook = loadSavedWorkbook();
+  return result;
 }
 
 export interface AppState {
@@ -302,8 +300,8 @@ export const state: AppState = {
   nativeCatalogLoad: null,
   citationLibraryLoad: null,
 
-  wordDoc: loadSavedWordDoc(SEED_DOCUMENTS),
-  workbook: loadSavedWorkbook(SEED_DOCUMENTS),
+  wordDoc: loadSavedWordDoc(),
+  workbook: loadSavedWorkbook(),
   splitWorkspace: createDefaultSplitWorkspaceState(
     SEED_DOCUMENTS,
     [],

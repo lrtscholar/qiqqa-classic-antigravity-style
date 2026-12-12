@@ -1,13 +1,15 @@
 // Programmatic knowledge-suite actions used by the rest of the app: literature notes, Anki decks from highlights, quick capture, summary metrics.
 import type { DocRecord, SrsCardItem } from './bridge';
 import {
+  commitSuiteState,
+  withKnowledgeWrite,
   getActiveMountCtx,
   loadSuiteState,
   refreshActiveMountIfConnected,
   refreshActiveMountUnlessEditing,
   saveSuiteState,
 } from './knowledge_state';
-import type { AnkiCardExtraMeta, DbCellValue, ResearchDatabase, VaultNote } from './knowledge_types';
+import type { AnkiCardExtraMeta, DbCellValue, LiteratureSource, ResearchDatabase, VaultNote } from './knowledge_types';
 import { offsetIsoDate, todayIsoDate, uid, DEFAULT_ANKI_DECK } from './knowledge_util';
 import { mergeDatabaseInPlace } from './notion_db_merge';
 import { conflictReason, mergeImported, noteImportHash, type ConflictReason } from './import_merge_core';
@@ -16,30 +18,105 @@ import { conflictReason, mergeImported, noteImportHash, type ConflictReason } fr
 // REQUIRED PROGRAMMATIC EXPORTS (#4, #5, #6, #7)
 // ============================================================================
 
-/** v1.1.0: true when a literature note already exists for this paper (by docId or citekey). */
-export function hasLiteratureNoteForDoc(doc: DocRecord): boolean {
-  const citekey = (doc.citekey || '').trim().toLowerCase();
-  return loadSuiteState().obsidian.notes.some(
-    (n) => n.frontmatter.docId === doc.id || (citekey.length > 0 && (n.frontmatter.citekey || '').toLowerCase() === citekey)
-  );
+export function literaturePrefix(source: LiteratureSource) {
+  return source.beforeKey + source.citekey + source.afterKey;
 }
 
-export function createOrUpdateLiteratureNoteForDoc(
-  doc: DocRecord,
-  highlights?: { page: number; text: string; semanticLabel?: string; comment?: string; provUrl?: string }[],
-  opts: { silent?: boolean } = {}
-): { noteId: string; title: string } {
+function recorded(source?: LiteratureSource): source is LiteratureSource {
+  return !!source && typeof source.beforeKey === 'string' && source.beforeKey.length > 0 &&
+    typeof source.afterKey === 'string' && typeof source.citekey === 'string' &&
+    typeof source.title === 'string' && Array.isArray(source.aliases) && Array.isArray(source.tags);
+}
+
+function refreshLiteratureSource(note: VaultNote, source: LiteratureSource): boolean {
+  const prior = note.literatureSource;
+  if (!recorded(prior) || typeof note.body !== 'string' || !note.body.startsWith(literaturePrefix(prior))) {
+    // A heading typed by the reader is not permission to replace any text.
+    return false;
+  }
+  // Preserve spacing, even an empty personal section, and any appended clips.
+  const end = literaturePrefix(prior).length;
+  const replacement = literaturePrefix(source);
+  const body = replacement + note.body.slice(end);
+  note.body = body;
+  if (note.title === prior.title) note.title = source.title;
+  const fields = note.frontmatter;
+  if (fields.citekey === prior.citekey) fields.citekey = source.citekey;
+  for (const key of ['tags', 'aliases'] as const) {
+    if (JSON.stringify(fields[key]) === JSON.stringify(prior[key])) fields[key] = [...source[key]];
+  }
+  note.literatureSource = source;
+  return true;
+}
+
+/** Preserve quotes and personal commentary verbatim on rename. The source
+ * prefix is managed only while both its known owner and its bytes match. */
+export function renameLiteratureSources(
+  libraryId: string, changes: readonly { docId: string; from: string; to: string }[], isCurrent: () => boolean,
+): Promise<number | null> {
+  const byId = new Map(changes.map((c) => [c.docId, c]));
+  return withKnowledgeWrite<number | null>((state) => {
+    if (!libraryId || !isCurrent()) return 0;
+    let count = 0;
+    for (const note of state.obsidian.notes) {
+      if (note?.citationLibraryId !== libraryId || note.citationSource !== 'literature') continue;
+      const prior = note.literatureSource;
+      const change = note.frontmatter?.docId && byId.get(note.frontmatter.docId);
+      if (!change || !recorded(prior) || note.frontmatter.citekey !== change.from || prior.citekey !== change.from) continue;
+      const { from, to } = change;
+      if (!from || !to || from === to) continue;
+      if (!refreshLiteratureSource(note, {
+        ...prior,
+        citekey: to,
+        title: prior.title.replace(`LitNote — @${from}`, () => `LitNote — @${to}`),
+        aliases: prior.aliases.map((a) => a === from ? to : a === `@${from}` ? `@${to}` : a),
+      })) continue;
+      note.updatedAt = new Date().toISOString();
+      count++;
+    }
+    return count && !commitSuiteState(state) ? null : count;
+  }, null);
+}
+
+function matchesLiteratureNote(note: VaultNote, doc: DocRecord, libraryId?: string): boolean {
+  if (!note?.frontmatter || libraryId !== note.citationLibraryId) return false;
+  if (libraryId) return note.citationSource === 'literature' && note.frontmatter.docId === doc.id;
+  if (note.frontmatter.docId) return note.frontmatter.docId === doc.id;
+  return !!doc.citekey && note.frontmatter.citekey?.toLowerCase() === doc.citekey.toLowerCase();
+}
+
+export function hasLiteratureNoteForDoc(doc: DocRecord, libraryId?: string): boolean {
+  return loadSuiteState().obsidian.notes.some((note) => matchesLiteratureNote(note, doc, libraryId));
+}
+
+interface LiteratureHighlight { page: number; text: string; semanticLabel?: string; comment?: string; provUrl?: string }
+interface LiteratureOptions { silent?: boolean; libraryId?: string; isCurrent?: () => boolean; existingOnly?: boolean; createOnly?: boolean }
+
+export async function createOrUpdateLiteratureNoteForDoc(
+  doc: DocRecord, highlights?: LiteratureHighlight[], opts: LiteratureOptions = {},
+): Promise<{ noteId: string; title: string; needsReview?: boolean } | null> {
+  const saved = await withKnowledgeWrite(() => {
+    if (opts.isCurrent && !opts.isCurrent()) return null;
+    return updateLiteratureNote(doc, highlights, opts);
+  }, null);
+  if (saved && (!opts.isCurrent || opts.isCurrent())) {
+    refreshActiveMountUnlessEditing();
+  }
+  return saved;
+}
+
+function updateLiteratureNote(doc: DocRecord, highlights: LiteratureHighlight[] | undefined, opts: LiteratureOptions) {
   const state = loadSuiteState();
   const citekey = (doc.citekey || doc.id.slice(0, 10)).trim();
   const shortTitle = doc.title.length > 58 ? `${doc.title.slice(0, 55)}...` : doc.title;
   const targetTitle = `LitNote — @${citekey}: ${shortTitle}`;
   const nowIso = new Date().toISOString();
 
-  const existing = state.obsidian.notes.find(
-    (n) =>
-      n.frontmatter.docId === doc.id ||
-      (citekey.length > 0 && n.frontmatter.citekey.toLowerCase() === citekey.toLowerCase())
-  );
+  const matches = state.obsidian.notes.filter((note) => matchesLiteratureNote(note, doc, opts.libraryId));
+  if (matches.length > 1) return null;
+  const existing = matches[0];
+  if ((!existing && opts.existingOnly) || (existing && opts.createOnly)) return null;
+  if (!opts.silent && !state.obsidian.notes.length) state.obsidian.workspaceMode = 'split';
 
   const hlLines: string[] = [];
   if (highlights && highlights.length > 0) {
@@ -68,21 +145,15 @@ export function createOrUpdateLiteratureNoteForDoc(
     .map((p) => `- **${p.label}** (p. ${p.page ?? 1}):\n$$${p.formula!.trim()}$$`)
     .join('\n');
 
-  const personalMarker = '## Personal Synthesis & Connections';
-  let preservedPersonal = `${personalMarker}\n- Connects to [[MOC — Scholarly Synthesis & Causal Inference]]\n- [ ] Extract core atomic claim into \`20 Permanent Zettels\``;
-
-  if (existing) {
-    const idx = existing.body.indexOf(personalMarker);
-    if (idx >= 0) {
-      preservedPersonal = existing.body.slice(idx);
-    }
-  }
-
-  const syncedBody = `# ${doc.title}
+  const source = {
+    title: targetTitle,
+    beforeKey: `# ${doc.title}
 
 > [!note] Bibliographic Provenance
 > - **Authors**: ${doc.authors_display || 'Unknown'} (${doc.year ?? 'n.d.'})
-> - **Venue**: ${doc.venue || 'Working Paper'} | **Citekey**: [[@${citekey}]]${doc.doi ? ` | **DOI**: \`${doc.doi}\`` : ''}
+> - **Venue**: ${doc.venue || 'Working Paper'} | **Citekey**: [[@`,
+    citekey,
+    afterKey: `]]${doc.doi ? ` | **DOI**: \`${doc.doi}\`` : ''}
 > - **Reading Stage**: ${doc.reading_stage} | **Rating**: ${'★'.repeat(Math.max(0, Math.min(5, doc.rating || 0)))}
 
 ## Abstract
@@ -91,45 +162,36 @@ ${portalFormulas ? `\n## Key Equations & Portals\n${portalFormulas}\n` : ''}
 ## Synced Highlights & Claims (${highlights?.length ?? 0})
 ${hlLines.join('\n\n')}
 
-${preservedPersonal}
-`;
-
-  const mergedTags = Array.from(
-    new Set(['literature-note', ...(doc.tags || []), ...(doc.auto_tags || [])].filter(Boolean))
-  );
+`,
+    tags: Array.from(new Set(['literature-note', ...(doc.tags || []), ...(doc.auto_tags || [])].filter(Boolean))),
+    aliases: Array.from(new Set([citekey, `@${citekey}`, doc.title])),
+  };
 
   if (existing) {
-    existing.title = targetTitle;
-    existing.folder = '10 Literature Notes';
-    existing.frontmatter = {
-      ...existing.frontmatter,
-      tags: mergedTags,
-      aliases: Array.from(new Set([citekey, `@${citekey}`, doc.title])),
-      status: 'literature',
-      citekey,
-      docId: doc.id,
-    };
-    existing.body = syncedBody;
-    existing.updatedAt = nowIso;
+    const refreshed = refreshLiteratureSource(existing, source);
+    if (!refreshed && opts.silent) return { noteId: existing.id, title: existing.title, needsReview: true };
+    if (refreshed) existing.updatedAt = nowIso;
     if (!opts.silent) state.obsidian.activeNoteId = existing.id;
-    saveSuiteState(state);
-    refreshActiveMountIfConnected();
-    return { noteId: existing.id, title: existing.title };
+    if (!commitSuiteState(state)) return null;
+    return { noteId: existing.id, title: existing.title, needsReview: !refreshed };
   }
 
   const created: VaultNote = {
     id: uid('litnote'),
+    citationLibraryId: opts.libraryId,
+    citationSource: 'literature',
+    literatureSource: source,
     title: targetTitle,
     folder: '10 Literature Notes',
     pinned: false,
     frontmatter: {
-      tags: mergedTags,
-      aliases: [citekey, `@${citekey}`, doc.title],
+      tags: [...source.tags],
+      aliases: [...source.aliases],
       status: 'literature',
       citekey,
       docId: doc.id,
     },
-    body: syncedBody,
+    body: literaturePrefix(source) + '## Personal Synthesis & Connections\n\n',
     createdAt: nowIso,
     updatedAt: nowIso,
   };
@@ -139,8 +201,7 @@ ${preservedPersonal}
   }
   state.obsidian.notes.unshift(created);
   if (!opts.silent) state.obsidian.activeNoteId = created.id;
-  saveSuiteState(state);
-  refreshActiveMountIfConnected();
+  if (!commitSuiteState(state)) return null;
   return { noteId: created.id, title: created.title };
 }
 
@@ -522,7 +583,7 @@ export function writeNotionDatabase(db: ResearchDatabase): boolean {
   const before = target ? (JSON.parse(JSON.stringify(target)) as ResearchDatabase) : null;
   if (target) mergeDatabaseInPlace(target, JSON.parse(JSON.stringify(db)) as ResearchDatabase);
   else dbs.push(JSON.parse(JSON.stringify(db)) as ResearchDatabase);
-  if (!saveSuiteState(state)) {
+  if (!commitSuiteState(state)) {
     if (target && before) mergeDatabaseInPlace(target, before);
     else dbs.pop();
     return false;
@@ -539,7 +600,7 @@ export function deleteNotionDatabase(id: string): boolean {
   const [removed] = state.notion.databases.splice(idx, 1);
   const prevActive = state.notion.activeDbId;
   if (prevActive === id) state.notion.activeDbId = state.notion.databases[0]?.id ?? '';
-  if (!saveSuiteState(state)) {
+  if (!commitSuiteState(state)) {
     state.notion.databases.splice(idx, 0, removed);
     state.notion.activeDbId = prevActive;
     return false;
@@ -569,7 +630,12 @@ export function upsertVaultNotes(
   notes: VaultNote[],
   activeId?: string,
   choices?: Record<string, boolean>
-): { added: number; updated: number; conflicts: { id: string; title: string; reason: ConflictReason }[]; saved: boolean } {
+) {
+  const failed = { added: 0, updated: 0, conflicts: [] as { id: string; title: string; reason: ConflictReason }[], saved: false };
+  return withKnowledgeWrite(() => upsertLockedNotes(notes, activeId, choices), failed);
+}
+
+function upsertLockedNotes(notes: VaultNote[], activeId?: string, choices?: Record<string, boolean>) {
   const current = loadSuiteState();
   const state = {
     ...current,
@@ -609,7 +675,7 @@ export function upsertVaultNotes(
     }
   }
   if (activeId && state.obsidian.notes.some((n) => n.id === activeId)) state.obsidian.activeNoteId = activeId;
-  const saved = saveSuiteState(state, { publishAfterSave: true });
+  const saved = commitSuiteState(state);
   if (saved) refreshActiveMountUnlessEditing();
   return { added, updated, conflicts, saved };
 }

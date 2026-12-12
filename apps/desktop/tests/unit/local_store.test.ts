@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
 import { beforeEach, test } from 'node:test';
 import {
+  onLocalStoreChange,
   onLocalStoreProblem,
   preserveUnreadable,
+  removeLocal,
   resetLocalStoreForTests,
   saveLocal,
   saveLocalJson,
@@ -90,4 +92,24 @@ test('tryWriteLocal fails quietly so a caller can trim and retry', () => {
   assert.equal(tryWriteLocal('cache', 'big', memoryStorage({ failWrites: true })), false);
   assert.equal(tryWriteLocal('cache', 'small', memoryStorage()), true);
   assert.deepEqual(messages, []);
+});
+
+test('silently dropped writes, removals and recovery copies never acknowledge success', () => {
+  const store = memoryStorage();
+  store.data.set('note', 'before');
+  const dropped = { ...store, setItem() {}, removeItem() {} };
+  const changes: string[] = [];
+  const messages: string[] = [];
+  onLocalStoreChange((key) => changes.push(key));
+  onLocalStoreProblem((message) => messages.push(message));
+  assert.equal(saveLocal('note', 'after', 'note', dropped), false);
+  assert.equal(tryWriteLocal('pending', 'remember', dropped), false);
+  assert.equal(removeLocal('note', 'note', dropped), false);
+  assert.equal(removeLocal('note', 'note', null), false);
+  assert.deepEqual(preserveUnreadable('note', 'note', dropped), { recoveryKey: null, locked: true });
+  assert.equal(saveLocal('note', 'replacement', 'note', store), false);
+  assert.equal(store.getItem('note'), 'before');
+  assert.deepEqual(changes, []);
+  assert.match(messages[0], /verify the saved value/);
+  assert.equal(messages.length, 5);
 });

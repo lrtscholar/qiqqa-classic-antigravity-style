@@ -1,7 +1,7 @@
 // Library and document actions behind the shell's buttons and menus: create/import/export, DOI enrichment, annotation reports, flashcards, read-aloud and expeditions.
 import { openReferenceLookup } from './main_metadata_lookup';
 import { isDoi, normalizeDoi } from './metadata_resolve_core';
-import { getSelectedDoc, saveWordDocToStorage, saveWorkbookToStorage, setToast, state } from './app_state';
+import { changeWorkbook, getSelectedDoc, saveWordDocToStorage, setToast, state } from './app_state';
 import {
   base64ToBytes,
   describeReferencesJump,
@@ -22,10 +22,11 @@ import type {
   ExpeditionDto,
   LibraryRecord,
   NativeDocumentDto,
+  SpreadsheetCellDto,
   SrsCardItem,
   SynthesizedAudioResult,
 } from './bridge';
-import { copyText, copyTextReporting } from './copy_text';
+import { copyText } from './copy_text';
 import { localYmd } from './date_local';
 import { shell } from './app_shell';
 import { persistCanvasToVault } from './main_notes_views';
@@ -33,13 +34,15 @@ import { newId } from './new_id';
 import { withSuite } from './suite_loader';
 import { insertTextIntoWordModelAtCursor } from './office_panes';
 import type { DockLocation } from './qiqqa_dock_layout';
-import { queryCrossrefCandidates } from './qiqqa_incite_sniffer_config';
+import { openAnnotationReportOptionsModal, queryCrossrefCandidates } from './qiqqa_incite_sniffer_config';
 import type { ScholarlySniffCandidate } from './qiqqa_incite_sniffer_config';
 import { exportDocs } from './csl_items_core';
 import { describeDesktopError } from './desktop_step';
 import { describeImport, importBibliographyFiles, importParsedRecords } from './library_import';
 import { openIdentifierLookupDialog } from './identifier_lookup_ui';
 import { findBrowserDuplicateClusters } from './main_library_actions';
+import { prepareAnnotationExport } from './main_doc_detail';
+import { trackNativeHighlight } from './native_annotation_notes';
 import { doiUrl } from './doi_url';
 
 let ttsTimer: number | null = null;
@@ -343,40 +346,56 @@ export async function handleRunDuplicateAudit() {
   setToast(`Duplicate audit finished: ${state.duplicateClusters.length} potential pair(s)`);
 }
 
-export async function handleGenerateAnnotationReport() {
-  if (isTauriRuntime()) {
-    const rep = await invokeDesktopReporting<[number, string]>('generate_annotation_report_md', {
-      libraryId: state.activeLibraryId,
-      title: `${state.libraries.find((l) => l.id === state.activeLibraryId)?.title ?? 'Research Library'} — Annotation Report`,
-    }, setToast);
-    if (rep) {
-      const outPath = await pickNativeSavePath({
-        title: 'Save Markdown Annotation Report',
-        defaultPath: 'annotation-report.md',
-        extensions: ['md'],
+export function handleGenerateAnnotationReport() {
+  const libraryId = state.activeLibraryId;
+  openAnnotationReportOptionsModal(state.docs, (filtered, cfg) => {
+    if (libraryId !== state.activeLibraryId) return setToast('The library changed. Open a new report.');
+    state.annReportDocs = filtered;
+    state.annReportCfg = cfg;
+    shell.openToolMdiTab('annreport', 'Annotation Report', 'report');
+  }, shell.getDocExtra);
+}
+
+/** Save a frozen selection. Canceling never copies data or changes a working document. */
+export async function saveAnnotationFile(content: string, format: 'md' | 'json', expired: () => boolean) {
+  if (expired()) return setToast('The selection changed. Reopen the export to save it.');
+  const name = format === 'md' ? 'annotation-report.md' : 'annotations.json';
+  try {
+    if (isTauriRuntime()) {
+      const outputPath = await pickNativeSavePath({
+        title: format === 'md' ? 'Save Markdown Annotation Report' : 'Save Annotations as JSON',
+        defaultPath: name, extensions: [format],
       });
-      if (outPath) {
-        const wrote = await desktopStep<number>(
-          'write_text_file',
-          { outputPath: outPath, content: rep[1] },
-          'save the file',
-          setToast
-        );
-        if (!wrote.ok) return;
-        setToast(`Saved Annotation Report (${rep[0]} entries) -> ${outPath}`);
-      } else {
-        await copyTextReporting(rep[1], `Copied Annotation Report (${rep[0]} entries) to clipboard`, setToast);
-      }
+      if (!outputPath) return;
+      if (expired()) return setToast('The selection changed. Reopen the export to save it.');
+      const saved = await desktopStep<number>('write_text_file', { outputPath, content }, 'save the annotations', setToast);
+      if (saved.ok) setToast(`Saved ${outputPath}`);
       return;
     }
+    const mime = format === 'md' ? 'text/markdown;charset=utf-8' : 'application/json;charset=utf-8';
+    triggerBrowserDownload(name, new TextEncoder().encode(content), mime);
+    setToast(`Prepared ${name} for download.`);
+  } catch (error) {
+    setToast(`Could not save ${name}. ${describeDesktopError(error)}`);
   }
-  const report = state.docs
-    .map(
-      (d) =>
-        `## ${d.title} (@${d.citekey})\n- Stage: ${d.reading_stage} | Rating: ${d.rating}/5\n- Key Excerpt: ${d.abstract_text}`
-    )
-    .join('\n\n');
-  await copyTextReporting(report, `Copied Markdown Annotation Report across ${state.docs.length} documents`, setToast);
+}
+
+export async function exportAnnotationsJson(docs: DocRecord[]) {
+  if (!docs.length) {
+    return setToast('Choose papers in the active library before exporting annotations.');
+  }
+  const selected = [...docs];
+  const snapshot = await prepareAnnotationExport(selected);
+  if (!snapshot.ok) return setToast(snapshot.error);
+  const rows = selected.map((doc) => {
+    const extra = shell.getDocExtra(doc);
+    return {
+      id: doc.id, title: doc.title, citekey: doc.citekey,
+      comments: extra.comments, highlights: extra.highlights ?? [], boxes: extra.boxAnnotations,
+      ink: extra.inkStrokes ?? {}, notes: snapshot.notesFor(doc),
+    };
+  });
+  await saveAnnotationFile(JSON.stringify({ version: 1, documents: rows }, null, 2), 'json', snapshot.expired);
 }
 
 export async function handleOpenDocRefsSplit(docId: string) {
@@ -389,12 +408,11 @@ export async function handleOpenDocRefsSplit(docId: string) {
 }
 
 export function saveHighlightAndNote(doc: DocRecord, quote: string, colorHex: string, loc: string) {
-  if (!state.marginNotes[doc.id]) state.marginNotes[doc.id] = [];
-  state.marginNotes[doc.id].push(`[${loc}] "${quote.slice(0, 160)}"`);
+  // The Reader already added the structured mark. Margin notes have an independent lifetime.
   shell.saveDocExtrasToStorage();
   const pageNum = Number(loc.replace(/[^0-9]/g, '')) || 1;
   if (isTauriRuntime() && state.usingNativeVaultDocs) {
-    void desktopStep(
+    const write = desktopStep<{ id: string; library_id: string }>(
       'add_document_annotation',
       {
         docId: doc.id,
@@ -405,9 +423,10 @@ export function saveHighlightAndNote(doc: DocRecord, quote: string, colorHex: st
         comment: '',
         colorArgb: hexToArgb(colorHex),
       },
-      'save the highlight to the library database (it is kept in this window\'s notes)',
+      'save the Reader highlight to the library database',
       setToast
     );
+    void trackNativeHighlight(state.activeLibraryId, doc.id, write, () => shell.getDocExtra(doc), shell.saveDocExtrasToStorage);
   }
   setToast(`Highlighted on @${doc.citekey} (${loc}).`);
   if (state.tab !== 'reader') {
@@ -532,14 +551,18 @@ export async function insertCitationIntoManuscriptAndWord(formatted: string, cit
   }
 }
 
-export function sendMatrixToIronCalcTab(sheetTitle: string, matrix: string[][]) {
+export async function sendMatrixToIronCalcTab(sheetTitle: string, matrix: string[][], fromClips = false) {
   const rows = Math.max(20, matrix.length + 4);
   const cols = Math.max(8, (matrix[0]?.length ?? 4) + 2);
-  const cells = [];
+  const cells: SpreadsheetCellDto[] = [];
   for (let r = 0; r < matrix.length; r++) {
     for (let c = 0; c < matrix[r].length; c++) {
       const val = matrix[r][c] ?? '';
-      cells.push({ row: r + 1, col: c + 1, input: val, display: val });
+      // Clips and tables are evidence, not executable workbook expressions.
+      // Only count an unambiguous numeric measure or a single page as a number.
+      const numeric = val.length <= 15 && /^-?(?:0|[1-9]\d*)(?:\.\d+)?$/.test(val) && String(Number(val)) === val;
+      const literal = !numeric || (fromClips && c !== 2);
+      cells.push({ row: r + 1, col: c + 1, input: val, display: val, literal });
     }
   }
   const cleanBase =
@@ -548,14 +571,19 @@ export function sendMatrixToIronCalcTab(sheetTitle: string, matrix: string[][]) 
       .replace(/\s+/g, ' ')
       .trim()
       .slice(0, 24) || 'Matrix';
-  let uniqueName = cleanBase;
-  let suffix = 2;
-  while (state.workbook.sheets.some((s) => s.name.toLowerCase() === uniqueName.toLowerCase())) {
-    uniqueName = `${cleanBase.slice(0, 20)} (${suffix})`;
-    suffix += 1;
+  const uniqueName = await changeWorkbook((workbook) => {
+    let name = cleanBase;
+    let suffix = 2;
+    while (workbook.sheets.some((s) => s.name.toLowerCase() === name.toLowerCase())) {
+      name = `${cleanBase.slice(0, 20)} (${suffix++})`;
+    }
+    workbook.sheets.unshift({ name, rows, cols, cells });
+    return name;
+  });
+  if (uniqueName === null) {
+    const kept = fromClips ? ' Your clips remain in the stack.' : '';
+    return setToast(`Sheet not saved.${kept} Check storage and unsaved edits, then retry.`);
   }
-  state.workbook.sheets.unshift({ name: uniqueName, rows, cols, cells });
-  saveWorkbookToStorage(state.workbook);
   shell.openToolMdiTab('sheet', 'Excel (.xlsx)', 'sheet', 'top-right');
   setToast(`Opened "${uniqueName}" as a new sheet in the spreadsheet tab.`);
 }

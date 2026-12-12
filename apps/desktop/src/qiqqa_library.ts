@@ -113,7 +113,7 @@ export interface QiqqaLibraryCtx {
   onExportRis: () => void;
   onExportWordDocx: () => void;
   onExportCitationMatrixExcel: () => void;
-  onExportAnnotationsJson: () => void;
+  onExportAnnotationsJson: (docs: DocRecord[]) => void;
   onExportBundleLibrary?: () => void;
   onOpenManualTab?: () => void;
   onOpenSynthesisMatrix?: () => void;
@@ -166,6 +166,9 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
     ctx.onRerender();
   };
   const smartCols = loadSmartCollections();
+  // Trash mounts its own records. A null scope predicate normally means all live
+  // papers, which would let a stale selection leak into reports from Trash.
+  const inTrash = f.scope?.kind === 'trash';
   const inScope = scopePredicate(f.scope, modelPrefs, lm);
   const search = quickSearchOptions(ctx.searchQuery, ctx.activeLibrary?.id, ctx.onRerender);
   const docs = withFullTextDocuments(ctx.allDocs, search.result);
@@ -175,7 +178,7 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
     decorateFullTextRows(host, search.result.hits, ctx.onOpenDocTab);
     mountQuickSearchStatus(host, search.result, ctx.allDocs, { rerender: ctx.onRerender, onToast: ctx.onToast });
   };
-  let rows = applyLibraryFilters(
+  let rows = inTrash ? [] : applyLibraryFilters(
     ctx.allDocs,
     ctx.searchQuery,
     f,
@@ -187,13 +190,13 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
   const advPred = advancedPredicate(f.advanced, advCtx);
   if (advPred) rows = rows.filter(({ doc }) => advPred(doc));
   const filteredDocs = rows.map((r) => r.doc);
-  const sel =
+  const sel = inTrash ? null :
     filteredDocs.find((d) => d.id === ctx.selectedDocId) ??
     ctx.allDocs.find((d) => d.id === ctx.selectedDocId) ??
     filteredDocs[0] ??
     null;
 
-  const checkedSet = new Set(f.checkedDocIds);
+  const checkedSet = new Set(inTrash ? [] : f.checkedDocIds);
   const checkedDocs = ctx.allDocs.filter((d) => checkedSet.has(d.id));
 
   const activeFilterParts: string[] = [];
@@ -330,7 +333,7 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
 
   function mountRightInspector(rightHost: HTMLElement | null, targetDoc: DocRecord | null) {
     if (!rightHost) return;
-    const curChecked = ctx.allDocs.filter((d) => f.checkedDocIds.includes(d.id));
+    const curChecked = inTrash ? [] : ctx.allDocs.filter((d) => f.checkedDocIds.includes(d.id));
     if (curChecked.length >= 2) {
       renderMultipleDocumentsSelectedPanel(rightHost, curChecked, (mutator, summary) => {
         for (const d of curChecked) {
@@ -483,6 +486,12 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
   container.querySelector('#lc-banner-sniffer')?.addEventListener('click', () => ctx.onOpenSniffer(currentSelDoc ?? undefined));
   container.querySelector('#lc-btn-matrix')?.addEventListener('click', () => ctx.onOpenSynthesisMatrix?.());
   container.querySelector('#lc-btn-linter')?.addEventListener('click', () => ctx.onOpenBibLinter?.());
+  if (inTrash) {
+    for (const button of container.querySelectorAll<HTMLButtonElement>('#lc-btn-report, #lc-btn-export, #lc-bib-exchange')) {
+      button.disabled = true;
+      button.title = 'Restore a paper or select a different view to export.';
+    }
+  }
   container.querySelector('#lc-btn-report')?.addEventListener('click', () =>
     ctx.onOpenAnnotationReportModal(checkedDocs.length > 0 ? checkedDocs : filteredDocs)
   );

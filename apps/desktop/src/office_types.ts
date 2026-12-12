@@ -1,12 +1,14 @@
 // Data types for the Academic Office & Stats Lab (stored under folio_office_stats_lab_v1).
-import type { DocRecord } from './bridge';
+import type { DocRecord, WordBlockDto } from './bridge';
+import type { OfficePassage } from './office_citations';
 
 export type OfficeStatsSubSuite = 'writer' | 'calc' | 'slides' | 'prisma_stats';
 
 export interface AcademicOfficeStatsCtx {
   docs: DocRecord[];
+  libraryId?: string;
   onOpenDoc: (docId: string, page?: number) => void;
-  onExportToMainWord?: (blocks: { heading?: string; body: string }[]) => void;
+  onExportToMainWord?: (blocks: WordBlockDto[]) => void;
   onToast: (msg: string) => void;
   /** The Synthesis Matrix as saved (meta-analysis imports effect sizes typed into it). */
   /** Effect-size fields from Review → Extraction, one entry per included study (same shape as matrix papers). */
@@ -123,6 +125,7 @@ export interface WriterState {
   keywords: string;
   targetWords: number;
   bodyMarkdown: string;
+  passages?: OfficePassage[];
   baselineSnapshot: string;
   trackChangesEnabled: boolean;
   currentAuthor: string;

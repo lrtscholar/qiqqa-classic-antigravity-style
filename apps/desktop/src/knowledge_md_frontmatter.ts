@@ -78,6 +78,33 @@ export function findNoteByTarget(notes: VaultNote[], rawTarget: string): VaultNo
   );
 }
 
+/** A clipboard snapshot is scoped by the papers selected at capture time.
+ * Never reinterpret a foreign collection in the currently active library. */
+export function notePaperScope(note: Partial<VaultNote>) {
+  const libraryId = note.citationLibraryId;
+  const unknown = { docIds: [] as string[], libraryId: undefined };
+  if (note.capturedPapers !== undefined || note.citationSource === 'snapshot') {
+    const sources = note.capturedPapers;
+    if (!libraryId || !Array.isArray(sources) || !sources.length ||
+      !sources.every((p) => p?.libraryId === libraryId && typeof p.docId === 'string' && p.docId)) return unknown;
+    return { libraryId, docIds: [...new Set(sources.map((p) => p.docId!))] };
+  }
+  if (note.citationSource === 'literature') {
+    const id = note.frontmatter?.docId;
+    return libraryId && id ? { libraryId, docIds: [id] } : unknown;
+  }
+  // Older unscoped clippings cannot be rebound by matching an ID or title.
+  if (libraryId || note.id?.startsWith('excerpts-') || note.frontmatter?.tags?.includes('clipboard')) return unknown;
+}
+
+export function documentsForNote(note: Partial<VaultNote> | undefined, docs: DocRecord[], libraryId?: string): DocRecord[] {
+  const scope = note && notePaperScope(note);
+  if (!scope) return docs;
+  if (!libraryId || scope.libraryId !== libraryId || !scope.docIds.length) return [];
+  const ids = new Set(scope.docIds);
+  return docs.filter((doc) => ids.has(doc.id));
+}
+
 export function findDocByCitekeyOrId(docs: DocRecord[], token: string): DocRecord | undefined {
   const clean = token.trim().replace(/^@/, '').split('#')[0].split('|')[0].trim();
   if (!clean) return undefined;

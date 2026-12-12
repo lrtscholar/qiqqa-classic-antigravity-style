@@ -1,12 +1,14 @@
-// Copy with provenance: every copy in the PDF/EPUB reader becomes a scholarly clip (doc, citekey,
+// With automatic capture enabled, a PDF/EPUB copy becomes a scholarly clip (doc, citekey,
 // authors, year, page) on the 'folio:clip' event, and "Copy with Citation" appends an author-year
 // reference so pasted quotes stay attributable.
 import type { DocRecord } from './bridge';
 import { copyTextReporting } from './copy_text';
+import { automaticClipMode } from './clip_stack_settings';
 import {
   clipCitationLabel,
   emitReaderClip,
   readerProvenanceUrl,
+  readerCopies,
   type ReaderClip,
   type ReaderClipContentType,
 } from './reader_clip_events';
@@ -18,7 +20,7 @@ export function makeReaderClip(
   text: string,
   page: number,
   contentType: ReaderClipContentType,
-  extra: Partial<Pick<ReaderClip, 'highlightColor' | 'imageDataUrl' | 'latex' | 'tableRows' | 'pageEnd'>> = {}
+  extra: Partial<Pick<ReaderClip, 'highlightColor' | 'imageDataUrl' | 'latex' | 'tableRows' | 'pageEnd' | 'provenanceUrl'>> = {}
 ): ReaderClip {
   return {
     text,
@@ -41,8 +43,39 @@ export function quoteWithCitation(clip: ReaderClip): string {
 }
 
 export function copyClipWithCitation(clip: ReaderClip, onToast: (m: string) => void): void {
-  emitReaderClip({ ...clip, contentType: 'cite' });
-  void copyTextReporting(quoteWithCitation(clip), `Copied quote with citation (${clipCitationLabel(clip)})`, onToast);
+  copyReaderText({ ...clip, contentType: 'cite' }, quoteWithCitation(clip), `Copied quote with citation (${clipCitationLabel(clip)})`, onToast);
+}
+
+/** Explicit Add actions use emitReaderClip directly. Native copies, Copy with
+ * Citation and automatic highlight collection all respect the same switches. */
+export function captureReaderCopy(clip: ReaderClip): boolean {
+  return !!automaticClipMode() && emitReaderClip(clip);
+}
+
+/** Decode the exact crop we are about to send. A cancelable clip event has
+ * to finish synchronously, so prepare the preview before enabling Add.
+ * Copying the equation as text stays available even if this image fails. */
+export function checkCrop(modal: HTMLElement, selector: string, source: string): () => boolean {
+  if (!source) return () => true; // text-only crop
+  const img = modal.querySelector('img');
+  const button = modal.querySelector<HTMLButtonElement>(selector);
+  if (!button || !img || img.src !== source) return () => false;
+  let ready = false;
+  button.disabled = true;
+  button.setAttribute('aria-busy', 'true');
+  const finish = (ok: boolean) => {
+    if (!modal.isConnected) return;
+    ready = ok;
+    button.removeAttribute('aria-busy');
+    button.disabled = false; // A failed preview offers the alternate action on click.
+  };
+  void img.decode().then(() => finish(img.naturalWidth > 0 && img.naturalHeight > 0), () => finish(false));
+  return () => ready && img.src === source && modal.isConnected;
+}
+
+export function copyReaderText(clip: ReaderClip | null, text: string, success: string, onToast: (m: string) => void): void {
+  const accepted = clip && captureReaderCopy(clip);
+  void copyTextReporting(text, success, onToast, undefined, accepted ? 'reader-captured' : 'internal');
 }
 
 /** Page number of the sheet holding the start (or end) of `range`, or the current page. */
@@ -64,15 +97,16 @@ export function wireReaderCopyProvenance(rv: ReaderSession): void {
   for (const sel of ['#pr-stage', '#pr-stage-secondary']) {
     const stage = container.querySelector<HTMLElement>(sel);
     if (!stage) continue;
-    stage.addEventListener('copy', () => {
+    stage.addEventListener('copy', (event) => {
       const s = window.getSelection();
       if (!s || s.isCollapsed || s.rangeCount === 0) return;
       const text = s.toString().replace(/\s+/g, ' ').trim();
       if (text.length < 1) return;
       const range = s.getRangeAt(0);
+      if (!stage.contains(range.commonAncestorContainer)) return;
       const page = isEpub ? rs.epubChapterIdx + 1 : pageOfRange(range, rs.page);
       const end = isEpub ? page : pageOfRange(range, page, 'end');
-      emitReaderClip(makeReaderClip(doc, isEpub, text, page, 'quote', end > page ? { pageEnd: end } : {}));
+      readerCopies.set(event, captureReaderCopy(makeReaderClip(doc, isEpub, text, page, 'quote', end > page ? { pageEnd: end } : {})));
     });
   }
 }

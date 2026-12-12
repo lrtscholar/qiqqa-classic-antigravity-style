@@ -102,6 +102,17 @@
   border-radius: 6px;
   background: var(--q-light);
 }
+.cs-recovery {
+  max-inline-size: 100%;
+  max-block-size: 9rem;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.cs-queue button,
+.cs-queue summary {
+  min-block-size: 24px;
+  cursor: pointer;
+}
 .cs-body {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(260px, 340px);
@@ -307,7 +318,18 @@
   gap: 6px 12px;
   align-items: center;
 }
+.cs-edit-note {
+  min-width: 0;
+  max-width: 100%;
+  resize: vertical;
+  font: inherit;
+  color: var(--q-text);
+  background: var(--q-surface);
+}
+.cs-card .cs-note { white-space: pre-wrap; overflow-wrap: anywhere; }
 .cs-edit-row label {
+  min-width: 0;
+  max-width: 100%;
   display: inline-flex;
   gap: 4px;
   align-items: center;

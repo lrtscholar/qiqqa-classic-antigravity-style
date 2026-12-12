@@ -7,7 +7,9 @@ import type { Page } from '@playwright/test';
 test.use({ permissions: ['clipboard-read', 'clipboard-write'] });
 
 async function readClipboard(page: Page): Promise<string> {
-  return page.evaluate(() => navigator.clipboard.readText());
+  // Windows Chrome exposes native CRLF. Keep the exact text and number of
+  // line breaks identical for the APA and bulleted format assertions.
+  return (await page.evaluate(() => navigator.clipboard.readText())).replace(/\r\n/g, '\n');
 }
 
 /** Clips as the reader announces them (copy, equation crop, snapshot). */
@@ -43,15 +45,21 @@ test('clips collected across papers paste all at once with citations, and jump b
   await expect(pane.locator('.cs-selcount')).toHaveText('3 selected');
   await pane.locator('#cs-format').selectOption('apa');
   await expect(pane.locator('.cs-preview-text')).toContainText('References');
-  await pane.locator('#cs-to-system').click();
-  const apa = await readClipboard(page);
+  // Stack copies are serialized across windows. A click can return before
+  // the clipboard has left its previous value. Check every byte of this batch.
+  const copyBatch = async () => {
+    const expected = await pane.locator('.cs-preview-text').textContent();
+    await pane.locator('#cs-to-system').click();
+    await expect.poll(() => readClipboard(page)).toBe(expected);
+    return expected!;
+  };
+  const apa = await copyBatch();
   expect(apa).toMatch(/“Stability grows after each successful review\.” \([^)]*\d{4}[^)]*, p\. 3\)/);
   expect(apa).toMatch(/References\n\n/);
 
   // Bulleted with inline citekeys.
   await pane.locator('#cs-format').selectOption('bulleted');
-  await pane.locator('#cs-to-system').click();
-  const bullets = (await readClipboard(page)).split('\n');
+  const bullets = (await copyBatch()).split('\n');
   expect(bullets).toHaveLength(3);
   expect(bullets[0]).toMatch(/^- “Stability grows after each successful review\.” \[@[\w:.-]+, p\. 3\]$/);
   expect(bullets[2]).toMatch(/^- \$R\(t\) = \(1 \+ \\frac\{t\}\{9S\}\)\^\{-1\}\$ \[@[\w:.-]+, p\. 4\]$/);

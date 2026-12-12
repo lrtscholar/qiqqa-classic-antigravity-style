@@ -1,26 +1,65 @@
 // Loading and saving the knowledge suites' state in localStorage, with recovery of unreadable data.
 import { createDefaultState } from './knowledge_seed';
 import { purgeUntouchedSamples } from './knowledge_sample_purge';
-import { preserveUnreadable, readLocal, saveLocalJson } from './local_store';
+import { asRecord, isLocalStoreLocked, preserveUnreadable, readLocal, reportLocalStoreProblem, saveLocal } from './local_store';
+import { mergeDisplayedEdit } from './knowledge_changes';
+import { KNOWLEDGE_KEY, withKnowledgeLock } from './knowledge_store_lock';
 import type { KnowledgeSuiteCtx, PersistedKnowledgeSuitesState } from './knowledge_types';
 
-export const STORAGE_KEY = 'folio_knowledge_suites_v1';
+export const STORAGE_KEY = KNOWLEDGE_KEY;
+type Suite = PersistedKnowledgeSuitesState;
+const subject = 'the Obsidian, Notion and Anki data';
+const readRaw = () => readLocal(STORAGE_KEY, undefined, subject);
 
-let cachedSuiteState: PersistedKnowledgeSuitesState | null = null;
+let cachedSuiteState: Suite | null = null;
+let transaction: { view: Suite; raw: string | null } | undefined;
+// A view's displayed fields can differ from the stored bytes (defaults, legacy
+// migration, pending input or remote edits). Never use the mutated view as its base.
+const snapshots = new WeakMap<Suite, string | null>();
+const displayed = new WeakMap<Suite, string>();
+const queued = new WeakMap<Suite, object>();
 
-export function loadSuiteState(): PersistedKnowledgeSuitesState {
-  if (cachedSuiteState) return cachedSuiteState;
+function remember(view: Suite, raw: string | null, contents = JSON.stringify(view)): Suite {
+  snapshots.set(view, raw);
+  displayed.set(view, contents);
+  return view;
+}
+
+export function loadSuiteState(): Suite {
+  if (transaction) return transaction.view;
+  // Storage events may arrive late, in the wrong order or not at all.
+  const cached = cachedSuiteState;
+  if (cached && queued.has(cached)) return cached;
+  const raw = readRaw();
+  if (cached && snapshots.get(cached) === raw && !isLocalStoreLocked(STORAGE_KEY)) return cached;
+  return cachedSuiteState = readSuiteState(raw) ?? createDefaultState();
+}
+
+// Allow missing preferences in older profiles, never repair a damaged collection
+// by silently replacing user records with the empty template during an export.
+function readableCollections(parsed: Partial<Suite>): boolean {
+  if (!asRecord(parsed) || (parsed.version !== undefined && parsed.version !== 1)) return false;
+  const { obsidian, notion, anki } = parsed;
+  const records = (items: unknown) => items === undefined || (Array.isArray(items) && items.every(asRecord));
+  const strings = (items: unknown) => items === undefined || (Array.isArray(items) && items.every((n) => typeof n === 'string'));
+  return (obsidian === undefined || (!!asRecord(obsidian) && strings(obsidian.folders) && records(obsidian.notes) && records(obsidian.canvases)))
+    && (notion === undefined || (!!asRecord(notion) && records(notion.databases)
+      && (notion.databases === undefined || notion.databases.every((db) => Array.isArray(db.rows) && records(db.rows) && records(db.properties)))))
+    && (anki === undefined || (!!asRecord(anki) && strings(anki.decks) && records(anki.cards)
+      && (anki.cardMeta === undefined || !!asRecord(anki.cardMeta)) && (anki.reviewHistoryByDay === undefined || !!asRecord(anki.reviewHistoryByDay))))
+    && strings(parsed.legacyImported);
+}
+
+function readSuiteState(raw: string | null): Suite | null {
+  if (isLocalStoreLocked(STORAGE_KEY)) return null;
   const fallback = createDefaultState();
   try {
-    const raw = readLocal(STORAGE_KEY);
-    if (!raw) {
-      // Not saved here: an empty default written before the desktop vault has loaded could replace
-      // the vault's copy. It is saved with the user's first change.
-      cachedSuiteState = fallback;
-      return fallback;
-    }
-    const parsed = JSON.parse(raw) as Partial<PersistedKnowledgeSuitesState>;
-    const merged: PersistedKnowledgeSuitesState = {
+    // An empty default written before desktop vault hydration could replace the vault's copy.
+    if (raw === null) return remember(fallback, raw);
+    const parsed = JSON.parse(raw) as Partial<Suite>;
+    if (!readableCollections(parsed)) throw new Error('Invalid knowledge data.');
+    const merged: Suite = {
+      ...parsed,
       version: 1,
       activeSubSuite:
         parsed.activeSubSuite === 'notion' || parsed.activeSubSuite === 'anki'
@@ -56,37 +95,130 @@ export function loadSuiteState(): PersistedKnowledgeSuitesState {
       legacyImported: Array.isArray(parsed.legacyImported) ? parsed.legacyImported : [],
       samplesPurged: parsed.samplesPurged === true,
     };
-    cachedSuiteState = merged;
     // Older releases filled new profiles with made-up samples; drop the ones exactly as shipped,
     // once. Not saved here (the vault may still be loading); it is saved with the next change.
     purgeUntouchedSamples(merged);
-    return merged;
+    return remember(merged, raw);
   } catch {
     // Never let the empty defaults silently replace unreadable data: keep a copy first, or lock the
     // key so the defaults are never saved over it.
     preserveUnreadable(STORAGE_KEY, 'Obsidian, Notion and Anki data');
-    cachedSuiteState = fallback;
-    return fallback;
+    return null;
   }
 }
 
-/** Saves the suites' state; false (and the user is told) when the write failed. */
-export function saveSuiteState(
-  state: PersistedKnowledgeSuitesState,
-  { publishAfterSave = false } = {},
-): boolean {
-  if (!publishAfterSave) cachedSuiteState = state;
-  const saved = saveLocalJson(STORAGE_KEY, state, 'the Obsidian, Notion and Anki data');
-  if (saved && publishAfterSave) cachedSuiteState = state;
-  return saved;
+/** Only synchronous jobs run inside the shared writer. Failed jobs never publish
+ * their private, partially mutated snapshot to a subsequent reader. */
+export function withKnowledgeWrite<T>(job: (fresh: Suite) => T, failure: T): Promise<T> {
+  return withKnowledgeLock(() => {
+    const raw = readRaw();
+    const view = readSuiteState(raw);
+    if (!view) return failure;
+    transaction = { view, raw };
+    try { return job(view); }
+    finally { transaction = undefined; }
+  }, failure);
 }
+
+/** Commit while holding the writer. Repeat the byte comparison after
+ * serialization to catch a concurrent import from an older application. */
+export function commitSuiteState(next: Suite): boolean {
+  if (!transaction) {
+    reportLocalStoreProblem('The knowledge suite needs exclusive access. Reopen the view and retry.');
+    return false;
+  }
+  let saved: string;
+  try { saved = JSON.stringify(next); }
+  catch (error) {
+    reportLocalStoreProblem(`Could not prepare the knowledge edit. ${String(error)}`);
+    return false;
+  }
+  if (readRaw() !== transaction.raw || isLocalStoreLocked(STORAGE_KEY)) {
+    reportLocalStoreProblem('The knowledge suite changed during the save. Review the latest version and retry.');
+    return false;
+  }
+  if (!saveLocal(STORAGE_KEY, saved, subject)) return false;
+  transaction = { view: next, raw: saved };
+  remember(next, saved, saved);
+  if (!cachedSuiteState || !queued.has(cachedSuiteState)) cachedSuiteState = next;
+  return true;
+}
+
+/** A live editor just saved a particular field. Advance that field alone in
+ * the displayed comparison base. The rest of the view may still be stale. */
+export function acknowledgeField(view: Suite, apply: (target: Suite) => void): void {
+  const before = displayed.get(view);
+  if (!before) return;
+  const base = JSON.parse(before) as Suite;
+  apply(base);
+  apply(view);
+  displayed.set(view, JSON.stringify(base));
+  if (transaction && displayed.get(view) === transaction.raw) snapshots.set(view, transaction.raw);
+}
+
+/** Existing controls edit a mutable view and immediately redraw it. Take the
+ * before/after snapshots now and apply only their differences under the writer.
+ * Never infer a change from the entire contents of a stale view. */
+export function saveSuiteState(view: Suite): Promise<boolean> {
+  const before = displayed.get(view);
+  if (before === undefined) {
+    reportLocalStoreProblem('The knowledge suite could not be read safely. Reopen the view before editing.');
+    return Promise.resolve(false);
+  }
+  let after: string;
+  try { after = JSON.stringify(view); }
+  catch (error) {
+    reportLocalStoreProblem(`Could not prepare the knowledge edit. ${String(error)}`);
+    return Promise.resolve(false);
+  }
+  const ticket = {};
+  displayed.set(view, after);
+  queued.set(view, ticket);
+  cachedSuiteState = view;
+  const complete = (ok: boolean, current?: Suite) => {
+    if (queued.get(view) !== ticket) return ok;
+    queued.delete(view);
+    if (current && snapshots.get(current) === after) {
+      snapshots.set(view, after);
+    } else if (cachedSuiteState === view) {
+      cachedSuiteState = current ?? null;
+      refreshActiveMountUnlessEditing();
+    }
+    return ok;
+  };
+  return withKnowledgeWrite((fresh) => {
+    const next = mergeDisplayedEdit<Suite>(JSON.parse(before), JSON.parse(after), fresh);
+    if (!next) {
+      reportLocalStoreProblem('Another window changed the same item. Review the latest version and retry your edit.');
+      return complete(false);
+    }
+    return commitSuiteState(next) ? complete(true, next) : complete(false);
+  }, false).then((ok) => {
+    if (!ok) complete(false);
+    return ok;
+  });
+}
+
+/** Standalone Knowledge imports must not race an append while the file is being read. */
+export function restoreKnowledgeSnapshot(view: Suite, parsed: Partial<Suite>): Promise<boolean> {
+  const expected = snapshots.get(view);
+  return withKnowledgeWrite((current) => {
+    if (expected === undefined || snapshots.get(current) !== expected || !readableCollections(parsed)) {
+      reportLocalStoreProblem('The knowledge suite changed or the backup is unreadable. Review the latest version before restoring.');
+      return false;
+    }
+    return commitSuiteState({ ...current, ...parsed, version: 1 });
+  }, false);
+}
+
 // Another window (a popped-out pane) saved the suites: drop the cache so this window does not
 // write its older copy back over that change.
 if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
   window.addEventListener('storage', (ev) => {
-    if (ev.key !== STORAGE_KEY) return;
+    if (ev.key !== STORAGE_KEY && ev.key !== null) return;
+    if (cachedSuiteState && queued.has(cachedSuiteState)) return;
     cachedSuiteState = null;
-    refreshActiveMountIfConnected();
+    refreshActiveMountUnlessEditing();
   });
 }
 

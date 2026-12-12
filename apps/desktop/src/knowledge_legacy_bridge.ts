@@ -7,7 +7,12 @@
 // the next start.
 
 import type { CanvasBoardEdge, CanvasBoardNode, NoteRecord, SrsCardItem } from './bridge';
-import { getActiveMountCtx, loadSuiteState, refreshActiveMountIfConnected, saveSuiteState } from './knowledge_state';
+import {
+  commitSuiteState, getActiveMountCtx, loadSuiteState, refreshActiveMountIfConnected,
+  refreshActiveMountUnlessEditing, saveSuiteState, withKnowledgeWrite,
+} from './knowledge_state';
+import { notePaperScope } from './knowledge_md_frontmatter';
+import { mergeDisplayedEdit } from './knowledge_changes';
 import type {
   JsonCanvasBoard,
   JsonCanvasNode,
@@ -217,26 +222,53 @@ export function appendToActiveVaultNote(markdown: string, fallbackTitle: string)
   return note.title;
 }
 
-/** Vault notes in the shape the split-workspace note pane uses. */
-export function vaultNoteRecords(): NoteRecord[] {
-  return loadSuiteState().obsidian.notes.map((n) => ({ id: n.id, title: n.title, markdown_cache: n.body, ...(n.frontmatter.docId ? { doc_id: n.frontmatter.docId } : {}) }));
+/** Use the same source restrictions on save, reload and local API reads. */
+function noteRecord(n: VaultNote): NoteRecord {
+  const scope = notePaperScope(n);
+  return { id: n.id, title: n.title, markdown_cache: n.body,
+    ...(n.frontmatter.docId && { doc_id: n.frontmatter.docId }), ...(scope && { source_scope: scope }) };
 }
 
-/** Saves a note from the split-workspace pane into the vault (creates it when the id is new). */
-export function saveVaultNoteRecord(rec: { id: string; title: string; markdown: string }): NoteRecord {
-  const st = loadSuiteState();
-  let note = rec.id ? st.obsidian.notes.find((n) => n.id === rec.id) : undefined;
-  if (!note) {
-    note = newVaultNote(rec.title, rec.markdown);
-    st.obsidian.notes.unshift(note);
-  } else {
-    note.title = rec.title;
-    note.body = rec.markdown;
-    note.updatedAt = new Date().toISOString();
-  }
-  saveSuiteState(st);
-  refreshActiveMountIfConnected();
-  return { id: note.id, title: note.title, markdown_cache: note.body };
+export function vaultNoteRecords(): NoteRecord[] {
+  return loadSuiteState().obsidian.notes.map(noteRecord);
+}
+
+// Split and popped-out panes can outlive a peer append. Apply only edits to
+// the displayed strings and require a separate copy for a conflict or removal.
+export async function saveVaultNoteRecord(rec: {
+  id: string; title: string; markdown: string; base?: { title: string; markdown: string };
+  displayed?: NoteRecord; unlinkedCopy?: boolean;
+}): Promise<NoteRecord> {
+  const saved = await withKnowledgeWrite<NoteRecord | string>((state) => {
+    let note: VaultNote;
+    if (!rec.id) {
+      note = newVaultNote(rec.title, rec.markdown);
+      if (rec.unlinkedCopy) {
+        note.citationSource = 'snapshot';
+        note.capturedPapers = [];
+      }
+      state.obsidian.notes.unshift(note);
+    } else {
+      const matches = state.obsidian.notes.filter((n) => n.id === rec.id);
+      if (!rec.base || matches.length !== 1) return 'The original note is unavailable. Save your draft as a copy.';
+      note = matches[0];
+      if (rec.displayed && (rec.displayed.doc_id !== note.frontmatter.docId ||
+          JSON.stringify(rec.displayed.source_scope) !== JSON.stringify(notePaperScope(note)))) {
+        return 'The paper linked to this note changed. Save a copy to keep your draft.';
+      }
+      const merged = mergeDisplayedEdit(rec.base, { title: rec.title, markdown: rec.markdown },
+        { title: note.title, markdown: note.body });
+      if (!merged) return 'This note changed in another window. Save a copy to keep your draft.';
+      note.title = merged.title;
+      note.body = merged.markdown;
+      note.updatedAt = new Date().toISOString();
+    }
+    if (!commitSuiteState(state)) return 'Check available storage and retry.';
+    return noteRecord(note);
+  }, 'The vault is unavailable. Retry the save.');
+  if (typeof saved === 'string') throw new Error(saved);
+  refreshActiveMountUnlessEditing();
+  return saved;
 }
 
 // --- Brainstorm board <-> vault canvas -------------------------------------------------------

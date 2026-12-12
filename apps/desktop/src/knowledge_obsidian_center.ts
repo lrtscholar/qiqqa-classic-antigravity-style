@@ -3,6 +3,7 @@
 import {
   buildVaultGraphModel,
   findDocByCitekeyOrId,
+  documentsForNote,
   findNoteByTarget,
   renderObsidianMarkdownToHtml,
   serializeNoteToMarkdownWithYaml,
@@ -10,6 +11,7 @@ import {
 import type { KnowledgeSuiteCtx, ObsidianVaultState, VaultNote } from './knowledge_types';
 import { escapeHtml } from './knowledge_util';
 import { renderNotePropsGridHtml } from './knowledge_note_props';
+import { canvasClipPaper } from './knowledge_canvas_drop';
 import { html } from './html_util';
 
 /** Builds the centre workspace (editor/preview, graph or canvas) for the active note. */
@@ -25,7 +27,7 @@ export function renderObsidianCenterHtml({
   // Render workspace center according to obs.workspaceMode
   let centerHtml = '';
   if (obs.workspaceMode === 'graph') {
-    const graphModel = buildVaultGraphModel(obs, ctx.docs);
+    const graphModel = buildVaultGraphModel(obs, ctx.docs, ctx.libraryId);
     const nodeIndex = new Map(graphModel.nodes.map((n) => [n.id, n]));
     const svgEdges = graphModel.edges
       .map((e) => {
@@ -159,7 +161,7 @@ export function renderObsidianCenterHtml({
                <button class="is-55cec09 fks-btn fks-btn-xs" data-fks-open-doc="${escapeHtml(linkedDoc.id)}">↗ Open PDF</button>`
             : `<div>${escapeHtml(cn.url || 'Paper Card')}</div>`;
         } else {
-          const srcDoc = cn.docId ? ctx.docs.find((d) => d.id === cn.docId) : undefined;
+          const srcDoc = cn.docId && cn.docId === cn.sourceDocId ? canvasClipPaper(cn, ctx.docs, ctx.libraryId) : undefined;
           hdrTitle = srcDoc ? `❝ @${srcDoc.citekey || 'Clip'}` : '🟨 Sticky Synthesis';
           if (srcDoc) openDocId = srcDoc.id;
           innerContent = `<textarea class="is-e04f1df fks-textarea" data-cnode-text="${escapeHtml(cn.id)}" aria-label="Card text">${escapeHtml(cn.text || '')}</textarea>`;
@@ -229,15 +231,16 @@ export function renderObsidianCenterHtml({
     </div>`;
   } else if (activeNote) {
     // Split / Editor / Preview Workspace
+    const scopedDocs = documentsForNote(activeNote, ctx.docs, ctx.libraryId);
     const matchedDoc =
       (activeNote.frontmatter.docId
-        ? ctx.docs.find((d) => d.id === activeNote.frontmatter.docId)
+        ? scopedDocs.find((d) => d.id === activeNote.frontmatter.docId)
         : undefined) ??
       (activeNote.frontmatter.citekey
-        ? findDocByCitekeyOrId(ctx.docs, activeNote.frontmatter.citekey)
+        ? findDocByCitekeyOrId(scopedDocs, activeNote.frontmatter.citekey)
         : undefined);
 
-    const previewHtml = renderObsidianMarkdownToHtml(activeNote.body, obs.notes, ctx.docs, 0);
+    const previewHtml = renderObsidianMarkdownToHtml(activeNote.body, obs.notes, ctx.docs, 0, { note: activeNote, libraryId: ctx.libraryId });
     const editorValue = obs.showRawYaml
       ? serializeNoteToMarkdownWithYaml(activeNote)
       : activeNote.body;

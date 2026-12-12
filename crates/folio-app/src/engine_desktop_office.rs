@@ -77,6 +77,7 @@ impl StudioEngine {
                 col: (c + 1) as u32,
                 input: (*h).into(),
                 display: String::new(),
+                literal: true,
             });
         }
 
@@ -105,6 +106,8 @@ impl StudioEngine {
                             col: (c + 1) as u32,
                             input: v,
                             display: String::new(),
+                            // Only year, rating and page count have numeric types.
+                            literal: !matches!(c, 3 | 6 | 7),
                         });
                     }
                 }
@@ -119,30 +122,35 @@ impl StudioEngine {
             col: 1,
             input: "SUMMARY".into(),
             display: String::new(),
+            literal: false,
         });
         cells.push(SpreadsheetCell {
             row: summary_row,
             col: 2,
             input: format!("=COUNTA(A2:A{last_data_row})"),
             display: String::new(),
+            literal: false,
         });
         cells.push(SpreadsheetCell {
             row: summary_row,
             col: 4,
             input: format!("=AVERAGE(D2:D{last_data_row})"),
             display: String::new(),
+            literal: false,
         });
         cells.push(SpreadsheetCell {
             row: summary_row,
             col: 7,
             input: format!("=AVERAGE(G2:G{last_data_row})"),
             display: String::new(),
+            literal: false,
         });
         cells.push(SpreadsheetCell {
             row: summary_row,
             col: 8,
             input: format!("=SUM(H2:H{last_data_row})"),
             display: String::new(),
+            literal: false,
         });
 
         let wb = SpreadsheetWorkbook {

@@ -8,9 +8,9 @@ import { paintPageHighlightsInPlace } from './qiqqa_reader_highlights';
 import { QIQQA_HIGHLIGHT_COLOURS, openPopupMenuAt } from './qiqqa_widgets';
 import type { DocExtraUserMeta, NormalizedPageRect } from './qiqqa_widgets';
 import { setSynthesisCellValue } from './research_power_tools';
-import { copyTextReporting } from './copy_text';
+import { annotationDeepLink, unionRect } from './reader_annot_core';
 import { emitReaderClip } from './reader_clip_events';
-import { copyClipWithCitation, makeReaderClip } from './reader_copy';
+import { captureReaderCopy, copyClipWithCitation, copyReaderText, makeReaderClip } from './reader_copy';
 import type { PdfMarkupStyle } from './qiqqa_doc_extra';
 import { openTranslateDialog } from './reader_translate';
 
@@ -197,8 +197,9 @@ export function wireStageLevelInteractions(
         }
         extra.highlights = extra.highlights ?? [];
         if (isEpub) {
+          const sourceId = newId('hl');
           extra.highlights.push({
-            id: newId('hl'),
+            id: sourceId,
             page: rs.epubChapterIdx + 1,
             cfi,
             rects: [],
@@ -211,15 +212,20 @@ export function wireStageLevelInteractions(
             ...styleField,
           });
           ctx.onSaveHighlight(doc, text, hex, cfi);
-          emitReaderClip(makeReaderClip(doc, true, text, rs.epubChapterIdx + 1, 'quote', { highlightColor: hex }));
+          captureReaderCopy(makeReaderClip(doc, true, text, rs.epubChapterIdx + 1, 'quote', {
+            highlightColor: hex,
+            provenanceUrl: annotationDeepLink(doc.id, { sourceId, page: rs.epubChapterIdx + 1, bbox: null }),
+          }));
           sel.removeAllRanges();
           ctx.onRerender();
           return;
         }
 
+        const first = perSheetRects.reduce((a, b) => a.pageNum <= b.pageNum ? a : b);
+        const sourceId = newId('hl');
         for (const item of perSheetRects) {
           extra.highlights.push({
-            id: newId('hl'),
+            id: item === first ? sourceId : newId('hl'),
             page: item.pageNum,
             rects: item.rects,
             color: hex,
@@ -235,10 +241,11 @@ export function wireStageLevelInteractions(
         ctx.onSaveHighlight(doc, text, hex, cfi);
         // Highlights double as quote clips for the Clipboard Manager (same contract as Copy).
         const pages = perSheetRects.map((r) => r.pageNum);
-        const firstHlPage = pages.length ? Math.min(...pages) : firstPageNum;
+        const firstHlPage = first.pageNum;
         const lastHlPage = pages.length ? Math.max(...pages) : firstPageNum;
-        emitReaderClip(
+        captureReaderCopy(
           makeReaderClip(doc, false, text, firstHlPage, 'quote', {
+            provenanceUrl: annotationDeepLink(doc.id, { sourceId, page: firstHlPage, bbox: unionRect(first.rects) }),
             highlightColor: hex,
             ...(lastHlPage > firstHlPage ? { pageEnd: lastHlPage } : {}),
           })
@@ -300,8 +307,7 @@ export function wireStageLevelInteractions(
           iconName: 'copy',
           shortcut: 'Ctrl+C',
           onClick: () => {
-            emitReaderClip(makeReaderClip(doc, isEpub, text, clipPage, 'quote'));
-            void copyTextReporting(text, 'Copied selected text', ctx.onToast);
+            copyReaderText(makeReaderClip(doc, isEpub, text, clipPage, 'quote'), text, 'Copied selected text', ctx.onToast);
           },
         },
         {
@@ -314,8 +320,8 @@ export function wireStageLevelInteractions(
           iconName: 'copy',
           shortcut: 'Ctrl+Shift+C',
           onClick: () => {
-            emitReaderClip(makeReaderClip(doc, isEpub, text, clipPage, 'quote'));
-            ctx.onToast(`Added to Clipboard Stack with p.${clipPage} provenance`);
+            const accepted = emitReaderClip(makeReaderClip(doc, isEpub, text, clipPage, 'quote'));
+            ctx.onToast(accepted ? `Added to Clipboard Stack with p.${clipPage} provenance` : 'Passage not saved to the stack. Copy the text or retry.');
           },
         },
         {

@@ -255,6 +255,7 @@ async function applyNativeHydrationRead(silent: boolean, targetLibraryId: string
 
   if (boot.documents.length || targetLibraryId || state.usingNativeVaultDocs) {
     // An empty native library is distinct from the desktop's startup sample library.
+    if (!sameNativeLibrary) state.marginNotes = {};
     state.usingNativeVaultDocs = true;
     const docs = reconcileCatalog(boot.documents, bootBaseline, sameNativeLibrary ? state.docs : [], writes, {
       partial: needsCatalog,
@@ -511,12 +512,11 @@ export function setupGlobalDragAndDrop() {
     }
   });
   window.addEventListener('drop', (e) => {
-    e.preventDefault();
     dragDepth = 0;
     document.getElementById('global-drop-overlay')?.classList.remove('active');
-    if (e.dataTransfer?.files && e.dataTransfer.files.length > 0) {
-      void ingestBrowserFileObjects(e.dataTransfer.files);
-    }
+    if (e.defaultPrevented || !e.dataTransfer?.files.length) return;
+    e.preventDefault();
+    void ingestBrowserFileObjects(e.dataTransfer.files);
   });
 }
 

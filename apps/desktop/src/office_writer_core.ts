@@ -16,6 +16,7 @@ import { escapeHtml, escapeXml } from './office_util';
 import { html as safeHtml, rawHtml, type SafeHtml } from './html_util';
 import { countWords as countWordsShared } from './submission_desk_core';
 import { doiUrl } from './doi_url';
+import { officeLines, officeParts, type OfficePart, type OfficeScope } from './office_citations';
 
 // ============================================================================
 // Academic Writer Pro: Templates, Phrasebank, Citations, Diagnostics & Exports
@@ -310,29 +311,18 @@ function bibliographyEntryForKey(cleanKey: string, match: CitationKeyMatch<DocRe
   };
 }
 
-export function extractCitedKeysInOrder(text: string): string[] {
-  const seen = new Set<string>();
-  const ordered: string[] = [];
-  // A citekey follows "[@", "; @" or a space-preceded "@"; e-mail addresses (name@host) are skipped.
-  const re = /(?:^|[\s[;(])@([A-Za-z0-9_:-]+)/g;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(text)) !== null) {
-    const k = m[1];
-    if (!seen.has(k)) {
-      seen.add(k);
-      ordered.push(k);
-    }
-  }
-  return ordered;
+export function extractCitedKeysInOrder(text: string | OfficePart[]): string[] {
+  const parts = typeof text === 'string' ? officeParts(text, []) : text;
+  return [...new Set(parts.flatMap((part) => part.keys ?? []))];
 }
 
 /** Source spellings share a reference number when they identify the same paper. */
-export function writerReferenceOrder(text: string, docs: DocRecord[]): { entries: ResolvedBibEntry[]; order: Map<string, number> } {
+export function writerReferenceOrder(text: string | OfficePart[], docs: DocRecord[]): { entries: ResolvedBibEntry[]; order: Map<string, number> } {
   const lookup = buildCitationKeyLookup(docs, true);
   const byDoc = new Map<string, number>();
   const order = new Map<string, number>();
   const entries: ResolvedBibEntry[] = [];
-  for (const key of extractCitedKeysInOrder(text)) {
+  for (const key of extractCitedKeysInOrder(typeof text === 'string' ? officeParts(text, docs) : text)) {
     const match = lookup(key);
     const docId = match.doc?.id;
     const existingNumber = docId === undefined ? undefined : byDoc.get(docId);
@@ -439,72 +429,59 @@ export function renderRichScholarlyMarkdown(
   md: string,
   style: CitationStyleId,
   docs: DocRecord[],
-  trackedChanges: TrackedChangeItem[]
+  trackedChanges: TrackedChangeItem[],
+  scope: OfficeScope = {},
 ): { bodyHtml: string; referencesHtml: string; orderedEntries: ResolvedBibEntry[] } {
-  const { entries: orderedEntries, order: orderMap } = writerReferenceOrder(md, docs);
+  const parts = officeParts(md, docs, scope);
+  const { entries: orderedEntries, order: orderMap } = writerReferenceOrder(parts, docs);
   if (style === 'apa7' || style === 'amj' || style === 'chicago' || style === 'harvard') {
     orderedEntries.sort((a, b) => a.authors.localeCompare(b.authors));
   }
 
-  // The line is escaped first; only fixed tags, citation markup and KaTeX are added after.
-  const formatLineInline = (rawLine: string): SafeHtml => {
-    // Protect math segments first
-    const mathPlaceholders: string[] = [];
-    const withMathTokens = rawLine.replace(/\$([^$\n]+)\$/g, (_, expr: string) => {
-      const idx = mathPlaceholders.length;
-      mathPlaceholders.push(safeRenderKatex(expr, false).toString());
-      return `@@MATH_${idx}@@`;
-    });
-
-    let html = escapeHtml(withMathTokens);
-    // Bold & Italic
-    html = html.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
-    html = html.replace(/\*([^*]+)\*/g, '<em>$1</em>');
-
-    // Bracketed citation clusters [@k1; @k2]
-    html = html.replace(/\[((?:@[A-Za-z0-9_:-]+(?:\s*[;,]\s*)?)+)\]/g, (_, inner: string) => {
-      const clusterKeys = Array.from(inner.matchAll(/@([A-Za-z0-9_:-]+)/g)).map((mm) => mm[1]);
-      return formatInlineCitationCluster(clusterKeys, style, docs, orderMap);
-    });
-    // Bare @citekey
-    html = html.replace(/@([A-Za-z0-9_:-]+)/g, (_, key: string) =>
-      formatInlineCitationCluster([key], style, docs, orderMap)
-    );
+  // Citation labels are escaped by the formatter. Never feed its HTML back
+  // through the key parser (names and titles can themselves contain '@').
+  const formatLineInline = (runs: OfficePart[]): SafeHtml => {
+    let html = runs.map((run) => {
+      if (run.keys) {
+        const label = formatInlineCitationCluster(run.keys, style, docs, orderMap);
+        return run.locator ? `${label} ${escapeHtml(run.locator)}` : label;
+      }
+      if (run.literal) return escapeHtml(run.text);
+      if (/^\$[^$\n]+\$$/.test(run.text)) return safeRenderKatex(run.text.slice(1, -1), false).toString();
+      return escapeHtml(run.text).replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>').replace(/\*([^*]+)\*/g, '<em>$1</em>');
+    }).join('');
 
     // Highlight pending tracked insertions/deletions inline
     for (const tc of trackedChanges) {
       if (tc.status !== 'pending' || tc.text.length < 4) continue;
       const escapedTarget = escapeHtml(tc.text);
       if (tc.kind === 'insert' && html.includes(escapedTarget)) {
-        html = html.replace(escapedTarget, `<span class="aos-ins" title="Inserted by ${escapeHtml(tc.author)}">${escapedTarget}</span>`);
+        html = html.replace(escapedTarget, () => `<span class="aos-ins" title="Inserted by ${escapeHtml(tc.author)}">${escapedTarget}</span>`);
       } else if (tc.kind === 'delete' && html.includes(escapedTarget)) {
-        html = html.replace(escapedTarget, `<span class="aos-del" title="Marked for deletion by ${escapeHtml(tc.author)}">${escapedTarget}</span>`);
+        html = html.replace(escapedTarget, () => `<span class="aos-del" title="Marked for deletion by ${escapeHtml(tc.author)}">${escapedTarget}</span>`);
       }
     }
 
-    // Restore math tokens
-    html = html.replace(/@@MATH_(\d+)@@/g, (_, idxStr: string) => mathPlaceholders[Number(idxStr)] ?? '');
     return rawHtml(html);
   };
 
-  // Handle display math blocks $$...$$
-  const lines = md.split('\n');
   const outBlocks: string[] = [];
-  for (const line of lines) {
-    const trimmed = line.trim();
+  for (const { kind, runs } of officeLines(parts)) {
+    const trimmed = runs.map((r) => r.text).join('').trim();
     if (!trimmed) continue;
-    if (trimmed.startsWith('$$') && trimmed.endsWith('$$') && trimmed.length > 4) {
+    const body = formatLineInline(runs);
+    if (!runs.some((p) => p.literal || p.keys) && trimmed.startsWith('$$') && trimmed.endsWith('$$') && trimmed.length > 4) {
       outBlocks.push(`<div style="margin:12px 0;text-align:center;">${safeRenderKatex(trimmed.slice(2, -2), true)}</div>`);
-    } else if (trimmed.startsWith('### ')) {
-      outBlocks.push(`<h4 style="margin:14px 0 6px;">${formatLineInline(trimmed.slice(4))}</h4>`);
-    } else if (trimmed.startsWith('## ')) {
-      outBlocks.push(`<h3 style="margin:16px 0 7px;">${formatLineInline(trimmed.slice(3))}</h3>`);
-    } else if (trimmed.startsWith('# ')) {
-      outBlocks.push(`<h2 style="margin:18px 0 8px;border-bottom:1px solid rgba(128,128,128,0.25);padding-bottom:3px;">${formatLineInline(trimmed.slice(2))}</h2>`);
-    } else if (trimmed.startsWith('> ')) {
-      outBlocks.push(`<blockquote style="margin:10px 0;padding:6px 12px;border-left:3px solid var(--q-link);opacity:0.92;">${formatLineInline(trimmed.slice(2))}</blockquote>`);
+    } else if (kind === '###') {
+      outBlocks.push(`<h4 style="margin:14px 0 6px;">${body}</h4>`);
+    } else if (kind === '##') {
+      outBlocks.push(`<h3 style="margin:16px 0 7px;">${body}</h3>`);
+    } else if (kind === '#') {
+      outBlocks.push(`<h2 style="margin:18px 0 8px;border-bottom:1px solid rgba(128,128,128,0.25);padding-bottom:3px;">${body}</h2>`);
+    } else if (kind === '>') {
+      outBlocks.push(`<blockquote style="margin:10px 0;padding:6px 12px;border-left:3px solid var(--q-link);opacity:0.92;">${body}</blockquote>`);
     } else {
-      outBlocks.push(`<p style="margin:0 0 10px;">${formatLineInline(trimmed)}</p>`);
+      outBlocks.push(`<p style="margin:0 0 10px;">${kind ? '• ' : ''}${body}</p>`);
     }
   }
 
@@ -628,15 +605,16 @@ export function renderSentenceSparklineSvg(counts: number[]): string {
 }
 
 // --- Multi-Format Exporters (.fodt, .doc/.html, .tex, .typ, .md & R&R Letter) ---
-export function buildWriterFodtXml(w: WriterState, docs: DocRecord[]): string {
-  const rendered = renderRichScholarlyMarkdown(w.bodyMarkdown, w.citationStyle, docs, w.trackedChanges);
-  const paraBlocks = w.bodyMarkdown
-    .split('\n')
-    .filter((l) => l.trim().length > 0)
-    .map((line) => {
-      const t = line.trim();
-      if (t.startsWith('# ')) return `<text:h text:style-name="Heading_20_1" text:outline-level="1">${escapeXml(t.slice(2))}</text:h>`;
-      if (t.startsWith('## ')) return `<text:h text:style-name="Heading_20_2" text:outline-level="2">${escapeXml(t.slice(3))}</text:h>`;
+export function buildWriterFodtXml(w: WriterState, docs: DocRecord[], libraryId?: string): string {
+  const scope = { libraryId, passages: w.passages };
+  const rendered = renderRichScholarlyMarkdown(w.bodyMarkdown, w.citationStyle, docs, w.trackedChanges, scope);
+  const paraBlocks = officeLines(officeParts(w.bodyMarkdown, docs, scope))
+    .filter(({ runs }) => runs.length > 0)
+    .map(({ kind, runs }) => {
+      const raw = runs.map((p) => p.text).join('');
+      if (kind === '#') return `<text:h text:style-name="Heading_20_1" text:outline-level="1">${escapeXml(raw)}</text:h>`;
+      if (kind === '##') return `<text:h text:style-name="Heading_20_2" text:outline-level="2">${escapeXml(raw)}</text:h>`;
+      const t = kind ? `${kind} ${raw}` : raw;
       return `<text:p text:style-name="Text_20_body">${escapeXml(t)}</text:p>`;
     })
     .join('\n      ');
@@ -688,21 +666,37 @@ export function buildWriterFodtXml(w: WriterState, docs: DocRecord[]): string {
 </office:document>`;
 }
 
-export function buildWriterLatex(w: WriterState, docs: DocRecord[]): string {
+/** A source-language download must also keep pasted strings literal when
+ * opened in the target processor. Only intentional keys become citations. */
+export function writerSource(w: WriterState, docs: DocRecord[], libraryId: string | undefined, format: 'typ' | 'tex' | 'md') {
+  const parts = officeParts(w.bodyMarkdown, docs, { libraryId, passages: w.passages });
+  const body = parts.map((p) => {
+    if (p.keys) return format === 'tex' ? `\\cite${p.locator ? '[' + p.locator + ']' : ''}{${p.keys.join(',')}}` : p.text;
+    if (p.literal) {
+      if (format === 'tex') return p.text.replace(/[\\{}$&#%_^~]/g, (c) =>
+        c === '\\' ? '\\textbackslash{}' : c === '^' ? '\\textasciicircum{}' : c === '~' ? '\\textasciitilde{}' : '\\' + c);
+      return p.text.replace(/(?<![\p{L}\p{N}])@/gu, '\\@');
+    }
+    if (format === 'md') return p.text;
+    if (format === 'typ') return p.text
+      .replace(/^# (.+)$/gm, '= $1')
+      .replace(/^## (.+)$/gm, '== $1')
+      .replace(/^### (.+)$/gm, '=== $1')
+      .replace(/\$\$([\s\S]*?)\$\$/g, '$ $1 $')
+      .replace(/\*\*([^*]+)\*\*/g, '*$1*');
+    return p.text
+      .replace(/^# (.+)$/gm, '\\section{$1}')
+      .replace(/^## (.+)$/gm, '\\subsection{$1}')
+      .replace(/^### (.+)$/gm, '\\subsubsection{$1}')
+      .replace(/\*\*([^*]+)\*\*/g, '\\textbf{$1}')
+      .replace(/\*([^*]+)\*/g, '\\emph{$1}');
+  }).join('');
+  return { body, entries: extractCitedKeysInOrder(parts).map((k) => resolveCitekeyEntry(k, docs)) };
+}
+
+export function buildWriterLatex(w: WriterState, docs: DocRecord[], libraryId?: string): string {
   const tpl = WRITER_TEMPLATES.find((t) => t.id === w.templateId) ?? WRITER_TEMPLATES[0];
-  const keys = extractCitedKeysInOrder(w.bodyMarkdown);
-  const entries = keys.map((k) => resolveCitekeyEntry(k, docs));
-  const texBody = w.bodyMarkdown
-    .replace(/^# (.+)$/gm, '\\section{$1}')
-    .replace(/^## (.+)$/gm, '\\subsection{$1}')
-    .replace(/^### (.+)$/gm, '\\subsubsection{$1}')
-    .replace(/\*\*([^*]+)\*\*/g, '\\textbf{$1}')
-    .replace(/\*([^*]+)\*/g, '\\emph{$1}')
-    .replace(/\[((?:@[A-Za-z0-9_:-]+(?:\s*[;,]\s*)?)+)\]/g, (_, inner: string) => {
-      const ks = Array.from(inner.matchAll(/@([A-Za-z0-9_:-]+)/g)).map((m) => m[1]);
-      return `\\cite{${ks.join(',')}}`;
-    })
-    .replace(/@([A-Za-z0-9_:-]+)/g, '\\cite{$1}');
+  const { body: texBody, entries } = writerSource(w, docs, libraryId, 'tex');
 
   const bibItems = entries
     .map((e) => `\\bibitem{${e.citekey}} ${e.authors} (${e.year}). ${e.title}. \\emph{${e.venue}}.`)
@@ -729,15 +723,8 @@ ${bibItems}
 `;
 }
 
-export function buildWriterTypst(w: WriterState, docs: DocRecord[]): string {
-  const keys = extractCitedKeysInOrder(w.bodyMarkdown);
-  const entries = keys.map((k) => resolveCitekeyEntry(k, docs));
-  const typBody = w.bodyMarkdown
-    .replace(/^# (.+)$/gm, '= $1')
-    .replace(/^## (.+)$/gm, '== $1')
-    .replace(/^### (.+)$/gm, '=== $1')
-    .replace(/\$\$([\s\S]*?)\$\$/g, '$ $1 $')
-    .replace(/\*\*([^*]+)\*\*/g, '*$1*');
+export function buildWriterTypst(w: WriterState, docs: DocRecord[], libraryId?: string): string {
+  const { body: typBody, entries } = writerSource(w, docs, libraryId, 'typ');
 
   const refs = entries.map((e) => `- *[@${e.citekey}]* ${e.authors} (${e.year}). "${e.title}." _${e.venue}_.`).join('\n');
   return `#set page(paper: "us-letter", margin: 1in)

@@ -9,6 +9,7 @@ import {
 } from './knowledge_markdown';
 import { appendQuickCaptureToVault, createOrUpdateLiteratureNoteForDoc } from './knowledge_actions';
 import { saveSuiteState } from './knowledge_state';
+import { bindKnowledgeText } from './knowledge_text_drafts';
 import type {
   KnowledgeSuiteCtx,
   ObsidianVaultState,
@@ -114,12 +115,17 @@ export function wireObsidianVaultControls({
   });
 
   const litDocPicker = host.querySelector<HTMLSelectElement>('#obs-lit-doc-picker');
-  litDocPicker?.addEventListener('change', () => {
+  litDocPicker?.addEventListener('change', async () => {
     const doc = ctx.docs.find((d) => d.id === litDocPicker.value);
     if (!doc) return;
     const hls = ctx.getDocHighlights ? ctx.getDocHighlights(doc.id) : undefined;
-    const res = createOrUpdateLiteratureNoteForDoc(doc, hls);
-    ctx.onToast(`Synced Literature Note: ${res.title}`);
+    const res = await createOrUpdateLiteratureNoteForDoc(doc, hls, { libraryId: ctx.libraryId, isCurrent: ctx.isCurrent });
+    if (ctx.isCurrent && !ctx.isCurrent()) return;
+    if (!res) {
+      litDocPicker.value = '';
+      return ctx.onToast('Could not save the literature note. Choose the paper again to retry.');
+    }
+    ctx.onToast(res.needsReview ? 'The source section has changed. Your note is unchanged.' : `Synced Literature Note: ${res.title}`);
   });
 
   // Mini-calendar controls
@@ -249,7 +255,7 @@ export function wireObsidianVaultControls({
       ev.preventDefault();
       const docId = el.dataset.fksOpenDoc;
       const pageAttr = el.dataset.fksDocPage;
-      if (docId) {
+      if (docId && (!ctx.isCurrent || ctx.isCurrent())) {
         ctx.onOpenDoc(docId, pageAttr ? parseInt(pageAttr, 10) : undefined);
       }
     });
@@ -293,14 +299,7 @@ export function wireObsidianVaultControls({
 
   // Frontmatter & Live Editor bindings
   const titleInput = host.querySelector<HTMLInputElement>('#obs-note-title');
-  titleInput?.addEventListener('change', () => {
-    if (titleInput.value.trim()) {
-      activeNote.title = titleInput.value.trim();
-      activeNote.updatedAt = new Date().toISOString();
-      saveSuiteState(state);
-      rerender();
-    }
-  });
+  if (titleInput) bindKnowledgeText(titleInput, state, { id: activeNote.id, kind: 'title' });
 
   const folderSelect = host.querySelector<HTMLSelectElement>('#obs-note-folder');
   folderSelect?.addEventListener('change', () => {
@@ -470,15 +469,9 @@ export function wireObsidianLiveEditor({
     const end = mdTextarea.selectionEnd;
     const val = mdTextarea.value;
     mdTextarea.value = val.slice(0, start) + snippet + val.slice(end);
-    if (obs.showRawYaml) {
-      applyRawYamlFrontmatterToNote(activeNote, mdTextarea.value);
-    } else {
-      activeNote.body = mdTextarea.value;
-    }
-    activeNote.updatedAt = new Date().toISOString();
-    saveSuiteState(state);
+    mdTextarea.dispatchEvent(new Event('input'));
     if (popoverEl) popoverEl.style.display = 'none';
-    rerender();
+    mdTextarea.focus();
   };
 
   const showSlashCommandPopover = (replaceSlashChar: boolean) => {
@@ -595,26 +588,14 @@ export function wireObsidianLiveEditor({
     });
   });
 
-  mdTextarea?.addEventListener('input', () => {
-    if (obs.showRawYaml) {
-      applyRawYamlFrontmatterToNote(activeNote, mdTextarea.value);
-    } else {
-      activeNote.body = mdTextarea.value;
-    }
-    activeNote.updatedAt = new Date().toISOString();
-    saveSuiteState(state);
-
-    // Live-update preview without losing textarea cursor!
+  if (mdTextarea) bindKnowledgeText(mdTextarea, state, { id: activeNote.id, kind: obs.showRawYaml ? 'yaml' : 'body' }, (body) => {
     if (previewContainer) {
-      previewContainer.innerHTML = renderObsidianMarkdownToHtml(
-        activeNote.body,
-        obs.notes,
-        ctx.docs,
-        0
-      );
+      previewContainer.innerHTML = renderObsidianMarkdownToHtml(body, obs.notes, ctx.docs, 0, { note: activeNote, libraryId: ctx.libraryId });
       wirePreviewCheckboxes();
     }
+  });
 
+  mdTextarea?.addEventListener('input', () => {
     // Check for `[[` WikiLink / @Citekey autocomplete or `/` slash command trigger
     const cursor = mdTextarea.selectionStart;
     const before = mdTextarea.value.slice(0, cursor);

@@ -18,6 +18,7 @@ export function openStudioModal(opts: {
   width?: string;
   render: (body: HTMLElement, handle: StudioModalHandle) => void;
   onClose?: () => void;
+  canClose?: () => boolean;
 }): StudioModalHandle {
   document.getElementById(opts.id)?.remove();
   const previouslyFocused = document.activeElement as HTMLElement | null;
@@ -68,6 +69,7 @@ export function openStudioModal(opts: {
     root: wrap,
     body,
     close: () => {
+      if (!wrap.isConnected || opts.canClose?.() === false) return;
       window.removeEventListener('keydown', onKey, true);
       wrap.remove();
       opts.onClose?.();

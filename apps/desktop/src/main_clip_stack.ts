@@ -2,29 +2,40 @@
 // the FIFO paste queue and the Ctrl+Shift+C / Ctrl+Shift+V / Ctrl+Alt+V actions.
 
 import { shell } from './app_shell';
-import { saveWordDocToStorage, setToast, state } from './app_state';
-import type { DocRecord, WordBlockDto } from './bridge';
+import { automaticClipMode } from './clip_stack_settings';
+import { clipLocator, clipTableText } from './clip_stack_capture';
+import { flashProvenanceRect } from './research_bus';
+import { parseProvenanceUrl } from './research_bus_core';
+import { changeWordDoc, setToast, state } from './app_state';
+import type { DocRecord } from './bridge';
+import { officeClipText } from './office_clip_text';
+import { officeInsertion } from './office_citations';
 import {
+  CLIP_DRAG_MIME,
   clipsToRows,
   collectionClips,
-  formatClips,
   paperLabel,
-  queueCurrent,
-  stepQueue,
+  parseClipStackState,
   clipTimeFromEvent,
   clipTypeFromEvent,
   FOLIO_CLIP_EVENT,
   MAX_CLIPS,
+  imageOrNull,
   type Clip,
   type ClipContentType,
   type ClipInput,
   type FolioClipDetail,
+  type PasteFormatId,
 } from './clip_stack_core';
-import type { ClipStackCtx, ClipTarget } from './clip_stack_list';
+import { clipDropCaret, dragCard, type ClipStackCtx, type ClipTarget } from './clip_stack_list';
 import { openClipPicker } from './clip_stack_picker';
-import { captureClip, commitClipStack, getClipStack } from './clip_stack_store';
-import { copyQueueHead, renderClipStackPane } from './clip_stack_view';
-import { copyText, onTextCopied } from './copy_text';
+import { nativeSaveWarning } from './native_close';
+import { advanceQueueCopy, captureClip, committedClipStack, confirmQueueCopy, getClipStack, clipClosePending, publishClipView, subscribeClipStack, unsavedClips } from './clip_stack_store';
+import { copyQueueHead, queueAction, renderClipStackPane, STACK_UI, stackTextSelection } from './clip_stack_view';
+import { canPasteInNote, matchesQueueWrite, reservedQueueCopy, selectedOutput, stackOutput, StackOutputs, type StackOutput } from './clip_stack_output';
+import { deviceQueueMatches, protectOlderQueue, reserveOutput, withOutputWriter } from './clip_stack_receipt';
+import { copyText, onTextCopied, type CopyOrigin } from './copy_text';
+import { readerCopies } from './reader_clip_events';
 import { openStudioModal } from './ui_modal';
 import { html, setHtml } from './html_util';
 import { withSuite } from './suite_loader';
@@ -46,11 +57,14 @@ function setLastField(next: FieldMemo | null): void {
   lastField = next;
   if (changed) for (const cb of [...cursorListeners]) cb();
 }
-/** True while the Clipboard Stack itself writes the clipboard, so its own copies are not recorded. */
-let internalCopy = false;
 
 function isClipUi(el: Element | null): boolean {
-  return Boolean(el?.closest('.cs-pane, #cs-picker'));
+  return Boolean(el?.closest(STACK_UI));
+}
+
+function eventElement(event: Event): Element | null {
+  const node = event.target;
+  return node instanceof Element ? node : node instanceof Node ? node.parentElement : null;
 }
 
 function editableOf(el: Element | null): HTMLElement | null {
@@ -80,28 +94,74 @@ function rememberField(el: HTMLElement) {
   setLastField({ el, label: fieldLabel(el), range: null });
 }
 
-function insertIntoField(text: string): boolean {
-  const f = lastField;
-  if (!f || !f.el.isConnected) return false;
-  const el = f.el;
+type FieldTransfer = { target: HTMLElement; inputType: 'insertFromPaste' }
+  | { target: HTMLElement; inputType: 'insertFromDrop'; caret: ReturnType<typeof clipDropCaret> };
+
+function insertIntoField(text: string, clips: Clip[], format: PasteFormatId, transfer?: FieldTransfer): boolean | 'refused' {
+  const el = transfer?.target ?? lastField?.el;
+  if (!el?.isConnected || !text) return false;
+  const drop = transfer?.inputType === 'insertFromDrop' ? transfer.caret : undefined;
+  const inserted = (ok: boolean) => {
+    if (ok && drop?.fallback) setToast('Drop position unavailable. Added the text at the end of the field.');
+    return ok;
+  };
   if (el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement) {
-    const start = el.selectionStart ?? el.value.length;
-    const end = el.selectionEnd ?? start;
+    const memo = el.matches('#not-peek-md, #not-peek-title');
+    const note = el.matches('#obs-md-textarea, #obs-note-title, [data-nbody], [data-ntitle]');
+    const office = el.matches('#aos-w-body-ta, [data-wblock], [data-wtbl-block]');
+    if ((office || transfer) && el instanceof HTMLInputElement && /[\r\n]/.test(text)) {
+      setToast('This field accepts one line. Use a multiline editor to keep all lines.');
+      return 'refused';
+    }
     el.focus();
+    if (drop) el.setSelectionRange(drop.offset, drop.offset);
+    if (transfer && !el.dispatchEvent(new InputEvent('beforeinput', {
+      bubbles: true, cancelable: true, inputType: transfer.inputType, data: text,
+    }))) return false;
+    if (!el.isConnected || el.disabled || el.readOnly) return false;
+    const before = el.value;
+    const start = drop ? Math.min(drop.offset, before.length) : el.selectionStart ?? before.length;
+    const end = drop ? start : el.selectionEnd ?? start;
+    if ((memo || note) && !canPasteInNote(text, clips, format, ownsClipSource, before.slice(0, start), before.slice(end))) {
+      setToast(`Cannot verify every reference. Use Clipboard Stack → ${memo ? 'Notion row' : 'Obsidian note'} to keep the passage with its original sources.`);
+      return 'refused';
+    }
+    if (el.maxLength >= 0 && before.length - (end - start) + text.length > el.maxLength) {
+      setToast('The full passage does not fit in this field. Choose a longer text field.');
+      return 'refused';
+    }
     el.setRangeText(text, start, end, 'end');
-    el.dispatchEvent(new Event('input', { bubbles: true }));
-    return true;
+    const input = new InputEvent('input', { bubbles: true, inputType: transfer?.inputType ?? 'insertText', data: text });
+    if (office) {
+      const { passages } = officeClipText(clips, text, format, state.docs, state.activeLibraryId);
+      officeInsertion.set(input, { start, end, passages });
+    }
+    el.dispatchEvent(input);
+    return inserted(!transfer || el.value !== before);
   }
   el.focus();
   const sel = window.getSelection();
-  if (sel && f.range && el.contains(f.range.startContainer)) {
+  const range = lastField?.el === el ? lastField.range : null;
+  if (drop) {
+    // An editor may remount on focus. Never issue an editing command
+    // against a stale position or another field's selection.
+    const refuse = () => {
+      setToast('Could not place the text. Click in the editor and paste the clip.');
+      return 'refused' as const;
+    };
+    if (!sel || !el.isConnected || !el.contains(drop.node)) return refuse();
+    try { sel.collapse(drop.node, drop.offset); }
+    catch { return refuse(); }
+    if (!sel.isCollapsed || !el.contains(sel.anchorNode) || !el.contains(document.activeElement)) return refuse();
+  } else if (sel && range && el.contains(range.startContainer)) {
     sel.removeAllRanges();
-    sel.addRange(f.range);
+    sel.addRange(range);
   }
+  const before = el.textContent;
   // CodeMirror and other contenteditable editors handle the beforeinput/input this produces.
   // execCommand is deprecated but remains the only way to insert into an editor's undo history.
   // eslint-disable-next-line @typescript-eslint/no-deprecated
-  return document.execCommand('insertText', false, text);
+  return inserted(document.execCommand('insertText', false, text) && (!transfer || el.textContent !== before));
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -128,7 +188,7 @@ const ORIGIN_BY_KIND: Record<string, string> = {
 function docProvenance(docId: string | null | undefined): Partial<ClipInput> {
   const doc: DocRecord | undefined = docId ? state.docs.find((d) => d.id === docId) : undefined;
   if (!doc) return {};
-  return { sourceDocId: doc.id, citekey: doc.citekey, authors: doc.authors_display, year: doc.year, title: doc.title, venue: doc.venue };
+  return { sourceDocId: doc.id, sourceLibraryId: state.activeLibraryId, citekey: doc.citekey, authors: doc.authors_display, year: doc.year, title: doc.title, venue: doc.venue };
 }
 
 function looksLikeCitation(t: string): boolean {
@@ -189,14 +249,71 @@ function plural(n: number, w = 'clip'): string {
   return `${n} ${w}${n === 1 ? '' : 's'}`;
 }
 
-/** Puts the whole collection on the system clipboard (Collection Mode). */
-function collectionText(): string {
+const outputs = new StackOutputs();
+
+function collectionOutput() {
   const s = getClipStack();
-  return formatClips(collectionClips(s), s.format, s.separator);
+  return stackOutput(collectionClips(s), s);
 }
 
-/** saved: on the stack and stored; unsaved: on the stack for this session only; full/empty: not added. */
-type RecordResult = 'saved' | 'unsaved' | 'full' | 'empty';
+function copyStackEvent(event: ClipboardEvent, selection?: StackOutput, cut?: HTMLTextAreaElement | HTMLInputElement) {
+  // Do not fall back to an unguarded copy of a Stack preview if storage
+  // refuses the check. A collection failure can still copy the original text.
+  if (selection && !cut) event.preventDefault();
+  if (!event.clipboardData || !event.cancelable) {
+    if (cut) event.preventDefault();
+    setToast('Cannot copy this selection here. Use Copy in Clipboard Stack.');
+    return;
+  }
+  const output = selection ?? collectionOutput();
+  const before = committedClipStack();
+  const reservation = protectOlderQueue(before) && reserveOutput(output, true);
+  if (!reservation) {
+    if (cut) event.preventDefault();
+    setToast(selection ? 'Could not save the clipboard source check. Check storage and retry, or use the clip’s Copy button.'
+      : 'Could not check the collection sources. Only the ordinary copy is available. Review Clipboard Stack and retry.');
+    return;
+  }
+  const confirm = () => {
+    outputs.begin(output)();
+    if (!reservation.confirm()) setToast('Could not confirm the copied sources. Review Clipboard Stack and retry.');
+    if (selection && before.queue?.receipt) void confirmQueueCopy(output, before.queue.receipt);
+  };
+  if (cut) {
+    // Let the editor do its own cut, including cancellation and native Undo.
+    // Until its deletion is observed, both possible outputs remain guarded.
+    const expected = cut.value.slice(0, cut.selectionStart!) + cut.value.slice(cut.selectionEnd!);
+    const deleted = (e: Event) => {
+      if (e instanceof InputEvent && e.inputType === 'deleteByCut' && cut.value === expected) confirm();
+    };
+    cut.addEventListener('input', deleted, { once: true });
+    window.setTimeout(() => cut.removeEventListener('input', deleted), 0);
+    return;
+  }
+  try {
+    event.clipboardData.setData('text/plain', output.text);
+  } catch {
+    reservation.reject();
+    setToast('Could not copy this text. Review Clipboard Stack and retry.');
+    return;
+  }
+  event.preventDefault();
+  if (selection) {
+    // Only inspect the payload we just supplied to this event. If its
+    // acceptance is uncertain, retain both the old and the new guards.
+    let supplied: string | undefined;
+    try { supplied = event.clipboardData.getData('text/plain'); } catch { supplied = undefined; }
+    if (supplied !== output.text) {
+      replaceQueuedCopy();
+      setToast('Could not verify this selection. Use Copy in Clipboard Stack and retry.');
+      return;
+    }
+  }
+  confirm();
+}
+
+// A queued copy is saved on this device before its shared stack write.
+type RecordResult = 'queued' | 'unsaved' | 'full' | 'empty';
 
 function record(input: ClipInput, via: 'copy' | 'explicit' | 'event', at = Date.now()): RecordResult {
   const res = captureClip(input, at);
@@ -205,7 +322,7 @@ function record(input: ClipInput, via: 'copy' | 'explicit' | 'event', at = Date.
     return 'full';
   }
   if (!res.clip) return 'empty';
-  if (!res.saved) {
+  if (!res.accepted) {
     // The storage problem toast would be overwritten by a success message, so say it here.
     setToast(
       res.duplicate
@@ -214,6 +331,9 @@ function record(input: ClipInput, via: 'copy' | 'explicit' | 'event', at = Date.
     );
     return 'unsaved';
   }
+  void res.saved.then((ok) => {
+    if (!ok) setToast('The passage is saved for recovery on this device. Open Clipboard Stack to retry adding it.');
+  });
   const s = getClipStack();
   const total = s.collectionMode ? collectionClips(s).length : s.clips.length;
   const where = res.clip.citekey ? ` from @${res.clip.citekey}${res.clip.page != null ? ` p. ${res.clip.page}` : ''}` : '';
@@ -223,39 +343,71 @@ function record(input: ClipInput, via: 'copy' | 'explicit' | 'event', at = Date.
     setToast(`${res.duplicate ? 'Already in' : 'Added to'} Clipboard Stack${where} (${plural(total)}). Ctrl+Shift+V to paste.`);
   }
   if (res.evicted > 0) setToast(`Clipboard Stack is full: removed the ${plural(res.evicted, 'oldest unpinned clip')}.`);
-  return 'saved';
+  return 'queued';
 }
 
-function onCopyEvent(e: ClipboardEvent): void {
-  if (internalCopy) return;
-  const target = e.target instanceof Element ? e.target : null;
-  const field = selectingTextField(document.activeElement);
+function replaceQueuedCopy() {
+  outputs.replaced();
+  void confirmQueueCopy();
+}
+
+function onClipboardEvent(e: ClipboardEvent): void {
+  const reader = readerCopies.get(e);
+  if (reader === undefined && e.defaultPrevented) return;
+  const target = eventElement(e);
+  const field = selectingTextField(target) ?? selectingTextField(document.activeElement);
+  // Capture the visible selection before invalidating the queue can rerender
+  // this pane. Manual copies never enter capture or Collection Mode again.
+  if (reader === undefined) {
+    const selected = !field ? stackTextSelection(window.getSelection())
+      : isClipUi(field) ? selectedOutput(field.value.slice(field.selectionStart!, field.selectionEnd!)) : undefined;
+    if (selected?.text) {
+      if (e.type !== 'cut') return copyStackEvent(e, selected);
+      if (field && !field.readOnly && !field.disabled) return copyStackEvent(e, selected, field);
+      e.preventDefault();
+      setToast('This selection is read-only. Use Copy to transfer the text.');
+      return;
+    }
+  }
+  replaceQueuedCopy();
+  if (e.type === 'cut') return;
+  if (reader !== undefined) {
+    readerCopies.delete(e);
+    if (reader && automaticClipMode() === 'collection' && e.clipboardData) {
+      copyStackEvent(e);
+    }
+    return;
+  }
   const anchor = window.getSelection()?.anchorNode ?? null;
   const anchorEl = anchor instanceof Element ? anchor : anchor?.parentElement ?? null;
   // Copies made inside the Clipboard Stack itself are not recorded again.
   if (field ? isClipUi(field) : isClipUi(anchorEl ?? target)) return;
-  const s = getClipStack();
-  if (!s.captureAll && !s.collectionMode) return;
+  const mode = automaticClipMode();
+  if (!mode) return;
   const sel = selectedTextNow();
   const fromData = e.clipboardData?.getData('text/plain') ?? '';
   const text = fromData || sel.text;
   if (!text.trim()) return;
   const got = record({ ...contextAt(sel.node ?? target), text }, 'copy');
   // A refused copy keeps its normal clipboard text rather than being replaced by the collection.
-  if (got !== 'full' && getClipStack().collectionMode && e.clipboardData) {
-    e.clipboardData.setData('text/plain', collectionText());
-    e.preventDefault();
+  if (got === 'queued' && mode === 'collection' && e.clipboardData) {
+    copyStackEvent(e);
   }
 }
 
-function onProgrammaticCopy(text: string): void {
-  if (internalCopy) return;
-  const s = getClipStack();
-  if (!s.captureAll && !s.collectionMode) return;
+function onProgrammaticCopy(text: string, origin: CopyOrigin): void {
+  if (origin === 'internal') return;
+  replaceQueuedCopy();
+  const mode = automaticClipMode();
+  if (!mode) return;
+  if (origin === 'reader-captured') {
+    if (mode === 'collection') void writeInternal(collectionOutput());
+    return;
+  }
   const ctx = contextAt(document.activeElement);
   if (looksLikeCitation(text)) ctx.contentType = 'citation';
   const got = record({ ...ctx, text }, 'copy');
-  if (got !== 'full' && getClipStack().collectionMode) void writeInternal(collectionText());
+  if (got === 'queued' && mode === 'collection') void writeInternal(collectionOutput());
 }
 
 type ReaderClipDetail = { [K in keyof FolioClipDetail]?: unknown };
@@ -266,26 +418,39 @@ const str = (v: unknown) => (typeof v === 'string' ? v : undefined);
 function onClipEvent(e: Event): void {
   const d = (e as CustomEvent<ReaderClipDetail>).detail;
   if (!d || typeof d !== 'object') return;
-  const type = clipTypeFromEvent(d.contentType);
+  const type = d.contentType === undefined && Array.isArray(d.tableRows) ? 'table' : clipTypeFromEvent(d.contentType);
+  if ((type === 'image' || d.imageDataUrl !== undefined) && !imageOrNull(d.imageDataUrl)) {
+    setToast('Clipboard Stack could not keep this image. Use a smaller PNG, JPEG or WebP crop.');
+    return;
+  }
   const docId = str(d.sourceDocId) ?? null;
-  const prov = docProvenance(docId);
+  const owner = str(d.sourceLibraryId);
+  const prov = owner && owner !== state.activeLibraryId ? { sourceLibraryId: owner } : docProvenance(docId);
   const page = typeof d.page === 'number' && Number.isFinite(d.page) ? d.page : null;
   let text = (type === 'equation' ? str(d.latex) : undefined) ?? str(d.text) ?? '';
-  if (!text.trim() && Array.isArray(d.tableRows)) {
-    text = d.tableRows
-      .filter((r): r is unknown[] => Array.isArray(r))
-      .map((r) => r.map((cell) => (typeof cell === 'string' ? cell : '')).join('\t'))
-      .join('\n');
+  if (type === 'table' && Array.isArray(d.tableRows) && d.tableRows.length) {
+    const table = clipTableText(d.tableRows);
+    if (table === undefined) {
+      setToast('Clipboard Stack could not read the table rows. Check the selection and copy again.');
+      return;
+    }
+    text = table;
   }
   const pageEnd = typeof d.pageEnd === 'number' && Number.isFinite(d.pageEnd) && page != null && d.pageEnd > page ? d.pageEnd : null;
   if (!text.trim() && type === 'image') text = `Snapshot${str(d.citekey) ? ` from @${str(d.citekey)}` : ''}${page != null ? `, p. ${page}` : ''}`;
-  // Only tell a folio:clip sender the clip was taken once it is saved, so it can fall back otherwise.
-  const accepted = 'saved' === record(
+  const locator = clipLocator(d.provenanceUrl, { sourceDocId: docId, sourceLibraryId: prov.sourceLibraryId, page });
+  if (d.provenanceUrl !== undefined && !locator) {
+    setToast('Clipboard Stack could not verify the source link. Copy from the original page again.');
+    return;
+  }
+  // Do not cancel the sender fallback unless the full clip is durably saved.
+  const accepted = 'queued' === record(
     {
       ...prov,
       text,
       contentType: type,
       sourceDocId: docId,
+      provenanceUrl: locator,
       citekey: str(d.citekey) ?? prov.citekey,
       authors: str(d.authors) ?? prov.authors,
       year: typeof d.year === 'number' ? d.year : prov.year,
@@ -294,7 +459,7 @@ function onClipEvent(e: Event): void {
       highlightColor: str(d.highlightColor) ?? null,
       imageDataUrl: str(d.imageDataUrl) ?? null,
       origin: str(d.origin) ?? 'Reader',
-      note: str(d.note)?.slice(0, 2000),
+      note: str(d.note),
     },
     'event',
     clipTimeFromEvent(d.createdAt, Date.now())
@@ -313,66 +478,152 @@ export function addSelectionToClipStackNow(): void {
   record({ ...contextAt(sel.node), text: sel.text }, 'explicit');
 }
 
-async function writeInternal(text: string): Promise<boolean> {
-  internalCopy = true;
-  try {
-    const res = await copyText(text);
-    if (!res.ok) setToast(`Could not copy to the clipboard: ${res.error}`);
-    return res.ok;
-  } finally {
-    internalCopy = false;
+function writeInternal(output: StackOutput): Promise<boolean> {
+  // Queue gestures hold the same output writer from reservation to confirmation.
+  if (output.queue) return publishOutput(output);
+  return withOutputWriter(() => publishOutput(output)).catch(() => {
+    setToast('Could not verify this copy. Check Clipboard Stack and try again.');
+    return false;
+  });
+}
+
+async function publishOutput(output: StackOutput): Promise<boolean> {
+  const before = committedClipStack();
+  if (output.queue && !reservedQueueCopy(output, before)) {
+    setToast('The saved queue has changed. Review the latest clip before retrying. The clipboard is unchanged.');
+    return false;
+  }
+  const reservation = (output.queue || protectOlderQueue(before)) && reserveOutput(output);
+  if (!reservation) {
+    setToast('Could not save the clipboard source check. The clipboard is unchanged. Check storage and retry.');
+    return false;
+  }
+  const accepted = outputs.begin(output);
+  const res = await copyText(output.text, undefined, 'internal');
+  if (!res.ok) {
+    reservation.reject();
+    setToast(`Could not copy to the clipboard: ${res.error}`);
+    return false;
+  }
+  accepted();
+  const confirmed = reservation.confirm();
+  const receipt = before.queue?.receipt;
+  const ok = confirmed && outputs.isCurrent(output) && (!receipt || await confirmQueueCopy(output, receipt));
+  const saved = committedClipStack();
+  if (!ok || (output.queue && (!saved.queue?.receipt?.confirmed || !matchesQueueWrite(output, saved) || !deviceQueueMatches(saved)))) {
+    publishClipView();
+    setToast('The clipboard changed but Folio could not confirm this copy. Check the Stack and retry.');
+    return false;
+  }
+  return true;
+}
+
+/** Use the actual event target, never the last field remembered by the Stack. */
+function onPasteEvent(e: ClipboardEvent): void {
+  const destination = eventElement(e);
+  if (e.defaultPrevented || !e.cancelable || !destination) return;
+  const output = outputs.match(e.clipboardData?.getData('text/plain') ?? '', committedClipStack(), getClipStack());
+  if (!output) return;
+  const target = editableOf(destination);
+  if (!target) return;
+  e.preventDefault();
+  if (insertIntoField(output.text, output.clips, output.format, { target, inputType: 'insertFromPaste' }) !== true) return;
+  if (!outputs.mayAdvance(output, committedClipStack())) return;
+  queueAction(clipCtx(), async () => {
+    if (!outputs.isCurrent(output)) return;
+    const next = await advanceQueueCopy(output);
+    if (!next || !outputs.isCurrent(output)) return;
+    if (next.queue) await copyQueueHead(clipCtx(), next);
+    else setToast('Paste queue finished: every clip has been pasted.');
+  });
+}
+
+// Browser selection drags can start on a Text node and carry just plain
+// text and HTML. Only whole-card gestures supply the verified clip payload.
+const EDIT_DRAG = 'application/x-folio-stack-editor';
+let dragEditor: Element | null = null;
+let dragNotice = false;
+
+function endStackDrag() {
+  dragEditor = null;
+  dragNotice = false;
+}
+
+function onStackDragStart(e: DragEvent) {
+  endStackDrag();
+  if (e.defaultPrevented) return;
+  const source = eventElement(e);
+  const data = e.dataTransfer;
+  if (dragCard(e.target) && data && !data.types.includes('text/plain') && !data.types.includes('text/html')) return;
+  if (!isClipUi(source) && !stackTextSelection(window.getSelection())) return;
+  const field = selectingTextField(source);
+  if (field && isClipUi(field) && data) {
+    // Keep native repositioning and Undo inside the same draft. A peer
+    // sees only the marker, so it cannot mistake the drag for ordinary text.
+    try {
+      data.setData(EDIT_DRAG, '1');
+      if (data.types.includes(EDIT_DRAG)) {
+        dragEditor = field.closest('.cs-edit') ?? field;
+        return;
+      }
+    } catch { /* If the marker cannot travel, cancel the selection drag. */ }
+  }
+  e.preventDefault();
+  try { data?.clearData(); } catch { /* Cancellation also covers read-only payloads. */ }
+  setToast('Use Copy for selected text, or drag the clip handle to transfer the whole clip.');
+}
+
+function guardEditorDrag(e: DragEvent) {
+  const data = e.dataTransfer;
+  if (!data?.types.includes(EDIT_DRAG) && !dragEditor) return;
+  const target = eventElement(e);
+  if (dragEditor?.isConnected && target && dragEditor.contains(target) &&
+      (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement)) return;
+  e.preventDefault();
+  e.stopPropagation();
+  if (data) data.dropEffect = 'none';
+  if (!dragNotice && !dragEditor?.contains(target)) {
+    dragNotice = true;
+    setToast('Use Copy to transfer selected text outside the clip editor.');
   }
 }
 
-/** FIFO queue: a paste inside Folio of the clip on the clipboard moves the queue to the next clip. */
-function onPasteEvent(e: ClipboardEvent): void {
-  const s = getClipStack();
-  const head = queueCurrent(s);
-  if (!head || !s.queue) return;
-  const pasted = e.clipboardData?.getData('text/plain') ?? '';
-  if (pasted !== formatClips([head], s.format, s.separator)) return;
-  window.setTimeout(() => {
-    const next = stepQueue(getClipStack(), 1);
-    commitClipStack(next);
-    if (next.queue) void copyQueueHead(clipCtx(), next);
-    else setToast('Paste queue finished: every clip has been pasted.');
-  }, 0);
+/** Retain the supplied source identity on cross-window Stack drops. A board
+ * with its own handler has already consumed the event before it reaches us. */
+function onClipDrag(e: DragEvent): void {
+  const data = e.dataTransfer;
+  const destination = eventElement(e);
+  if (e.defaultPrevented || !data?.types.includes(CLIP_DRAG_MIME) || !destination) return;
+  const target = editableOf(destination);
+  if (!target) return;
+  e.preventDefault();
+  if (e.type === 'dragover') {
+    data.dropEffect = 'copy';
+    return;
+  }
+  const text = data.getData('text/plain');
+  const { format } = getClipStack();
+  let raw: unknown;
+  try { raw = JSON.parse(data.getData(CLIP_DRAG_MIME)); } catch { raw = null; }
+  const clips = parseClipStackState({ clips: raw })?.clips;
+  if (!text || !clips?.length || !Array.isArray(raw) || raw.length !== clips.length) {
+    setToast('Cannot read this Stack selection. Select the clips and try dragging again.');
+    return;
+  }
+  insertIntoField(text, clips, format, { target, inputType: 'insertFromDrop', caret: clipDropCaret(target, e) });
 }
 
 // ---------------------------------------------------------------------------------------------
 // Paste targets
 // ---------------------------------------------------------------------------------------------
 
-function markdownToWordBlocks(md: string, format: string): WordBlockDto[] {
-  if (format === 'tsv' || format === 'mdtable') {
-    const rows =
-      format === 'tsv'
-        ? md.split('\n').map((l) => l.split('\t'))
-        : md
-            .split('\n')
-            .filter((l) => l.startsWith('|') && !/^\|\s*-/.test(l))
-            .map((l) => l.replace(/^\||\|$/g, '').split(/(?<!\\)\|/).map((c) => c.trim().replace(/\\\|/g, '|')));
-    return [{ kind: 'table', rows }];
-  }
-  const blocks: WordBlockDto[] = [];
-  for (const para of md.split(/\n{2,}/)) {
-    const lines = para.split('\n');
-    if (lines.every((l) => l.startsWith('- '))) for (const l of lines) blocks.push({ kind: 'bullet', text: l.slice(2) });
-    else if (lines.every((l) => l.startsWith('>'))) blocks.push({ kind: 'quote', text: lines.map((l) => l.replace(/^>\s?/, '')).join('\n') });
-    else if (/^References$/.test(para.trim())) blocks.push({ kind: 'heading', level: 3, text: 'References' });
-    else blocks.push({ kind: 'paragraph', text: para });
-  }
-  return blocks;
-}
-
-function papersOf(clips: Clip[]) {
-  const seen = new Map<string, { docId: string | null; citekey: string; title: string }>();
-  for (const c of clips) {
-    const k = c.sourceDocId ?? (c.citekey ? `@${c.citekey}` : '');
-    if (!k || seen.has(k)) continue;
-    seen.set(k, { docId: c.sourceDocId, citekey: c.citekey, title: c.title });
-  }
-  return [...seen.values()];
+function ownsClipSource(clip: Clip): boolean {
+  if (!clip.sourceDocId || !clip.sourceLibraryId || clip.sourceLibraryId !== state.activeLibraryId) return false;
+  const docs = state.docs.filter((doc) => doc.id === clip.sourceDocId);
+  if (docs.length !== 1 || !clip.citekey) return docs.length === 1;
+  const key = clip.citekey.trim().toLowerCase();
+  const owners = state.docs.filter((doc) => doc.citekey?.trim().toLowerCase() === key);
+  return !!key && owners.length === 1 && owners[0] === docs[0];
 }
 
 function chooseNotionRow(clips: Clip[], formatted: string): void {
@@ -404,15 +655,23 @@ function chooseNotionRow(clips: Clip[], formatted: string): void {
           handle.rerender();
         });
         body.querySelector('[data-close-modal]')?.addEventListener('click', () => handle.close());
-        body.querySelector('#cs-n-go')?.addEventListener('click', () => {
+        body.querySelector<HTMLButtonElement>('#cs-n-go')?.addEventListener('click', async (event) => {
+          const submit = event.currentTarget as HTMLButtonElement;
+          submit.disabled = true;
           const rowId = body.querySelector<HTMLSelectElement>('#cs-n-row')?.value || null;
           const title = body.querySelector<HTMLInputElement>('#cs-n-title')?.value.trim() || defaultTitle;
-          const row = k.appendClipsToNotionRow(db.dbId, rowId, formatted, title);
-          handle.close();
+          const owner = state.activeLibraryId;
+          const sources = clips.every(ownsClipSource) ? clips.map((c) => ({
+            libraryId: c.sourceLibraryId, docId: c.sourceDocId, citekey: c.citekey, title: c.title,
+          })) : [];
+          const row = await k.appendClipsToNotionRow(db.dbId, rowId, formatted, title, sources,
+            () => state.activeLibraryId === owner && (!sources.length || clips.every(ownsClipSource)));
           if (row === null) {
-            setToast('That database no longer exists.');
+            submit.disabled = false;
+            setToast('Memo not saved. Check the database, row and available storage, then try again.');
             return;
           }
+          handle.close();
           setToast(`Appended ${plural(clips.length)} to the memo of "${row}" in ${db.dbName}.`);
           shell.openKnowledgeSuiteNow('notion', 'top-right');
         });
@@ -426,10 +685,15 @@ const TARGETS: ClipTarget[] = [
   {
     id: 'vault',
     label: '💎 Obsidian note',
-    title: 'One paper: append to its literature note. Several papers: a new excerpt-collection note.',
+    title: 'Append to one verified paper’s literature note. Mixed or unknown sources go to an excerpt collection.',
     run: (clips, formatted) =>
-      withSuite('knowledge', (k) => {
-        const res = k.appendClipsToVault(formatted, papersOf(clips), clips.length);
+      withSuite('knowledge', async (k) => {
+        const papers = clips.map((c) => ({
+          libraryId: c.sourceLibraryId, docId: c.sourceDocId, citekey: c.citekey, title: c.title,
+        }));
+        const owner = clips.every(ownsClipSource) ? state.activeLibraryId : undefined;
+        const res = await k.appendClipsToVault(formatted, papers, owner);
+        if (res === null) return setToast('Note not saved. Your clips remain in the stack. Check storage and retry.');
         setToast(`${res.created ? 'Created' : 'Appended to'} "${res.noteTitle}" in the Obsidian vault.`);
         shell.openKnowledgeSuiteNow('obsidian', 'top-right');
       }).then(() => undefined),
@@ -438,20 +702,24 @@ const TARGETS: ClipTarget[] = [
     id: 'writer',
     label: '✍ Writer Pro',
     title: 'Append to the end of the Academic Writer Pro manuscript',
-    run: (clips, formatted) =>
-      import('./academic_office_and_stats_lab').then((o) => {
-        const res = o.appendToWriterProManuscript(state.docs, formatted);
-        setToast(`Appended ${plural(clips.length)} (${res.words} words) to "${res.title}" in Writer Pro.`);
-        shell.openOfficeStatsLabNow('writer', 'top-right');
-      }),
+    run: async (clips, formatted, format) => {
+      const { passages } = officeClipText(clips, formatted, format, state.docs, state.activeLibraryId);
+      // A failed lazy load uses the same retry path as a refused save.
+      const res = await withSuite('office', (o) => o.appendToWriterProManuscript(state.docs, formatted, passages))
+        .catch(() => null);
+      if (!res) return setToast('Writer Pro not saved. Your clips remain in the stack. Check storage and unsaved edits, then retry.');
+      shell.openOfficeStatsLabNow('writer', 'top-right');
+      setToast(`Appended ${plural(clips.length)} (${res.words} words) to "${res.title}" in Writer Pro.`);
+    },
   },
   {
     id: 'word',
     label: '📄 Word (.docx)',
     title: 'Append to the Word (.docx) document as quotes, bullets or a table',
-    run: (clips, formatted, format) => {
-      state.wordDoc.blocks.push(...markdownToWordBlocks(formatted, format));
-      saveWordDocToStorage(state.wordDoc);
+    run: async (clips, formatted, format) => {
+      const { blocks } = officeClipText(clips, formatted, format, state.docs, state.activeLibraryId);
+      const saved = await changeWordDoc((doc) => doc.blocks.push(...blocks));
+      if (saved === null) return setToast('Word document not saved. Your clips remain in the stack. Check storage and unsaved edits, then retry.');
       shell.openToolMdiTab('word', undefined, 'word', 'top-right');
       setToast(`Appended ${plural(clips.length)} to the Word (.docx) document.`);
     },
@@ -466,17 +734,21 @@ const TARGETS: ClipTarget[] = [
     id: 'calc',
     label: '▦ Sheet rows',
     title: 'Open as a new sheet: Paper, Citekey, Page, Excerpt, Note, Type, Tags',
-    run: (clips) => shell.sendMatrixToIronCalcTab(`Clips ${new Date().toISOString().slice(0, 10)}`, clipsToRows(clips)),
+    run: (clips) => shell.sendMatrixToIronCalcTab(`Clips ${new Date().toISOString().slice(0, 10)}`, clipsToRows(clips), true),
   },
   {
     id: 'anki',
     label: '🃏 Anki cloze',
     title: 'One cloze card per clip in deck Clipboard::<citekey>',
     run: (clips) =>
-      withSuite('knowledge', (k) => {
-        const res = k.addClipClozeCards(
-          clips.map((c) => ({ text: c.text, citekey: c.citekey, page: c.page, contentType: c.contentType, docId: c.sourceDocId }))
+      withSuite('knowledge', async (k) => {
+        const res = await k.addClipClozeCards(
+          clips.map((c) => ({
+            text: c.text, citekey: c.citekey, page: c.page, contentType: c.contentType,
+            docId: ownsClipSource(c) ? c.sourceDocId : null,
+          }))
         );
+        if (res === null) return setToast('Flashcards not saved. Your clips remain in the stack. Check storage and retry.');
         setToast(res.count ? `Created ${plural(res.count, 'card')} in ${res.deck}.` : 'No cards created: the clips are empty.');
         if (res.count) shell.openKnowledgeSuiteNow('anki', 'top-right');
       }).then(() => undefined),
@@ -486,9 +758,16 @@ const TARGETS: ClipTarget[] = [
 function clipCtx(): ClipStackCtx {
   return {
     onToast: setToast,
-    onJump: (docId, page) => shell.openDocInReader(docId, page ?? undefined),
-    copy: async (text, success) => {
-      const ok = await writeInternal(text);
+    onJump: (clip) => {
+      const { sourceDocId: docId, page, sourceLibraryId: owner, provenanceUrl: link } = clip;
+      if (!docId || !ownsClipSource(clip)) return setToast('Open the original library or recapture this passage to follow it.');
+      const locator = clipLocator(link, { sourceDocId: docId, sourceLibraryId: owner, page });
+      const location = locator ? parseProvenanceUrl(locator) : null;
+      shell.openDocInReader(docId, (location && location.page) || page || undefined);
+      if (location?.rect) flashProvenanceRect(location, state.activeLibraryId);
+    },
+    copy: async (output, success) => {
+      const ok = await writeInternal(output);
       if (ok && success) setToast(success);
       return ok;
     },
@@ -498,7 +777,7 @@ function clipCtx(): ClipStackCtx {
       cursorListeners.add(cb);
       return () => cursorListeners.delete(cb);
     },
-    hasDoc: (docId) => state.docs.some((d) => d.id === docId),
+    canJump: ownsClipSource,
     targets: TARGETS,
   };
 }
@@ -521,8 +800,27 @@ let installed = false;
 export function installClipStackCapture(): void {
   if (installed) return;
   installed = true;
-  document.addEventListener('copy', onCopyEvent);
-  document.addEventListener('paste', onPasteEvent);
+  const protect = nativeSaveWarning('Wait for the clipboard save or review your unsaved clips in Clipboard Stack before closing.', clipClosePending);
+  let showedPending = false;
+  const checkRecovery = () => {
+    protect();
+    const waiting = unsavedClips().length;
+    if (waiting && !showedPending) setToast('Open Clipboard Stack (Ctrl+Alt+V) to review a pending clip.');
+    showedPending = waiting > 0;
+  };
+  subscribeClipStack(checkRecovery);
+  subscribeClipStack((next) => outputs.observe(next));
+  checkRecovery();
+  document.addEventListener('copy', onClipboardEvent);
+  document.addEventListener('cut', onClipboardEvent);
+  document.addEventListener('dragstart', onStackDragStart, true);
+  document.addEventListener('dragend', endStackDrag, true);
+  document.addEventListener('dragover', guardEditorDrag, true);
+  document.addEventListener('drop', guardEditorDrag, true);
+  // Observe cancellations by editors and document-level handlers first.
+  window.addEventListener('paste', onPasteEvent);
+  window.addEventListener('dragover', onClipDrag);
+  window.addEventListener('drop', onClipDrag);
   window.addEventListener(FOLIO_CLIP_EVENT, onClipEvent);
   onTextCopied(onProgrammaticCopy);
   document.addEventListener('focusin', (e) => {

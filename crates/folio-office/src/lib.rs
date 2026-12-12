@@ -11,7 +11,7 @@
 use std::collections::BTreeMap;
 use std::io::{Cursor, Read, Write};
 
-use ironcalc::base::Model;
+use ironcalc::base::{Model, types::CellType};
 use ironcalc::export::save_xlsx_to_writer;
 use ironcalc::import::load_from_xlsx_bytes;
 use serde::{Deserialize, Serialize};
@@ -49,6 +49,9 @@ pub struct SpreadsheetCell {
     pub input: String,
     /// Evaluated formatted display string computed by IronCalc.
     pub display: String,
+    /// Text imported as evidence. Do not parse numbers, dates or formulas.
+    #[serde(default)]
+    pub literal: bool,
 }
 
 /// One worksheet inside an IronCalc workbook.
@@ -95,14 +98,13 @@ fn build_ironcalc_model<'a>(wb: &'a SpreadsheetWorkbook) -> Result<Model<'a>> {
             if cell.row == 0 || cell.col == 0 || cell.input.is_empty() {
                 continue;
             }
-            model
-                .set_user_input(
-                    idx as u32,
-                    cell.row as i32,
-                    cell.col as i32,
-                    cell.input.clone(),
-                )
-                .map_err(OfficeError::Spreadsheet)?;
+            let pos = (idx as u32, cell.row as i32, cell.col as i32);
+            if cell.literal {
+                model.update_cell_with_text(pos.0, pos.1, pos.2, &cell.input)
+            } else {
+                model.set_user_input(pos.0, pos.1, pos.2, cell.input.clone())
+            }
+            .map_err(OfficeError::Spreadsheet)?;
         }
     }
 
@@ -152,6 +154,10 @@ fn extract_workbook_from_model(
                 .get_cell_formula(idx as u32, ru as i32, cu as i32)
                 .ok()
                 .flatten();
+            // Retain the distinction on native evaluation and XLSX re-import,
+            // including text that resembles a formula or a numeric identifier.
+            let literal = formula.is_none()
+                && model.get_cell_type(idx as u32, ru as i32, cu as i32) == Ok(CellType::Text);
             let input = formula.unwrap_or_else(|| display.clone());
             if input.is_empty() && display.is_empty() {
                 continue;
@@ -161,6 +167,7 @@ fn extract_workbook_from_model(
                 col: cu,
                 input,
                 display,
+                literal,
             });
         }
 
@@ -208,10 +215,14 @@ pub fn import_csv_text(title: &str, csv_text: &str) -> Result<SpreadsheetWorkboo
     let mut max_row = 12u32;
     let mut max_col = 6u32;
 
-    for (r_idx, line) in csv_text.lines().enumerate() {
+    let mut chars = csv_text.chars().peekable();
+    let records = std::iter::from_fn(|| {
+        chars.peek()?;
+        Some(parse_csv_record(&mut chars))
+    });
+    for (r_idx, fields) in records.enumerate() {
         let row_num = (r_idx + 1) as u32;
         max_row = max_row.max(row_num);
-        let fields = parse_csv_line(line);
         max_col = max_col.max(fields.len() as u32);
         for (c_idx, val) in fields.into_iter().enumerate() {
             if val.is_empty() {
@@ -222,6 +233,7 @@ pub fn import_csv_text(title: &str, csv_text: &str) -> Result<SpreadsheetWorkboo
                 col: (c_idx + 1) as u32,
                 input: val.clone(),
                 display: val,
+                literal: false,
             });
         }
     }
@@ -240,12 +252,12 @@ pub fn import_csv_text(title: &str, csv_text: &str) -> Result<SpreadsheetWorkboo
 
 /// Exports a single worksheet's evaluated display values as RFC-4180 CSV text.
 pub fn export_sheet_csv(sheet: &SpreadsheetSheet) -> String {
-    let mut grid: BTreeMap<(u32, u32), &str> = BTreeMap::new();
+    let mut grid = BTreeMap::new();
     let mut max_r = 0u32;
     let mut max_c = 0u32;
     for cell in &sheet.cells {
         if !cell.display.is_empty() {
-            grid.insert((cell.row, cell.col), cell.display.as_str());
+            grid.insert((cell.row, cell.col), cell);
             max_r = max_r.max(cell.row);
             max_c = max_c.max(cell.col);
         }
@@ -256,8 +268,21 @@ pub fn export_sheet_csv(sheet: &SpreadsheetSheet) -> String {
             if c > 1 {
                 out.push(',');
             }
-            let val = grid.get(&(r, c)).copied().unwrap_or("");
-            if val.contains(',') || val.contains('"') || val.contains('\n') {
+            let Some(cell) = grid.get(&(r, c)) else {
+                continue;
+            };
+            let val = cell.display.as_str();
+            // CSV has no cell types. Protect literal text when another spreadsheet
+            // opens the file. A quote marker belongs inside RFC-4180 field quoting.
+            let start = val.trim_start_matches(|ch: char| ch.is_whitespace() || ch == '\u{feff}');
+            let guarded;
+            let val = if cell.literal && start.starts_with(['=', '+', '-', '@', '\'']) {
+                guarded = format!("'{val}");
+                guarded.as_str()
+            } else {
+                val
+            };
+            if val.contains([',', '"', '\n', '\r']) {
                 out.push('"');
                 out.push_str(&val.replace('"', "\"\""));
                 out.push('"');
@@ -270,11 +295,10 @@ pub fn export_sheet_csv(sheet: &SpreadsheetSheet) -> String {
     out
 }
 
-fn parse_csv_line(line: &str) -> Vec<String> {
+fn parse_csv_record(chars: &mut std::iter::Peekable<std::str::Chars<'_>>) -> Vec<String> {
     let mut fields = Vec::new();
     let mut cur = String::new();
     let mut in_quotes = false;
-    let mut chars = line.chars().peekable();
     while let Some(ch) = chars.next() {
         if in_quotes {
             if ch == '"' {
@@ -289,6 +313,11 @@ fn parse_csv_line(line: &str) -> Vec<String> {
             }
         } else if ch == '"' {
             in_quotes = true;
+        } else if ch == '\n' || ch == '\r' {
+            if ch == '\r' && chars.peek() == Some(&'\n') {
+                chars.next();
+            }
+            break;
         } else if ch == ',' {
             fields.push(std::mem::take(&mut cur));
         } else {
@@ -644,6 +673,85 @@ mod tests {
     use super::*;
 
     #[test]
+    fn clipped_evidence_remains_text_when_recalculated_and_reopened() {
+        let texts = [
+            "=SUM(C2:C2)",
+            "0017",
+            "5/6",
+            "> 5 mg/L",
+            "- 3.15",
+            "a, b\n=SUM(C2:C2)",
+        ];
+        let mut cells: Vec<_> = texts
+            .iter()
+            .enumerate()
+            .map(|(i, value)| SpreadsheetCell {
+                row: i as u32 + 2,
+                col: 4,
+                input: value.to_string(),
+                display: String::new(),
+                literal: true,
+            })
+            .collect();
+        cells.push(SpreadsheetCell {
+            row: 2,
+            col: 3,
+            input: "3".into(),
+            display: String::new(),
+            literal: false,
+        });
+        cells.push(SpreadsheetCell {
+            row: 2,
+            col: 5,
+            input: "=SUM(C2:C2)".into(),
+            display: String::new(),
+            literal: false,
+        });
+        let wb = SpreadsheetWorkbook {
+            title: "Quotes".into(),
+            sheets: vec![SpreadsheetSheet {
+                name: "Evidence".into(),
+                rows: 12,
+                cols: 8,
+                cells,
+            }],
+        };
+        let calculated = evaluate_workbook(&wb).unwrap();
+        let reopened =
+            import_xlsx_bytes(&export_xlsx_bytes(&calculated).unwrap(), "Evidence.xlsx").unwrap();
+        let again = evaluate_workbook(&reopened).unwrap();
+        for book in [&calculated, &reopened, &again] {
+            let cells = &book.sheets[0].cells;
+            for (i, text) in texts.iter().enumerate() {
+                let c = cells
+                    .iter()
+                    .find(|c| c.row == i as u32 + 2 && c.col == 4)
+                    .unwrap();
+                assert_eq!(&c.input, text);
+                assert_eq!(&c.display, text);
+                assert!(c.literal);
+            }
+            let formula = cells.iter().find(|c| c.col == 5).unwrap();
+            assert!(!formula.literal);
+            assert_eq!(formula.display, "3");
+        }
+        let csv = export_sheet_csv(&again.sheets[0]);
+        assert!(csv.contains(",'=SUM(C2:C2),3"));
+        let recovered = import_csv_text("Quotes", &csv).unwrap();
+        let cells = &recovered.sheets[0].cells;
+        assert!(
+            cells
+                .iter()
+                .any(|c| c.row == 2 && c.col == 4 && c.literal && c.display == texts[0])
+        );
+        assert!(
+            cells
+                .iter()
+                .any(|c| c.row == 7 && c.col == 4 && c.display == texts[5])
+        );
+    }
+
+    #[test]
     fn ironcalc_evaluates_formulas_and_roundtrips_real_xlsx() {
         let wb = SpreadsheetWorkbook {
             title: "EvidenceMatrix.xlsx".into(),
@@ -658,78 +766,91 @@ mod tests {
                             col: 1,
                             input: "Study".into(),
                             display: String::new(),
+                            literal: false,
                         },
                         SpreadsheetCell {
                             row: 1,
                             col: 2,
                             input: "SampleN".into(),
                             display: String::new(),
+                            literal: false,
                         },
                         SpreadsheetCell {
                             row: 1,
                             col: 3,
                             input: "EffectSize".into(),
                             display: String::new(),
+                            literal: false,
                         },
                         SpreadsheetCell {
                             row: 2,
                             col: 1,
                             input: "Ye2022".into(),
                             display: String::new(),
+                            literal: false,
                         },
                         SpreadsheetCell {
                             row: 2,
                             col: 2,
                             input: "120".into(),
                             display: String::new(),
+                            literal: false,
                         },
                         SpreadsheetCell {
                             row: 2,
                             col: 3,
                             input: "0.74".into(),
                             display: String::new(),
+                            literal: false,
                         },
                         SpreadsheetCell {
                             row: 3,
                             col: 1,
                             input: "Liu2025".into(),
                             display: String::new(),
+                            literal: false,
                         },
                         SpreadsheetCell {
                             row: 3,
                             col: 2,
                             input: "80".into(),
                             display: String::new(),
+                            literal: false,
                         },
                         SpreadsheetCell {
                             row: 3,
                             col: 3,
                             input: "0.86".into(),
                             display: String::new(),
+                            literal: false,
                         },
                         SpreadsheetCell {
                             row: 4,
                             col: 1,
                             input: "Total".into(),
                             display: String::new(),
+                            literal: false,
                         },
                         SpreadsheetCell {
                             row: 4,
                             col: 2,
                             input: "=SUM(B2:B3)".into(),
                             display: String::new(),
+                            literal: false,
                         },
                         SpreadsheetCell {
                             row: 4,
                             col: 3,
                             input: "=AVERAGE(C2:C3)".into(),
                             display: String::new(),
+                            literal: false,
                         },
                         SpreadsheetCell {
                             row: 5,
                             col: 2,
                             input: "=IF(B4>=200,\"Adequate\",\"Small\")".into(),
                             display: String::new(),
+                            literal: false,
                         },
                     ],
                 },
@@ -743,12 +864,14 @@ mod tests {
                             col: 1,
                             input: "DoubledN".into(),
                             display: String::new(),
+                            literal: false,
                         },
                         SpreadsheetCell {
                             row: 1,
                             col: 2,
                             input: "=Studies!B4*2".into(),
                             display: String::new(),
+                            literal: false,
                         },
                     ],
                 },
