@@ -27,7 +27,7 @@ import {
   type FolioClipDetail,
   type PasteFormatId,
 } from './clip_stack_core';
-import { dragCard, type ClipStackCtx, type ClipTarget } from './clip_stack_list';
+import { clipDropCaret, dragCard, type ClipStackCtx, type ClipTarget } from './clip_stack_list';
 import { openClipPicker } from './clip_stack_picker';
 import { nativeSaveWarning } from './native_close';
 import { advanceQueueCopy, captureClip, committedClipStack, confirmQueueCopy, getClipStack, clipClosePending, publishClipView, subscribeClipStack, unsavedClips } from './clip_stack_store';
@@ -94,10 +94,17 @@ function rememberField(el: HTMLElement) {
   setLastField({ el, label: fieldLabel(el), range: null });
 }
 
-function insertIntoField(text: string, clips: Clip[], format: PasteFormatId,
-  transfer?: { target: HTMLElement; inputType: 'insertFromPaste' | 'insertFromDrop' }): boolean | 'refused' {
+type FieldTransfer = { target: HTMLElement; inputType: 'insertFromPaste' }
+  | { target: HTMLElement; inputType: 'insertFromDrop'; caret: ReturnType<typeof clipDropCaret> };
+
+function insertIntoField(text: string, clips: Clip[], format: PasteFormatId, transfer?: FieldTransfer): boolean | 'refused' {
   const el = transfer?.target ?? lastField?.el;
   if (!el?.isConnected || !text) return false;
+  const drop = transfer?.inputType === 'insertFromDrop' ? transfer.caret : undefined;
+  const inserted = (ok: boolean) => {
+    if (ok && drop?.fallback) setToast('Drop position unavailable. Added the text at the end of the field.');
+    return ok;
+  };
   if (el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement) {
     const memo = el.matches('#not-peek-md, #not-peek-title');
     const note = el.matches('#obs-md-textarea, #obs-note-title, [data-nbody], [data-ntitle]');
@@ -107,13 +114,14 @@ function insertIntoField(text: string, clips: Clip[], format: PasteFormatId,
       return 'refused';
     }
     el.focus();
+    if (drop) el.setSelectionRange(drop.offset, drop.offset);
     if (transfer && !el.dispatchEvent(new InputEvent('beforeinput', {
       bubbles: true, cancelable: true, inputType: transfer.inputType, data: text,
     }))) return false;
     if (!el.isConnected || el.disabled || el.readOnly) return false;
     const before = el.value;
-    const start = el.selectionStart ?? el.value.length;
-    const end = el.selectionEnd ?? start;
+    const start = drop ? Math.min(drop.offset, before.length) : el.selectionStart ?? before.length;
+    const end = drop ? start : el.selectionEnd ?? start;
     if ((memo || note) && !canPasteInNote(text, clips, format, ownsClipSource, before.slice(0, start), before.slice(end))) {
       setToast(`Cannot verify every reference. Use Clipboard Stack → ${memo ? 'Notion row' : 'Obsidian note'} to keep the passage with its original sources.`);
       return 'refused';
@@ -129,12 +137,23 @@ function insertIntoField(text: string, clips: Clip[], format: PasteFormatId,
       officeInsertion.set(input, { start, end, passages });
     }
     el.dispatchEvent(input);
-    return !transfer || el.value !== before;
+    return inserted(!transfer || el.value !== before);
   }
   el.focus();
   const sel = window.getSelection();
   const range = lastField?.el === el ? lastField.range : null;
-  if (sel && range && el.contains(range.startContainer)) {
+  if (drop) {
+    // An editor may remount on focus. Never issue an editing command
+    // against a stale position or another field's selection.
+    const refuse = () => {
+      setToast('Could not place the text. Click in the editor and paste the clip.');
+      return 'refused' as const;
+    };
+    if (!sel || !el.isConnected || !el.contains(drop.node)) return refuse();
+    try { sel.collapse(drop.node, drop.offset); }
+    catch { return refuse(); }
+    if (!sel.isCollapsed || !el.contains(sel.anchorNode) || !el.contains(document.activeElement)) return refuse();
+  } else if (sel && range && el.contains(range.startContainer)) {
     sel.removeAllRanges();
     sel.addRange(range);
   }
@@ -142,7 +161,7 @@ function insertIntoField(text: string, clips: Clip[], format: PasteFormatId,
   // CodeMirror and other contenteditable editors handle the beforeinput/input this produces.
   // execCommand is deprecated but remains the only way to insert into an editor's undo history.
   // eslint-disable-next-line @typescript-eslint/no-deprecated
-  return document.execCommand('insertText', false, text) && (!transfer || el.textContent !== before);
+  return inserted(document.execCommand('insertText', false, text) && (!transfer || el.textContent !== before));
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -591,7 +610,7 @@ function onClipDrag(e: DragEvent): void {
     setToast('Cannot read this Stack selection. Select the clips and try dragging again.');
     return;
   }
-  insertIntoField(text, clips, format, { target, inputType: 'insertFromDrop' });
+  insertIntoField(text, clips, format, { target, inputType: 'insertFromDrop', caret: clipDropCaret(target, e) });
 }
 
 // ---------------------------------------------------------------------------------------------
