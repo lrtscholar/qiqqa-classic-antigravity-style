@@ -19,7 +19,6 @@ import {
   paperGroups,
   queueCurrent,
   removeClips,
-  setCollectionMode,
   startQueue,
   stepQueue,
   isNoopClipEdit,
@@ -30,6 +29,7 @@ import {
   type ClipStackState,
   type PasteFormatId,
 } from './clip_stack_core';
+import { captureChoices, changeClipCapture } from './clip_stack_settings';
 import { TYPE_BADGE, renderClipList, type ClipStackCtx } from './clip_stack_list';
 import { canUndoClipStack, commitClipStack, discardUnsavedClip, getClipStack, latestClipStack,
   retryUnsavedClip, subscribeClipStack, undoClipStack, unsavedClips } from './clip_stack_store';
@@ -120,6 +120,7 @@ export function renderClipStackPane(container: HTMLElement, ctx: ClipStackCtx): 
     if (edit && !visible.some((c) => c.id === edit.clip.id)) visible.push(edit.clip);
     const groups = paperGroups(s.clips);
     const tags = allTags(s.clips);
+    const choices = captureChoices(s);
     const coll = collectionClips(s);
     const { clips: toPaste, source } = pasteSet(s, ui.selected);
     const formatted = formatClips(toPaste, s.format, s.separator);
@@ -137,10 +138,10 @@ export function renderClipStackPane(container: HTMLElement, ctx: ClipStackCtx): 
           <h2 class="cs-title">Clipboard Stack <span class="cs-count">${s.clips.length} clip${s.clips.length === 1 ? '' : 's'}</span></h2>
           <div class="cs-switches" role="group" aria-label="Capture settings">
             <label class="cs-switch" title="Every copy adds to one collection; Ctrl+V anywhere pastes the whole collection in the chosen format">
-              <input type="checkbox" id="cs-collection" ${s.collectionMode ? 'checked' : ''} /> Collection Mode${s.collectionMode ? html` <b>(${coll.length})</b>` : ''}
+              <input type="checkbox" id="cs-collection" ${choices.collectionMode ? 'checked' : ''} aria-busy="${String(choices.busy)}" /> Collection Mode${choices.collectionMode ? html` <b>(${coll.length})</b>` : ''}
             </label>
             <label class="cs-switch" title="Record ordinary Ctrl+C copies made inside Folio">
-              <input type="checkbox" id="cs-capture" ${s.captureAll ? 'checked' : ''} /> Capture in-app copies
+              <input type="checkbox" id="cs-capture" ${choices.captureAll ? 'checked' : ''} aria-busy="${String(choices.busy)}" /> Capture in-app copies
             </label>
             <label class="cs-switch" title="Copying the same passage again moves the existing clip instead of adding a duplicate">
               <input type="checkbox" id="cs-dedupe" ${s.dedupe ? 'checked' : ''} /> Skip duplicates
@@ -151,6 +152,11 @@ export function renderClipStackPane(container: HTMLElement, ctx: ClipStackCtx): 
             <button class="aug-small-btn" id="cs-clear" ${s.clips.some((c) => !c.pinned) ? '' : 'disabled'} title="Remove every clip except pinned ones (undoable)">Clear unpinned</button>
           </div>
         </header>
+        ${choices.busy && html`<div class="cs-queue" role="status">Saving capture settings…</div>`}
+        ${choices.retry.map((key) => html`<div class="cs-queue" role="alert">
+          <span>${key === 'captureAll' ? 'In-app capture' : 'Collection mode'} paused here. Check other windows until this is saved.</span>
+          <button class="aug-small-btn" data-cs-retry-setting="${key}">Retry saving</button>
+        </div>`)}
         ${unsavedClips().map((clip) => html`<div class="cs-queue" role="alert">
           <div class="cs-recovery"><b>Pending clip</b> <span class="cs-text">${clip.text}</span>${clip.note ? html`<div>${clip.note}</div>` : ''}</div>
           <button class="aug-small-btn" data-cs-retry="${clip.id}">Retry save</button>
@@ -371,11 +377,14 @@ function wire(
 
   onChange('cs-collection', (el) => {
     const on = el.checked;
-    void commitClipStack(setCollectionMode(s, on, Date.now()), undefined, s).then((saved) => {
+    void changeClipCapture('collectionMode', on).then((saved) => {
       if (saved) ctx.onToast(on ? 'Collection Mode on. Every copy joins one collection, and Ctrl+V pastes all of it.' : 'Collection Mode off.');
     });
   });
-  onChange('cs-capture', (el) => commitClipStack({ ...getClipStack(), captureAll: el.checked }));
+  onChange('cs-capture', (el) => void changeClipCapture('captureAll', el.checked));
+  for (const retry of root.querySelectorAll<HTMLButtonElement>('[data-cs-retry-setting]')) {
+    retry.onclick = () => void changeClipCapture(retry.dataset.csRetrySetting === 'collectionMode' ? 'collectionMode' : 'captureAll', false);
+  }
   onChange('cs-dedupe', (el) => commitClipStack({ ...getClipStack(), dedupe: el.checked }));
   $('cs-undo')?.addEventListener('click', async () => {
     const res = undoClipStack();

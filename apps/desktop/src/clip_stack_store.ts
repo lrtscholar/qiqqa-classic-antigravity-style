@@ -23,6 +23,10 @@ let pending = 0;
 let tail = Promise.resolve(false);
 let undoPending = false;
 
+export function publishClipView() {
+  notify();
+}
+
 function notify() {
   for (const cb of listeners) cb(getClipStack());
 }
@@ -184,6 +188,15 @@ function write(edit: Edit, label?: string): Promise<boolean> {
 /** The snapshot that produced the action is the edit baseline, including
  * when another window saved between opening the form and pressing Save. */
 export function commitClipStack(next: ClipStackState, undoLabel?: string, before = getClipStack()): Promise<boolean> {
+  // Copy and paste events can arrive before the first transaction commits.
+  // Show a queued control change immediately without publishing stale clips.
+  if (next.clips === before.clips) {
+    const view = { ...getClipStack() };
+    for (const key of ['captureAll', 'collectionMode', 'collectionSince', 'queue', 'format', 'separator', 'dedupe'] as const) {
+      if (next[key] !== before[key]) Object.assign(view, { [key]: next[key] });
+    }
+    current = view;
+  }
   return write((saved) => mergeClipEdits(before, next, saved), undoLabel);
 }
 

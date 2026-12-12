@@ -51,7 +51,7 @@ export default defineConfig({
               'journal_catalog', 'journal_pool_state', 'journal_pool_filter', 'journal_pool_sync', 'journal_pool_export', 'journal_saved_views',
               'synthesis_matrix', 'matrix_column_fill', 'citation_refs_core', 'citation_refs', 'cpu_lab_model', 'cpu_lab_state', 'cpu_lab_prompts', 'discourse_ledger', 'bib_linter', 'reading_queue',
               'home_pro_util', 'focus_soundscape', 'focus_productivity', 'quick_capture', 'library_pro', 'reader_pro_inspector', 'feature_atlas',
-              'clip_stack_list', 'clip_stack_view', 'clip_stack_picker', 'journal_radar', 'journal_triage', 'journal_pool_index', 'journal_preset_counts',
+              'clip_stack_list', 'clip_stack_view', 'clip_stack_picker', 'clip_stack_settings', 'journal_radar', 'journal_triage', 'journal_pool_index', 'journal_preset_counts',
               'csl_style_store', 'csl_render', 'cite_output', 'bibliography_dialog', 'cite_settings_ui', 'auto_export', 'cayw_picker', 'cayw_answer', 'manuscript_scan_ui',
               'fulltext_search', 'feeds_store', 'feeds_panel', 'retraction_cited', 'cite_csl_bridge']],
             ['shell-reader', ['qiqqa_reader', 'qiqqa_reader_deep_ocr', 'qiqqa_reader_scale', 'qiqqa_reader_fit', 'qiqqa_reader_stage', 'qiqqa_reader_highlights', 'qiqqa_reader_boxes', 'qiqqa_reader_interactions', 'qiqqa_reader_epub',
