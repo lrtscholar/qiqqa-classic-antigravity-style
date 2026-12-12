@@ -126,17 +126,21 @@ export function reviewWordCitation(
   const reassign = conflict && rows.every((r) => !!r.current);
   const editable = restore || reassign;
   const unresolved = site.owners?.includes('') || site.docIds?.includes('');
-  const warning = unresolved
-    ? reassign ? 'A key had no unique saved source. Check the current owner before accepting it.'
-      : 'A key has no unique source. Make it unique in the library, then review it here, or keep the text literal.'
-    : 'A key changed or belongs to another paper. Check each title before choosing a source.';
+  const context = model.blocks[site.block];
+  const passage = site.possibleQuote && context.kind !== 'table'
+    ? context.text.slice(Math.max(0, site.start - 80), site.start + site.text.length + 60) : site.text;
+  const warning = site.possibleQuote && reassign
+    ? 'This marker may belong to a quotation. Check the passage before linking the source, or keep the text literal.'
+    : !unresolved ? 'A key changed or belongs to another paper. Check each title before choosing a source.'
+    : reassign ? 'A key had no unique saved source. Check the current owner before accepting it.'
+    : 'A key has no unique source. Make it unique in the library, then review it here, or keep the text literal.';
   openStudioModal({
     id: 'ww-review', title: conflict || site.damaged ? 'Review citation' : 'Edit citation', width: '580px',
     render: (body, modal) => {
       body.classList.add('rs-scope', 'ww-review');
       setHtml(body, html`
         <p>Block ${site.block + 1} · Current text</p>
-        <blockquote>${site.text}</blockquote>
+        <blockquote>${passage}</blockquote>
         ${site.damaged && html`<p role="alert">The label was edited by hand. Check the saved details below before replacing the text shown above.</p>`}
         ${site.checkExtent && editable && html`<label>We could not identify the full label. Select the marker and any old display text to replace.
           <textarea data-ww-range readonly rows="4" aria-label="Citation text to replace"></textarea>
