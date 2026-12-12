@@ -27,6 +27,8 @@ export interface QiqqaSnifferState {
   skippedDocIds: Set<string>;
   validatedDocIds: Set<string>;
   query: string;
+  /** Object identity distinguishes repeated searches for the same terms on the same paper. */
+  request?: { libraryId: string; docId: string; query: string };
   loading: boolean;
   candidates: ScholarlySniffCandidate[];
 }
@@ -81,6 +83,8 @@ export async function queryCrossrefCandidates(query: string): Promise<ScholarlyS
 
 export interface QiqqaSnifferCtx {
   snState: QiqqaSnifferState;
+  libraryId: string;
+  isActive: (session: QiqqaSnifferState, docId: string) => boolean;
   docs: DocRecord[];
   getExtra: (d: DocRecord) => DocExtraUserMeta;
   onRerender: () => void;
@@ -90,8 +94,16 @@ export interface QiqqaSnifferCtx {
   onToast: (msg: string) => void;
 }
 
+function invalidateResults(st: QiqqaSnifferState) {
+  st.request = undefined;
+  st.loading = false;
+  st.candidates = [];
+}
+
 export function renderQiqqaBibTexSnifferView(container: HTMLElement, ctx: QiqqaSnifferCtx) {
   const st = ctx.snState;
+  if (st.request && (st.request.libraryId !== ctx.libraryId || st.request.docId !== st.currentDocId ||
+    st.request.query !== st.query)) invalidateResults(st);
   const pool = ctx.docs.filter((d) => {
     if (st.poolHasPdfOnly && d.doc_kind !== 'pdf') return false;
     const isSkipped = st.skippedDocIds.has(d.id);
@@ -114,7 +126,7 @@ export function renderQiqqaBibTexSnifferView(container: HTMLElement, ctx: QiqqaS
     poolIdx = 0;
     if (effectivePool[0]) st.currentDocId = effectivePool[0].id;
     st.query = '';
-    st.candidates = [];
+    invalidateResults(st);
   }
   const doc = effectivePool[poolIdx] ?? ctx.docs[0] ?? null;
   if (!doc) {
@@ -136,7 +148,7 @@ export function renderQiqqaBibTexSnifferView(container: HTMLElement, ctx: QiqqaS
       st.currentDocId = nextDoc.id;
       st.pdfPage = 1;
       st.query = `${nextDoc.title} ${nextDoc.authors_display.split(';')[0] ?? ''}`.trim();
-      st.candidates = [];
+      invalidateResults(st);
     }
     ctx.onRerender();
   };
@@ -258,7 +270,7 @@ export function renderQiqqaBibTexSnifferView(container: HTMLElement, ctx: QiqqaS
           <button class="is-6ee0661 aug-small-btn" id="snf-enrich-doi" title="Run Rust TLS Crossref/OpenAlex/S2/arXiv identifier resolver">Resolve Exact DOI/arXiv</button>
         </div>
 
-        <div class="is-3deebe9">
+        <div id="snf-results" class="is-3deebe9">
           ${
             st.candidates.length === 0
               ? `<div class="is-1da94c8">
@@ -336,13 +348,18 @@ export function renderQiqqaBibTexSnifferView(container: HTMLElement, ctx: QiqqaS
   }
 
   // Selecting text in Upper-Left automatically triggers query update + search!
+  const isCurrent = (request: QiqqaSnifferState['request']) => !!request && st.request === request &&
+    request.docId === doc.id && request.docId === st.currentDocId && request.query === st.query &&
+    request.libraryId === ctx.libraryId && ctx.isActive(st, doc.id);
   const runSniffQuery = async () => {
+    if (!ctx.isActive(st, doc.id) || doc.id !== st.currentDocId || !st.query.trim()) return;
+    const request = { libraryId: ctx.libraryId, docId: doc.id, query: st.query };
+    st.request = request;
     st.loading = true;
+    st.candidates = [];
     ctx.onRerender();
-    const { candidates: remote, error } = await searchCrossref(
-      st.query,
-      ctx.docs.map((d) => d.citekey)
-    );
+    const { candidates: remote, error } = await searchCrossref(request.query, ctx.docs.map((d) => d.citekey));
+    if (!isCurrent(request)) return;
     st.loading = false;
     st.candidates = remote;
     if (error) {
@@ -367,7 +384,7 @@ export function renderQiqqaBibTexSnifferView(container: HTMLElement, ctx: QiqqaS
       st.libraryTargetId = undefined;
       st.currentDocId = prev.id;
       st.query = `${prev.title} ${prev.authors_display.split(';')[0] ?? ''}`.trim();
-      st.candidates = [];
+      invalidateResults(st);
       ctx.onRerender();
     }
   });
@@ -427,6 +444,7 @@ export function renderQiqqaBibTexSnifferView(container: HTMLElement, ctx: QiqqaS
     container.querySelector<HTMLInputElement>(id)?.addEventListener('change', (e) => {
       st.libraryTargetId = undefined;
       st[key] = (e.target as HTMLInputElement).checked;
+      invalidateResults(st);
       ctx.onRerender();
     });
   };
@@ -472,7 +490,12 @@ export function renderQiqqaBibTexSnifferView(container: HTMLElement, ctx: QiqqaS
 
   const qInp = container.querySelector<HTMLInputElement>('#snf-query-input');
   qInp?.addEventListener('input', () => {
+    if (st.query === qInp.value) return;
     st.query = qInp.value;
+    invalidateResults(st);
+    container.querySelector('#snf-results')?.replaceChildren();
+    const button = container.querySelector('#snf-run-search');
+    if (button) button.textContent = 'Search Crossref';
   });
   qInp?.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') void runSniffQuery();
@@ -482,8 +505,10 @@ export function renderQiqqaBibTexSnifferView(container: HTMLElement, ctx: QiqqaS
     ctx.onAutoEnrichDoi(doc, doc.doi || st.query);
   });
 
+  const renderedRequest = st.request;
   container.querySelectorAll<HTMLButtonElement>('[data-snf-import]').forEach((btn) =>
     btn.addEventListener('click', () => {
+      if (!btn.isConnected || st.loading || !isCurrent(renderedRequest)) return;
       const c = st.candidates[Number(btn.dataset.snfImport)];
       if (!c) return;
       doc.title = c.title;

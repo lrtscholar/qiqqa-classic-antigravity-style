@@ -356,6 +356,8 @@ function renderPaneByDockTab(container: HTMLElement, tab: DockTab) {
     case 'sniffer':
       renderQiqqaBibTexSnifferView(container, {
         snState: state.snifferState,
+        libraryId,
+        isActive: (session, id) => state.activeLibraryId === libraryId && state.snifferState === session && state.docs.some((d) => d.id === id),
         docs: state.docs,
         getExtra: getDocExtra,
         onRerender: () => renderWorkspace(),

@@ -302,6 +302,17 @@
 [data-ll-style="1"] #lc-adaptive-stage .q-adaptive-center-host {
   padding: var(--ll-gutter);
 }
+/* The rotated labels need enough rail width for their full line box.
+   The docked-bottom variant uses horizontal buttons and keeps its own sizing. */
+[data-ll-style="1"] #lc-adaptive-stage .side-tab-strip:has([data-lf-tab]):not(.q-sidebar-dock-bottom *) {
+  width: max(27px, calc(22px * var(--q-fs, 1)));
+}
+[data-ll-style="1"] #lc-adaptive-stage .side-tab-btn[data-lf-tab]:not(.q-sidebar-dock-bottom *) {
+  flex: none;
+  min-width: 24px;
+  line-height: 1.25;
+  padding-block: 2px;
+}
 [data-ll-style="1"] :is(#lc-catalog-zone, .zl-left, .zl-right) {
   background-color: var(--ll-paper);
   background-image: var(--ll-paper-grain);

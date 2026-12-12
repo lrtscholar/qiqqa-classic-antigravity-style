@@ -78,6 +78,7 @@ export function renderQiqqaLibraryTab(container: HTMLElement) {
   renderQiqqaLibraryScreen(container, {
     isNovice: state.qConfig.isNovice,
     activeLibrary: activeLib,
+    libraryId,
     allDocs: state.docs,
     catalogLoad: state.nativeCatalogLoad,
     onRetryCatalog: () => void shell.hydrateFromNativeDesktop(true, state.activeLibraryId, true),
@@ -139,9 +140,7 @@ export function renderQiqqaLibraryTab(container: HTMLElement) {
       setToast('Use Home (F1) -> Library Banner -> Delete to remove non-active libraries'),
     onOpenSniffer: (doc) => {
       retainSearchDocument(doc.id);
-      // Pending results from an earlier request must stay with the earlier paper.
-      state.snifferState = { ...state.snifferState, libraryTargetId: doc.id, loading: false, pdfPage: 1 };
-      shell.openSnifferForDoc(doc);
+      shell.openSnifferForDoc(doc, undefined, 'library');
     },
     onOpenAnnotationReportModal: (docs) => void shell.handleGenerateAnnotationReport(docs),
     onOpenExpedition: (doc) => {

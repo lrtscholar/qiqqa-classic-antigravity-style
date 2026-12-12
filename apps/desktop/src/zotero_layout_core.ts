@@ -8,6 +8,7 @@ import type { IconName } from './icons';
 import { creatorsOf, formatItemDate, itemDateSortKey, itemOf, naturalCompare } from './csl_item';
 import { asRecord, loadLocalJson, readLocal, saveLocalJson } from './local_store';
 import type { DocExtraUserMeta } from './qiqqa_doc_extra';
+import { inNoteLibrary } from './note_sources';
 
 export type LibraryLayoutId = 'folio' | 'zotero';
 
@@ -100,6 +101,52 @@ export function toggleSection(p: ZoteroLayoutPrefs, id: ItemPaneSectionId, open?
   const wantOpen = open ?? collapsed;
   if (wantOpen === !collapsed) return p;
   return { ...p, collapsedSections: wantOpen ? p.collapsedSections.filter((s) => s !== id) : [...p.collapsedSections, id] };
+}
+
+/** The treegrid has one selection, unlike Classic's separate checkboxes. */
+export interface TreeSelection {
+  libraryId: string;
+  scope: string;
+  ids: string[];
+  current: string | null;
+  anchor: string | null;
+}
+
+export type TreeGesture = 'only' | 'toggle' | 'range' | 'addRange' | 'all';
+
+export function reconcileTreeSelection(
+  visible: string[], preferred: string, libraryId: string, scope: string, previous?: TreeSelection,
+): TreeSelection {
+  if (!previous || previous.libraryId !== libraryId || previous.scope !== scope) {
+    const current = visible.includes(preferred) ? preferred : visible[0] ?? null;
+    return { libraryId, scope, ids: current ? [current] : [], current, anchor: current };
+  }
+  const keep = new Set(previous.ids);
+  const ids = visible.filter((id) => keep.has(id));
+  const current = previous.current && ids.includes(previous.current) ? previous.current : ids[0] ?? null;
+  const anchor = previous.anchor && ids.includes(previous.anchor) ? previous.anchor : current;
+  return { libraryId, scope, ids, current, anchor };
+}
+
+/** Keep the range origin fixed while Shift moves its other end. New
+ * selections replace the previous range unless Ctrl/Cmd is also held. */
+export function selectTreeRows(visible: string[], before: TreeSelection, id: string, gesture: TreeGesture): TreeSelection {
+  if (!visible.includes(id)) return before;
+  if (gesture === 'only') return { ...before, ids: [id], current: id, anchor: id };
+  if (gesture === 'all') return { ...before, ids: [...visible], current: id, anchor: before.anchor ?? id };
+  const picked = new Set(gesture === 'range' ? [] : before.ids);
+  if (gesture === 'toggle') {
+    if (picked.has(id)) picked.delete(id);
+    else picked.add(id);
+    const ids = visible.filter((key) => picked.has(key));
+    const current = picked.has(id) ? id : before.current && picked.has(before.current) ? before.current : ids[0] ?? null;
+    return { ...before, ids, current, anchor: current };
+  }
+  const anchor = before.anchor && visible.includes(before.anchor) ? before.anchor : id;
+  const a = visible.indexOf(anchor);
+  const b = visible.indexOf(id);
+  for (let i = Math.min(a, b); i <= Math.max(a, b); i++) picked.add(visible[i]);
+  return { ...before, ids: visible.filter((key) => picked.has(key)), current: id, anchor };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -253,15 +300,19 @@ export function hasChildRows(d: DocRecord, notes: LinkedNote[]): boolean {
   return d.doc_kind !== 'vanilla' || notes.length > 0;
 }
 
-/** Notes in the notes vault linked to each paper (by the note's docId), from the saved vault. */
-export function linkedNotesIndex(vaultJson: string | null): Map<string, LinkedNote[]> {
+/** Only the owning library may resolve a child. Older unscoped notes use
+ * the shared Notes policy, which also excludes unowned clipboard excerpts. */
+export function linkedNotesIndex(vaultJson: string | null, libraryId?: string): Map<string, LinkedNote[]> {
   const out = new Map<string, LinkedNote[]>();
   if (!vaultJson) return out;
   try {
-    const v = JSON.parse(vaultJson) as { obsidian?: { notes?: { id?: unknown; title?: unknown; frontmatter?: { docId?: unknown } }[] } };
+    type StoredNote = NonNullable<Parameters<typeof inNoteLibrary>[0]> & { title?: unknown };
+    const v = JSON.parse(vaultJson) as { obsidian?: { notes?: StoredNote[] } };
     for (const n of v.obsidian?.notes ?? []) {
-      const docId = n.frontmatter?.docId;
-      if (typeof docId !== 'string' || !docId || typeof n.id !== 'string') continue;
+      const docId = n?.frontmatter?.docId;
+      if (typeof docId !== 'string' || !docId || typeof n.id !== 'string' || !n.id) continue;
+      if (!inNoteLibrary(n, libraryId)) continue;
+      if (n.capturedPapers && !n.capturedPapers.some((p) => p.docId === docId)) continue;
       const list = out.get(docId) ?? [];
       list.push({ id: n.id, title: typeof n.title === 'string' ? n.title : '' });
       out.set(docId, list);
@@ -273,8 +324,8 @@ export function linkedNotesIndex(vaultJson: string | null): Map<string, LinkedNo
 }
 
 /** The current vault's linked notes (read from local storage). */
-export function loadLinkedNotesIndex(): Map<string, LinkedNote[]> {
-  return linkedNotesIndex(readLocal('folio_knowledge_suites_v1'));
+export function loadLinkedNotesIndex(libraryId: string): Map<string, LinkedNote[]> {
+  return linkedNotesIndex(readLocal('folio_knowledge_suites_v1'), libraryId);
 }
 
 /** The Creator column: "Family", "Family and Family" or "Family et al." (authors, else editors). */
