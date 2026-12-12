@@ -13,6 +13,7 @@ import { writingCatalog } from '../../src/research_writing_core.ts';
 import { buildQuickWordFile } from '../../src/word_browser.ts';
 import { pinWordReferences, wordCitationPlan } from '../../src/word_citation_plan.ts';
 import { reformatWordReferences } from '../../src/word_citations.ts';
+import { importedWordDraft } from '../../src/word_import.ts';
 import { reviewedWord } from '../../src/word_review.ts';
 import { clipWordBlocks, wordPasteReferences, writerToWord } from '../../src/word_transfer.ts';
 import { bindCitations } from '../../src/writing_bindings.ts';
@@ -31,8 +32,70 @@ const model = (...texts: string[]): WordDocumentModelDto => ({
 });
 const xml = async (bytes: Uint8Array) => new TextDecoder().decode((await readZip(bytes)).get('word/document.xml'));
 const rename = [{ from: key, to: 'Changed2025', docId: first.id }];
+const reassigned = [{ ...first, citekey: 'Changed2025' }, second,
+  { ...SEED_DOCUMENTS.find((d) => d.id === 'doc-asreview')!, citekey: key }];
 const page = { locatorType: 'page', locatorValue: '7', prefix: '', suffix: '', suppressAuthor: false };
 const cluster = (prefix: string, suffix = '') => ({ narrative: false, items: [{ ...page, prefix, suffix }] });
+
+test('matched standalone placeholders acquire an immutable identity before Reformat, even through a bulk edit', () => {
+  for (const spelling of ['{' + key + '}', '{@' + key + '}']) {
+    for (const append of [true, false]) {
+      const incoming = model('Compare ' + spelling + '.');
+      const doc = importedWordDraft(model('Before.'), incoming, append, true);
+      const block = doc.blocks.at(-1)!;
+      assert.ok(block.kind === 'paragraph');
+      pinWordReferences(doc, docs);
+      pinWordReferences(doc, docs);
+      assert.equal(block.formatted?.length, 1);
+      assert.deepEqual(block.formatted?.[0].docIds, [first.id]);
+      assert.equal(wordCitationPlan(doc, docs).cited.length, 0);
+      assert.equal(wordCitationPlan(doc, docs, true).cited[0].id, first.id);
+      const current = structuredClone(doc);
+      assert.equal(reformatWordReferences(current, docs, 'ieee'), 1);
+      assert.ok(wordCitationPlan(current, docs).spans[0].text.includes(marker));
+      setWordText(block, 'Now ' + spelling + ' in this passage.');
+      pinWordReferences(doc, reassigned);
+      assert.deepEqual(block.formatted?.[0].docIds, [first.id]);
+      for (const placeholders of [false, true]) {
+        const plan = wordCitationPlan(doc, reassigned, placeholders);
+        assert.deepEqual(plan.issues, [key]);
+        assert.deepEqual(plan.cited, []);
+        assert.deepEqual(plan.unresolved[0].owners, [first.id]);
+      }
+      assert.equal(reformatWordReferences(doc, reassigned, 'ieee'), 0);
+      const repaired = reviewedWord(doc, wordCitationPlan(doc, reassigned).unresolved[0], reassigned, 'original', true)!;
+      assert.deepEqual(wordCitationPlan(repaired, reassigned).cited, [reassigned[0]]);
+      const literal = importedWordDraft(model('Before.'), incoming, append, false);
+      pinWordReferences(literal, docs);
+      assert.equal(reformatWordReferences(literal, reassigned, 'ieee'), 0);
+      assert.equal(literal.blocks.at(-1)?.formatted, undefined);
+    }
+  }
+  const ambiguous = model('Compare {' + key + '}.');
+  pinWordReferences(ambiguous, [...docs, reassigned[2]]);
+  assert.deepEqual(wordCitationPlan(ambiguous, docs, true).issues, [key]);
+  assert.equal(reformatWordReferences(ambiguous, docs, 'ieee'), 0);
+});
+
+test('whitespace, soft breaks, comments, nested options and later TeX arguments are never placeholders', () => {
+  const tag = '{' + key + '}';
+  const calls = [
+    '\\texttt\n' + tag, '\\href{https://example.org} ' + tag, '\\href \r\n {https://example.org}\n' + tag,
+    '\\custom*[one {]} two]\n{first {nested}} \t ' + tag, '\\textit % explain\n ' + tag,
+    '\\cmd{first}\n[second] \n ' + tag, '\\texttt{soft\nbreak ' + tag + '}', '\\' + tag,
+    'inline' + tag, tag + 'suffix', '{{' + key + '}}', '“' + tag + '”', '\x60' + tag + '\x60',
+  ].join(', ');
+  const doc = model(calls + ' then ' + tag + '.');
+  pinWordReferences(doc, docs);
+  assert.equal(doc.blocks[0].formatted?.length, 1);
+  assert.equal(reformatWordReferences(doc, docs, 'ieee'), 1);
+  assert.equal((doc.blocks[0] as { text: string }).text, calls + ' then [1] ' + marker + '.');
+  const writer = { ...createDefaultState(docs).writer, bodyMarkdown: '\\texttt\n' + tag + ' then ' + tag + '.',
+    abstractText: '', title: '', authors: '', affiliation: '' };
+  const copy = { title: '', blocks: writerToWord(writer) };
+  assert.equal(reformatWordReferences(copy, docs, 'ieee'), 1);
+  assert.equal((copy.blocks[1] as { text: string }).text, tag + ' then [1] ' + marker + '.');
+});
 
 for (const pageEnd of [2, 5]) test('a page-two clip keeps one editable locator in all Word handoffs, end=' + pageEnd, async () => {
   const clip = addClip(createClipStackState(), {

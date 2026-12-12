@@ -41,7 +41,7 @@ export function previewWordImport(current: WordDocumentModelDto, incoming: WordD
           <h2>${incoming.title || 'Untitled document'}</h2>
           ${first && first.kind !== 'table' && html`<blockquote>${first.text.slice(0, 230)}${first.text.length > 230 ? '…' : ''}</blockquote>`}
           <p>Quick Word imports text and simple tables. Comments, media, layout, change history and some formatting won’t carry over. Your original file stays unchanged.</p>
-          ${hasMarkers && html`<label><input type="checkbox" data-ww-resolve> Match citation markers such as [@key] to this library</label>`}
+          ${hasMarkers && html`<label><input type="checkbox" data-ww-resolve> Match [@key] citations and {key} placeholders to this library</label>`}
           <p>Append to <strong>${current.title || 'Untitled document'}</strong> or replace that draft. Save a copy first if you want to keep it separately.</p>
           <div class="rs-actions">
             <button class="rs-button" data-ww-cancel>Cancel</button>

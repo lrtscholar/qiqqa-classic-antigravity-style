@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import type { Page } from '@playwright/test';
-import { readZip } from '../src/ooxml_zip';
-import { boot, expect, runPaletteAction, test } from './fixtures';
+import { buildZip, readZip } from '../src/ooxml_zip';
+import { boot, clickToolbarButton, expect, runPaletteAction, test } from './fixtures';
 
 const word = 'folio_word_doc_v8:default';
 const office = 'folio_office_stats_lab_v1:default';
@@ -68,6 +68,38 @@ async function rename(page: Page, reuse = false) {
     await expect(input).toHaveValue(key);
   }
 }
+
+test('a matched DOCX placeholder keeps the saved paper when an inspector edit reassigns its key', async ({ page, pageErrors }) => {
+  await start(page);
+  await runPaletteAction(page, 'Open Built-In Word');
+  const text = 'Compare {' + key + '}.';
+  const buffer = Buffer.from(buildZip([{ name: 'word/document.xml', data:
+    '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>' +
+    '<w:p><w:r><w:t>' + text + '</w:t></w:r></w:p></w:body></w:document>' }]));
+  const picker = page.waitForEvent('filechooser');
+  await page.locator('[data-wact=open-docx]').click();
+  await (await picker).setFiles({ name: 'Research.docx', buffer,
+    mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' });
+  await page.locator('[data-ww-resolve]').check();
+  await page.locator('[data-ww-replace]').click();
+  await expect(field(page)).toHaveValue(text);
+  expect((await draft(page)).blocks[0].formatted?.[0]).toMatchObject({ docIds: ['doc-fsrs'], text: '{' + key + '}' });
+  await rename(page, true);
+  await runPaletteAction(page, 'Open Qiqqa InCite Citation Manager');
+  await clickToolbarButton(page, '#inc-reformat');
+  await expect(page.locator('#status-toast')).toContainText('Check @' + key);
+  expect((await draft(page)).blocks[0].text).toBe(text);
+  await runPaletteAction(page, 'Open Built-In Word');
+  await page.locator('[data-ww-warnings]').click();
+  await page.locator('[data-ww-review]').first().click();
+  await expect(page.locator('#ww-review')).toContainText('Stochastic Shortest Path');
+  await page.locator('[data-ww-choice=original]').click();
+  await expect(field(page)).toHaveValue('Compare [@Changed2025].');
+  const output = await download(page);
+  expect(output).toContain('Stochastic Shortest Path');
+  expect(output).not.toMatch(/ASReview/i);
+  expect(pageErrors).toEqual([]);
+});
 
 for (const target of ['direct', 'project', 'picker']) test('a bulleted clip exports just its reviewed page via ' + target,
   async ({ page, pageErrors }) => {

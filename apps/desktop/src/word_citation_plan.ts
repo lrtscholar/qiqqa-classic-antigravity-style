@@ -1,7 +1,7 @@
 // The editor knows which text came from a source. Build exact UTF-16 ranges
 // here, before those origins disappear in the Rust WordDocumentModel.
 import type { DocRecord, WordBlockDto, WordDocumentModelDto } from './bridge';
-import { locatorValue, writingInlineParts, writingLines, writingQuotes, WRITER_KEY } from './writing_citations';
+import { commandArguments, locatorValue, writingInlineParts, writingLines, writingQuotes, WRITER_KEY } from './writing_citations';
 import { isChapterSource } from './source_metadata';
 import { overlaps, sliceCaptures, verifiedCaptures, wordMarkerTokens, type TextRange, type WordCluster } from './writing_ranges';
 
@@ -27,30 +27,6 @@ export interface WordCitationPlan {
   unresolved: (WordSite & { block: number; name: string })[];
   spans: (WordCitationSpan & { kind: WordSite['kind'] })[];
   order: Map<string, number>;
-}
-
-/** Standalone {key} is InCite syntax. TeX arguments, including nested
- * braces, optional arguments and starred commands, belong to the author. */
-function commandArguments(body: string): TextRange[] {
-  const ranges: TextRange[] = [];
-  const command = /\\[A-Za-z@]+\*?[ \t]*/g;
-  for (let m = command.exec(body); m; m = command.exec(body)) {
-    let pos = command.lastIndex;
-    while (body[pos] === '[' || body[pos] === '{') {
-      const open = body[pos++], close = open === '{' ? '}' : ']';
-      let depth = 1;
-      while (depth && pos < body.length && body[pos] !== '\n') {
-        const token = body[pos++];
-        if (token === '\\' && pos < body.length) pos++;
-        else if (token === open) depth++;
-        else if (token === close) depth--;
-      }
-      if (open === '[') while (body[pos] === ' ' || body[pos] === '\t') pos++;
-    }
-    if (pos > command.lastIndex) ranges.push({ start: m.index, text: body.slice(m.index, pos) });
-    command.lastIndex = pos;
-  }
-  return ranges;
 }
 
 /** An InCite display label is data. A quotation mark, backtick, TeX
@@ -97,6 +73,7 @@ function candidates(block: WordBlockDto, placeholders: boolean, context = wordCo
   if (block.kind === 'quote' || block.kind === 'table' || block.generatedList) return [];
   const body = block.text;
   const { text, captures: captured, quotes } = context;
+  const inspectPlaceholders = placeholders || Array.isArray(block.formatted) && block.formatted.some((r) => r?.markerOnly);
   const frozen: TextRange[] = [...captured, ...quotes, ...commandArguments(text)];
   const hits: WordSite[] = [];
   for (const { raw, syntax, start, code } of writingLines(text, captured)) {
@@ -115,8 +92,8 @@ function candidates(block: WordBlockDto, placeholders: boolean, context = wordCo
             keys: part.citations.map((c) => c.key), ...(cluster && { cluster }) });
         }
       } else if (part.kind === 'text') {
-        if (!placeholders) continue;
-        for (const match of part.text.matchAll(/(?<![\\{])\{(@?)([A-Za-z0-9_:-]+)\}(?!\})/g)) {
+        if (!inspectPlaceholders) continue;
+        for (const match of part.text.matchAll(/(?<![\p{L}\p{N}_\\{])\{(@?)([A-Za-z0-9_:-]+)\}(?![\p{L}\p{N}_}])/gu)) {
           if (!match[1] && /^\d+$/.test(match[2])) continue;
           hits.push({ kind: 'placeholder', start: part.start + match.index!, text: match[0], keys: [match[2]] });
         }
@@ -160,12 +137,14 @@ function candidates(block: WordBlockDto, placeholders: boolean, context = wordCo
     // citation after one of its document ids has been removed or reassigned.
     frozen.push(ref);
   }
-  for (const hit of hits) if (hit.kind === 'author' && pinned.size) {
+  for (const hit of hits) if (pinned.size) {
     const owners = wordMarkerTokens(hit).map((token) => pinned.get(token.start + token.text));
     hit.owners = owners.map((entry) => entry?.id);
     if (owners.length === 1 && owners[0]?.source) hit.source = owners[0].source;
   }
-  return [...generated, ...hits.filter((hit) => !overlaps(frozen, hit.start, hit.start + hit.text.length))]
+  return [...generated, ...hits.filter((hit) =>
+    (placeholders || hit.kind !== 'placeholder' || hit.owners?.[0] !== undefined) &&
+    !overlaps(frozen, hit.start, hit.start + hit.text.length))]
     .sort((a, b) => a.start - b.start);
 }
 
@@ -186,9 +165,17 @@ export function pinWordReferences(model: WordDocumentModelDto, library: DocRecor
   const contexts = wordContexts(model.blocks);
   for (const [i, block] of model.blocks.entries()) {
     if (block.formatted !== undefined && !Array.isArray(block.formatted)) continue;
-    for (const site of candidates(block, false, contexts[i])) {
-      if (site.kind !== 'author' || site.owners?.every((id) => id !== undefined)) continue;
+    for (const site of candidates(block, true, contexts[i])) {
+      if (site.kind === 'generated' || site.owners?.every((id) => id !== undefined)) continue;
       const ids = site.keys.map((key) => byKey.get(key.toLowerCase())?.id);
+      if (site.kind === 'placeholder') {
+        // Matching stores the identity now, while conversion remains an
+        // explicit InCite action. An ambiguous key cannot gain an owner
+        // silently just because the library changes after matching.
+        (block.formatted ??= []).push({ start: site.start, text: site.text, keys: site.keys,
+          docIds: [ids[0] ?? ''], markerOnly: true });
+        continue;
+      }
       if (!site.owners?.some((id) => id !== undefined) && ids.every((id): id is string => !!id)) {
         (block.formatted ??= []).push({ start: site.start, text: site.text, keys: site.keys, docIds: ids, markerOnly: true });
       } else {
@@ -219,7 +206,8 @@ export function wordMarkerCopy(model: WordDocumentModelDto) {
     delete block.formatted;
     delete block.captured;
   }
-  return stripped && stripped !== model && sites.some((s) => s.some((site) => !site.damaged)) ? wordWithoutList(copy)! : copy;
+  return stripped && stripped !== model && sites.some((s) => s.some((site) =>
+    !site.damaged && site.kind !== 'placeholder')) ? wordWithoutList(copy)! : copy;
 }
 
 export function canFormatWordReference(block: WordBlockDto, start: number, text: string, context?: ReturnType<typeof wordContexts>[number]) {
@@ -252,6 +240,13 @@ export function wordCitationPlan(
   const contexts = wordContexts(model.blocks);
   model.blocks.forEach((block, index) => {
     for (const site of candidates(block, placeholders, contexts[index])) {
+      // A still-valid placeholder is not a formatted citation until the
+      // author chooses Reformat. A changed owner must be reviewable here.
+      if (!placeholders && site.kind === 'placeholder') {
+        const id = site.owners?.[0];
+        const current = byKey.get(site.keys[0].toLowerCase())?.id;
+        if (id === undefined || (current ?? '') === id) continue;
+      }
       const found: DocRecord[] = [];
       for (const [i, name] of site.keys.entries()) {
         const doc = byKey.get(name.toLowerCase());

@@ -30,6 +30,54 @@ export interface WritingLine {
 
 export const WRITER_KEY = /^[A-Za-z0-9_:-]+$/;
 
+/** A standalone {key} is InCite syntax. TeX commands may separate any of
+ * their arguments with spaces, comments or a soft break. Read balanced
+ * groups in order, without interpreting arbitrary TeX or expanding macros. */
+export function commandArguments(body: string): TextRange[] {
+  const ranges: TextRange[] = [];
+  const command = /\\(?:([A-Za-z@]+)\*?|[\s\S])/g;
+  function skipSpace(at: number) {
+    let breaks = 0;
+    while (at < body.length) {
+      const c = body[at];
+      if (c === '%') {
+        const next = body.indexOf('\n', at);
+        if (next < 0) return body.length;
+        at = next + 1;
+        continue;
+      }
+      if (!/\s/.test(c) || c === '\n' && ++breaks === 2) break;
+      ++at;
+    }
+    return at;
+  }
+  for (let m = command.exec(body); m; m = command.exec(body)) {
+    if (!m[1]) continue; // Includes an escaped backslash.
+    const limit = /^(?:text(?:tt|it|bf|rm|sf|sc|sl|up|normal)|emph|url|label|ref|cite[pt]?|parencite|autocite|textcite)$/.test(m[1])
+      ? 1 : /^(?:href|frac|textcolor)$/.test(m[1]) ? 2 : Infinity;
+    let args = 0, pos = command.lastIndex;
+    while (args < limit) {
+      const start = skipSpace(pos);
+      const open = body[start];
+      if (open !== '[' && open !== '{') break;
+      if (open === '{') args++;
+      const closes = [open === '[' ? ']' : '}'];
+      pos = start + 1;
+      while (pos < body.length && closes.length) {
+        const token = body[pos++];
+        const close = closes.at(-1);
+        if (token === '\\' && pos < body.length) pos++;
+        else if (token === '{') closes.push('}');
+        else if (token === '[' && close === ']') closes.push(']');
+        else if (token === close) closes.pop();
+      }
+    }
+    if (pos > command.lastIndex) ranges.push({ start: m.index, text: body.slice(m.index, pos) });
+    command.lastIndex = pos;
+  }
+  return ranges;
+}
+
 /** Parse the end of one authored citation. Studio appends a parenthetical
  * locator, whereas Clipboard Stack puts it inside the closing bracket.
  * Offsets include that bracket, so neither a bare key nor a cluster can

@@ -594,12 +594,14 @@ test('a chart jump targets the selected occurrence for review and refuses a stal
 
 test('Reformat Document distinguishes standalone placeholders from command arguments', async ({ page, pageErrors }) => {
   await start(page);
-  const calls = '\\texttt{ye2022stochastic}, \\cite{ye2022stochastic}, \\cite[p. 2]{ye2022stochastic}';
+  const calls = '\\texttt{ye2022stochastic}, \\cite{ye2022stochastic}, \\cite[p. 2]{ye2022stochastic}, ' +
+    '\\texttt\n{ye2022stochastic}, \\href{https://example.org} {ye2022stochastic}';
   await field(page).fill(calls + ' and {ye2022stochastic}.');
   await expect.poll(async () => (await draft(page))?.blocks[0]?.text).toContain('and {ye2022stochastic}');
   await runPaletteAction(page, 'Open Qiqqa InCite Citation Manager');
   await clickToolbarButton(page, '#inc-reformat');
-  await expect.poll(async () => (await draft(page)).blocks[0].formatted?.length).toBe(1);
+  await expect.poll(async () => (await draft(page)).blocks[0].text).toContain(marker + '.');
+  expect((await draft(page)).blocks[0].formatted).toHaveLength(1);
   const saved = (await draft(page)).blocks[0].text;
   expect(saved).toContain(calls + ' and ');
   expect(saved).toContain(marker + '.');

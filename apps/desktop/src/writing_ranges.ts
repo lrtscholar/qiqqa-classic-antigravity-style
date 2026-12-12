@@ -387,13 +387,23 @@ function wordUndo(event: Event, block: WordSnapshot, next: string, edit?: Replac
   }
 }
 
-/** A grouped citation is a presentation choice. Its unchanged @tokens own
+interface WordSpelling { start: number; text: string; key: string }
+
+function* wordSpellings(body: string): Generator<WordSpelling> {
+  for (const m of body.matchAll(/\{([A-Za-z0-9_:-]+)\}|@([A-Za-z0-9_:-]+)/g)) {
+    yield { start: m.index!, text: m[0], key: m[1] ?? m[2] };
+  }
+}
+
+/** A grouped citation is a presentation choice. Its unchanged tokens own
  * the source IDs even while punctuation or quoting disables the group. */
 export function wordMarkerTokens(ref: Pick<GeneratedReference, 'start' | 'text' | 'keys' | 'docIds' | 'source'>): GeneratedReference[] {
-  const matches = [...ref.text.matchAll(/@[A-Za-z0-9_:-]+/g)];
-  if (matches.length !== ref.keys.length || !matches.every((m, i) => m[0] === '@' + ref.keys[i])) return [];
+  const suffix = ref.keys.map((key) => '[@' + key + ']').join(' ');
+  const offset = ref.text.endsWith(' ' + suffix) ? ref.text.length - suffix.length : 0;
+  const matches = [...wordSpellings(ref.text.slice(offset))];
+  if (matches.length !== ref.keys.length || !matches.every((m, i) => m.key === ref.keys[i])) return [];
   return matches.map((m, i) => ({
-    start: ref.start + m.index!, text: m[0], markerOnly: true, keys: [ref.keys[i]],
+    start: ref.start + offset + m.start, text: m.text, markerOnly: true, keys: [ref.keys[i]],
     docIds: [ref.docIds?.[i] ?? ''], ...(ref.source && ref.keys.length === 1 && { source: ref.source }),
   }));
 }
@@ -402,41 +412,42 @@ export function wordMarkerTokens(ref: Pick<GeneratedReference, 'start' | 'text' 
 // minimal string diff trims a coincidentally identical part of a key.
 function survivingWordTokens(before: string, after: string) {
   function positions(body: string) {
-    const byName = new Map<string, number[]>();
-    for (const m of body.matchAll(/@[A-Za-z0-9_:-]+/g)) {
-      const name = m[0].toLowerCase();
+    const byName = new Map<string, WordSpelling[]>();
+    for (const m of wordSpellings(body)) {
+      const name = m.key.toLowerCase();
       const offsets = byName.get(name) ?? [];
-      offsets.push(m.index!);
+      offsets.push(m);
       byName.set(name, offsets);
     }
     return byName;
   }
-  const locations = new Map<number, number>();
+  const locations = new Map<number, WordSpelling>();
   const current = positions(after);
   const embedded = after.indexOf(before);
   const unique = embedded >= 0 && embedded === after.lastIndexOf(before);
   for (const [name, prior] of positions(before)) {
     const next = current.get(name);
-    if (unique) prior.forEach((start) => locations.set(start, embedded + start));
-    else if (next?.length === prior.length) prior.forEach((start, i) => locations.set(start, next[i]));
+    if (unique) prior.forEach((m) => locations.set(m.start, { ...m, start: embedded + m.start }));
+    else if (next?.length === prior.length) prior.forEach((m, i) => locations.set(m.start, next[i]));
   }
   return locations;
 }
 
-function moveWordTokens(ref: GeneratedReference, after: string, edits: Replacement[], recover: (start: number, token: string) => number) {
+function moveWordTokens(ref: GeneratedReference, after: string, edits: Replacement[], recover: (start: number, key: string) => WordSpelling | undefined) {
   const kept: GeneratedReference[] = [];
   for (const token of wordMarkerTokens(ref)) {
     const end = token.start + token.text.length;
-    let start = token.start;
+    let start = token.start, spelling = token.text, key = token.keys[0];
     for (const e of edits) {
       if (e.start >= end) break;
       if (e.end <= token.start) { start += e.replacement.length - (e.end - e.start); continue; }
-      start = recover(token.start, token.text);
+      const found = recover(token.start, key);
+      start = found?.start ?? -1;
+      if (found) { spelling = found.text; key = found.key; }
       break;
     }
-    const text = after.slice(start, start + token.text.length);
-    if (start >= 0 && text.toLowerCase() === token.text.toLowerCase()) {
-      kept.push({ ...token, start, text, keys: [text.slice(1)] });
+    if (start >= 0 && after.startsWith(spelling, start)) {
+      kept.push({ ...token, start, text: spelling, keys: [key] });
     }
   }
   return kept;
@@ -504,13 +515,13 @@ export function setWordText(
   if (block.formatted) {
     const renames: readonly WordRename[] = !rename ? [] : 'from' in rename ? [rename] : rename;
     const moved: GeneratedReference[] = [];
-    let retained: Map<number, number> | undefined;
+    let retained: Map<number, WordSpelling> | undefined;
     const uncertain = new Set<string>();
     const recover = (start: number, token?: string) => {
-      if (transfer) return -1;
+      if (transfer) return;
       const match = (retained ??= survivingWordTokens(prior, next)).get(start);
       if (match === undefined && token) uncertain.add(token.toLowerCase());
-      return match ?? -1;
+      return match;
     };
     if (Array.isArray(block.formatted)) for (const ref of block.formatted) {
       if (!Number.isSafeInteger(ref?.start) || ref.start < 0 || !ref.text || !Array.isArray(ref.keys) ||
@@ -531,7 +542,7 @@ export function setWordText(
           // Wrapping an intact cluster (including its label) in punctuation
           // is not an edit to that label. Keep its immutable IDs and options.
           const marker = ref.text.lastIndexOf('[@') + 1;
-          let at = marker ? recover(ref.start + marker) - marker : -1;
+          let at = marker ? (recover(ref.start + marker)?.start ?? -1) - marker : -1;
           if (at < 0 && !transfer && !ref.damaged && edits.some((e) => e.replacement.includes('@')) &&
               prior.indexOf(ref.text) === prior.lastIndexOf(ref.text)) {
             const first = next.indexOf(ref.text);
@@ -556,10 +567,10 @@ export function setWordText(
       const occupied = new Set(moved.flatMap((ref) => wordMarkerTokens(ref).map((token) => token.start)));
       let shift = 0;
       for (const edit of edits) {
-        for (const m of edit.replacement.matchAll(/@[A-Za-z0-9_:-]+/g)) {
-          const start = edit.start + shift + m.index!;
-          if (uncertain.has(m[0].toLowerCase()) && !occupied.has(start)) {
-            moved.push({ start, text: m[0], keys: [m[0].slice(1)], docIds: [], markerOnly: true });
+        for (const m of wordSpellings(edit.replacement)) {
+          const start = edit.start + shift + m.start;
+          if (uncertain.has(m.key.toLowerCase()) && !occupied.has(start)) {
+            moved.push({ start, text: m.text, keys: [m.key], docIds: [], markerOnly: true });
           }
         }
         shift += edit.replacement.length - (edit.end - edit.start);
