@@ -209,9 +209,12 @@ test('local queue plays only on request, meters real audio, seeks and forgets al
   await expect(ui.getByLabel('Show levels')).toBeDisabled();
   expectAccessible(await audit(page), 'Local playback');
   await page.keyboard.press('Escape');
-  await expect(ui).toHaveCount(0);
-  await expect(page.locator('[data-ff-play]')).toHaveText('Pause');
-  await page.locator('[data-ff-play]').click();
+  // Escape clears [open] before the close event removes the room and
+  // its player. Continue with the same track on Home after cleanup.
+  await expect(page.locator('dialog.ff-room')).toHaveCount(0);
+  const homePlay = page.locator('[data-hub-card="quotes"] [data-ff-play]');
+  await expect(homePlay).toHaveText('Pause');
+  await homePlay.click();
   await expect.poll(count).toBe(0);
   await enter(page);
   await expect(ui.locator('[data-fr-queue] option')).toHaveCount(2);
