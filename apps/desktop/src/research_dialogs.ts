@@ -21,14 +21,16 @@ interface FormOptions {
   render?: (form: HTMLFormElement, close: () => void) => void;
   submit: (data: FormData, form: HTMLFormElement) => boolean | Promise<boolean>;
   afterSave?: () => void;
+  onClose?: () => void;
 }
 
 export function studioForm(studio: Studio, opts: FormOptions): void {
   openStudioModal({
-    id: 'rs-editor', title: opts.title, width: '570px',
+    id: 'rs-editor', title: opts.title, width: '570px', onClose: opts.onClose,
     render: (body, modal) => {
       body.classList.add('rs-scope', 'rs-dialog');
       body.dataset.accent = studio.layout.accent;
+      body.dataset.typeSize = studio.layout.typeSize;
       setHtml(body, html`<form class="rs-form">
         ${opts.body}
         <p data-rs-error role="alert" class="rs-error" hidden></p>
@@ -108,34 +110,73 @@ export function projectEditor(studio: Studio, create = false, suggestion = ''): 
   });
 }
 
-export function layoutEditor(studio: Studio): void {
+export function layoutEditor(studio: Studio, root: HTMLElement): void {
   const { layout } = studio;
-  const choice = (name: 'layout' | 'accent', key: string, label: string) => html`
+  const original = { ...layout };
+  const preferences = (data: FormData): ResearchLayout => ({
+    home: data.has('home'), showTasks: data.has('showTasks'), showChart: data.has('showChart'), compact: data.has('compact'),
+    navigation: field(data, 'navigation') as ResearchLayout['navigation'], typeSize: field(data, 'typeSize') as ResearchLayout['typeSize'],
+    accent: field(data, 'accent') as ResearchLayout['accent'], layout: field(data, 'layout') as ResearchLayout['layout'],
+  });
+  const preview = (next: ResearchLayout) => {
+    root.dataset.accent = next.accent;
+    root.dataset.navigation = next.navigation;
+    root.dataset.typeSize = next.typeSize;
+    root.dataset.compact = String(next.compact);
+    const dashboard = root.querySelector<HTMLElement>('[data-arrangement]');
+    if (dashboard) dashboard.dataset.arrangement = next.layout;
+  };
+  const choice = (name: 'layout' | 'accent' | 'navigation' | 'typeSize', key: string, label: string) => html`
     <label class="rs-choice" data-tone="${key}">
       <input type="radio" name="${name}" value="${key}" ${layout[name] === key ? 'checked' : ''}>
-      ${name === 'accent' && html`<span class="rs-swatch" aria-hidden="true"></span>`}${label}
+      ${name === 'accent' && html`<span class="rs-swatch" aria-hidden="true"></span>`}
+      ${name === 'navigation' && html`<span aria-hidden="true" class="rs-nav-sample"></span>`}${label}
     </label>`;
   studioForm(studio, {
     title: 'Customize Research Studio', save: 'Apply layout',
-    body: html`<fieldset><legend>Dashboard layout</legend><div class="rs-choice-row">
+    body: html`<fieldset><legend>Navigation</legend><div class="rs-choice-row">
+      ${choice('navigation', 'tabs', 'Top tabs')}${choice('navigation', 'sidebar', 'Left sidebar')}
+    </div><small>The sidebar switches to tabs in narrow windows.</small></fieldset>
+    <fieldset><legend>Dashboard layout</legend><div class="rs-choice-row">
       ${choice('layout', 'balanced', 'Balanced')}${choice('layout', 'reading', 'Library first')}${choice('layout', 'focus', 'Focus first')}
     </div></fieldset>
     <fieldset><legend>Studio color</legend><div class="rs-choice-row">
       ${choice('accent', 'spruce', 'Spruce')}${choice('accent', 'blue', 'Ink blue')}
       ${choice('accent', 'plum', 'Mulberry')}${choice('accent', 'clay', 'Clay')}
+      ${choice('accent', 'ocean', 'Deep ocean')}
     </div></fieldset>
+    <fieldset><legend>Text size</legend><div class="rs-choice-row">
+      ${choice('typeSize', 'standard', 'Standard')}${choice('typeSize', 'large', 'Large')}
+    </div></fieldset>
+    <label class="rs-check"><input name="compact" type="checkbox" ${layout.compact ? 'checked' : ''}> Use compact spacing</label>
     <label class="rs-check"><input name="showChart" type="checkbox" ${layout.showChart ? 'checked' : ''}> Show the library chart</label>
     <label class="rs-check"><input name="showTasks" type="checkbox" ${layout.showTasks ? 'checked' : ''}> Show Home tasks</label>
     <label class="rs-check"><input name="home" type="checkbox" ${layout.home ? 'checked' : ''}> Open Research Studio when Folio starts</label>`,
-    submit: async (data, form) => {
-      const ok = saveResearchLayout({
-        home: data.has('home'), showTasks: data.has('showTasks'), showChart: data.has('showChart'),
-        accent: field(data, 'accent') as ResearchLayout['accent'], layout: field(data, 'layout') as ResearchLayout['layout'],
+    render: (form) => {
+      form.addEventListener('change', () => {
+        const next = preferences(new FormData(form));
+        const dialog = form.closest<HTMLElement>('.rs-dialog');
+        if (dialog) dialog.dataset.accent = next.accent;
+        preview(next);
       });
-      if (!ok) formError(form, 'Could not save the layout.');
-      return ok;
     },
-    afterSave: studio.refresh,
+    submit: (data, form) => {
+      const next = preferences(data);
+      if (!saveResearchLayout(next)) {
+        formError(form, 'Could not save the layout.');
+        return false;
+      }
+      Object.assign(layout, next);
+      return true;
+    },
+    onClose: () => preview(layout),
+    // Preserve the current passage, draft selection, filters and practice response.
+    afterSave: () => {
+      if (root.dataset.section === 'overview' && (original.showChart !== layout.showChart || original.showTasks !== layout.showTasks)) {
+        studio.refresh();
+        document.querySelector<HTMLButtonElement>('.rs-root [data-customize]')?.focus({ preventScroll: true });
+      }
+    },
   });
 }
 

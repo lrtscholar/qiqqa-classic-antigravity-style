@@ -9,7 +9,7 @@ import { sourceLocator } from './research_project';
 import type { Evidence, Idea, ProjectPatch, ResearchLayout, ResearchProject, ResearchSection, Source } from './research_project';
 
 export type ResearchTool = 'library' | 'matrix' | 'discourse' | 'discovery' | 'journals' | 'review' | 'copilot'
-  | 'brainstorm' | 'notes' | 'anki' | 'writer' | 'themes' | 'submission' | 'clips';
+  | 'commands' | 'quick' | 'brainstorm' | 'notes' | 'anki' | 'writer' | 'themes' | 'submission' | 'clips';
 
 export interface ResearchStudioOptions {
   libraryId: string;

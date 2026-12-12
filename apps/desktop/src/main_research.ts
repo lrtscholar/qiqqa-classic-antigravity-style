@@ -39,6 +39,8 @@ function classicHome(): void {
 
 function openTool(tool: ResearchTool) {
   switch (tool) {
+    case 'commands': return shell.openUniversalCommandPaletteNow();
+    case 'quick': return shell.openQuickCaptureNow();
     case 'library': return shell.openToolMdiTab('library');
     case 'matrix': return shell.openToolMdiTab('matrix');
     case 'discourse': return shell.openToolMdiTab('discourse');

@@ -210,6 +210,17 @@ export function mountClaimMap(host: HTMLElement, studio: Studio, actions: MapAct
     table.querySelectorAll<HTMLButtonElement>('[data-row]').forEach((button) => {
       const r = Number(button.dataset.row);
       const c = Number(button.dataset.col ?? -1);
+      // Chrome can leave the right edge of a focused cell clipped, or the
+      // whole button covered by the sticky claim when moving left.
+      button.addEventListener('focus', () => {
+        if (c < 0) return;
+        const scroller = table.querySelector<HTMLElement>('.rs-map-table-scroll')!;
+        const left = table.querySelector('tbody th')!.getBoundingClientRect().right;
+        const right = scroller.getBoundingClientRect().right;
+        const bounds = button.getBoundingClientRect();
+        if (bounds.left < left + 3) scroller.scrollLeft -= left + 3 - bounds.left;
+        else if (bounds.right > right - 3) scroller.scrollLeft += bounds.right - right + 3;
+      });
       button.addEventListener('click', () => {
         review(visible[r], columns[c]);
         if (side.getBoundingClientRect().top > table.getBoundingClientRect().bottom) {

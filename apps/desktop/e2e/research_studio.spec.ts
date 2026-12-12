@@ -69,6 +69,65 @@ test('Studio keeps Classic Home, lets a researcher opt in, and restores an archi
   expect(pageErrors).toEqual([]);
 });
 
+test('Studio previews layout, adapts its sidebar, and restores dock tabs without losing input', async ({ page, pageErrors }) => {
+  await page.setViewportSize({ width: 1360, height: 900 });
+  await start(page);
+  const root = page.locator('.rs-root');
+  const expand = root.locator('[data-expand-studio]');
+  const customize = root.locator('[data-customize]');
+  const form = dialog(page);
+  await expand.click();
+  await expect(root).toHaveAttribute('data-expanded', 'true');
+  await expect(page.locator('.dtl-tabstrip').first()).toBeHidden();
+  await expect(page.locator('#status-toast')).toBeVisible();
+  await customize.click();
+  await form.locator('[name=navigation][value=sidebar]').check();
+  await form.locator('[name=accent][value=ocean]').check();
+  await expect(root.locator('[data-rail-tool=commands]')).toBeVisible();
+  await expect(root).toHaveAttribute('data-accent', 'ocean');
+  await page.keyboard.press('Escape');
+  await expect(form).toHaveCount(0);
+  await expect(root).toHaveAttribute('data-expanded', 'true');
+  await expect(root).toHaveAttribute('data-accent', 'spruce');
+  await expect(root.locator('[data-rail-tool=commands]')).toBeHidden();
+  await section(page, 'writing');
+  const editor = page.locator('.rs-writing-editor');
+  const prose = 'What assumptions explain this difference?';
+  await editor.fill(prose);
+  await customize.click();
+  await form.locator('[name=navigation][value=sidebar]').check();
+  await form.locator('[name=accent][value=ocean]').check();
+  await form.locator('[name=typeSize][value=large]').check();
+  await form.locator('[name=compact]').check();
+  await submit(page);
+  await expect(editor).toHaveValue(prose);
+  await expect(root.locator('[data-rail-tool=quick]')).toBeVisible();
+  expectAccessible(await audit(page), 'Large writing sidebar');
+  await section(page, 'overview');
+  await expect(root).toHaveAttribute('data-expanded', 'true');
+  expectAccessible(await audit(page), 'Expanded studio overview');
+  await page.setViewportSize({ width: 480, height: 790 });
+  await expect(root.locator('[data-rail-tool=quick]')).toBeHidden();
+  await expect(root.locator('[data-section-nav=practice]')).toBeInViewport();
+  await expand.focus();
+  await page.keyboard.press('Escape');
+  await expect(root).toHaveAttribute('data-expanded', 'false');
+  await expect(expand).toBeFocused();
+  await expect(page.locator('.dtl-tabstrip').first()).toBeVisible();
+  await page.setViewportSize({ width: 1360, height: 900 });
+  await page.reload();
+  await expect(page.locator('#sp-btn-research')).toBeAttached();
+  await clickToolbarButton(page, '#sp-btn-research');
+  await expect(root).toHaveAttribute('data-expanded', 'false');
+  await expect(root).toHaveAttribute('data-navigation', 'sidebar');
+  await expect(root).toHaveAttribute('data-compact', 'true');
+  await expect(root).toHaveAttribute('data-type-size', 'large');
+  await expect(root).toHaveAttribute('data-accent', 'ocean');
+  await section(page, 'writing');
+  await expect(editor).toHaveValue(prose);
+  expect(pageErrors).toEqual([]);
+});
+
 test('year chart drills through to matching references, data table, a project and the paper inspector', async ({ page, pageErrors }) => {
   await start(page);
   await page.locator('[data-year]').first().press('Enter');
@@ -134,6 +193,51 @@ test('a claim links papers, counterevidence, a testable idea, a focus goal and t
   await expect(page.locator('.rs-writing-editor')).toHaveValue(idea);
   expect(pageErrors).toEqual([]);
   expect(externalRequests).toEqual([]);
+});
+
+test('the claim map scrolls within a narrow window and an empty cell keeps the selected source', async ({ page, pageErrors }) => {
+  await start(page);
+  await section(page, 'papers');
+  const ids = ['doc-fsrs', 'doc-citnet', 'doc-epub-book', 'doc-xycut', 'doc-vanilla'];
+  for (const id of ids) {
+    const pin = page.locator(`.rs-papers-row [data-rp-member="${id}"]`);
+    await pin.click();
+    await expect(pin).toHaveAttribute('aria-pressed', 'true');
+  }
+  await section(page, 'evidence');
+  await addEntry(page, 'stochastic', 'context', 'What changes over time?', 'Compare time horizons');
+  await page.locator('[data-view=map]').click();
+  await page.setViewportSize({ width: 360, height: 770 });
+  const size = () => page.locator('.rs-scroll').evaluate((el) => el.scrollWidth - el.clientWidth);
+  await expect.poll(size).toBeLessThanOrEqual(1);
+  const table = page.locator('.rs-map-table-scroll');
+  const cells = table.locator('[data-col]');
+  await expect(cells).toHaveCount(5);
+  await cells.first().focus();
+  for (let index = 1; index < 5; index++) await page.keyboard.press('ArrowRight');
+  await expect(cells.last()).toBeFocused();
+  const fits = () => page.evaluate(() => {
+    const cell = document.activeElement!.getBoundingClientRect();
+    const left = document.querySelector('.rs-map-table tbody th')!.getBoundingClientRect().right;
+    const right = document.querySelector('.rs-map-table-scroll')!.getBoundingClientRect().right;
+    return cell.left >= left - 1 && cell.right <= right + 1;
+  });
+  await expect.poll(fits).toBe(true);
+  for (let index = 4; index > 0; index--) await page.keyboard.press('ArrowLeft');
+  await expect(cells.first()).toBeFocused();
+  await expect.poll(fits).toBe(true);
+  const empty = cells.filter({ has: page.locator('[data-kind=empty]') }).first();
+  const selected = await empty.getAttribute('aria-label');
+  await empty.click();
+  await page.locator('[data-map-add]').click();
+  const title = await dialog(page).locator('.rs-source-strip strong').textContent();
+  expect(selected).toContain(title);
+  await expect(dialog(page).locator('[name=claim]')).toHaveValue('What changes over time?');
+  await dialog(page).locator('[name=text]').fill('Check a second source');
+  await submit(page);
+  await expect.poll(size).toBeLessThanOrEqual(1);
+  await expect(page.locator('[data-kind=empty]')).toHaveCount(3);
+  expect(pageErrors).toEqual([]);
 });
 
 test('unassigned evidence, checked sources, reading notes, export and retrieval practice remain connected', async ({ page, pageErrors }, info) => {
