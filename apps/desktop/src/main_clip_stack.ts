@@ -30,9 +30,10 @@ import {
 import type { ClipStackCtx, ClipTarget } from './clip_stack_list';
 import { openClipPicker } from './clip_stack_picker';
 import { nativeSaveWarning } from './native_close';
-import { advanceQueueCopy, captureClip, committedClipStack, confirmQueueCopy, getClipStack, clipClosePending, subscribeClipStack, unsavedClips } from './clip_stack_store';
+import { advanceQueueCopy, captureClip, committedClipStack, confirmQueueCopy, getClipStack, clipClosePending, publishClipView, subscribeClipStack, unsavedClips } from './clip_stack_store';
 import { copyQueueHead, queueAction, renderClipStackPane } from './clip_stack_view';
 import { matchesQueueWrite, reservedQueueCopy, stackOutput, StackOutputs, type StackOutput } from './clip_stack_output';
+import { deviceQueueMatches, protectOlderQueue, reserveOutput, withOutputWriter } from './clip_stack_receipt';
 import { copyText, onTextCopied, type CopyOrigin } from './copy_text';
 import { readerCopies } from './reader_clip_events';
 import { openStudioModal } from './ui_modal';
@@ -95,7 +96,7 @@ function insertIntoField(text: string, clips: Clip[], format: PasteFormatId,
   if (el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement) {
     const memo = el.matches('#not-peek-md, #not-peek-title');
     const note = el.matches('#obs-md-textarea, #obs-note-title, [data-nbody], [data-ntitle]');
-    if ((memo || note) && /@[\p{L}\p{N}_:.-]|\[\[|folio:\/\/doc\//iu.test(text) && !clips.every(ownsClipSource)) {
+    if ((memo || note) && /@[\p{L}\p{N}_:.-]|\[\[|folio:\/\/doc\//iu.test(text) && (!clips.length || !clips.every(ownsClipSource))) {
       setToast(`Cannot verify this source. Use Clipboard Stack → ${memo ? 'Notion row' : 'Obsidian note'} to keep the passage without linking it to a local paper.`);
       return 'refused';
     }
@@ -233,9 +234,21 @@ function collectionOutput() {
 
 function copyCollection(event: ClipboardEvent) {
   const output = collectionOutput();
-  event.clipboardData!.setData('text/plain', output.text);
+  const reservation = protectOlderQueue(committedClipStack()) && reserveOutput(output, true);
+  if (!reservation) {
+    setToast('Could not check the collection sources. Only the ordinary copy is available. Review Clipboard Stack and retry.');
+    return;
+  }
+  try {
+    event.clipboardData!.setData('text/plain', output.text);
+  } catch {
+    reservation.reject();
+    setToast('Could not copy the collection. Review Clipboard Stack and retry.');
+    return;
+  }
   event.preventDefault();
   outputs.begin(output)();
+  if (!reservation.confirm()) setToast('Could not confirm the collection sources. Review Clipboard Stack and retry.');
 }
 
 // A queued copy is saved on this device before its shared stack write.
@@ -389,28 +402,42 @@ export function addSelectionToClipStackNow(): void {
   record({ ...contextAt(sel.node), text: sel.text }, 'explicit');
 }
 
-async function writeInternal(output: StackOutput): Promise<boolean> {
-  if (output.queue) {
-    const saved = committedClipStack();
-    if (!reservedQueueCopy(output, saved)) {
-      setToast('The saved queue has changed. Check the clips before restarting it. The clipboard is unchanged.');
-      return false;
-    }
+function writeInternal(output: StackOutput): Promise<boolean> {
+  // Queue gestures hold the same output writer from reservation to confirmation.
+  if (output.queue) return publishOutput(output);
+  return withOutputWriter(() => publishOutput(output)).catch(() => {
+    setToast('Could not verify this copy. Check Clipboard Stack and try again.');
+    return false;
+  });
+}
+
+async function publishOutput(output: StackOutput): Promise<boolean> {
+  const before = committedClipStack();
+  if (output.queue && !reservedQueueCopy(output, before)) {
+    setToast('The saved queue has changed. Review the latest clip before retrying. The clipboard is unchanged.');
+    return false;
+  }
+  const reservation = (output.queue || protectOlderQueue(before)) && reserveOutput(output);
+  if (!reservation) {
+    setToast('Could not save the clipboard source check. The clipboard is unchanged. Check storage and retry.');
+    return false;
   }
   const accepted = outputs.begin(output);
   const res = await copyText(output.text, undefined, 'internal');
   if (!res.ok) {
+    reservation.reject();
     setToast(`Could not copy to the clipboard: ${res.error}`);
     return false;
   }
   accepted();
-  const ok = outputs.isCurrent(output) && await confirmQueueCopy(output);
-  if (output.queue) {
-    const saved = committedClipStack();
-    if (!ok || !saved.queue?.receipt?.confirmed || !matchesQueueWrite(output, saved)) {
-      setToast('The clipboard changed but the queue could not confirm this copy. Check the Stack and retry.');
-      return false;
-    }
+  const confirmed = reservation.confirm();
+  const receipt = before.queue?.receipt;
+  const ok = confirmed && outputs.isCurrent(output) && (!receipt || await confirmQueueCopy(output, receipt));
+  const saved = committedClipStack();
+  if (!ok || (output.queue && (!saved.queue?.receipt?.confirmed || !matchesQueueWrite(output, saved) || !deviceQueueMatches(saved)))) {
+    publishClipView();
+    setToast('The clipboard changed but Folio could not confirm this copy. Check the Stack and retry.');
+    return false;
   }
   return true;
 }
@@ -465,7 +492,10 @@ function onClipDrag(e: DragEvent): void {
 function ownsClipSource(clip: Clip): boolean {
   if (!clip.sourceDocId || !clip.sourceLibraryId || clip.sourceLibraryId !== state.activeLibraryId) return false;
   const docs = state.docs.filter((doc) => doc.id === clip.sourceDocId);
-  return docs.length === 1 && (!clip.citekey || docs[0].citekey.toLowerCase() === clip.citekey.toLowerCase());
+  if (docs.length !== 1 || !clip.citekey) return docs.length === 1;
+  const key = clip.citekey.trim().toLowerCase();
+  const owners = state.docs.filter((doc) => doc.citekey?.trim().toLowerCase() === key);
+  return !!key && owners.length === 1 && owners[0] === docs[0];
 }
 
 function chooseNotionRow(clips: Clip[], formatted: string): void {

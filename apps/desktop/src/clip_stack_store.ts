@@ -1,11 +1,12 @@
 // Every edit is replayed against the saved stack under the same writer that
 // protects vault restores. Only captures need synchronous preview for Ctrl+C.
 import {
-  addClip, createClipStackState, diffClipChange, parseClipStackState, revertClipChange, stepQueue,
+  addClip, createClipStackState, diffClipChange, parseClipStackState, queueCurrent, revertClipChange, stepQueue,
   type Clip, type ClipChange, type AddClipResult, type ClipInput, type ClipStackState,
 } from './clip_stack_core';
 import { mergeClipEdits } from './clip_stack_merge';
-import { matchesQueueWrite, prepareQueue, sameQueueSource, type StackOutput } from './clip_stack_output';
+import { matchesQueueWrite, prepareQueue, reviewedQueue, sameQueueSource, stackOutput, type StackOutput } from './clip_stack_output';
+import { deviceQueueMatches, OUTPUT_PREFIX, protectOlderQueue } from './clip_stack_receipt';
 import { isLocalStoreLocked, loadLocalJson, localKeysWithPrefix, readLocal, removeLocal, reportLocalStoreProblem, saveLocalJson } from './local_store';
 import { localRevisionWrite } from './local_revision_lock';
 import { stableHash } from './import_merge_core';
@@ -119,6 +120,7 @@ if (typeof window !== 'undefined') {
       return;
     }
     if (key === null) for (const id of staged.keys()) recover(recoveryKey(id));
+    if (!pending && key?.startsWith(OUTPUT_PREFIX) && current?.queue?.receipt?.confirmed) notify();
     if (pending || (key !== CLIP_STACK_KEY && key !== null)) return;
     latestClipStack();
     notify();
@@ -169,6 +171,8 @@ function write(edit: Edit, label?: string): Promise<boolean> {
     if (next.queue?.receipt?.confirmed && !sameQueueSource(next)) {
       next.queue = { ...next.queue, receipt: { ...next.queue.receipt, confirmed: false } };
     }
+    if (typeof window !== 'undefined' && saved.queue && (!next.queue || saved.queue.receipt?.revision !== next.queue.receipt?.revision) &&
+        !protectOlderQueue(saved)) return false;
     if (!saveLocalJson(CLIP_STACK_KEY, next, SUBJECT)) return false;
     if (label) {
       undoStack.push({ label, change: diffClipChange(saved, next) });
@@ -220,18 +224,40 @@ export async function renameClipSources(
 
 /** A late clipboard promise cannot confirm a newer queue or a different source.
  * Ordinary in-app copies withdraw the receipt without sharing their contents. */
-export function confirmQueueCopy(output?: StackOutput) {
-  const receipt = output?.queue?.receipt ?? committedClipStack().queue?.receipt;
+export function confirmQueueCopy(output?: StackOutput, receipt = output?.queue?.receipt ?? committedClipStack().queue?.receipt) {
   if (!receipt) return;
   const confirmed = !!output?.queue;
   return write((saved) => {
     const queue = saved.queue;
     if (!queue?.receipt || queue.receipt.revision !== receipt.revision || queue.receipt.confirmed === confirmed ||
-        (confirmed && !matchesQueueWrite(output!, saved))) return saved;
+        (confirmed && (!matchesQueueWrite(output!, saved) || !deviceQueueMatches(saved)))) return saved;
     const next = { ...queue.receipt, confirmed };
     if (confirmed) delete next.prior;
     return { ...saved, queue: { ...queue, receipt: next } };
   });
+}
+
+/** Retry reserves a fresh revision for the reviewed clip. Compare both
+ * the previous position and proposed head under the writer before changing
+ * anything. Preserve the saved format preference when retrying an old format. */
+export async function saveReviewedQueue(before: ClipStackState, draft: ClipStackState, retry = false) {
+  const format = retry ? before.queue?.receipt?.format ?? before.format : draft.format;
+  const prepared = prepareQueue(draft, before, format);
+  const head = queueCurrent(prepared);
+  const output = head && stackOutput([head], { ...prepared, format }, true);
+  let result: ClipStackState | undefined;
+  const ok = await write((saved) => {
+    if (!reviewedQueue(before, saved)) return;
+    if (retry && saved.queue?.receipt?.confirmed && sameQueueSource(saved) && deviceQueueMatches(saved)) return;
+    const next = { ...saved, queue: prepared.queue };
+    if (next.queue) {
+      const ids = new Set(saved.clips.map((clip) => clip.id));
+      if (!output || !matchesQueueWrite(output, next) || next.queue.ids.some((id) => !ids.has(id))) return;
+    }
+    result = next;
+    return next;
+  });
+  return ok ? result : undefined;
 }
 
 /** Compare and step under the shared writer. Only the winning window may
@@ -239,7 +265,7 @@ export function confirmQueueCopy(output?: StackOutput) {
 export async function advanceQueueCopy(output: StackOutput) {
   let advanced: ClipStackState | undefined;
   const saved = await write((state) => {
-    if (!state.queue?.receipt?.confirmed || !matchesQueueWrite(output, state)) return state;
+    if (!state.queue?.receipt?.confirmed || !matchesQueueWrite(output, state) || !deviceQueueMatches(state)) return state;
     advanced = prepareQueue(stepQueue(state, 1), state);
     return advanced;
   });
