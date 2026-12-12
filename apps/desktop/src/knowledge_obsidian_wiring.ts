@@ -35,6 +35,40 @@ let pendingBlockScroll: string | null = null;
 import type { UnlinkedMentionHit } from './knowledge_markdown';
 import { html, setHtml } from './html_util';
 
+/** A file chooser or a focused Markdown pane can outlive another writer.
+ * Reopen the vault and change only the requested notes, selection and mode. */
+export async function selectVaultView(
+  ctx: KnowledgeSuiteCtx,
+  rerender: () => void,
+  options: { add?: VaultNote[]; noteId?: string; mode?: ObsidianWorkspaceMode; message?: string },
+): Promise<void> {
+  const saved = await withKnowledgeWrite(() => {
+    if (ctx.isCurrent && !ctx.isCurrent()) return false;
+    const current = loadSuiteState();
+    const vault = current.obsidian;
+    if (options.noteId && !vault.notes.some((note) => note.id === options.noteId)) return false;
+    if (options.noteId) vault.activeNoteId = options.noteId;
+    for (const note of options.add ?? []) {
+      const existing = note.id.startsWith('note-daily-')
+        ? vault.notes.find((n) => n.id === note.id || n.title === note.title)
+        : undefined;
+      if (!existing) {
+        if (vault.notes.some((n) => n.id === note.id)) return false;
+        vault.notes.unshift(note);
+        if (!vault.folders.includes(note.folder)) vault.folders.push(note.folder);
+      }
+      vault.activeNoteId = existing?.id ?? note.id;
+    }
+    current.activeSubSuite = 'obsidian';
+    if (options.mode) vault.workspaceMode = options.mode;
+    return saveSuiteState(current);
+  }, false);
+  if (ctx.isCurrent && !ctx.isCurrent()) return;
+  if (!saved) return ctx.onToast(options.add ? 'Note not saved. Check storage and retry.' : 'View not saved. Check the note and retry.');
+  if (options.message) ctx.onToast(options.message);
+  rerender();
+}
+
 export function wireObsidianVaultControls({
   activeNote,
   calMonth,
@@ -59,20 +93,10 @@ export function wireObsidianVaultControls({
   // --- Wire Obsidian Event Listeners ---
 
   const openOrCreateDailyLog = (isoDate: string) => {
-    let logNote = obs.notes.find(
-      (n) => n.id === `note-daily-${isoDate}` || n.title === `Lab Log ${isoDate}`
-    );
-    if (!logNote) {
-      logNote = buildObsidianNoteFromTemplate('daily', ctx.docs, isoDate);
-      obs.notes.unshift(logNote);
-      ctx.onToast(`Created Daily Lab Log for ${isoDate}`);
-    }
-    obs.activeNoteId = logNote.id;
-    if (obs.workspaceMode === 'graph' || obs.workspaceMode === 'canvas') {
-      obs.workspaceMode = 'split';
-    }
-    saveSuiteState(state);
-    rerender();
+    const log = buildObsidianNoteFromTemplate('daily', ctx.docs, isoDate);
+    void selectVaultView(ctx, rerender, {
+      add: [log], mode: ['graph', 'canvas'].includes(obs.workspaceMode) ? 'split' : undefined,
+    });
   };
 
   // Search input (preserve focus)
@@ -91,11 +115,7 @@ export function wireObsidianVaultControls({
 
   host.querySelector('#obs-new-zettel')?.addEventListener('click', () => {
     const n = buildObsidianNoteFromTemplate('zettel', ctx.docs);
-    obs.notes.unshift(n);
-    obs.activeNoteId = n.id;
-    obs.workspaceMode = 'split';
-    saveSuiteState(state);
-    rerender();
+    void selectVaultView(ctx, rerender, { add: [n], mode: 'split' });
   });
 
   const tplSelect = host.querySelector<HTMLSelectElement>('#obs-template-select');
@@ -107,12 +127,8 @@ export function wireObsidianVaultControls({
       return;
     }
     const created = buildObsidianNoteFromTemplate(val, ctx.docs);
-    obs.notes.unshift(created);
-    obs.activeNoteId = created.id;
-    obs.workspaceMode = 'split';
-    saveSuiteState(state);
-    ctx.onToast(`Created "${created.title}"`);
-    rerender();
+    tplSelect.value = '';
+    void selectVaultView(ctx, rerender, { add: [created], mode: 'split', message: `Created "${created.title}"` });
   });
 
   host.querySelector('#obs-today-log-btn')?.addEventListener('click', () => {
@@ -204,10 +220,7 @@ export function wireObsidianVaultControls({
     el.addEventListener('click', () => {
       const id = el.dataset.obsSelectNote;
       if (id) {
-        obs.activeNoteId = id;
-        if (obs.workspaceMode === 'canvas') obs.workspaceMode = 'split';
-        saveSuiteState(state);
-        rerender();
+        void selectVaultView(ctx, rerender, { noteId: id, mode: obs.workspaceMode === 'canvas' ? 'split' : undefined });
       }
     });
   });
@@ -216,9 +229,7 @@ export function wireObsidianVaultControls({
   host.querySelectorAll<HTMLElement>('[data-obs-mode]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const mode = btn.dataset.obsMode as ObsidianWorkspaceMode;
-      obs.workspaceMode = mode;
-      saveSuiteState(state);
-      rerender();
+      void selectVaultView(ctx, rerender, { noteId: activeNote.id, mode });
     });
   });
 
@@ -245,10 +256,9 @@ export function wireObsidianVaultControls({
     if (targetId) {
       if (obs.notes.filter((n) => n.id === targetId).length !== 1) return;
       pendingBlockScroll = el.dataset.fksBlock ?? null;
-      obs.activeNoteId = targetId;
-      if (obs.workspaceMode === 'graph' || obs.workspaceMode === 'canvas') obs.workspaceMode = 'split';
-      saveSuiteState(state);
-      rerender();
+      void selectVaultView(ctx, rerender, {
+        noteId: targetId, mode: ['graph', 'canvas'].includes(obs.workspaceMode) ? 'split' : undefined,
+      });
       return;
     }
     const newTitle = (el.dataset.fksCreateNote || '').trim();
@@ -256,11 +266,7 @@ export function wireObsidianVaultControls({
     const created = buildObsidianNoteFromTemplate('zettel', ctx.docs);
     created.title = newTitle;
     created.body = `# ${newTitle}\n\nLinked from [[${activeNote.title}]].\n`;
-    obs.notes.unshift(created);
-    obs.activeNoteId = created.id;
-    if (!saveSuiteState(state)) return;
-    ctx.onToast(`Created linked note "${newTitle}"`);
-    rerender();
+    void selectVaultView(ctx, rerender, { add: [created], message: `Created linked note "${newTitle}"` });
   }, { signal: links.signal });
 
   // 1-Click [Link] on Unlinked Mentions
@@ -735,14 +741,12 @@ export function wireObsidianExportImport({
   host,
   obs,
   rerender,
-  state,
 }: {
   activeNote: VaultNote;
   ctx: KnowledgeSuiteCtx;
   host: HTMLElement;
   obs: ObsidianVaultState;
   rerender: () => void;
-  state: PersistedKnowledgeSuitesState;
 }) {
   // Markdown single-note & bundle export/import
   host.querySelector('#obs-export-md')?.addEventListener('click', () => {
@@ -760,22 +764,12 @@ export function wireObsidianExportImport({
   });
 
   host.querySelector('#obs-import-bundle')?.addEventListener('click', () => {
-    pickAndImportMarkdown({ ctx, obs, rerender, state });
+    pickAndImportMarkdown(ctx, rerender);
   });
 }
 
 /** Lets the user pick Markdown files or a vault bundle and adds every note in them to the vault. */
-export function pickAndImportMarkdown({
-  ctx,
-  obs,
-  rerender,
-  state,
-}: {
-  ctx: KnowledgeSuiteCtx;
-  obs: ObsidianVaultState;
-  rerender: () => void;
-  state: PersistedKnowledgeSuitesState;
-}): void {
+export function pickAndImportMarkdown(ctx: KnowledgeSuiteCtx, rerender: () => void): void {
   const input = document.createElement('input');
   input.type = 'file';
   input.multiple = true;
@@ -783,9 +777,14 @@ export function pickAndImportMarkdown({
   input.addEventListener('change', async () => {
     const files = Array.from(input.files ?? []);
     if (files.length === 0) return;
-    let imported = 0;
+    const notes: VaultNote[] = [];
     for (const file of files) {
-      const raw = await file.text();
+      let raw: string;
+      try {
+        raw = await file.text();
+      } catch {
+        return ctx.onToast(`Could not read ${file.name}. No notes imported.`);
+      }
       const chunks = raw.split(/<!-- === FOLIO_VAULT_DIVIDER === -->/g);
       for (const chunk of chunks) {
         const trimmedChunk = chunk.trim();
@@ -793,21 +792,20 @@ export function pickAndImportMarkdown({
         const folderMatch = /^<!-- FOLIO_NOTE_FOLDER:\s*(.+?)\s*-->\r?\n([\s\S]*)$/.exec(trimmedChunk);
         const folder = folderMatch ? folderMatch[1].trim() : '00 Inbox / Fleeting';
         const mdContent = folderMatch ? folderMatch[2] : trimmedChunk;
-        if (!obs.folders.includes(folder)) obs.folders.push(folder);
         const note = buildObsidianNoteFromTemplate('zettel', ctx.docs);
         note.id = newId('note');
         note.folder = folder;
         note.title = file.name.replace(/\.(md|markdown|txt)$/i, '');
         note.frontmatter = { tags: [], aliases: [], status: 'seedling', citekey: '' };
         applyRawYamlFrontmatterToNote(note, mdContent);
-        obs.notes.unshift(note);
-        obs.activeNoteId = note.id;
-        imported++;
+        notes.push(note);
       }
     }
-    saveSuiteState(state);
-    ctx.onToast(`Imported ${imported} Markdown note${imported === 1 ? '' : 's'} into the vault.`);
-    rerender();
+    if (!notes.length) return ctx.onToast('No Markdown notes found in these files.');
+    await selectVaultView(ctx, rerender, {
+      add: notes,
+      message: `Imported ${notes.length} Markdown note${notes.length === 1 ? '' : 's'} into the vault.`,
+    });
   });
   input.click();
 }

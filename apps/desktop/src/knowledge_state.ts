@@ -2,7 +2,7 @@
 import { createDefaultState } from './knowledge_seed';
 import { purgeUntouchedSamples } from './knowledge_sample_purge';
 import { KNOWLEDGE_KEY, knowledgeRevision, withHomeKnowledgeWrite } from './knowledge_store_lock';
-import { isLocalStoreLocked, preserveUnreadable, readLocal, reportLocalStoreProblem, saveLocalJson } from './local_store';
+import { isLocalStoreLocked, preserveUnreadable, readLocal, reportLocalStoreProblem, saveLocal } from './local_store';
 import { newId } from './new_id';
 import { mergeDatabaseInPlace } from './notion_db_merge';
 import type { KnowledgeSuiteCtx, PersistedKnowledgeSuitesState, VaultNote } from './knowledge_types';
@@ -11,6 +11,10 @@ export const STORAGE_KEY = KNOWLEDGE_KEY;
 
 let cachedSuiteState: PersistedKnowledgeSuitesState | null = null;
 let transaction: { saved: boolean; editor?: PersistedKnowledgeSuitesState } | undefined;
+// Match the actual snapshot too. Older versions and imports can change content
+// without changing the revision, and a failed mutable view must not leak later.
+const snapshots = new WeakMap<PersistedKnowledgeSuitesState, string | null>();
+const rejected = new WeakSet<PersistedKnowledgeSuitesState>();
 
 export function loadSuiteState(): PersistedKnowledgeSuitesState {
   return cachedSuiteState ??= readSuiteState() ?? createDefaultState();
@@ -24,13 +28,13 @@ function readSuiteState(): PersistedKnowledgeSuitesState | null {
     if (!raw) {
       // Not saved here: an empty default written before the desktop vault has loaded could replace
       // the vault's copy. It is saved with the user's first change.
+      snapshots.set(fallback, raw);
       return fallback;
     }
     const parsed = JSON.parse(raw) as Partial<PersistedKnowledgeSuitesState>;
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('Invalid knowledge data.');
     const merged: PersistedKnowledgeSuitesState = {
       version: 1,
-      ...(typeof parsed.knowledgeRevision === 'string' && { knowledgeRevision: parsed.knowledgeRevision }),
       activeSubSuite:
         parsed.activeSubSuite === 'notion' || parsed.activeSubSuite === 'anki'
           ? parsed.activeSubSuite
@@ -64,10 +68,13 @@ function readSuiteState(): PersistedKnowledgeSuitesState | null {
       },
       legacyImported: Array.isArray(parsed.legacyImported) ? parsed.legacyImported : [],
       samplesPurged: parsed.samplesPurged === true,
+      ...(typeof parsed.knowledgeRevision === 'string' && { knowledgeRevision: parsed.knowledgeRevision }),
+      ...(typeof parsed.knowledgeReceipt === 'string' && { knowledgeReceipt: parsed.knowledgeReceipt }),
     };
     // Older releases filled new profiles with made-up samples; drop the ones exactly as shipped,
     // once. Not saved here (the vault may still be loading); it is saved with the next change.
     purgeUntouchedSamples(merged);
+    snapshots.set(merged, raw);
     return merged;
   } catch {
     // Never let the empty defaults silently replace unreadable data: keep a copy first, or lock the
@@ -91,7 +98,9 @@ export function withKnowledgeWrite<T>(job: () => T, failure: T): Promise<T> {
       return job();
     } finally {
       transaction = undefined;
-      if (!current.saved) cachedSuiteState = previous?.knowledgeRevision === fresh.knowledgeRevision ? previous : null;
+      if (!current.saved) {
+        cachedSuiteState = previous && snapshots.get(previous) === snapshots.get(fresh) ? previous : null;
+      }
     }
   }, failure);
 }
@@ -101,22 +110,57 @@ export function saveSuiteState(
   state: PersistedKnowledgeSuitesState,
   { publishAfterSave = false } = {},
 ): boolean {
-  // A view created before a transfer must not overwrite its new records.
-  if (knowledgeRevision() !== state.knowledgeRevision) {
-    reportLocalStoreProblem('The knowledge suite changed in another window. Copy any pending edits and reopen the view.');
-    return false;
-  }
-  if (!transaction && !publishAfterSave) cachedSuiteState = state;
-  const candidate = transaction ? { ...state, knowledgeRevision: newId('knowledge') } : state;
-  const saved = saveLocalJson(STORAGE_KEY, candidate, 'the Obsidian, Notion and Anki data');
-  if (saved) {
-    if (transaction) {
-      transaction.saved = true;
-      state.knowledgeRevision = candidate.knowledgeRevision;
+  const refuse = () => {
+    if (!transaction && !publishAfterSave) {
+      rejected.add(state);
+      if (cachedSuiteState === state) cachedSuiteState = null;
     }
-    cachedSuiteState = publishToBoardEditor(transaction?.editor, state);
+    return false;
+  };
+  const raw = readLocal(STORAGE_KEY, undefined, 'the knowledge suite');
+  if (isLocalStoreLocked(STORAGE_KEY)) return refuse();
+  // A staged Zotero update copies the live object. Its base is still that
+  // exact live snapshot. Detached, older views never inherit the latest id.
+  const base = snapshots.get(!snapshots.has(state) && publishAfterSave && cachedSuiteState
+    && cachedSuiteState.knowledgeRevision === state.knowledgeRevision ? cachedSuiteState : state);
+  if (base !== undefined ? base !== raw : knowledgeRevision() !== state.knowledgeRevision) {
+    reportLocalStoreProblem('The knowledge suite changed in another window. Copy any pending edits and reopen the view.');
+    return refuse();
   }
-  return saved;
+  let saved: string;
+  try {
+    // A live note writes on every keystroke. Serialize it only once.
+    const unchanged = !transaction && raw !== null && JSON.stringify(state) === raw;
+    if (rejected.has(state) && !unchanged) {
+      reportLocalStoreProblem('A previous edit did not save. Reopen this view before making another change.');
+      return false;
+    }
+    if (unchanged) {
+      saved = raw;
+      rejected.delete(state);
+    } else {
+      const revision = newId('knowledge');
+      const receipt = transaction ? undefined : state.knowledgeReceipt ?? state.knowledgeRevision ?? '';
+      saved = JSON.stringify({ ...state, knowledgeRevision: revision, knowledgeReceipt: receipt });
+      // A large import may take long enough for another window to save while
+      // serializing the payload. Refuse that stale write at the last moment.
+      if (readLocal(STORAGE_KEY, undefined, 'the knowledge suite') !== raw) {
+        reportLocalStoreProblem('The knowledge suite changed before the save finished. Reopen the view and retry.');
+        return refuse();
+      }
+      if (!saveLocal(STORAGE_KEY, saved, 'the Obsidian, Notion and Anki data')) return refuse();
+      state.knowledgeRevision = revision;
+      if (receipt === undefined) delete state.knowledgeReceipt;
+      else state.knowledgeReceipt = receipt;
+    }
+  } catch (error) {
+    reportLocalStoreProblem(`Could not save the knowledge suite. ${String(error)}`);
+    return refuse();
+  }
+  if (transaction) transaction.saved = true;
+  snapshots.set(state, saved);
+  cachedSuiteState = publishToBoardEditor(transaction?.editor, state);
+  return true;
 }
 
 // An insertion from another pane can change the active note while this pane is
@@ -199,7 +243,7 @@ async function commitNoteEdit(edit: NoteEdit, asCopy: boolean): Promise<boolean>
     if (edits.get(id) !== edit) return 'unsaved'; // a later input superseded this queued keystroke
     const { visible, view, yaml, base } = editor;
     const latest = loadSuiteState();
-    const sameView = latest.knowledgeRevision === view.knowledgeRevision;
+    const sameView = snapshots.get(latest) === snapshots.get(view) && !rejected.has(view);
     const target = latest.obsidian.notes.find((n) => n.id === id);
     if (asCopy) {
       const copy = { ...draft, id: newId('note'), title: `${draft.title} (recovered)`, createdAt: new Date().toISOString() };
@@ -222,7 +266,17 @@ async function commitNoteEdit(edit: NoteEdit, asCopy: boolean): Promise<boolean>
     if (!asCopy) {
       Object.assign(visible, target);
       editor.base = editableValue(visible, yaml);
-      if (sameView) view.knowledgeRevision = latest.knowledgeRevision;
+      if (sameView) {
+        // Keep existing handlers attached to the editor and its vault. Adopt
+        // the complete confirmed state, never just one note and a newer id.
+        const vault = view.obsidian;
+        Object.assign(vault, latest.obsidian, {
+          notes: latest.obsidian.notes.map((note) => note.id === id ? visible : note),
+        });
+        Object.assign(view, latest, { obsidian: vault });
+        if (latest.knowledgeReceipt === undefined) delete view.knowledgeReceipt;
+        snapshots.set(view, snapshots.get(latest)!);
+      }
     }
     return 'saved';
   }, 'unsaved');
@@ -444,6 +498,9 @@ function publishToBoardEditor(
   // A drawer for a removed row uses the old rows array to detect the deletion.
   for (const removed of byId.values()) removed.rows.length = 0;
   Object.assign(live, next.notion, { databases });
+  if (!next.notion.pendingHomeRows) delete live.pendingHomeRows;
+  if (next.knowledgeReceipt === undefined) delete editor.knowledgeReceipt;
+  snapshots.set(editor, snapshots.get(next)!);
   return Object.assign(editor, next, { notion: live });
 }
 

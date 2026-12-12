@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test';
+import type { Browser, Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import { audit, boot, clickToolbarButton, expect, expectAccessible, runPaletteAction, test } from './fixtures';
 import { mockNativeHydration } from './native_library_fixture';
@@ -28,20 +28,21 @@ async function records(page: Page, id = 'default'): Promise<{ id: string; title:
   }, id);
 }
 
-async function alphaPaper(page: Page) {
-  const bib = '@article{alpha, title={' + alpha + '}, author={Example, Anne}, year={2001}}';
+async function addPaper(page: Page, title = alpha, comments = noteA) {
+  const key = title === alpha ? 'alpha' : 'beta';
+  const bib = '@article{' + key + ', title={' + title + '}, author={Example, Anne}, year={2001}}';
   await page.locator('#hidden-file-picker').setInputFiles({
-    name: 'alpha.bib', mimeType: 'text/plain', buffer: Buffer.from(bib),
+    name: key + '.bib', mimeType: 'text/plain', buffer: Buffer.from(bib),
   });
   await expect(page.locator('#status-toast')).toContainText('Imported 1 reference');
   await runPaletteAction(page, 'Open Active Research Library');
-  await page.locator('#lc-listview').getByText(alpha, { exact: true }).first().click();
+  await page.locator('#lc-listview').getByText(title, { exact: true }).first().click();
   await page.locator('[data-dm-tab=annotations]').click();
   const note = page.getByLabel('Personal review comments');
   const id = (await note.getAttribute('data-catalog-doc'))!;
-  await note.fill(noteA);
+  await note.fill(comments);
   await note.press('Tab');
-  await expect.poll(async () => (await details(page))[id]?.comments).toBe(noteA);
+  await expect.poll(async () => (await details(page))[id]?.comments).toBe(comments);
   return id;
 }
 
@@ -51,9 +52,68 @@ async function openBackup(page: Page) {
 }
 
 async function exportBackup(page: Page) {
-  await openBackup(page);
+  if (!await page.locator('#studio-vault-modal').count()) await openBackup(page);
   const [download] = await Promise.all([page.waitForEvent('download'), page.locator('#svm-export').click()]);
   return readFile((await download.path())!, 'utf8');
+}
+
+async function anotherWindow(page: Page, errors: string[], browser?: Browser) {
+  const fresh = browser
+    ? await browser.newPage({ baseURL: new URL(page.url()).origin, serviceWorkers: 'block' })
+    : await page.context().newPage();
+  fresh.on('pageerror', (error) => errors.push(error.message));
+  await fresh.route(/^https?:\/\/(?!127\.0\.0\.1|localhost)/, (route) => route.abort('internetdisconnected'));
+  await boot(fresh);
+  return fresh;
+}
+
+async function noNotifications(page: Page) {
+  await page.addInitScript(() => {
+    Object.defineProperty(window, 'BroadcastChannel', { value: undefined });
+    window.addEventListener('storage', (event) => event.stopImmediatePropagation(), true);
+    Object.defineProperty(navigator, 'locks', { value: undefined });
+  });
+}
+
+// A writer can commit metadata and stop before sending its notification.
+async function updateStoredRow(page: Page, id: string, fields: Record<string, unknown>) {
+  await page.evaluate(async ({ id, fields }) => {
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+      const open = indexedDB.open('folio-studio-browser-library');
+      open.onsuccess = () => resolve(open.result);
+      open.onerror = () => reject(open.error);
+    });
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction('docs', 'readwrite');
+        const docs = tx.objectStore('docs');
+        const read = docs.get(id);
+        read.onsuccess = () => docs.put({ ...read.result, ...fields });
+        tx.oncomplete = () => resolve();
+        tx.onabort = () => reject(tx.error);
+      });
+    } finally { db.close(); }
+  }, { id, fields });
+}
+
+async function pauseExport(page: Page) {
+  await page.evaluate(() => {
+    const original = SubtleCrypto.prototype.digest;
+    SubtleCrypto.prototype.digest = async function (algorithm, bytes) {
+      SubtleCrypto.prototype.digest = original;
+      await new Promise<void>((resume) => {
+        window.addEventListener('resume-export', () => {
+          delete document.body.dataset.hashing;
+          resume();
+        }, { once: true });
+        document.body.dataset.hashing = 'paused';
+      });
+      return original.call(this, algorithm, bytes);
+    };
+  });
+  await page.locator('#svm-export').click();
+  await expect(page.locator('body')).toHaveAttribute('data-hashing', 'paused');
+  return () => page.evaluate(() => window.dispatchEvent(new Event('resume-export')));
 }
 
 async function restore(page: Page, selector = '#svm-restore-confirm') {
@@ -81,9 +141,125 @@ async function namedLibrary(page: Page, id: string) {
   return new URL(page.url()).searchParams.get('folioLibrary')!;
 }
 
+for (const silent of [false, true]) {
+  test('a second tab backs up restored papers and notes ' + (silent ? 'without notifications or Web Locks' : 'after a catalog notification'), async ({ browser, page, pageErrors }) => {
+    if (silent) await noNotifications(page);
+    await boot(page);
+    const source = await anotherWindow(page, pageErrors, browser);
+    const idA = await addPaper(source);
+    const original = await exportBackup(source);
+    await source.close();
+
+    const idB = await addPaper(page, beta, noteB);
+    await page.keyboard.press('F1');
+    await clickToolbarButton(page, '#sp-btn-research');
+    await page.locator('[data-section-nav="papers"]').click();
+    const results = page.locator('[data-rp-results]');
+    await expect(results).toContainText(beta);
+    await expect(results).not.toContainText(alpha);
+    const peer = await anotherWindow(page, pageErrors);
+    await openBackup(peer);
+    await peer.locator('#svm-restore-file').setInputFiles(file(original));
+    await restore(peer);
+    await expect(peer.locator('#status-toast')).toContainText('Loaded 2 references');
+    await page.bringToFront();
+    if (silent) await expect(results).not.toContainText(alpha);
+    else await expect(results).toContainText(alpha);
+    const second = await exportBackup(page);
+    const snapshot = JSON.parse(second).library;
+    expect(snapshot.docs.map((d: { id: string }) => d.id).sort()).toEqual([idA, idB].sort());
+    expect(snapshot.docExtras[idA].comments).toBe(noteA);
+    expect(snapshot.docExtras[idB].comments).toBe(noteB);
+    await expect(results).toContainText(alpha);
+    await page.keyboard.press('Escape');
+    await page.locator('[data-rp-search]').fill(alpha);
+    await page.locator('[data-rp-section="annotations"]').click();
+    await expect(page.locator('[data-rp-detail]')).toContainText(noteA);
+    await peer.close();
+
+    // Only the second download is available in this third browser profile.
+    const recovered = await anotherWindow(page, pageErrors, browser);
+    await openBackup(recovered);
+    await recovered.locator('#svm-restore-file').setInputFiles(file(second));
+    await restore(recovered);
+    await expect(recovered.locator('#status-toast')).toContainText('Loaded 2 references');
+    expect((await records(recovered)).map((d) => d.title).sort()).toEqual([alpha, beta].sort());
+    const notes = await details(recovered);
+    expect(notes[idA].comments).toBe(noteA);
+    expect(notes[idB].comments).toBe(noteB);
+    await recovered.close();
+    expect(pageErrors).toEqual([]);
+  });
+}
+
+test('a suspended empty tab exports new metadata and rejects writes that race the checksum', async ({ page, pageErrors }) => {
+  await noNotifications(page);
+  await boot(page);
+  const peer = await anotherWindow(page, pageErrors);
+  const id = await addPaper(peer);
+  await updateStoredRow(peer, id, { tags: ['added elsewhere'], title: 'Updated Alpha' });
+  await openBackup(page);
+  let downloads = 0;
+  page.on('download', () => { downloads++; });
+  const resume = await pauseExport(page);
+  await updateStoredRow(peer, id, { browserStoredPdf: true, content_blake3: 'changed-attachment' });
+  await resume();
+  await expect(page.locator('#studio-vault-modal')).toContainText('library changed during export');
+  expect(downloads).toBe(0);
+  const retry = await pauseExport(page);
+  await put(peer, extras, { [id]: { comments: 'Latest comment' } });
+  await retry();
+  await expect(page.locator('#studio-vault-modal')).toContainText('Saved work changed during export');
+  expect(downloads).toBe(0);
+  const saved = await exportBackup(page);
+  expect(downloads).toBe(1);
+  const snapshot = JSON.parse(saved);
+  expect(snapshot.library.docs).toHaveLength(1);
+  expect(snapshot.library.docs[0]).toMatchObject({ id, title: 'Updated Alpha', tags: ['added elsewhere'] });
+  expect(snapshot.library.docExtras[id].comments).toBe('Latest comment');
+  expect(JSON.parse(snapshot.studio.entries[extras])[id].comments).toBe('Latest comment');
+  expect(saved).not.toContain('changed-attachment');
+  expect(saved).not.toContain('browserStoredPdf');
+  await expect(page.locator('#studio-vault-modal')).not.toContainText('Backup stopped');
+  await updateStoredRow(peer, id, { trashed_at_ms: 123 });
+  expect(JSON.parse(await exportBackup(page)).library.docs).toEqual([]);
+  await updateStoredRow(peer, id, { tags: null });
+  await page.locator('#svm-export').click();
+  await expect(page.locator('#studio-vault-modal')).toContainText('unreadable paper');
+  expect(downloads).toBe(2);
+  await peer.close();
+  expect(pageErrors).toEqual([]);
+});
+
+test('a local reading note waiting for its writer blocks the download until saved', async ({ page, pageErrors }) => {
+  await boot(page);
+  const id = await addPaper(page);
+  await page.evaluate(() => new Promise<void>((held) => {
+    void navigator.locks.request('folio-document-details', () => new Promise<void>((release) => {
+      window.addEventListener('release-writer', () => release(), { once: true });
+      held();
+    }));
+  }));
+  const note = page.getByLabel('Personal review comments');
+  await note.fill('Queued local change');
+  await note.press('Tab');
+  await openBackup(page);
+  let downloads = 0;
+  page.on('download', () => { downloads++; });
+  await page.locator('#svm-export').click();
+  await expect(page.locator('#studio-vault-modal')).toContainText('Save your open paper edits');
+  expect(downloads).toBe(0);
+  await page.evaluate(() => window.dispatchEvent(new Event('release-writer')));
+  await expect.poll(async () => (await details(page))[id].comments).toBe('Queued local change');
+  const saved = JSON.parse(await exportBackup(page));
+  expect(saved.library.docExtras[id].comments).toBe('Queued local change');
+  expect(downloads).toBe(1);
+  expect(pageErrors).toEqual([]);
+});
+
 test('a named library backup never changes another catalog, even with colliding paper IDs', async ({ page, pageErrors }) => {
   await boot(page);
-  const id = await alphaPaper(page);
+  const id = await addPaper(page);
   const initial = await records(page);
   const catalog = await namedLibrary(page, id);
   const key = extras + ':' + catalog;
@@ -127,28 +303,13 @@ test('a named library backup never changes another catalog, even with colliding 
 
 test('a changed paper after preview blocks restore before any suite writes', async ({ page, pageErrors }) => {
   await boot(page);
-  const id = await alphaPaper(page);
+  const id = await addPaper(page);
   const backup = await exportBackup(page);
   await put(page, suite, { version: 1, project: 'Keep after preview' });
   await page.locator('#svm-restore-file').setInputFiles(file(backup));
   await expect(page.locator('#svm-restore-confirm')).toBeVisible();
-  // Simulate a tab that committed a new row but never delivered its broadcast.
-  await page.evaluate(async ({ id, suite, extras }) => {
-    const db = await new Promise<IDBDatabase>((resolve, reject) => {
-      const open = indexedDB.open('folio-studio-browser-library');
-      open.onsuccess = () => resolve(open.result);
-      open.onerror = () => reject(open.error);
-    });
-    try {
-      await new Promise<void>((resolve, reject) => {
-        const tx = db.transaction('docs', 'readwrite');
-        const docs = tx.objectStore('docs');
-        const read = docs.get(id);
-        read.onsuccess = () => docs.put({ ...read.result, title: 'Another paper after preview' });
-        tx.oncomplete = () => resolve();
-        tx.onabort = () => reject(tx.error);
-      });
-    } finally { db.close(); }
+  await updateStoredRow(page, id, { title: 'Another paper after preview' });
+  await page.evaluate(({ suite, extras }) => {
     const save = Storage.prototype.setItem;
     const remove = Storage.prototype.removeItem;
     Storage.prototype.setItem = function (key, value) {
@@ -159,7 +320,7 @@ test('a changed paper after preview blocks restore before any suite writes', asy
       if (key === suite || key === extras) document.body.dataset.restoreWrite = key;
       remove.call(this, key);
     };
-  }, { id, suite, extras });
+  }, { suite, extras });
   await page.locator('#svm-restore-confirm').click();
   await expect(page.locator('#studio-vault-modal')).toContainText('different paper');
   expect(await page.locator('body').getAttribute('data-restore-write')).toBeNull();
@@ -187,10 +348,7 @@ test('a named browser backup can recreate its missing directory, references and 
   const text = await exportBackup(page);
   expect(text).not.toContain('private-device-password');
   expect(JSON.stringify(JSON.parse(text).library)).not.toContain('private OCR');
-  const fresh = await browser.newPage({ baseURL: new URL(page.url()).origin, serviceWorkers: 'block' });
-  fresh.on('pageerror', (error) => pageErrors.push(error.message));
-  await fresh.route(/^https?:\/\/(?!127\.0\.0\.1|localhost)/, (route) => route.abort('internetdisconnected'));
-  await boot(fresh);
+  const fresh = await anotherWindow(page, pageErrors, browser);
   await openBackup(fresh);
   await fresh.locator('#svm-restore-file').setInputFiles(file(text));
   await expect(fresh.locator('#studio-vault-modal')).toContainText('Recreate');
@@ -211,7 +369,7 @@ test('a named browser backup can recreate its missing directory, references and 
 
 test('unbound or colliding legacy references require explicit isolation and cannot replace suites', async ({ page, pageErrors }) => {
   await boot(page);
-  const id = await alphaPaper(page);
+  const id = await addPaper(page);
   const backup = JSON.parse(await exportBackup(page));
   delete backup.librarySha256;
   delete backup.library.storage;
@@ -303,7 +461,7 @@ test('a desktop backup validates the active native catalog before replacing any 
 
 test('a failed restore rolls back new catalog rows and suite changes together', async ({ page, pageErrors }) => {
   await boot(page);
-  const id = await alphaPaper(page);
+  const id = await addPaper(page);
   const backup = JSON.parse(await exportBackup(page));
   delete backup.librarySha256;
   backup.library.docs.push({ id: 'new-row', title: 'New addition', doc_kind: 'vanilla', tags: [] });

@@ -21,6 +21,7 @@ import {
   idsDeletedByThisTab,
   storedSourcesAvailable,
   storedVersion,
+  withStoredSnapshot,
 } from './browser_library_store';
 import { SEED_DOCUMENTS } from './data';
 import { browserTrashDocs, setBrowserTrash, takeFromBrowserTrash } from './library_trash';
@@ -69,6 +70,41 @@ export function requireSettledLibrary() {
     }
   } else if (!restored || browserCatalogId !== state.activeLibraryId || hasStoredChanges(persistedDocs(), baseline)) {
     throw new Error('Wait for the browser library to finish loading and saving before trying again.');
+  }
+}
+
+/** A tab can miss a restore, import, edit or deletion while suspended. Read
+ * the actual rows, including attachment metadata, even if its baseline is clean. */
+export async function withBrowserBackupRows<T>(capture: (docs: DocRecord[]) => T): Promise<T> {
+  requireSettledLibrary();
+  if (saving) await saving;
+  // A missed storage event can leave the annotation pane behind the saved data.
+  // Reconcile in place so an editor keeps its own references and any conflicts.
+  refreshExtras();
+  return withStoredSnapshot((docs) => {
+    requireSettledLibrary();
+    const rows = userDocs(docs);
+    if (hasStoredChanges(rows, baseline)) void refreshFromOtherTab([]);
+    return capture(rows.filter((doc) => typeof doc.trashed_at_ms !== 'number'));
+  });
+}
+
+/** Publish only after IndexedDB commits, to the destination of the restore.
+ * A disabled channel cannot turn a completed restore into a rollback. */
+export function announceRestoredCatalog(id: string) {
+  if (typeof BroadcastChannel === 'undefined') return;
+  let destination: BroadcastChannel | undefined;
+  try {
+    if (id === browserCatalogId && channel) {
+      channel.postMessage({ deleted: [], restored: true });
+      return;
+    }
+    destination = new BroadcastChannel(catalogKey('folio-browser-library', id));
+    destination.postMessage({ deleted: [], restored: true });
+  } catch {
+    reportLocalStoreProblem('The library was restored. Reload other open tabs to see the changes.');
+  } finally {
+    destination?.close();
   }
 }
 
@@ -159,7 +195,8 @@ export async function startBrowserLibrary(afterCatalogSave?: () => void): Promis
     shell.renderApp();
   });
   // Another tab saved. Read its committed rows and keep this tab's own edits pending.
-  channel?.addEventListener('message', (ev: MessageEvent<{ deleted?: string[] }>) => {
+  channel?.addEventListener('message', (ev: MessageEvent<{ deleted?: string[]; restored?: boolean }>) => {
+    if (ev.data?.restored) refreshExtras();
     void refreshFromOtherTab(Array.isArray(ev.data?.deleted) ? ev.data.deleted : []);
   });
 }

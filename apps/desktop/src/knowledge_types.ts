@@ -250,6 +250,8 @@ export interface NotionSuiteState {
   databases: ResearchDatabase[];
   activeDbId: string;
   peekRowId: string | null;
+  /** Pending Home confirmations. Kept separately from rows so deletion stays detectable. */
+  pendingHomeRows?: Record<string, { databaseId: string; rowHash: string; taskHash: string }>;
 }
 
 export interface OcclusionMaskRect {
@@ -336,8 +338,11 @@ export interface AnkiSuiteState {
 
 export interface PersistedKnowledgeSuitesState {
   version: 1;
-  /** Last serialized capture, board sync, project transfer or citation rewrite. */
+  /** Changes on every successful suite mutation, including synchronous UI controls. */
   knowledgeRevision?: string;
+  /** Last revision known to the shared writer if the latest change was synchronous.
+   * Empty means no serialized save yet. Older profiles inherit knowledgeRevision. */
+  knowledgeReceipt?: string;
   activeSubSuite: KnowledgeSubSuite;
   obsidian: ObsidianVaultState;
   notion: NotionSuiteState;

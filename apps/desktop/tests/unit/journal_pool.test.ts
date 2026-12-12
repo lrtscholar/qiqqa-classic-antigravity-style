@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { FLAGSHIP_JOURNALS, lookupCatalogJournal, type JournalWorkItemDto } from '../../src/journal_catalog';
+import { addWordScores, buildPoolIndex, itemsMatching, scanMatches } from '../../src/journal_pool_index';
 import { formatPoolAsCsv, formatPoolAsRis } from '../../src/journal_pool_export';
 import { mergeWorksIntoLocalPool, parseCrossrefWebviewPayload } from '../../src/journal_pool_state';
 
@@ -78,4 +79,53 @@ test('CSV export quotes fields and escapes embedded quotes; RIS has one ER per r
   const ris = formatPoolAsRis(items);
   assert.equal(ris.match(/^ER {2}- $/gm)?.length, 2);
   assert.match(ris, /^AU {2}- Smith, J$/m);
+});
+
+test('journal prefix matches agree while warming and after indexing, even when punctuation changes the mode', () => {
+  const items = [
+    work('z/y', { title: 'Brisk winter', abstract_text: 'deviant riskscape', citekey: 'ab10.1' }),
+    work('z/k', { title: 'Brisk', abstract_text: 'None', venue: 'Long-risk' }),
+    work('z/s', { title: 'Brisk', authors_display: 'Risky, T', abstract_text: 'x10' }),
+    work('z/a', { title: 'Brisk', abstract_text: 'No match' }),
+  ];
+  const index = buildPoolIndex(items);
+  const check = (term: string, bits: number[]) => {
+    assert.deepEqual(Array.from(scanMatches(items, term)), bits, 'before indexing ' + term);
+    assert.deepEqual(Array.from(itemsMatching(index, term)), bits, 'indexed ' + term);
+  };
+  for (const term of ['r', 'ri', 'ris', 'risk']) check(term, [1, 1, 1, 0]);
+  check('risks', [1, 0, 0, 0]);
+  check('10', [0, 0, 0, 0]);
+  check('10.', [1, 0, 0, 0]);
+  check('10.1', [1, 0, 0, 0]);
+  check('z/', [1, 1, 1, 1]);
+});
+
+test('sync reuses words but reassigns positions, relevance counts exclude metadata, and edited abstracts are retokenized', () => {
+  const a = work('x', { title: 'Risk, risk', abstract_text: 'RISK', venue: 'Risk', authors_display: 'Risk' });
+  const b = work('risk', { title: 'Decision', abstract_text: 'Uncertainty', citekey: 'risk' });
+  const first = buildPoolIndex([a, b]);
+  const updated = buildPoolIndex([b, { ...a, abstract_text: 'Attention' }]);
+  assert.equal(updated.itemWords[0], first.itemWords[1], 'unchanged object retains the item word list');
+  assert.deepEqual(Array.from(itemsMatching(updated, 'risk')), [1, 1]);
+  const scores = new Float64Array(2);
+  addWordScores(first, 'risk', 2, scores);
+  assert.deepEqual(Array.from(scores), [6, 0]);
+  scores.fill(0);
+  addWordScores(updated, 'risk', 2, scores);
+  assert.deepEqual(Array.from(scores), [0, 4]);
+  assert.deepEqual(Array.from(itemsMatching(updated, 'attention')), [0, 1]);
+});
+
+test('a longer prefix may start later in an article, and an earlier non-word match must be ignored', () => {
+  const pool = [
+    work('x', { title: 'Roles in organizations', abstract_text: 'Brisk markets and risk assessment' }),
+    work('y', { title: 'Return to work', abstract_text: 'Brisk markets' }),
+    work('z', { title: 'Risk redistribution' }),
+  ];
+  const index = buildPoolIndex(pool);
+  for (const term of ['r', 'ri', 'ris', 'risk', 'risk.', 'red', 'redi', 'redistribution', 'riz']) {
+    assert.deepEqual(scanMatches(pool, term), itemsMatching(index, term), term);
+  }
+  assert.deepEqual(Array.from(scanMatches(pool, 'risk')), [1, 0, 1]);
 });

@@ -3,7 +3,8 @@ import { localYmd } from './date_local';
 // into the desktop vault (SQLite + portable `studio-suites.json`), and the single-file
 // "Unified Studio Backup" export / restore dialog.
 
-import { desktopStep, invokeDesktopOrThrow, isTauriRuntime, pickNativeSavePath, triggerBrowserDownload } from './bridge';
+import { desktopStep, invokeDesktopOrThrow, isTauriRuntime, pickNativeSavePath, triggerBrowserDownload, type DocRecord } from './bridge';
+import { shareBundle } from './bundle_archive';
 import {
   applyBundleToStore,
   buildStudioBundle,
@@ -212,9 +213,16 @@ export interface LibraryRestorePlan {
   commit: (write: (scope: BackupScope) => void) => Promise<string | undefined>;
 }
 
+export interface UnifiedLibrarySource {
+  id: string;
+  title: string;
+  docs: DocRecord[];
+  detailsKey: string;
+}
+
 export interface UnifiedBackupCtx {
-  /** Library documents & metadata (the classic Qiqqa bundle) so one file restores everything. */
-  buildLibraryPayload: () => unknown;
+  /** The callback reads the suites while the catalog snapshot is current. */
+  withLibrary: <T>(capture: (source: UnifiedLibrarySource) => T) => Promise<T>;
   planRestore: (library: unknown, isolated?: boolean) => LibraryRestorePlan;
   onToast: (msg: string) => void;
   /** Counts shown in the inventory so the dialog states exactly what a backup contains. */
@@ -222,9 +230,17 @@ export interface UnifiedBackupCtx {
 }
 
 export async function exportUnifiedStudioBackup(ctx: UnifiedBackupCtx): Promise<void> {
-  // Capture both halves before the digest yields to a library switch.
-  const library = ctx.buildLibraryPayload();
-  const studio = await buildStudioBundle(privateBackupEntries(collectSuiteEntries(localStorage)));
+  const { source, entries } = await ctx.withLibrary((source) => ({
+    source, entries: privateBackupEntries(collectSuiteEntries(localStorage)),
+  }));
+  // Use the exact saved annotations validated for the private snapshot. The
+  // tab's live inspector can still be waiting for a storage notification.
+  const extras = JSON.parse(entries[source.detailsKey] ?? '{}');
+  const library = {
+    ...shareBundle(source, source.docs, extras),
+    storage: isTauriRuntime() ? 'desktop' : 'browser',
+  };
+  const studio = await buildStudioBundle(entries);
   const payload = {
     format: 'folio-unified-backup',
     version: 1,
@@ -243,7 +259,22 @@ export async function exportUnifiedStudioBackup(ctx: UnifiedBackupCtx): Promise<
     if (!wrote.ok) return;
     ctx.onToast(`Saved unified backup (${Object.keys(studio.entries).length} suites) to ${path}`);
   } else {
-    triggerBrowserDownload(filename, new TextEncoder().encode(json), 'application/json');
+    const bytes = new TextEncoder().encode(json);
+    // Hashing yields twice. Recheck inside a second read transaction and start
+    // the download there, without leaving a gap for a catalog writer.
+    await ctx.withLibrary((current) => {
+      if (source.id !== current.id || source.title !== current.title || source.detailsKey !== current.detailsKey
+        || source.docs.length !== current.docs.length
+        || source.docs.some((row, index) => JSON.stringify(row) !== JSON.stringify(current.docs[index]))) {
+        throw new Error('The library changed during export. Try making the backup again.');
+      }
+      const latest = privateBackupEntries(collectSuiteEntries(localStorage));
+      if (Object.keys(entries).length !== Object.keys(latest).length
+        || Object.keys(entries).some((key) => entries[key] !== latest[key])) {
+        throw new Error('Saved work changed during export. Try making the backup again.');
+      }
+      triggerBrowserDownload(filename, bytes, 'application/json');
+    });
     ctx.onToast(`Downloaded unified backup (${Object.keys(studio.entries).length} suites + library)`);
   }
 }
@@ -278,6 +309,7 @@ export function openStudioVaultDialog(ctx: UnifiedBackupCtx) {
   let recover: LibraryRestorePlan | undefined;
   let restoring = false;
   let selection = 0;
+  let exportError = '';
   let restoreErrors: string[] = [];
   openStudioModal({
     id: 'studio-vault-modal',
@@ -322,6 +354,7 @@ export function openStudioVaultDialog(ctx: UnifiedBackupCtx) {
               </div>`
             : ''
         }
+        ${exportError ? `<div role="alert" class="is-da13488">${escapeHtml(exportError)}</div>` : ''}
         ${restoreErrors.length ? `<div role="alert" class="is-da13488">${restoreErrors.map(escapeHtml).join('<br/>')}</div>` : ''}
         <table class="is-6b26614 studio-table">
           <caption class="is-3e97131">${rows.length} suite payloads · ${formatBytes(total)}</caption>
@@ -349,12 +382,20 @@ export function openStudioVaultDialog(ctx: UnifiedBackupCtx) {
         });
       }
 
-      body.querySelector('#svm-export')?.addEventListener('click', () => {
-        void exportUnifiedStudioBackup(ctx).catch((error) => {
-          restoreErrors = [`Backup stopped. ${error instanceof Error ? error.message : String(error)}`];
-          ctx.onToast(restoreErrors[0]);
-          if (body.isConnected && !restoring) handle.rerender();
-        });
+      const exportButton = body.querySelector<HTMLButtonElement>('#svm-export')!;
+      exportButton.addEventListener('click', async () => {
+        exportButton.disabled = true;
+        try {
+          await exportUnifiedStudioBackup(ctx);
+          if (!exportError) return;
+          exportError = '';
+        } catch (error) {
+          exportError = `Backup stopped. ${error instanceof Error ? error.message : String(error)}`;
+          ctx.onToast(exportError);
+        } finally {
+          if (!restoring) exportButton.disabled = false;
+        }
+        if (body.isConnected && !restoring) handle.rerender();
       });
       body.querySelector('#svm-flush')?.addEventListener('click', async () => {
         const ok = await flushSuitesToNativeVault();

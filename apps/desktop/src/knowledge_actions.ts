@@ -16,9 +16,10 @@ import type { AnkiCardExtraMeta, DbCellValue, ResearchDatabase, VaultNote } from
 import { offsetIsoDate, todayIsoDate, uid, DEFAULT_ANKI_DECK } from './knowledge_util';
 import { mergeDatabaseInPlace } from './notion_db_merge';
 import { RESEARCH_TODOS_DB_ID, rowFromTodo } from './home_todo_sync';
+import { inspectBoardTask, pendingBoardTasks, rememberBoardTask } from './focus_board';
 import type { ResearchTodoItem } from './qiqqa_start_hub_state';
 import { reportLocalStoreProblem } from './local_store';
-import { conflictReason, mergeImported, noteImportHash, type ConflictReason } from './import_merge_core';
+import { conflictReason, mergeImported, noteImportHash, stableHash, type ConflictReason } from './import_merge_core';
 
 // ============================================================================
 // REQUIRED PROGRAMMATIC EXPORTS (#4, #5, #6, #7)
@@ -374,15 +375,18 @@ export function appendQuickCaptureToVault(
       state.obsidian.activeNoteId = previousNote;
     };
   } else if (kind === 'kanban_task') {
-    // A retry can follow a confirmed board save and failed Home acknowledgement.
+    // Home may have changed while the Knowledge module was loading. A receipt
+    // also distinguishes a failed insert from a deleted or edited saved row.
+    const pending = homeTask && pendingBoardTasks();
     if (homeTask) {
-      for (const database of state.notion.databases) {
-        const existing = database.rows.find((r) => r.id === homeTask.id);
-        if (existing) return existing.cells.title === trimmed;
-      }
+      if (!pending || homeTask.text !== trimmed || stableHash(pending.get(homeTask.id)) !== stableHash(homeTask)) return false;
+      const status = inspectBoardTask(state.notion, homeTask);
+      if (status !== 'copy') return status === 'saved';
     }
-    const targetDb =
-      state.notion.databases.find((d) => d.id === state.notion.activeDbId) ?? state.notion.databases[0];
+    const requested = homeTask?.quickCaptureBoardId;
+    const targetDb = requested === '' ? state.notion.databases[0]
+      : state.notion.databases.find((d) => d.id === (requested ?? state.notion.activeDbId))
+        ?? (requested ? undefined : state.notion.databases[0]);
     if (!targetDb) return false;
     if (homeTask && targetDb.id === RESEARCH_TODOS_DB_ID) {
       targetDb.rows.unshift(rowFromTodo(homeTask, nowIso));
@@ -402,7 +406,13 @@ export function appendQuickCaptureToVault(
         createdAt: nowIso,
       });
     }
-    undo = () => { targetDb.rows.shift(); };
+    const previous = state.notion.pendingHomeRows;
+    if (homeTask && pending) rememberBoardTask(state.notion, pending, homeTask, targetDb.id, targetDb.rows[0]);
+    undo = () => {
+      targetDb.rows.shift();
+      if (previous) state.notion.pendingHomeRows = previous;
+      else delete state.notion.pendingHomeRows;
+    };
   } else {
     const now = Date.now();
     let front = trimmed;
@@ -446,7 +456,7 @@ export function appendQuickCaptureToVault(
     };
   }
 
-  if (!saveSuiteState(state)) {
+  if (!saveSuiteState(state, { publishAfterSave: true })) {
     undo();
     return false;
   }
@@ -566,7 +576,7 @@ export function writeNotionDatabase(db: ResearchDatabase): boolean {
   const before = target ? (JSON.parse(JSON.stringify(target)) as ResearchDatabase) : null;
   if (target) mergeDatabaseInPlace(target, JSON.parse(JSON.stringify(db)) as ResearchDatabase);
   else dbs.push(JSON.parse(JSON.stringify(db)) as ResearchDatabase);
-  if (!saveSuiteState(state)) {
+  if (!saveSuiteState(state, { publishAfterSave: true })) {
     if (target && before) mergeDatabaseInPlace(target, before);
     else dbs.pop();
     return false;
@@ -583,7 +593,7 @@ export function deleteNotionDatabase(id: string): boolean {
   const [removed] = state.notion.databases.splice(idx, 1);
   const prevActive = state.notion.activeDbId;
   if (prevActive === id) state.notion.activeDbId = state.notion.databases[0]?.id ?? '';
-  if (!saveSuiteState(state)) {
+  if (!saveSuiteState(state, { publishAfterSave: true })) {
     state.notion.databases.splice(idx, 0, removed);
     state.notion.activeDbId = prevActive;
     return false;

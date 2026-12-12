@@ -200,7 +200,7 @@ export function addCardsToStudio(cards: SrsCardItem[], tags: string[] = []): num
     added++;
   }
   if (added) {
-    if (!saveSuiteState(st)) {
+    if (!saveSuiteState(st, { publishAfterSave: true })) {
       st.anki = before;
       throw new Error('The flashcard store could not be saved.');
     }
@@ -227,7 +227,7 @@ export function createResearchNote(title: string, markdown: string, libraryId?: 
   }
   st.obsidian = { ...before, notes: [note, ...before.notes], activeNoteId: note.id };
   st.activeSubSuite = 'obsidian';
-  if (!saveSuiteState(st)) {
+  if (!saveSuiteState(st, { publishAfterSave: true })) {
     st.obsidian = before;
     st.activeSubSuite = previous;
     return false;

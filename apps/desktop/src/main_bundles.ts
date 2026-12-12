@@ -1,16 +1,16 @@
-// Unified library bundles: export, intranet sync dialog and restoring a pending backup library.
+// Library bundles, the intranet sync dialog and catalog-bound unified backups.
 
-import { setToast, state } from './app_state';
+import { DOC_EXTRAS_STORAGE_KEY, setToast, state } from './app_state';
 import { invokeDesktopOrThrow, isTauriRuntime } from './bridge';
 import type { LibraryRecord } from './bridge';
 import { shell } from './app_shell';
 import { BROWSER_CATALOG_KEY, browserCatalogUrl, browserDirectory, catalogKey, catalogLibraries, changeBrowserDirectory, parseBrowserDirectory } from './browser_catalog';
-import { openBrowserCatalog, requireSettledLibrary, userDocs } from './browser_library';
+import { announceRestoredCatalog, openBrowserCatalog, requireSettledLibrary, userDocs, withBrowserBackupRows } from './browser_library';
 import { missingBackupRows, restoreStoredReferences, saveStoredDocs } from './browser_library_store';
 import { parseBundle, shareBundle, type BundleArchive } from './bundle_archive';
 import { asRecord, isLocalStoreLocked, readLocal, saveLocalJson } from './local_store';
 import { newId } from './new_id';
-import type { LibraryRestorePlan } from './studio_vault';
+import type { LibraryRestorePlan, UnifiedLibrarySource } from './studio_vault';
 import { isSampleDoc } from './sample_library';
 import { loadIntranetConfigs, openIntranetLibraryDialog, saveIntranetConfigs } from './synthetic_pdf';
 
@@ -155,16 +155,21 @@ async function saveBundleLibrary(bundle: BundleArchive) {
   await openBrowserCatalog(id);
 }
 
-/** The private suites hold the complete annotation data. The reference block
- * remains portable and carries neither warmed Reader text nor file authority. */
-export function buildUnifiedLibrary() {
-  requireSettledLibrary();
-  const library = state.libraries.find((l) => l.id === state.activeLibraryId);
-  if (!library) throw new Error('Reopen the active library before making a backup.');
-  return {
-    ...shareBundle(library, state.docs, state.docExtras),
-    storage: isTauriRuntime() ? 'desktop' : 'browser',
+/** Read the owner and the suites in the same turn as the committed rows.
+ * Desktop documents are supplied by the fully loaded native vault. */
+export async function withUnifiedLibrary<T>(capture: (source: UnifiedLibrarySource) => T): Promise<T> {
+  const native = isTauriRuntime();
+  const read = (docs: UnifiedLibrarySource['docs']) => {
+    const libraries = native ? state.libraries : browserDirectory().libraries;
+    const owner = libraries.find((l) => l.id === state.activeLibraryId);
+    if (!owner || (!native && isLocalStoreLocked(BROWSER_CATALOG_KEY))) {
+      throw new Error('Reopen the active library before making a backup.');
+    }
+    return capture({ id: owner.id, title: owner.title, docs, detailsKey: DOC_EXTRAS_STORAGE_KEY });
   };
+  if (!native) return withBrowserBackupRows(read);
+  requireSettledLibrary();
+  return read(state.docs);
 }
 
 /** Bind to one destination at preview and recheck it before the first write.
@@ -251,6 +256,7 @@ export function planUnifiedRestore(raw: unknown, isolated = false): LibraryResto
         });
         throw error;
       }
+      announceRestoredCatalog(id);
       if (create) return browserCatalogUrl(window.location.href, id);
     },
   };

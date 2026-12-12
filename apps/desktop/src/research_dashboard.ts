@@ -22,9 +22,10 @@ const TOOLS: [ResearchTool, IconName, string][] = [
 
 function projectNextStep(studio: Studio): [ResearchSection, string, IconName] {
   const { project } = studio;
+  if (project.evidence.some((e) => !e.checked)) return ['evidence', 'Check evidence', 'review'];
+  if (!studio.options.docs.length) return ['papers', 'Open library', 'library'];
   if (!studio.paperDocs.length) return ['papers', 'Choose papers', 'book'];
   if (!project.evidence.length) return ['papers', 'Collect evidence', 'quote'];
-  if (project.evidence.some((e) => !e.checked)) return ['evidence', 'Check evidence', 'review'];
   if (!project.ideas.length && !project.draft.trim()) return ['ideas', 'Explore ideas', 'sparkles'];
   if (!project.draft.trim()) return ['writing', 'Start writing', 'ink'];
   return ['writing', 'Continue drafting', 'ink'];
@@ -60,7 +61,7 @@ function projectCard(studio: Studio) {
     ${project.question ? html`<p class="rs-current-question">${project.question}</p>` : html`<button class="rs-link rs-question-link" data-project-editor>
       ${icon('plus', 15)} Set a research question</button>`}
     <div class="rs-actions">
-      <button class="rs-button is-primary" data-go="${dest}">${icon(glyph, 16)} ${action}</button>
+      <button class="rs-button is-primary" data-next-step data-go="${dest}">${icon(glyph, 16)} ${action}</button>
       <button class="rs-button" data-capture-idea>${icon('sparkles', 16)} Capture idea</button>
       <button class="rs-button" data-go="brief">${icon('review', 16)} Project brief</button>
       ${started && html`<button class="rs-button is-quiet" data-go="practice">${icon('cards', 16)} Practice</button>`}
@@ -190,7 +191,15 @@ export function mountDashboard(host: HTMLElement, studio: Studio): void {
   host.querySelectorAll('[data-project-editor]').forEach((button) => button.addEventListener('click', studio.editProject));
   host.querySelector('[data-capture-idea]')!.addEventListener('click', () => studio.idea());
   host.querySelectorAll<HTMLButtonElement>('[data-go]').forEach((button) =>
-    button.addEventListener('click', () => studio.navigate(button.dataset.go as ResearchSection)));
+    button.addEventListener('click', () => {
+      const dest = button.dataset.go as ResearchSection;
+      if (button.hasAttribute('data-next-step')) {
+        if (dest === 'evidence') return studio.navigate(dest, undefined, 'unchecked');
+        if (dest === 'papers' && !studio.options.docs.length) return studio.options.onTool('library');
+        if (dest === 'papers' && studio.paperDocs.length) return studio.navigate(dest, studio.paperDocs[0].id);
+      }
+      studio.navigate(dest);
+    }));
   host.querySelectorAll<HTMLButtonElement>('[data-tool]').forEach((button) =>
     button.addEventListener('click', () => studio.options.onTool(button.dataset.tool as ResearchTool)));
 }
