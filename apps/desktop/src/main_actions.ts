@@ -1,4 +1,5 @@
 // Library and document actions behind the shell's buttons and menus: create/import/export, DOI enrichment, annotation reports, flashcards, read-aloud and expeditions.
+import { fullTextResultFor } from './fulltext_search';
 import { openReferenceLookup } from './main_metadata_lookup';
 import { changeBrowserDirectory, catalogLibraries } from './browser_catalog';
 import { openBrowserCatalog } from './browser_library';
@@ -38,7 +39,7 @@ import { pinWordReferences, wordSourceIndex } from './word_citation_plan';
 import { WRITER_KEY } from './writing_citations';
 import { refreshWordLabels } from './office_word_pane';
 import type { DockLocation } from './qiqqa_dock_layout';
-import { openAnnotationReportOptionsModal, queryCrossrefCandidates } from './qiqqa_incite_sniffer_config';
+import { createDefaultSnifferState, openAnnotationReportOptionsModal, queryCrossrefCandidates } from './qiqqa_incite_sniffer_config';
 import type { ScholarlySniffCandidate } from './qiqqa_incite_sniffer_config';
 import { exportDocs } from './csl_items_core';
 import { describeDesktopError } from './desktop_step';
@@ -488,19 +489,57 @@ export async function toggleKokoroReadAloud(doc: DocRecord, fullTextOverride?: s
   }
 }
 
-export function openSnifferForDoc(doc?: DocRecord, initialQuery?: string, source?: 'library') {
-  const tree = state.tab === 'library' ? state.libFilters.treeSelection : undefined;
-  if (tree && (tree.ids.length !== 1 || tree.libraryId !== state.activeLibraryId)) {
+type SnifferTarget = {
+  libraryId: string;
+  doc: DocRecord;
+  initialQuery?: string;
+  fromCatalog?: boolean;
+};
+
+function currentCatalogPaperId(): string | null {
+  const { treeSelection: tree, classicCurrent: classic } = state.libFilters;
+  if (tree) {
+    return tree.libraryId === state.activeLibraryId && tree.ids.length === 1 && tree.ids[0] === tree.current
+      ? tree.current : null;
+  }
+  return classic?.libraryId === state.activeLibraryId ? classic.id : null;
+}
+
+/** Explicit actions own a particular paper, even when another dock has focus.
+ * Shortcuts have no such target and must use the active view's current paper. */
+export function openSnifferForDoc(request?: SnifferTarget) {
+  const libraryId = state.activeLibraryId;
+  const fromCatalog = request ? request.fromCatalog : state.tab === 'library';
+  const selected = fromCatalog ? currentCatalogPaperId() : null;
+  if (fromCatalog && (!selected || (request && request.doc.id !== selected))) {
     return setToast('Select one paper in this view to use BibTeX Sniffer.');
   }
-  const target = tree ? state.docs.find((d) => d.id === tree.current) : doc ?? getSelectedDoc();
-  if (tree && !target) return setToast('Select an available paper to use BibTeX Sniffer.');
+  const id = request?.doc.id ?? selected;
+  let target: DocRecord | undefined;
+  if (id !== null) {
+    const loaded = state.docs.find((d) => d.id === id);
+    target = loaded ?? (fromCatalog ? fullTextResultFor(state.searchQuery, libraryId)?.documents?.get(id) : undefined);
+    if (!target || (request && (request.libraryId !== libraryId || request.doc !== target))) {
+      return setToast('That paper changed or is no longer available. Select it again in the active library.');
+    }
+    if (!loaded) state.docs.push(target);
+  } else if (state.tab === 'reader') {
+    const dock = state.dockLayout;
+    const reader = dock.tabs.find((t) => t.id === dock.activeTabByGroup[dock.focusedGroup] && t.kind === 'reader');
+    target = state.docs.find((d) => d.id === (reader?.docId ?? state.selectedDocId));
+    if (!target) return setToast('This document is unavailable in the current library.');
+  } else {
+    target = getSelectedDoc();
+  }
   if (target) {
     // A late response from a previous tab or query cannot populate this session.
+    const previous = state.snifferState;
+    const session = previous.libraryId !== undefined && previous.libraryId !== libraryId
+      ? createDefaultSnifferState(target.id) : previous;
     state.snifferState = {
-      ...state.snifferState, currentDocId: target.id, request: undefined, loading: false, candidates: [],
-      libraryTargetId: source === 'library' || tree ? target.id : undefined,
-      pdfPage: 1, query: initialQuery ?? `${target.title} ${target.authors_display.split(';')[0] ?? ''}`.trim(),
+      ...session, libraryId, currentDocId: target.id, request: undefined, loading: false, candidates: [],
+      libraryTargetId: target.id, pdfPage: 1,
+      query: request?.initialQuery ?? `${target.title} ${target.authors_display.split(';')[0] ?? ''}`.trim(),
     };
   }
   shell.openToolMdiTab('sniffer', 'BibTeX Sniffer', 'sniffer');

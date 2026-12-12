@@ -138,10 +138,7 @@ export function renderQiqqaLibraryTab(container: HTMLElement) {
     },
     onDeleteLibrary: () =>
       setToast('Use Home (F1) -> Library Banner -> Delete to remove non-active libraries'),
-    onOpenSniffer: (doc) => {
-      retainSearchDocument(doc.id);
-      shell.openSnifferForDoc(doc, undefined, 'library');
-    },
+    onOpenSniffer: (doc) => shell.openSnifferForDoc({ doc, libraryId, fromCatalog: true }),
     onOpenAnnotationReportModal: (docs) => void shell.handleGenerateAnnotationReport(docs),
     onOpenExpedition: (doc) => {
       if (doc) state.expeditionState.selectedDocId = doc.id;

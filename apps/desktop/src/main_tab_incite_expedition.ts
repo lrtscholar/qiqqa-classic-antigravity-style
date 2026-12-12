@@ -21,6 +21,7 @@ export function renderQiqqaInCiteTab(container: HTMLElement) {
   const wordPlainText = state.wordDoc.blocks
     .map((b) => (b.kind === 'table' || b.kind === 'quote' ? '' : literalMask(b.text, b.captured)))
     .join('\n');
+  const libraryId = state.activeLibraryId;
   renderQiqqaInCiteView(container, {
     iState: state.inCiteState,
     activeLibrary: state.libraries.find((l) => l.id === state.activeLibraryId),
@@ -97,7 +98,7 @@ export function renderQiqqaInCiteTab(container: HTMLElement) {
       ),
     onOpenDocTab: (docId, page) => shell.openDocInReader(docId, page),
     onMutateDoc: (doc, addTags) => void shell.persistDocMutation(doc, addTags),
-    onOpenSniffer: (doc) => shell.openSnifferForDoc(doc),
+    onOpenSniffer: (doc) => shell.openSnifferForDoc({ doc, libraryId }),
     onAutoFindBibtex: (doc) => void shell.handleEnrichDoi(doc),
     onOpenAnnotationReport: (doc) => void shell.handleGenerateAnnotationReport([doc]),
     onToast: setToast,
@@ -105,6 +106,7 @@ export function renderQiqqaInCiteTab(container: HTMLElement) {
 }
 
 export function renderQiqqaExpeditionTab(container: HTMLElement) {
+  const libraryId = state.activeLibraryId;
   renderQiqqaExpeditionView(container, {
     libraryTitle:
       state.libraries.find((l) => l.id === state.activeLibraryId)?.title ?? 'Research Library',
@@ -124,7 +126,7 @@ export function renderQiqqaExpeditionTab(container: HTMLElement) {
     },
     onMutateDoc: (doc, addTags) => void shell.persistDocMutation(doc, addTags),
     onOpenDocTab: (docId, page) => shell.openDocInReader(docId, page),
-    onOpenSniffer: (doc) => shell.openSnifferForDoc(doc),
+    onOpenSniffer: (doc) => shell.openSnifferForDoc({ doc, libraryId }),
     onAutoFindBibtex: (doc) => void shell.handleEnrichDoi(doc),
     onOpenAnnotationReport: (doc) => void shell.handleGenerateAnnotationReport([doc]),
     onShowTopicInBrainstorm: (_idx, label, docs) => {

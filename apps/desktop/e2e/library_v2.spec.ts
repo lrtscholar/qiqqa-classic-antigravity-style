@@ -168,8 +168,14 @@ test('keyboard: J/K move, Space Quick Look, Ctrl+E batch edit, Del asks before d
   await be.locator('#be-stage').selectOption('Top priority');
   await be.locator('#be-add').fill('decision; Method::Theory');
   await be.locator('#be-apply').click();
-  await expect(page.locator('#status-toast')).toContainText('Updated 1 paper');
-  await expect(page.locator('[data-cat-id].selected').first()).toContainText('Top priority');
+  // A follow-up Notion sync can immediately replace the toast. Assert the
+  // edited paper and its actual fields after the catalog has repainted.
+  const edited = page.locator('[data-cat-id].selected').first();
+  await expect(edited).toHaveAttribute('data-cat-id', before!);
+  await expect(edited).toContainText('Top priority');
+  await expect(edited).toContainText('decision');
+  await expect(edited).toContainText('Method::Theory');
+  await expect(page.locator('[data-cat-id]', { hasText: 'Sensemaking' }).first()).not.toContainText('Method::Theory');
 
   await zone.focus();
   await page.keyboard.press('Delete');
