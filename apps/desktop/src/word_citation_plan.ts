@@ -111,7 +111,11 @@ function candidates(block: WordBlockDto, placeholders: boolean, context = wordCo
     if (!Number.isSafeInteger(ref?.start) || ref.start < 0 || typeof ref.text !== 'string' ||
         !ref.text || !body.startsWith(ref.text, ref.start) || !Array.isArray(ref.keys) || !ref.keys.length ||
         ref.keys.some((name) => typeof name !== 'string' || !WRITER_KEY.test(name))) continue;
-    if (ref.damaged) {
+    const tokens = ref.keys.map((name) => '[@' + name + ']').join(' ');
+    const label = ref.text.endsWith(' ' + tokens) ? ref.text.slice(0, -tokens.length - 1) : '';
+    // Match the native DOCX validator. Affixes may quote prose or contain
+    // @names, but never add a second raw marker or span paragraphs.
+    if (ref.damaged || !ref.markerOnly && /\[@|[\r\n]/.test(label)) {
       generated.push({ start: ref.start, text: ref.text, keys: ref.keys, docIds: ref.docIds,
         cluster: ref.cluster, damaged: true, checkExtent: ref.checkExtent, kind: 'generated',
         ...(ref.source && { source: ref.source }) });
@@ -128,10 +132,8 @@ function candidates(block: WordBlockDto, placeholders: boolean, context = wordCo
       }
       continue;
     }
-    const tokens = ref.keys.map((name) => `[@${name}]`).join(' ');
     if (ref.text !== tokens && !ref.text.endsWith(' ' + tokens)) continue;
     if (!overlaps(frozen, ref.start, ref.start + ref.text.length)) {
-      const label = ref.text === tokens ? '' : ref.text.slice(0, -tokens.length - 1);
       generated.push({ kind: 'generated', start: ref.start, text: ref.text, keys: ref.keys, docIds: ref.docIds,
         ...(ref.source && { source: ref.source }),
         ...(ref.cluster && { cluster: ref.cluster }),

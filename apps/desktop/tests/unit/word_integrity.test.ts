@@ -5,6 +5,7 @@ import { addClip, clipCaptures, createClipStackState, formatClips } from '../../
 import { SEED_DOCUMENTS } from '../../src/data.ts';
 import { createDefaultState } from '../../src/office_state.ts';
 import { buildWriterDocx } from '../../src/office_docx.ts';
+import { insertTextIntoWordModelAtCursor } from '../../src/office_word_pane.ts';
 import { buildWriterLatex, renderRichScholarlyMarkdown } from '../../src/office_writer_core.ts';
 import { readZip } from '../../src/ooxml_zip.ts';
 import { renameWordBatch, rewriteCitationBatch } from '../../src/research_bus_core.ts';
@@ -394,8 +395,27 @@ test('captured quote marks, inline and fenced code cannot open or close an autho
   assert.deepEqual(wordCitationPlan(word, docs).cited, [second]);
 });
 
+test('initial InCite insertion and restored drafts enforce the native display label constraints', () => {
+  for (const prefix of ['@editor [@other]', '@editor\n[1]', '@editor\r[1]']) {
+    const doc = model('Before.');
+    const original = structuredClone(doc);
+    const snippet = prefix + ' [1, page 7] ' + marker;
+    assert.equal(insertTextIntoWordModelAtCursor(doc, snippet, [key], [first.id], cluster(prefix)), false);
+    assert.deepEqual(doc, original);
+    const prior = model(snippet);
+    prior.blocks[0].formatted = [{ start: 0, text: snippet, keys: [key], docIds: [first.id], keepLabel: true, cluster: cluster(prefix) }];
+    assert.ok(wordCitationPlan(prior, docs).unresolved[0]?.damaged);
+    assert.deepEqual(wordCitationPlan(prior, docs).cited, []);
+  }
+  const doc = model('Before.');
+  const prefix = '@editor “Results”';
+  assert.ok(insertTextIntoWordModelAtCursor(doc, prefix + ' [1, page 7] ' + marker, [key], [first.id], cluster(prefix)));
+  assert.deepEqual(wordCitationPlan(doc, docs).cited, [first]);
+});
+
 test('quoted generated fields stay active, surrounding quotes stay literal, and failed reviews leave text intact', async () => {
-  for (const options of [cluster('see “Results”'), cluster('“', '”'), cluster('see `method` @personal', ' «and others»')]) {
+  for (const options of [cluster('see “Results”'), cluster('“', '”'), cluster('see `method` @personal', ' «and others»'),
+    cluster('@editor “Results”')]) {
     const doc = model('First ' + marker + ' then ' + other + '.');
     pinWordReferences(doc, docs);
     const initial = structuredClone(doc);

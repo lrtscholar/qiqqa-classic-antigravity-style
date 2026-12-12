@@ -109,7 +109,13 @@ fn carries_keys(span: &WordCitationSpan) -> bool {
     {
         return false;
     }
-    if let Some(key) = span.text.strip_prefix('@') {
+    // The display prefix in a generated label may begin with @. It is
+    // checked against the exact saved label plus ordered markers below.
+    if let Some(key) = span
+        .text
+        .strip_prefix('@')
+        .filter(|_| span.keep_label.is_none())
+    {
         return span.keys.len() == 1 && span.keys[0] == key;
     }
     if let Some(group) = span
@@ -380,6 +386,29 @@ mod tests {
             ..span(0, 0, "x", "doc")
         };
         assert!(replace_spans("[@wrong]", &[mismatched], &["[1]".into()]).is_err());
+    }
+
+    #[test]
+    fn generated_prefix_cannot_contribute_its_own_citation_marker() {
+        let label = "@editor “Results” [1, page 8]";
+        let custom = WordCitationSpan {
+            text: format!("{label} [@x]"),
+            keep_label: Some(label.into()),
+            ..span(0, 0, "x", "doc")
+        };
+        let labels = ["[1]".into()];
+        assert_eq!(
+            replace_spans(&custom.text, std::slice::from_ref(&custom), &labels).unwrap(),
+            label
+        );
+        for bad in ["@editor [@other]", "@editor\n[1]", "@editor\r[1]"] {
+            let invalid = WordCitationSpan {
+                text: format!("{bad} [@x]"),
+                keep_label: Some(bad.into()),
+                ..span(0, 0, "x", "doc")
+            };
+            assert!(replace_spans(&invalid.text, std::slice::from_ref(&invalid), &labels).is_err());
+        }
     }
 
     #[test]
