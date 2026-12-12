@@ -9,7 +9,7 @@ const conf = JSON.parse(readFileSync(join(import.meta.dirname, '../src-tauri/tau
 };
 const CSP = conf.app.security.csp;
 
-test('the desktop CSP allows the app, the reader, local OCR and runtime stylesheets', async ({ page, pageErrors }) => {
+test('the desktop CSP allows the app, the reader, local OCR and runtime stylesheets', async ({ page, pageErrors, baseURL }) => {
   test.setTimeout(150_000);
   expect(CSP).not.toMatch(/script-src[^;]*blob:/);
   // Scholarly APIs go through the Rust proxy (scholarly_fetch.ts), never straight from the webview.
@@ -21,7 +21,8 @@ test('the desktop CSP allows the app, the reader, local OCR and runtime styleshe
       (window as unknown as { __csp: string[] }).__csp.push(`${e.effectiveDirective} ${e.blockedURI}`);
     });
   });
-  await page.route(/^http:\/\/127\.0\.0\.1:4173\/(\?.*)?$/, async (route) => {
+  const origin = new URL(baseURL!).origin;
+  await page.route((url) => url.origin === origin && url.pathname === '/', async (route) => {
     const res = await route.fetch();
     await route.fulfill({ response: res, headers: { ...res.headers(), 'content-security-policy': CSP } });
   });
@@ -31,6 +32,8 @@ test('the desktop CSP allows the app, the reader, local OCR and runtime styleshe
   // Suites that build their CSS in code mount it as adopted stylesheets.
   await runPaletteAction(page, 'Obsidian');
   await expect(page.locator('.fks-root').first()).toHaveCSS('display', 'flex');
+  await runPaletteAction(page, 'Writer Pro');
+  await expect(page.locator('.aos-root').first()).toHaveCSS('display', 'flex');
   await runPaletteAction(page, 'CPU Semantic');
   await expect(page.locator('.cai-root').first()).toHaveCSS('display', 'flex');
   await runPaletteAction(page, '3D Paper Shelf');

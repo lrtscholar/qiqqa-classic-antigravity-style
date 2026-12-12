@@ -6,6 +6,7 @@
 
 import type { DocRecord, GroundedExcerptDto, SearchHitDto } from './bridge';
 import { icon, type IconName } from './icons';
+import { html } from './html_util';
 let tabOverflowObserver: ResizeObserver | null = null;
 import { escapeHtml, openPopupBelowButton, openPopupMenuAt, type PopupMenuEntry } from './qiqqa_widgets';
 
@@ -168,11 +169,11 @@ export function renderDualTabbedLayout(
                 return `
                   <div class="dtl-tab ${isActive ? 'active' : ''}" data-dtl-tab="${escapeHtml(t.id)}" style="${tintStyle}" title="${escapeHtml(t.title)} — Right-click to split Left/Right/Bottom or Float">
                     ${icon(t.iconName, 14)}
-                    <span class="dtl-tab-title">${escapeHtml(t.title)}</span>
+                    ${html`<button type="button" class="dtl-tab-title" title="${t.title}" aria-current="${isActive ? 'page' : 'false'}">${t.title}</button>`}
                     ${t.badge ? `<span class="is-13ea1c4 qiqqa-logo-sub">${escapeHtml(t.badge)}</span>` : ''}
                     ${
                       t.canClose
-                        ? `<button aria-label="Close pane" class="dtl-tab-close" data-dtl-close="${escapeHtml(t.id)}" title="Close pane (Ctrl+W)">✕</button>`
+                        ? `<button aria-label="Close ${escapeHtml(t.title)}" class="dtl-tab-close" data-dtl-close="${escapeHtml(t.id)}" title="Close pane (Ctrl+W)">✕</button>`
                         : ''
                     }
                   </div>`;
@@ -253,7 +254,16 @@ export function renderDualTabbedLayout(
 
     tabEl.addEventListener('click', (e) => {
       if ((e.target as HTMLElement).closest('[data-dtl-close]')) return;
+      const byKey = e.detail === 0 && (e.target as Element).matches('.dtl-tab-title');
       cb.onActivateTab(tab);
+      // Most activations rebuild the strip. Respect any explicit editor focus.
+      if (byKey) requestAnimationFrame(() => {
+        if (document.activeElement === document.body) {
+          document.querySelector<HTMLButtonElement>(
+            `[data-dtl-tab="${CSS.escape(tabId)}"].active .dtl-tab-title`
+          )?.focus({ preventScroll: true });
+        }
+      });
     });
 
     tabEl.addEventListener('auxclick', (e) => {

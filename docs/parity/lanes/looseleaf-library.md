@@ -1,0 +1,39 @@
+# Looseleaf on Home and in the Library
+
+## Scope and status
+
+| Surface | Status | What changed |
+| --- | --- | --- |
+| Home | Implemented | A taped library sheet, aligned reading recommendations, removable and resizable task and activity cards, a quotation on a sticky note and responsive study shortcuts. The Shelf scene and the user's card choices stay intact. |
+| Classic Library | Implemented | Ruled collections, highlighted filters, metadata slips, a separate selection mark and the existing document colour stripe. Card and table views report the current paper when the user clicks, right-clicks or uses the arrow keys. |
+| Both library tables | Implemented | Restored native table layout. The old shared flex row put each record's fields inside the title column. Regression checks compare header and cell edges in both views. The compact row leaves 24 pixels for the checkbox. |
+| Optional three-pane view | Implemented | Collections and tags share a notepad. The catalog and item pane use separate sheets. Child controls live inside the spanning table cell, and the item pane retains its links, tags and collapsible sections. |
+| Other themes | Preserved | The paper stylesheet is restricted to Looseleaf. Correct column alignment, current-item accessibility, authored line icons and shorter Home labels apply across themes. User tags, saved names, document colours and custom theme choices still come from the library or user settings. |
+
+## Files
+
+- `apps/desktop/src/styles/looseleaf_library.css` uses the shared paper, line pattern, font, rule and shadow tokens. The shell imports this stylesheet after the foundation.
+- `apps/desktop/src/styles/library_v2.css`, `apps/desktop/src/styles/zotero_layout.css`, `apps/desktop/src/library_table_view.ts`, `library_tree_ui.ts`, `qiqqa_library.ts`, `qiqqa_library_layout.ts`, `zotero_layout_core.ts` and `zotero_layout_ui.ts` contain catalog presentation and accessibility changes.
+- `apps/desktop/src/icons.ts`, `qiqqa_start.ts` and `qiqqa_start_hub_cards.ts` provide toolbar and shortcut icons, labels and pressed states.
+- `apps/desktop/e2e/library_table_checks.ts`, `library_v2.spec.ts`, `library_model.spec.ts` and `zotero_layout.spec.ts` check header geometry and current-record changes.
+
+## Independent review follow-up
+
+- The judge reproduced a mismatch between the highlighted paper and the parent of a newly saved note. `qiqqa_library.ts`, `main_tab_library.ts`, `qiqqa_library_toolbar.ts` and `zotero_layout_ui.ts` resolve the current visible paper when an action runs. Empty results, Trash and multiple selection cannot supply a single parent. The treegrid drops checks for records outside its results. Expansion, the details pane, attachment eligibility and the toolbar follow a single click.
+- `knowledge_productivity_suites.ts` checks the parent again inside the vault write lock. `main_actions.ts` checks a pending attachment again after the native file picker returns. A changed target cancels the operation. `qiqqa_sniffer.ts` temporarily includes an explicitly opened Library record outside an existing Sniffer filter, identifies the exception, and keeps the filter setting.
+- `zotero_layout_core.ts` distinguishes year and attachment ties. The rendered rows, arrow keys, Quick Look and Shift ranges share the resulting order. `library_interactions.ts` restores horizontal position and focused controls in the same dock pane after a sort or virtual row replacement. The collection header can wrap before its New button at larger text sizes.
+- `e2e/zotero_layout.spec.ts` checks the actual saved document ID and citekey, a deliberately delayed vault write, a prior Sniffer filter, empty results, expansion keys and tied publication years. `e2e/library_v2.spec.ts` checks the far-right Pages sort and scrolling a 1,200-record catalog. `tests/unit/zotero_layout.test.ts` covers secondary ordering by attachment and year.
+
+## Verification
+
+- 82 tests passed in a serial Node 22 run across `home_honest`, `home_v2`, `library_model`, `library_fix_round1`, `library_parity_core`, `zotero_layout`, `html_safety`, `inline_style` and `vite_layers`.
+- The initial 1280 × 800 Chrome run on `b6aeebf` reproduced misaligned columns using the two existing BibTeX test records. The accessibility audit had no finding for the broken geometry, which now has its own regression checks.
+- After the current-record follow-up, reran 53 relevant Node tests across both HTML and inline-style guards and the four library and layout suites. All 53 passed.
+- After the independent review, 83 tests passed under Node 22 across `zotero_layout`, `library_parity_core`, `library_model`, `qiqqa_library_filters`, `html_safety`, `inline_style`, `vite_layers`, `knowledge_write` and `library_fix_round1`. Targeted TypeScript diagnostics were clean for all 12 changed TypeScript files, using a locally cached copy of the Node declarations for tests.
+
+## Integration and limits
+
+- Implementation commits `a0657dd` and `1401265` build on the shared Looseleaf foundation and shell at `5c0158a`. The integration branch owns the import in `boot.ts`.
+- The local Chrome run covered the previous production build only. Final visual verification, the new Playwright checks, a typecheck, packaging and a separate review belong to the integration pass. The lane did not run them or exercise a user's desktop library.
+- The new rules affect Home and the classic and three-pane library controls. The focus session, shared toolbar, reader, and research and office views are handled separately. A table with many visible columns scrolls inside its pane to keep its column labels readable.
+- The independent-review follow-up has targeted source and Node coverage. Browser checks on the rebuilt app, an actual native file picker and a fresh independent score remain integration checks. No private records or desktop clipboard were used.

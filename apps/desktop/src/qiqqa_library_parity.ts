@@ -16,14 +16,14 @@ export function wireLibraryParityFeatures(opts: {
   ctx: QiqqaLibraryCtx;
   f: LibraryFilterState;
   filteredDocs: DocRecord[];
-  checkedDocs: DocRecord[];
+  checkedDocs: () => DocRecord[];
   currentSel: () => DocRecord | null;
   selectRow: (id: string) => void;
   moveSelection: (delta: number) => void;
 }) {
   const { container, ctx, f, filteredDocs } = opts;
   const targetDocs = () => {
-    const checked = ctx.allDocs.filter((d) => f.checkedDocIds.includes(d.id));
+    const checked = opts.checkedDocs();
     const sel = opts.currentSel();
     return checked.length > 0 ? checked : sel ? [sel] : [];
   };
@@ -58,7 +58,8 @@ export function wireLibraryParityFeatures(opts: {
   };
   wireCatalogDragAndDrop(container, {
     docsForDrag: (rowId) => {
-      if (f.checkedDocIds.includes(rowId)) return ctx.allDocs.filter((d) => f.checkedDocIds.includes(d.id));
+      const checked = opts.checkedDocs();
+      if (checked.some((d) => d.id === rowId)) return checked;
       const d = ctx.allDocs.find((x) => x.id === rowId);
       return d ? [d] : [];
     },
@@ -96,13 +97,18 @@ export function wireLibraryParityFeatures(opts: {
     openDeleteDocsDialog({
       docs,
       onConfirm: () => {
-        f.checkedDocIds = f.checkedDocIds.filter((id) => !docs.some((d) => d.id === id));
+        if (f.treeSelection) {
+          const live = opts.checkedDocs();
+          if (!container.isConnected || live.length !== docs.length || live.some((d, i) => d.id !== docs[i].id)) {
+            return ctx.onToast('The selected papers changed. Review the selection before moving papers to Trash.');
+          }
+        } else f.checkedDocIds = f.checkedDocIds.filter((id) => !docs.some((d) => d.id === id));
         ctx.onDeleteDocs(docs);
       },
     });
   };
   const openMerge = () => {
-    const docs = ctx.allDocs.filter((d) => f.checkedDocIds.includes(d.id));
+    const docs = opts.checkedDocs();
     if (docs.length < 2) {
       ctx.onToast('Check two or more copies of the same paper to merge them.');
       return;
@@ -111,7 +117,7 @@ export function wireLibraryParityFeatures(opts: {
       docs,
       getExtra: ctx.getExtra,
       onMerge: (plan, others) => {
-        f.checkedDocIds = [];
+        if (!f.treeSelection) f.checkedDocIds = [];
         ctx.onApplyMerge(plan, others);
       },
     });
@@ -144,9 +150,12 @@ export function wireLibraryParityFeatures(opts: {
       openMerge();
     } else if (mod && !e.shiftKey && e.key.toLowerCase() === 'l') {
       e.preventDefault();
-      ctx.onLookupIdentifier(opts.currentSel());
+      const doc = opts.currentSel();
+      if (f.treeSelection && !doc) return ctx.onToast('Select one item for identifier lookup.');
+      ctx.onLookupIdentifier(doc);
     }
   });
+  return openDelete;
 }
 
 /** Citekey pattern dialog for the visible/checked papers (keys stay unique across the library). */

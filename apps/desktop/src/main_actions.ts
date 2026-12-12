@@ -149,7 +149,7 @@ export async function handleCreateVanilla() {
   });
 }
 
-export async function attachPdfOrEpubToVanilla(doc: DocRecord) {
+export async function attachPdfOrEpubToVanilla(doc: DocRecord, stillCurrent?: () => boolean) {
   if (!isTauriRuntime()) {
     setToast('In-place Vanilla Reference PDF/EPUB attachment runs natively in Tauri Desktop');
     return;
@@ -160,6 +160,10 @@ export async function attachPdfOrEpubToVanilla(doc: DocRecord) {
     extensions: ['pdf', 'epub'],
   });
   if (!files || files.length === 0) return;
+  if (stillCurrent && !stillCurrent()) {
+    setToast('The selected reference changed. Select it again before attaching a file.');
+    return;
+  }
   const upgraded = await desktopStep<NativeDocumentDto>(
     'attach_file_to_vanilla',
     { docId: doc.id, filePath: files[0] },
@@ -484,13 +488,20 @@ export async function toggleKokoroReadAloud(doc: DocRecord, fullTextOverride?: s
   }
 }
 
-export function openSnifferForDoc(doc?: DocRecord, initialQuery?: string) {
-  const target = doc ?? getSelectedDoc();
+export function openSnifferForDoc(doc?: DocRecord, initialQuery?: string, source?: 'library') {
+  const tree = state.tab === 'library' ? state.libFilters.treeSelection : undefined;
+  if (tree && (tree.ids.length !== 1 || tree.libraryId !== state.activeLibraryId)) {
+    return setToast('Select one paper in this view to use BibTeX Sniffer.');
+  }
+  const target = tree ? state.docs.find((d) => d.id === tree.current) : doc ?? getSelectedDoc();
+  if (tree && !target) return setToast('Select an available paper to use BibTeX Sniffer.');
   if (target) {
-    state.snifferState.currentDocId = target.id;
-    state.snifferState.query =
-      initialQuery ?? `${target.title} ${target.authors_display.split(';')[0] ?? ''}`.trim();
-    state.snifferState.candidates = [];
+    // A late response from a previous tab or query cannot populate this session.
+    state.snifferState = {
+      ...state.snifferState, currentDocId: target.id, request: undefined, loading: false, candidates: [],
+      libraryTargetId: source === 'library' || tree ? target.id : undefined,
+      pdfPage: 1, query: initialQuery ?? `${target.title} ${target.authors_display.split(';')[0] ?? ''}`.trim(),
+    };
   }
   shell.openToolMdiTab('sniffer', 'BibTeX Sniffer', 'sniffer');
 }

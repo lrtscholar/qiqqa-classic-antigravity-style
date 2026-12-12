@@ -1,6 +1,6 @@
 // Classic Qiqqa Library tab: wires the library screen to import, edit, tag, export and sync actions.
 
-import { getSelectedDoc, setToast, state } from './app_state';
+import { setToast, state } from './app_state';
 import { openBibliographyForDocs, openManuscriptScanNow } from './main_cite';
 import { shell } from './app_shell';
 import { openResearchStudio } from './main_research';
@@ -73,14 +73,18 @@ async function exportLibraryOffice(format: 'docx' | 'xlsx') {
 }
 
 export function renderQiqqaLibraryTab(container: HTMLElement) {
-  const activeLib = state.libraries.find((l) => l.id === state.activeLibraryId);
+  const libraryId = state.activeLibraryId;
+  const activeLib = state.libraries.find((l) => l.id === libraryId);
   renderQiqqaLibraryScreen(container, {
     isNovice: state.qConfig.isNovice,
     activeLibrary: activeLib,
+    libraryId,
     allDocs: state.docs,
     catalogLoad: state.nativeCatalogLoad,
     onRetryCatalog: () => void shell.hydrateFromNativeDesktop(true, state.activeLibraryId, true),
     selectedDocId: state.selectedDocId,
+    resolveDocument: (id) => state.activeLibraryId !== libraryId ? null :
+      state.docs.find((d) => d.id === id) ?? fullTextResultFor(state.searchQuery, libraryId)?.documents?.get(id) ?? null,
     searchQuery: state.searchQuery,
     filters: state.libFilters,
     themes: state.liveExpedition?.themes,
@@ -134,7 +138,10 @@ export function renderQiqqaLibraryTab(container: HTMLElement) {
     },
     onDeleteLibrary: () =>
       setToast('Use Home (F1) -> Library Banner -> Delete to remove non-active libraries'),
-    onOpenSniffer: (doc) => shell.openSnifferForDoc(doc ?? getSelectedDoc()),
+    onOpenSniffer: (doc) => {
+      retainSearchDocument(doc.id);
+      shell.openSnifferForDoc(doc, undefined, 'library');
+    },
     onOpenAnnotationReportModal: (docs) => void shell.handleGenerateAnnotationReport(docs),
     onOpenExpedition: (doc) => {
       if (doc) state.expeditionState.selectedDocId = doc.id;
@@ -156,7 +163,10 @@ export function renderQiqqaLibraryTab(container: HTMLElement) {
       void refreshReviewTabFromRust();
       shell.openToolMdiTab('review', 'Systematic Review (ELAS)', 'review');
     },
-    onFindReferences: () => void shell.handleEnrichDoi(getSelectedDoc()),
+    onFindReferences: (doc) => {
+      retainSearchDocument(doc.id);
+      void shell.handleEnrichDoi(doc);
+    },
     onOpenDuplicateChecker: async () => {
       await shell.handleRunDuplicateAudit();
       shell.openToolMdiTab('duplicates', 'Find Duplicates', 'duplicate');
@@ -193,7 +203,7 @@ export function renderQiqqaLibraryTab(container: HTMLElement) {
         state.autoTagRules = next;
         void shell.refreshExpeditionFromRust(state.expeditionState.numThemes);
       }),
-    onAttachFileToVanilla: (doc) => void shell.attachPdfOrEpubToVanilla(doc),
+    onAttachFileToVanilla: (doc, stillCurrent) => void shell.attachPdfOrEpubToVanilla(doc, stillCurrent),
     onAutoFindBibtex: (doc) => void shell.handleEnrichDoi(doc),
     onToast: setToast,
     libraryModel: libraryModelActions,

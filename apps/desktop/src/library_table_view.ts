@@ -6,6 +6,7 @@
 import type { DocRecord } from './bridge';
 import type { DocExtraUserMeta } from './qiqqa_doc_extra';
 import { html, rawHtml, type SafeHtml } from './html_util';
+import { icon } from './icons';
 import type { QiqqaSortField } from './qiqqa_library_filters';
 import { LIBRARY_COLUMNS, type LibraryColumnId, type LibraryViewPrefs } from './library_view_prefs';
 import { ITEM_COLUMNS, itemColumnText, type ItemColumnId } from './library_columns';
@@ -36,9 +37,9 @@ function cell(id: LibraryColumnId, d: DocRecord, ex: DocExtraUserMeta): SafeHtml
     case 'venue':
       return html`<span title="${d.venue}">${d.venue}</span>`;
     case 'stage':
-      return html`${d.reading_stage || 'Unread'}`;
+      return html`<span title="${d.reading_stage || 'Unread'}">${d.reading_stage || 'Unread'}</span>`;
     case 'citekey':
-      return html`<code>${d.citekey}</code>`;
+      return html`<code title="${d.citekey}">${d.citekey}</code>`;
     case 'rating':
       return d.rating > 0 ? html`<span style="color:var(--q-star);" aria-label="${d.rating} stars">${'★'.repeat(d.rating)}</span>` : html``;
     case 'pages':
@@ -46,18 +47,18 @@ function cell(id: LibraryColumnId, d: DocRecord, ex: DocExtraUserMeta): SafeHtml
     case 'tags':
       return html`<span title="${d.tags.join('; ')}">${d.tags.join('; ')}</span>`;
     case 'added':
-      return html`${ex.dateAdded}`;
+      return html`<span title="${ex.dateAdded}">${ex.dateAdded}</span>`;
     case 'doi':
       return html`<span title="${d.doi ?? ''}">${d.doi ?? ''}</span>`;
     case 'type':
       return html`${d.doc_kind === 'vanilla' ? 'Reference' : d.doc_kind.startsWith('epub') ? 'EPUB' : 'PDF'}`;
     case 'retracted': {
       const t = itemColumnText(id, d, ex);
-      return t ? html`<span class="lm-flag" title="${t === 'Retracted' ? 'Retracted, withdrawn or removed (Crossref / Retraction Watch)' : 'Expression of concern'}">⚠ ${t}</span>` : html``;
+      return t ? html`<span class="lm-flag" title="${t === 'Retracted' ? 'Retracted, withdrawn or removed (Crossref / Retraction Watch)' : 'Expression of concern'}">${icon('warning', 14)} ${t}</span>` : html``;
     }
     case 'attachment': {
       const t = itemColumnText(id, d, ex);
-      return t ? html`<span class="lm-attach" title="${t} attached" aria-label="${t} attached">${t === 'EPUB' ? '📖' : '📄'}</span>` : html``;
+      return t ? html`<span role="img" class="lm-attach" title="${t} attached" aria-label="${t} attached">${icon(t === 'EPUB' ? 'epub' : 'pdf', 14)}</span>` : html``;
     }
     default: {
       const t = itemColumnText(id as ItemColumnId, d, ex, itemOf(d, ex));
@@ -69,7 +70,7 @@ function cell(id: LibraryColumnId, d: DocRecord, ex: DocExtraUserMeta): SafeHtml
 /** Rows rendered at once in the table; larger libraries render a sliding window of rows. */
 export const TABLE_WINDOW_ROWS = 240;
 /** Fixed row heights (px) per density, so off-window rows can be stood in for by spacers. */
-export const TABLE_ROW_HEIGHT: Record<LibraryViewPrefs['density'], number> = { compact: 22, comfortable: 28, spacious: 40 };
+export const TABLE_ROW_HEIGHT: Record<LibraryViewPrefs['density'], number> = { compact: 24, comfortable: 28, spacious: 40 };
 
 /**
  * Which rows to render. Small lists render whole. Otherwise a requested start (kept while the
@@ -113,11 +114,13 @@ export function renderLibraryTableHtml(opts: {
   const cols = opts.view.columns.map((id) => LIBRARY_COLUMNS.find((c) => c.id === id)!).filter(Boolean);
   const win = opts.window ?? { start: 0, end: opts.rows.length };
   const rowH = TABLE_ROW_HEIGHT[opts.view.density];
+  // Keep a useful title and body column for every field, with local scrolling in a narrow pane.
+  const minWidthEm = 20 + 8 * (cols.length - 1);
   const spacer = (n: number) =>
     n > 0 ? html`<tr class="q-lib-spacer" aria-hidden="true" style="height:${n * rowH}px;"><td colspan="${cols.length + 1}"></td></tr>` : html``;
   return html`
     <table class="q-lib-table q-density-${opts.view.density}" aria-label="Library documents" aria-rowcount="${opts.rows.length + 1}"
-      data-lib-window="${win.start}:${win.end}:${opts.rows.length}" style="--q-lib-row-h:${rowH}px;">
+      data-lib-window="${win.start}:${win.end}:${opts.rows.length}" style="--q-lib-row-h:${rowH}px;--q-lib-min-w:${minWidthEm}em;">
       <thead>
         <tr>
           <th class="q-lib-th-chk" scope="col"><span class="sr-only">Selected</span></th>

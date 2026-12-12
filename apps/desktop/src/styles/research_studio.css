@@ -400,8 +400,18 @@
   border-top-color: #314764 !important;
   background: #18273e !important;
   color: #afc2da !important;
+  /* The active timer lives outside the Studio root. Carry its complete
+     button palette here, including the hover and focus colors. */
   --ll-ink: #afc2da;
-  --q-text: #afc2da;
+  --ll-text: #f0f6ff;
+  --ll-muted: #afc2da;
+  --ll-link: #86e8db;
+  --ll-control: #809abb;
+  --ll-hover-wash: #143d47;
+  --q-surface: #101a2b;
+  --q-link: #86e8db;
+  --q-veryverydark: #809abb;
+  --q-text: #f0f6ff;
   --q-muted: #afc2da;
 }
 @media (prefers-reduced-motion: reduce) {

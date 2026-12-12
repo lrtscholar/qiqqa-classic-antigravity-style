@@ -48,7 +48,7 @@ export function renderHomeHubCardHtml(hc: HubCardRenderCtx, cardId: HomeHubCardI
     return html`
       <section class="q-hub-card q-home-card q-park-card" data-hub-card="parking" style="${gridColStyle}">
         <div class="q-hub-card-head">
-          <span class="q-hub-card-title">🅿 Distraction Parking Lot (${focusProd.distractionPark.length})</span>
+          <span class="q-hub-card-title">${icon('bookmark', 15)} Distraction Parking Lot (${focusProd.distractionPark.length})</span>
           ${renderCardHeaderControls(hc, cardId, idx)}
         </div>
         ${renderParkingLotBody(focusProd.distractionPark, pomoRunning, hc.parkUndo)}
@@ -67,13 +67,13 @@ export function renderHomeHubCardHtml(hc: HubCardRenderCtx, cardId: HomeHubCardI
         <div class="q-quote-grid">
           <div class="q-quote-main">
             <div class="is-8c18376">
-              <span class="is-65f0db6">
-                ${icon('sparkles', 13)} Quotes on research
+              <span class="is-65f0db6 q-quote-heading">
+                ${icon('quote', 15)} Quotes on research
               </span>
               <div class="is-122b3a0 sp-q-actions">
                 <button class="aug-small-btn" id="sp-q-shuffle" title="Next / Shuffle research quote">${icon('shuffle', 12)} Shuffle</button>
-                <button class="aug-small-btn ${isSaved ? 'primary' : ''}" id="sp-q-save" data-quote="${q.id}" title="Bookmark this quote">${isSaved ? '★ Saved' : '☆ Save'}</button>
-                <button class="aug-small-btn ${hub.showSavedQuotesOnly ? 'primary' : ''}" id="sp-q-filter-saved" title="Filter bookmarked quotes">Saved (${hub.bookmarkedQuoteIds.length})</button>
+                <button class="aug-small-btn ${isSaved ? 'primary' : ''}" id="sp-q-save" aria-pressed="${String(isSaved)}" data-quote="${q.id}" title="Bookmark this quote">${isSaved ? '★ Saved' : '☆ Save'}</button>
+                <button class="aug-small-btn ${hub.showSavedQuotesOnly ? 'primary' : ''}" id="sp-q-filter-saved" aria-pressed="${String(hub.showSavedQuotesOnly)}" title="Filter bookmarked quotes">Saved (${hub.bookmarkedQuoteIds.length})</button>
                 <button class="aug-small-btn" id="sp-q-clip" data-quote="${q.id}" title="Append quote to Research Notes">Clip to Note</button>
               </div>
             </div>
@@ -101,10 +101,10 @@ export function renderHomeHubCardHtml(hc: HubCardRenderCtx, cardId: HomeHubCardI
       <section class="q-hub-card q-home-card" data-hub-card="workbenches" style="${gridColStyle}">
         <div class="q-hub-card-head">
           <span class="q-hub-card-title">
-            📚 Classic Qiqqa 3D Paper Shelf &amp; Integrated Open-Source Research Suites
+            ${icon('book', 15)} 3D Paper Shelf &amp; Research Tools
           </span>
           <div class="is-9152757">
-            <button class="aug-small-btn ${hub.showHome3dShelf ? 'primary' : ''}" id="sp-toggle-home-3d">
+            <button class="aug-small-btn ${hub.showHome3dShelf ? 'primary' : ''}" id="sp-toggle-home-3d" aria-expanded="${String(hub.showHome3dShelf)}">
               ${hub.showHome3dShelf ? '▾ Hide 3D Cover-Flow' : '▸ Show 3D Cover-Flow'}
             </button>
             <button class="aug-small-btn primary" id="sp-open-full-3d">Full 3D Shelf &amp; Citation Galaxy →</button>
@@ -118,24 +118,24 @@ export function renderHomeHubCardHtml(hc: HubCardRenderCtx, cardId: HomeHubCardI
             : ''
         }
 
-        <div class="is-53550bc">
+        <div class="is-53550bc q-home-workbenches">
           ${(
             [
-              ['wb-shelf3d', html`📚 3D Shelf & Citation Galaxy`, html`Cover-Flow, 3D Stacks, Litmaps Timeline & VOSviewer Clusters`],
-              ['wb-cpu-ai', '🧠 Local CPU Semantic AI', 'Keyword and word-overlap search, answers quoted from your PDFs, heuristic writing checks'],
-              ['wb-obsidian', html`💎 Obsidian Vault & Canvas`, html`[[WikiLinks]], Dataview Queries, Force Graph & JSONCanvas 1.0`],
-              ['wb-notion', '🗂 Notion Research Databases', html`Table, Kanban, Gantt Roadmap, Calendar, Formulas & Rollups`],
-              ['wb-anki', html`🃏 Anki & FSRS-6 Studio`, html`Cloze, Visual Image Occlusion, PDF Highlight Auto-Deck & .apkg`],
-              ['wb-writer', '🖋 LibreOffice Writer / Calc / Slides', html`Track Changes, Journal Templates, OLS Regression & Posters`],
-              ['wb-prisma', html`📊 PRISMA & Meta-Analysis Lab`, html`PRISMA 2020 SVG Flow, Forest/Funnel Plots & GRIM/StatCheck`],
-              ['wb-abdc', html`📰 ABDC A*/A + Nature/Sci (${journalState.localPool.length})`, journalState.localPool.length ? html`${journalState.localPool.length} saved articles · filters run offline` : html`Not synced yet · ${FLAGSHIP_JOURNALS.length} journals · press Sync`],
+              ['wb-shelf3d', 'book', html`3D Shelf & Citation Galaxy`, html`Cover-Flow, 3D Stacks, Litmaps Timeline & VOSviewer Clusters`],
+              ['wb-cpu-ai', 'sparkles', 'Local CPU Semantic AI', 'Keyword and word-overlap search, answers quoted from your PDFs, heuristic writing checks'],
+              ['wb-obsidian', 'notes', html`Obsidian Vault & Canvas`, html`[[WikiLinks]], Dataview Queries, Force Graph & JSONCanvas 1.0`],
+              ['wb-notion', 'matrix', 'Notion Research Databases', html`Table, Kanban, Gantt Roadmap, Calendar, Formulas & Rollups`],
+              ['wb-anki', 'cards', html`Anki & FSRS-6 Studio`, html`Cloze, Visual Image Occlusion, PDF Highlight Auto-Deck & .apkg`],
+              ['wb-writer', 'word', 'LibreOffice Writer / Calc / Slides', html`Track Changes, Journal Templates, OLS Regression & Posters`],
+              ['wb-prisma', 'review', html`PRISMA & Meta-Analysis Lab`, html`PRISMA 2020 SVG Flow, Forest/Funnel Plots & GRIM/StatCheck`],
+              ['wb-abdc', 'journal', html`ABDC A*/A + Nature/Sci (${journalState.localPool.length})`, journalState.localPool.length ? html`${journalState.localPool.length} saved articles · filters run offline` : html`Not synced yet · ${FLAGSHIP_JOURNALS.length} journals · press Sync`],
             ] as const
           )
             .map(
-              ([wid, title, desc]) => html`
+              ([wid, symbol, title, desc]) => html`
               <button class="is-edf29c9 q-preset-card" data-sp-wb="${wid}">
-                <div class="is-abd047c">${title}</div>
-                <div class="is-3a658d4">${desc}</div>
+                <span class="is-abd047c q-wb-title">${icon(symbol, 15)} ${title}</span>
+                <span class="is-3a658d4 q-wb-caption">${desc}</span>
               </button>`
             )
             }
@@ -248,7 +248,7 @@ export function renderHomeHubCardHtml(hc: HubCardRenderCtx, cardId: HomeHubCardI
     return html`
       <section class="q-hub-card" data-hub-card="todos" style="${gridColStyle}">
         <div class="q-hub-card-head">
-          <span class="q-hub-card-title">${icon('todo', 15)} Research To-Do List &amp; Milestone Tracker (${doneCnt}/${hub.todos.length})</span>
+          <span class="q-hub-card-title">${icon('todo', 15)} Research tasks (${doneCnt}/${hub.todos.length})</span>
           ${renderCardHeaderControls(hc, cardId, idx)}
         </div>
 
@@ -263,12 +263,12 @@ export function renderHomeHubCardHtml(hc: HubCardRenderCtx, cardId: HomeHubCardI
         </div>
 
         <!-- Add New To-Do Row -->
-        <div class="is-a3e460d">
+        <div class="is-a3e460d q-home-task-entry">
           <input
             id="sp-todo-in"
             aria-label="Add a research task"
             list="sp-citekey-dl"
-            placeholder="Add research task (mention @citekey to link paper)..."
+            placeholder="Add a task · link a paper with @citekey"
             class="is-13da650"
           />
           <datalist id="sp-citekey-dl">
@@ -302,7 +302,7 @@ export function renderHomeHubCardHtml(hc: HubCardRenderCtx, cardId: HomeHubCardI
           )
             .map(
               ([fid, lbl]) =>
-                html`<button class="is-d25a4d8 aug-small-btn ${hub.todoFilter === fid ? 'primary' : ''}" data-todo-flt="${fid}">${lbl}</button>`
+                html`<button class="is-d25a4d8 aug-small-btn ${hub.todoFilter === fid ? 'primary' : ''}" data-todo-flt="${fid}" aria-pressed="${String(hub.todoFilter === fid)}">${lbl}</button>`
             )
             }
         </div>
@@ -377,7 +377,7 @@ export function renderHomeHubCardHtml(hc: HubCardRenderCtx, cardId: HomeHubCardI
     return html`
       <section class="q-hub-card q-home-card" data-hub-card="velocity" style="${gridColStyle}">
         <div class="q-hub-card-head">
-          <span class="q-hub-card-title">${icon('chart', 15)} Research Velocity, Heatmap &amp; Synthesis Dashboard</span>
+          <span class="q-hub-card-title">${icon('chart', 15)} Research activity</span>
           ${renderCardHeaderControls(hc, cardId, idx)}
         </div>
 

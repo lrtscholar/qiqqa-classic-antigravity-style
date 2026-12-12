@@ -423,3 +423,15 @@ export function oppositeSchemeTheme(t: ThemePaletteTokens): ThemePaletteTokens |
   const others = ALL_THEMES.filter((x) => x.category === t.category && x.scheme !== t.scheme);
   return others.find((x) => x.skin === t.skin) ?? others[0];
 }
+
+/** Keep the status bar and Configuration in the same theme family on a day/night switch. */
+export function toggledThemeId(active: ThemePaletteTokens): ThemeId {
+  const toLight = active.scheme === 'dark';
+  if (active.looseleafStyle) return toLight ? 'looseleaf' : 'll-night-library';
+  if (active.id === 'hc-dark' || active.id === 'hc-light') return toLight ? 'hc-light' : 'hc-dark';
+  if (active.id.startsWith('g-')) {
+    const sibling = oppositeSchemeTheme(active);
+    if (sibling) return sibling.id;
+  }
+  return toLight ? 'qiqqa-blue' : 'dark-slate';
+}

@@ -1,5 +1,7 @@
 // Anki-style study studio: FSRS-6 reviews, card creation (cloze and occlusion), browser, stats and AnkiConnect sync.
 import type { SrsCardItem } from './bridge';
+import { html } from './html_util';
+import { icon } from './icons';
 import type { FsrsRating } from './fsrs6_core';
 import { computeAnkiStreakDays, isCardDueToday } from './knowledge_actions';
 import { loadSuiteState } from './knowledge_state';
@@ -91,19 +93,20 @@ export function renderAnkiSubSuite(
     <!-- Left Hierarchical Deck Explorer & FSRS Controls -->
     <aside class="is-23724e1 fks-sidebar">
       <div class="fks-section-title">
-        <span>🗂️ Deck Hierarchy</span>
+        <span>Decks</span>
         <button class="fks-btn fks-btn-xs fks-btn-primary" id="ank-new-subdeck">+ Subdeck</button>
       </div>
 
       <!-- All Decks Root -->
-      <div class="fks-note-item ${anki.selectedDeck === 'ALL' ? 'is-active' : ''}" data-ank-select-deck="ALL">
-        <span>📚 All Decks</span>
+      ${html`<button type="button" class="fks-note-item ${anki.selectedDeck === 'ALL' ? 'is-active' : ''}"
+          data-ank-select-deck="ALL" aria-pressed="${String(anki.selectedDeck === 'ALL')}">
+        <span>${icon('cards', 14)} All decks</span>
         <span class="is-1ecdca2">
           <span class="fks-deck-count fks-deck-new" title="New cards">N ${allCounts.newCnt}</span>
           <span class="fks-deck-count fks-deck-learn" title="Cards in learning">L ${allCounts.learnCnt}</span>
           <span class="fks-deck-count fks-deck-due" title="Cards due">D ${allCounts.dueCnt}</span>
         </span>
-      </div>
+      </button>`}
 
       <div class="is-1f53cf1">
         ${allDecks
@@ -111,14 +114,15 @@ export function renderAnkiSubSuite(
             const depth = deckPath.split('::').length - 1;
             const shortName = deckPath.split('::').pop() || deckPath;
             const c = computeDeckCounts(anki, deckPath);
-            return `<div class="fks-note-item ${anki.selectedDeck === deckPath ? 'is-active' : ''}" data-ank-select-deck="${escapeHtml(deckPath)}" style="padding-left:${8 + depth * 14}px;">
-              <span class="is-fb7680b">${depth > 0 ? '↳ ' : '📁 '}${escapeHtml(shortName)}</span>
+            return html`<button type="button" class="fks-note-item ${anki.selectedDeck === deckPath ? 'is-active' : ''}"
+                data-ank-select-deck="${deckPath}" aria-pressed="${String(anki.selectedDeck === deckPath)}" style="padding-left:${8 + Math.min(depth, 6) * 14}px;">
+              <span class="is-fb7680b" title="${deckPath}">${depth > 0 ? '↳' : icon('folder', 14)} ${shortName}</span>
               <span class="is-1ecdca2">
                 <span class="fks-deck-count fks-deck-new" title="New cards">N ${c.newCnt}</span>
                 <span class="fks-deck-count fks-deck-learn" title="Cards in learning">L ${c.learnCnt}</span>
                 <span class="fks-deck-count fks-deck-due" title="Cards due">D ${c.dueCnt}</span>
               </span>
-            </div>`;
+            </button>`;
           })
           .join('')}
       </div>
@@ -126,7 +130,7 @@ export function renderAnkiSubSuite(
       <!-- Desired Retention Slider (75% .. 97%) -->
       <div class="is-06abdaa">
         <div class="is-491c4b6">
-          <span>🎯 Desired Retention</span>
+          <span>Desired retention</span>
           <span class="is-2c71f71">${Math.round(anki.desiredRetention * 100)}%</span>
         </div>
         <input type="range" id="ank-retention-slider" aria-label="Desired retention (percent)" min="75" max="97" step="1" value="${Math.round(anki.desiredRetention * 100)}" class="is-ad929ba" />
@@ -139,7 +143,7 @@ export function renderAnkiSubSuite(
 
       <!-- Custom Cram / Filtered Exam Mode -->
       <div class="is-dea3fd5">
-        <div class="fks-section-title"><span>🔥 Custom Cram / Exam Mode</span></div>
+        <div class="fks-section-title"><span>Cram session</span></div>
         <select class="is-ca07412 fks-select" id="ank-cram-tag">
           <option value="">Any Tag</option>
           ${allAnkiTags.map((t) => `<option value="${escapeHtml(t)}" ${t === anki.cramTag ? 'selected' : ''}>#${escapeHtml(t)}</option>`).join('')}
@@ -150,7 +154,7 @@ export function renderAnkiSubSuite(
         ${
           anki.cramActive
             ? `<button class="fks-btn fks-btn-xs" id="ank-stop-cram">⏹ Exit Cram Session</button>`
-            : `<button class="fks-btn fks-btn-xs fks-btn-primary" id="ank-start-cram">▶ Start Cram Regardless of Due</button>`
+            : html`<button class="fks-btn fks-btn-xs fks-btn-primary" id="ank-start-cram" title="Study cards regardless of due date">${icon('play', 14)} Start cram session</button>`
         }
       </div>
     </aside>
@@ -158,16 +162,19 @@ export function renderAnkiSubSuite(
     <!-- Main Anki Workspace -->
     <section class="fks-main">
       <div class="fks-subbar">
-        <div class="is-a720e0b">
-          <button class="fks-btn fks-btn-xs ${anki.subView === 'study' ? 'fks-btn-primary' : ''}" data-ank-view="study">🧠 FSRS-6 Study (${activeQueue.length})</button>
-          <button class="fks-btn fks-btn-xs ${anki.subView === 'create' ? 'fks-btn-primary' : ''}" data-ank-view="create">✚ Create &amp; Occlusion (4)</button>
-          <button class="fks-btn fks-btn-xs ${anki.subView === 'browse' ? 'fks-btn-primary' : ''}" data-ank-view="browse">🔎 Browser &amp; Leeches</button>
-          <button class="fks-btn fks-btn-xs ${anki.subView === 'stats' ? 'fks-btn-primary' : ''}" data-ank-view="stats">📈 Heatmap &amp; Forecast</button>
-          <button class="fks-btn fks-btn-xs ${anki.subView === 'sync' ? 'fks-btn-primary' : ''}" data-ank-view="sync">🔌 Export &amp; AnkiConnect</button>
+        <div class="fks-view-options" role="group" aria-label="Study view">
+          ${([
+            ['study', 'cards', `Study (${activeQueue.length})`],
+            ['create', 'plus', 'Create cards'],
+            ['browse', 'search', 'Browse'],
+            ['stats', 'chart', 'Heatmap & forecast'],
+            ['sync', 'sync', 'Export & AnkiConnect'],
+          ] as const).map(([view, glyph, label]) => html`<button class="fks-btn fks-btn-xs ${anki.subView === view ? 'fks-btn-primary' : ''}"
+            data-ank-view="${view}" aria-pressed="${String(anki.subView === view)}">${icon(glyph, 14)} ${label}</button>`).join('')}
         </div>
         <div class="is-25b5288">
-          <span class="fks-badge fks-badge-ok">🔥 Streak: ${computeAnkiStreakDays(anki.reviewHistoryByDay)}d</span>
-          ${leechCards.length > 0 ? `<span class="fks-badge fks-badge-danger">🩸 ${leechCards.length} Leech${leechCards.length > 1 ? 'es' : ''}</span>` : ''}
+          <span class="fks-badge fks-badge-ok">Streak ${computeAnkiStreakDays(anki.reviewHistoryByDay)}d</span>
+          ${leechCards.length > 0 ? `<span class="fks-badge fks-badge-danger">${leechCards.length} Leech${leechCards.length > 1 ? 'es' : ''}</span>` : ''}
         </div>
       </div>
       ${mainSubHtml}

@@ -14,12 +14,12 @@ import {
   openToolMdiTab,
   openUniversalCommandPaletteNow,
 } from './main_shell_actions';
-import { escapeHtml, persistQiqqaConfig, setToast, state } from './app_state';
+import { persistQiqqaConfig, setToast, state } from './app_state';
 import { icon } from './icons';
 import { describeVaultSyncStatus } from './studio_vault';
 import { chordLabel, loadUiCustomization, openToolbarModeMenu } from './ui_customization';
 import { TOOLBAR_MODES } from './ui_customization_core';
-import { applyAppearanceSettingsToDom, loadAppearanceSettings, oppositeSchemeTheme, saveAppearanceSettings } from './theme_and_layout';
+import { applyAppearanceSettingsToDom, loadAppearanceSettings, toggledThemeId, saveAppearanceSettings } from './theme_and_layout';
 import { openUnifiedVaultNow } from './main_suite_openers';
 import { renderWorkspace } from './main_workspace';
 import { openResearchStudio } from './main_research';
@@ -33,12 +33,10 @@ export function mountFirstRunModeChoice(container: HTMLElement) {
   const card = document.createElement('section');
   card.className = 'folio-first-run';
   card.setAttribute('aria-labelledby', 'folio-first-run-h');
-  card.style.cssText =
-    'margin:8px 10px 0;padding:10px 12px;border:1px solid var(--q-link);border-radius:6px;background:var(--q-verylight);color:var(--q-text);display:flex;gap:12px;align-items:center;flex-wrap:wrap;';
   setHtml(card, html`
-    <div class="is-9405df2">
-      <strong id="folio-first-run-h">Welcome. How much of the toolbar would you like to see?</strong>
-      <div class="is-7528220">Novice Mode hides advanced buttons on the Library and Reader toolbars. You can switch any time in Configuration (Shift+F1).</div>
+    <div class="folio-first-run-copy">
+      <strong id="folio-first-run-h">Choose your toolbar</strong>
+      <div>Novice hides advanced Library and Reader tools. Change this any time in Configuration (Shift+F1).</div>
     </div>
     <button class="aug-small-btn primary" data-first-run="novice">Start in Novice Mode</button>
     <button class="aug-small-btn" data-first-run="expert">Show all tools (Expert)</button>`);
@@ -65,7 +63,7 @@ export function renderApp() {
   const root = document.getElementById('app');
   if (!root) return;
 
-  root.innerHTML = `
+  setHtml(root, html`
     <div class="qiqqa-main-window ${state.qConfig.hideToolbarCaptions ? 'qiqqa-hide-captions' : ''}">
       <input id="hidden-file-picker" type="file" accept=".pdf,.epub,.bib,.bibtex,.ris,.json,.nbib,.medline,.xml,.txt" multiple class="is-6b99de8" />
 
@@ -81,23 +79,23 @@ export function renderApp() {
         <button class="aug-small-btn" id="sb-atlas-btn" data-sb-priority="3" title="Browse and launch every tool in Folio Studio">
           ${icon('sparkles', 12)} <strong>Feature guide</strong>
         </button>
-        <button class="aug-small-btn" id="sb-quicknote-btn" data-sb-priority="4" title="Global Quick-Capture Research Scratchpad (${escapeHtml(chordLabel('quickCapture'))})">
-          ${icon('plus', 12)} <strong data-chord-for="quickCapture">${escapeHtml(chordLabel('quickCapture'))}</strong>
+        <button class="aug-small-btn" id="sb-quicknote-btn" data-sb-priority="4" title="Global Quick-Capture Research Scratchpad (${chordLabel('quickCapture')})">
+          ${icon('plus', 12)} <strong data-chord-for="quickCapture">${chordLabel('quickCapture')}</strong>
         </button>
-        <button class="aug-small-btn" id="sb-cmdk-btn" data-sb-priority="1" title="Universal Command, Option, Theme &amp; Paper Finder (${escapeHtml(chordLabel('palette'))})">
-          ${icon('command', 12)} <strong data-chord-for="palette">${escapeHtml(chordLabel('palette'))}</strong>
+        <button class="aug-small-btn" id="sb-cmdk-btn" data-sb-priority="1" title="Universal Command, Option, Theme &amp; Paper Finder (${chordLabel('palette')})">
+          ${icon('command', 12)} <strong data-chord-for="palette">${chordLabel('palette')}</strong>
         </button>
-        <button class="aug-small-btn" id="sb-toolbar-mode-btn" data-sb-priority="3" aria-haspopup="menu" title="Toolbar density (${escapeHtml(chordLabel('cycleToolbarMode'))}): Streamlined · Standard · Full Expert">
-          ${icon('ruler', 12)} ${escapeHtml(TOOLBAR_MODES.find((m) => m.id === loadUiCustomization().toolbarMode)?.label ?? 'Standard')}
+        <button class="aug-small-btn" id="sb-toolbar-mode-btn" data-sb-priority="3" aria-haspopup="menu" title="Toolbar density (${chordLabel('cycleToolbarMode')}): Streamlined · Standard · Full Expert">
+          ${icon('ruler', 12)} ${TOOLBAR_MODES.find((m) => m.id === loadUiCustomization().toolbarMode)?.label ?? 'Standard'}
         </button>
-        <button class="aug-small-btn" id="sb-theme-btn" data-sb-priority="2" title="Theme: ${escapeHtml(activePalette.name)}. Switch 24 Looseleaf Color Combinations, Customize Sidebars &amp; Workspace Presets">
-          ${icon('palette', 12)} <span class="sb-ellipsis">${escapeHtml(activePalette.name.replace(/^\d+\.\s*/, ''))}</span>
+        <button class="aug-small-btn" id="sb-theme-btn" data-sb-priority="2" title="Theme: ${activePalette.name}. Switch 24 Looseleaf Color Combinations, Customize Sidebars &amp; Workspace Presets">
+          ${icon('palette', 12)} <span class="sb-ellipsis">${activePalette.name.replace(/^\d+\.\s*/, '')}</span>
         </button>
-        <button class="aug-small-btn" id="sb-vault-btn" data-sb-priority="2" title="Unified Studio Vault: backup, restore and persistence status (${escapeHtml(chordLabel('unifiedVault'))})">
-          ${icon('lock', 12)} <span id="sb-vault-status">${escapeHtml(describeVaultSyncStatus())}</span>
+        <button class="aug-small-btn" id="sb-vault-btn" data-sb-priority="2" title="Unified Studio Vault: backup, restore and persistence status (${chordLabel('unifiedVault')})">
+          ${icon('lock', 12)} <span id="sb-vault-status">${describeVaultSyncStatus()}</span>
         </button>
         <span class="qiqqa-status-item" id="sb-ocr-item" data-sb-priority="5" title="Background PDF/EPUB Text &amp; Local CPU OCR Queue">
-          OCR/Text: <strong>${escapeHtml(computeOcrStatusSummary())}</strong>
+          OCR/Text: <strong>${computeOcrStatusSummary()}</strong>
         </span>
         <span class="qiqqa-status-item" data-sb-priority="5" title="Local &amp; Intranet Sync-Point Watch Folders">
           Watch: <strong>${state.watchFolders.length} folder(s)</strong>
@@ -108,12 +106,12 @@ export function renderApp() {
         <button class="aug-small-btn" id="sb-dark-btn" data-sb-priority="2" title="Quick Toggle Daylight / Nocturnal Dark Theme">
           ${activePalette.scheme === 'dark' ? icon('sun', 12) : icon('moon', 12)}
         </button>
-        <span id="status-toast" role="status" aria-live="polite" title="${escapeHtml(state.toast)}">
-          ${escapeHtml(state.toast)}
+        <span id="status-toast" role="status" aria-live="polite" title="${state.toast}">
+          ${state.toast}
         </span>
       </footer>
     </div>
-  `;
+  `);
 
   mountFocusStatus(document.getElementById('sb-focus')!, setToast,
     () => openResearchStudio('overview', { focus: true }), fitStatusBarByPriority);
@@ -150,14 +148,7 @@ export function renderApp() {
   });
   document.getElementById('sb-dark-btn')?.addEventListener('click', () => {
     const cur = loadAppearanceSettings();
-    const sibling = activePalette.id.startsWith('g-') ? oppositeSchemeTheme(activePalette) : undefined;
-    if (sibling) {
-      cur.themeId = sibling.id;
-    } else if (activePalette.looseleafStyle) {
-      cur.themeId = activePalette.scheme === 'dark' ? 'looseleaf' : 'll-night-library';
-    } else {
-      cur.themeId = activePalette.scheme === 'dark' ? 'qiqqa-blue' : 'dark-slate';
-    }
+    cur.themeId = toggledThemeId(activePalette);
     saveAppearanceSettings(cur);
     state.appearance = cur;
     renderApp();

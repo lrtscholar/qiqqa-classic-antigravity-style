@@ -128,6 +128,43 @@ export function openLibraryViewMenu(anchor: HTMLElement, onChange: () => void) {
   pop.querySelector<HTMLElement>('input:checked')?.focus();
 }
 
+/**
+ * A sort or row-window swap rebuilds the dock. Keep the horizontal viewport
+ * and keyboard focus in this pane, even when another pane also shows a table.
+ * Vertical positioning belongs to the windowing code and the selected row.
+ */
+export function rerenderLibraryTable(container: HTMLElement, onRerender: () => void, trigger?: HTMLElement) {
+  const list = container.querySelector<HTMLElement>('#lc-listview');
+  const left = list?.scrollLeft ?? 0;
+  const loc = container.dataset.dtlContent;
+  const active = trigger ?? (document.activeElement instanceof HTMLElement && container.contains(document.activeElement)
+    ? document.activeElement : null);
+  let selector = '';
+  if (active?.dataset.libSort) selector = `[data-lib-sort="${CSS.escape(active.dataset.libSort)}"]`;
+  else if (active?.dataset.zlSort) selector = `[data-zl-sort="${CSS.escape(active.dataset.zlSort)}"]`;
+  else if (active?.dataset.zlToggle) selector = `[data-zl-toggle="${CSS.escape(active.dataset.zlToggle)}"]`;
+  else if (active?.id === 'zl-secondary') selector = '#zl-secondary';
+  else if (active?.closest('#lc-catalog-zone')) selector = '#lc-catalog-zone';
+
+  onRerender();
+  const pane = container.isConnected ? container : loc
+    ? document.querySelector<HTMLElement>(`[data-dtl-content="${CSS.escape(loc)}"]`) : null;
+  const next = pane?.querySelector<HTMLElement>('#lc-listview');
+  if (!pane || !next) return;
+  next.scrollLeft = left;
+  if (!selector) return;
+  const target = pane.querySelector<HTMLElement>(selector) ?? pane.querySelector<HTMLElement>('#lc-catalog-zone');
+  target?.focus({ preventScroll: true });
+  // A changed sort indicator or scrollbar can push one edge out of view.
+  if (trigger && target && next.contains(target)) {
+    const rect = target.getBoundingClientRect();
+    const start = next.getBoundingClientRect().left + next.clientLeft;
+    const end = start + next.clientWidth;
+    if (rect.left < start) next.scrollLeft += rect.left - start;
+    else if (rect.right > end) next.scrollLeft += rect.right - end;
+  }
+}
+
 /** Table header: click sorts (again reverses), drag reorders, right-click opens the View popover. */
 export function wireLibraryTableHeader(container: HTMLElement, f: LibraryFilterState, onRerender: () => void) {
   container.querySelectorAll<HTMLButtonElement>('[data-lib-sort]').forEach((b) =>
@@ -138,7 +175,8 @@ export function wireLibraryTableHeader(container: HTMLElement, f: LibraryFilterS
         f.sortField = sf;
         f.sortAsc = sf === 'title' || sf === 'author' || sf === 'venue' || sf === 'citekey';
       }
-      onRerender();
+      f.tableWindow = null;
+      rerenderLibraryTable(container, onRerender, b);
     })
   );
   let dragging: LibraryColumnId | null = null;

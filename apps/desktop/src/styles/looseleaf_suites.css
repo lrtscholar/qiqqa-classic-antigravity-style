@@ -1,0 +1,526 @@
+/* Knowledge and Academic Office mount their own stylesheets after startup.
+   The :root scope wins against these sheets only for Looseleaf. */
+@media screen {
+  :root[data-ll-style="1"] :is(.fks-root, .aos-root, .office-pane-shell:not(.ww-root)) {
+    --suite-small: max(12px, calc(12px * var(--q-fs, 1)));
+    --suite-type: max(13px, calc(13px * var(--q-fs, 1)));
+    --suite-heading: max(15px, calc(15px * var(--q-fs, 1)));
+    background-color: var(--ll-desk);
+    background-image: var(--ll-linen);
+    color: var(--ll-text);
+    font-family: var(--ui-font-sans);
+    font-size: var(--suite-type);
+    border-radius: 0;
+  }
+
+  :root[data-ll-style="1"] :is(.aos-topbar, .fks-topbar, .office-toolbar) {
+    padding: 7px var(--ll-gutter);
+    margin: var(--ll-gutter) var(--ll-gutter) 0;
+    border: 0;
+    border-radius: var(--ll-corner);
+    background-color: var(--ll-paper);
+    background-image: var(--ll-paper-grain);
+    box-shadow: var(--ll-shadow-card);
+    gap: 6px 12px;
+  }
+
+  :root[data-ll-style="1"] :is(.aos-suite-tab, .fks-suite-tab) {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 9px;
+    min-height: 32px;
+    background: transparent;
+    color: var(--ll-text);
+    border: 1px solid transparent;
+    border-radius: var(--ll-corner);
+    font: 700 var(--suite-heading)/1.3 var(--ui-font-sans);
+  }
+
+  :root[data-ll-style="1"] :is(.aos-suite-tab, .fks-suite-tab):hover {
+    background-color: var(--ll-hover-wash);
+  }
+
+  :root[data-ll-style="1"] :is(.aos-suite-tab.active, .fks-suite-tab.is-active, .fks-note-item.is-active, .sheet-tab-btn.active) {
+    background-color: transparent;
+    background-image: var(--ll-swipe);
+    color: var(--ll-highlight-ink);
+    border-color: transparent;
+    border-inline-start-color: var(--ll-link);
+    box-shadow: inset 2px 0 var(--ll-link);
+  }
+
+  :root[data-ll-style="1"] :is(.fks-btn, .aos-btn, .sheet-tab-btn, :where(.office-toolbar) .btn, .fks-rate-btn) {
+    min-height: 28px;
+    min-width: 28px;
+    padding: 3px 9px;
+    border: var(--ll-pen-w) solid var(--ll-control);
+    border-radius: var(--ll-radius-hand);
+    background: var(--ll-slip);
+    color: var(--ll-text);
+    font: 600 var(--suite-type, 13px)/1.3 var(--ui-font-sans);
+    box-shadow: var(--ll-shadow-ink);
+  }
+
+  :root[data-ll-style="1"] :is(.aos-btn-sm, .fks-btn-xs, .sheet-tab-btn) {
+    padding: 3px 7px;
+    min-height: 26px;
+    min-width: 26px;
+    font-size: var(--suite-small, 12px);
+  }
+
+  :root[data-ll-style="1"] :is(.aos-btn, .fks-btn, .sheet-tab-btn, :where(.office-toolbar) .btn, .fks-rate-btn):enabled:hover {
+    background: var(--ll-hover-wash);
+    border-color: var(--ll-text);
+    transform: none;
+    filter: none;
+  }
+
+  :root[data-ll-style="1"] :is(.aos-btn-primary, .fks-btn-primary, :where(.office-toolbar) .btn-primary) {
+    background: var(--ll-action);
+    color: var(--ll-action-ink);
+    border-color: var(--ll-action-ink);
+    font-weight: 700;
+  }
+
+  :root[data-ll-style="1"] :is(.aos-btn-primary, .fks-btn-primary, :where(.office-toolbar) .btn-primary):enabled:hover {
+    background: var(--ll-action);
+    box-shadow: var(--ll-shadow-slip);
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+
+  /* Views stay light and flat, leaving the marker for actions such as Capture. */
+  :root[data-ll-style="1"] :is([data-obs-mode], [data-ank-view], [data-ank-creator], [data-not-view], [data-wmode], [data-ptab], [data-sgen]) {
+    background: transparent;
+    color: var(--ll-text);
+    border-color: transparent;
+    box-shadow: none;
+  }
+
+  :root[data-ll-style="1"] :is([data-obs-mode], [data-ank-view], [data-ank-creator], [data-not-view], [data-wmode], [data-ptab], [data-sgen]):is(.fks-btn-primary, .aos-btn-primary) {
+    background: var(--ll-swipe);
+    color: var(--ll-highlight-ink);
+    border-block-end-color: var(--ll-link);
+    border-radius: var(--ll-corner);
+  }
+
+  :root[data-ll-style="1"] :is(.aos-input, .aos-select, .aos-textarea, .fks-input, .fks-select, .fks-textarea, .sheet-fx-input) {
+    min-height: 28px;
+    min-width: 0;
+    max-width: 100%;
+    border-color: var(--ll-control);
+    font-size: var(--suite-type, 13px);
+  }
+
+  :root[data-ll-style="1"] :is(.fks-root, .aos-root, .office-pane-shell:not(.ww-root), .fks-modal)
+    :is(button, summary, input, select, textarea, [tabindex]):focus-visible {
+    outline: 2px solid var(--ll-link);
+    outline-offset: 1px;
+  }
+
+  :root[data-ll-style="1"] :is(.aos-root, .fks-root) button:is(.aos-badge, .fks-badge) {
+    min-width: 24px;
+    min-height: 24px;
+  }
+
+  :root[data-ll-style="1"] :is(.fks-badge, .aos-badge) {
+    background: var(--ll-slip);
+    color: var(--ll-muted);
+    border-color: var(--ll-rule);
+    border-radius: var(--ll-corner);
+    font: 600 var(--suite-small, 12px)/1.35 var(--ui-font-sans);
+  }
+
+  :root[data-ll-style="1"] :is(.fks-badge-warn, .aos-badge-warn) { color: var(--q-warn-text); border-color: currentColor; }
+  :root[data-ll-style="1"] :is(.fks-badge-danger, .aos-badge-err, .fks-blockref.is-missing) { color: var(--q-danger-text); border-color: currentColor; }
+  :root[data-ll-style="1"] :is(.fks-badge-ok, .aos-badge-ok) { color: var(--q-ok-text); border-color: currentColor; }
+
+  /* The vault, decks and databases share a clipped pad, a work sheet and an inspector. */
+  :root[data-ll-style="1"] .fks-root { min-height: 0; overflow-y: auto; }
+  :root[data-ll-style="1"] .fks-topbar { flex: none; }
+  :root[data-ll-style="1"] .fks-quickbar { flex: 1 1 auto; min-width: 0; }
+  :root[data-ll-style="1"] #fks-quick-input { flex: 1 1 230px; }
+  :root[data-ll-style="1"] .fks-body {
+    gap: var(--ll-gutter);
+    padding: var(--ll-gutter);
+    min-height: 270px;
+    overflow: auto;
+  }
+  :root[data-ll-style="1"] :is(.fks-sidebar, .fks-inspector, .fks-main, .fks-peek-drawer) {
+    background-color: var(--ll-paper);
+    background-image: var(--ll-paper-grain);
+    border: 0;
+    border-radius: var(--ll-corner);
+    box-shadow: var(--ll-shadow-paper);
+  }
+  :root[data-ll-style="1"] .fks-sidebar {
+    background-color: var(--ll-pad);
+    background-image: var(--ll-lines), var(--ll-paper-grain);
+    background-size: var(--ll-line-size), auto;
+    padding: var(--ll-gutter);
+  }
+  :root[data-ll-style="1"] :is(.fks-sidebar, .fks-inspector) > * { flex-shrink: 0; }
+  :root[data-ll-style="1"] .fks-inspector { background-color: var(--ll-slip); }
+  :root[data-ll-style="1"] .fks-peek-drawer { border-inline-start: 3px solid var(--ll-link); }
+  :root[data-ll-style="1"] :is(.fks-popover, .fks-modal) {
+    border-color: var(--ll-control);
+    border-radius: var(--ll-corner);
+    background-color: var(--ll-paper);
+    background-image: var(--ll-paper-grain);
+    box-shadow: var(--ll-shadow-lift);
+  }
+  :root[data-ll-style="1"] .fks-affiliation-note {
+    border: 0;
+    color: var(--ll-muted);
+    background: var(--ll-paper);
+  }
+  :root[data-ll-style="1"] :is(.fks-subbar, .fks-fm-box) {
+    background-color: var(--ll-slip);
+    border-block-end-color: var(--ll-rule);
+  }
+  :root[data-ll-style="1"] .fks-section-title {
+    color: var(--ll-text);
+    font-size: var(--suite-heading);
+    letter-spacing: normal;
+    text-transform: none;
+    border-block-end: 1px solid var(--ll-rule);
+    padding-block-end: 4px;
+  }
+  :root[data-ll-style="1"] :is(.fks-note-item, .fks-tree-folder-hdr) {
+    min-height: 28px;
+    border-radius: var(--ll-corner);
+    line-height: 1.35;
+    font-size: var(--suite-type);
+    text-align: start;
+  }
+  :root[data-ll-style="1"] .fks-note-item:not(.is-active):hover { background-color: var(--ll-hover-wash); }
+  :root[data-ll-style="1"] .fks-tree-folder-hdr { background: var(--ll-slip); }
+  :root[data-ll-style="1"] .fks-minical { border: 0; border-radius: var(--ll-corner); box-shadow: var(--ll-shadow-slip); }
+  :root[data-ll-style="1"] .fks-minical-day.is-today {
+    background: var(--ll-highlight);
+    color: var(--ll-highlight-ink);
+    border-radius: var(--ll-radius-hand);
+  }
+
+  /* Ruled pages for drafting. Code, data, form fields and previews stay unruled. */
+  :root[data-ll-style="1"] .fks-manuscript { overflow: auto; }
+  :root[data-ll-style="1"] .fks-manuscript > * { flex-shrink: 0; }
+  :root[data-ll-style="1"] .fks-split-panes { min-height: 185px; }
+  :root[data-ll-style="1"] .fks-format .fks-btn {
+    padding-inline: 5px;
+    border-color: transparent;
+    background: transparent;
+    border-radius: var(--ll-corner);
+    box-shadow: none;
+  }
+  :root[data-ll-style="1"] .fks-format .fks-btn:hover { background: var(--ll-hover-wash); border-color: var(--ll-rule); }
+  :root[data-ll-style="1"] .fks-fm-box #obs-note-title {
+    background: transparent;
+    color: var(--ll-text);
+    font-size: var(--suite-heading);
+    border: 0;
+    border-bottom: 1px solid var(--ll-rule-red);
+    border-radius: 0;
+  }
+  :root[data-ll-style="1"] .fks-editor-textarea {
+    padding-block: 1lh;
+    background-color: var(--ll-paper);
+    background-image: var(--ll-paper-grain);
+    color: var(--ll-link);
+    border: 0;
+    border-radius: 0;
+    font-size: max(13px, calc(13px * var(--q-fs, 1)));
+    line-height: 1.8;
+  }
+  :root[data-ll-style="1"] .fks-root .fks-editor-textarea:focus-visible {
+    outline-offset: -2px;
+  }
+  :root[data-ll-style="1"][data-ll-rule="ruled"] .fks-editor-textarea {
+    background-image: linear-gradient(transparent calc(100% - 1px), var(--ll-line-ink) 0), var(--ll-paper-grain);
+    background-size: auto 1lh, auto;
+    background-attachment: local;
+  }
+  :root[data-ll-style="1"] .fks-preview-col {
+    background-color: var(--ll-slip);
+    background-image: var(--ll-paper-grain);
+    font-size: max(14px, calc(14px * var(--q-fs, 1)));
+    line-height: 1.6;
+  }
+  :root[data-ll-style="1"] .fks-md h1 { border-block-end-color: var(--ll-rule-red); }
+  :root[data-ll-style="1"] .fks-md :is(h2, h3) { text-decoration: underline var(--ll-rule); text-underline-offset: 3px; }
+
+  /* Index cards. Reserve the tape for the main card rather than every item. */
+  :root[data-ll-style="1"] .fks-main.fks-empty-vault {
+    background: transparent;
+    box-shadow: none;
+    overflow-y: auto;
+    justify-content: safe center;
+  }
+  :root[data-ll-style="1"] :is(.fks-anki-card-box, .fks-empty-card) {
+    position: relative;
+    flex-shrink: 0;
+    width: min(100%, 650px);
+    background-color: var(--ll-card);
+    background-image: var(--ll-paper-grain);
+    box-shadow: var(--ll-shadow-paper);
+    border-radius: var(--ll-corner);
+    border-color: transparent;
+    gap: 16px;
+  }
+  :root[data-ll-style="1"] :is(.fks-anki-card-box, .fks-empty-card)::before {
+    content: "";
+    position: absolute;
+    top: -9px;
+    left: calc(50% - 45px);
+    width: 90px;
+    height: 18px;
+    background: var(--ll-tape) center / contain no-repeat;
+    pointer-events: none;
+  }
+  :root[data-ll-style="1"] :is(.fks-anki-card-box, .fks-empty-card) > h2 {
+    font-size: max(22px, calc(22px * var(--q-fs, 1)));
+    border-block-end: 1px solid var(--ll-rule-red);
+    padding-bottom: 6px;
+  }
+  :root[data-ll-style="1"] :is(.fks-empty-field, .fks-empty-actions) { max-width: 100%; min-width: 0; }
+  :root[data-ll-style="1"] .fks-empty-card p { font-size: var(--suite-heading); }
+  :root[data-ll-style="1"] :is(.fks-cloze-reveal, .fks-cloze-blank) {
+    background-color: var(--ll-slip);
+    color: var(--ll-link);
+  }
+  :root[data-ll-style="1"] .fks-cloze-reveal { color: var(--q-ok-text); }
+  :root[data-ll-style="1"] .fks-rate-btn { padding: 8px; }
+  :root[data-ll-style="1"] .fks-chk-text.is-done { opacity: 1; color: var(--ll-muted); }
+
+  /* Canvas and database cards share a common stock. Keep drag and WIP states. */
+  :root[data-ll-style="1"] #bs-canvas-viewport {
+    --bs-board: var(--ll-graph);
+    --bs-corner: var(--ll-corner);
+    --bs-note: var(--ll-card);
+    --bs-selection: var(--ll-link);
+    --bs-rule: var(--ll-rule);
+    --bs-shadow: var(--ll-shadow-card);
+    --bs-match: var(--ll-highlight);
+    --bs-match-ink: var(--ll-highlight-ink);
+  }
+  :root[data-ll-style="1"] #bs-world [data-bs-node] { background-image: var(--ll-paper-grain); }
+  :root[data-ll-style="1"] #bs-right-body { background-color: var(--ll-pad); background-image: var(--ll-paper-grain); }
+  :root[data-ll-style="1"] :is(.fks-canvas-viewport, #bs-canvas-viewport) {
+    background-color: var(--ll-graph);
+    background-image: var(--ll-lines), var(--ll-paper-grain);
+    background-size: var(--ll-line-size), auto;
+  }
+  :root[data-ll-style="1"] .fks-graph-node text { font-size: var(--suite-small); }
+  :root[data-ll-style="1"] :is(.fks-cnode:not(.is-group), .fks-kanban-card, .fks-gallery-card, .fks-template-card) {
+    background-color: var(--ll-card);
+    background-image: var(--ll-paper-grain);
+    border-radius: var(--ll-corner);
+    border-color: var(--ll-rule);
+    box-shadow: var(--ll-shadow-slip);
+  }
+  :root[data-ll-style="1"] :is(.fks-kanban-card, .fks-template-card):is(:hover, :focus-visible) {
+    border-color: var(--ll-link);
+    box-shadow: var(--ll-shadow-card);
+  }
+  :root[data-ll-style="1"] .fks-kanban-col:not(.is-at-wip, .is-over-wip) {
+    background: var(--ll-pad);
+    border-radius: var(--ll-corner);
+    border-color: var(--ll-rule);
+  }
+  :root[data-ll-style="1"] .fks-cal-cell { border-radius: var(--ll-corner); }
+  :root[data-ll-style="1"] .fks-cnode-hdr { background: var(--ll-pad); border-block-end-color: var(--ll-rule); }
+  :root[data-ll-style="1"] .fks-cal-cell.is-today { background: var(--ll-pad); }
+
+  /* Publication views keep their own type and palettes. Style the surrounding stock. */
+  :root[data-ll-style="1"] .aos-body { padding: var(--ll-gutter) var(--ll-gutter) 24px; }
+  :root[data-ll-style="1"] .aos-sample-notice {
+    margin-inline: var(--ll-gutter);
+    border: 0;
+    border-top: 1px solid var(--ll-rule-red);
+    background-color: var(--ll-pad);
+    background-image: var(--ll-paper-grain);
+    box-shadow: var(--ll-shadow-ink);
+  }
+  :root[data-ll-style="1"] :is(.aos-toolbar, .aos-card, .aos-paper-preview) {
+    background-color: var(--ll-paper);
+    background-image: var(--ll-paper-grain);
+    border-color: transparent;
+    border-radius: var(--ll-corner);
+    box-shadow: var(--ll-shadow-card);
+  }
+  :root[data-ll-style="1"] .aos-toolbar { background-color: var(--ll-slip); }
+  :root[data-ll-style="1"] .aos-card-title {
+    flex-wrap: wrap;
+    font-size: var(--suite-heading);
+    padding-block-end: 5px;
+    border-block-end: 1px solid var(--ll-rule);
+  }
+  :root[data-ll-style="1"] :is(.aos-card .aos-card, .aos-kpi, .aos-calc-wrap, .aos-svg-frame) {
+    background-color: var(--ll-slip);
+    border-color: var(--ll-rule);
+    border-radius: var(--ll-corner);
+    box-shadow: var(--ll-shadow-ink);
+  }
+  :root[data-ll-style="1"] .aos-kpi-val { font-variant-numeric: tabular-nums; }
+  :root[data-ll-style="1"] .aos-binder { background-color: var(--ll-pad); }
+  :root[data-ll-style="1"] .aos-binder [data-binder-jump] { color: var(--ll-link); }
+  :root[data-ll-style="1"] .aos-root :is(.aos-ms-editor, .aos-paper-preview) {
+    background-color: var(--ll-slip);
+    border-radius: var(--ll-corner);
+    box-shadow: var(--ll-shadow-paper);
+  }
+  :root[data-ll-style="1"] .aos-root .aos-ms-editor {
+    font: 400 max(15px, calc(15px * var(--q-fs, 1)))/1.7 var(--ui-font-sans);
+    color: var(--ll-text);
+    border-color: var(--ll-control);
+  }
+  :root[data-ll-style="1"] .aos-slide-theme-looseleaf_paper {
+    background-color: var(--ll-card);
+    background-image: var(--ll-paper-grain);
+    box-shadow: var(--ll-shadow-paper);
+    border-color: transparent;
+    border-radius: var(--ll-corner);
+  }
+  :root[data-ll-style="1"] :is(.aos-prisma-ok, .aos-prisma-warn) { border-radius: var(--ll-corner); }
+
+  /* Both spreadsheets use flat writing surfaces. User data fills and conditional
+     formatting remain above the grid. */
+  :root[data-ll-style="1"] :is(.fks-table, .aos-table, .aos-calc-table, .sheet-grid-table) :is(th, td) {
+    border-color: var(--ll-rule);
+    font-variant-numeric: tabular-nums;
+  }
+  :root[data-ll-style="1"] :is(.fks-table, .aos-table, .aos-calc-table, .sheet-grid-table) th {
+    background-color: var(--ll-pad);
+    color: var(--ll-text);
+    border-block-end-color: var(--ll-strong-rule);
+  }
+  /* Keep conditional fills over the paper they were checked against. A second
+     translucent wash on the parent can make bright cells unreadable at night. */
+  :root[data-ll-style="1"] .aos-calc-table td {
+    color: var(--ll-text);
+    background-color: var(--ll-paper);
+  }
+  :root[data-ll-style="1"] :is(.aos-calc-cell.selected, .sheet-cell.selected) { outline-color: var(--ll-link); }
+  :root[data-ll-style="1"] .sheet-grid-scroll { background-color: var(--ll-slip); }
+  :root[data-ll-style="1"] :is(.sheet-grid-scroll, .sheet-formula-bar, .sheet-tabs-bar) { margin-inline: var(--ll-gutter); }
+  :root[data-ll-style="1"] :is(.sheet-formula-bar, .sheet-tabs-bar) {
+    background-color: var(--ll-paper);
+    background-image: var(--ll-paper-grain);
+    border-color: var(--ll-rule);
+  }
+  :root[data-ll-style="1"] .sheet-tabs-bar { overflow-x: auto; }
+  :root[data-ll-style="1"] .sheet-tab-btn { flex: none; }
+  :root[data-ll-style="1"] .sheet-ref-badge { background: var(--ll-pad); border-radius: var(--ll-corner); }
+  :root[data-ll-style="1"] #sheet-inline-editor {
+    padding: 3px;
+    background-color: var(--ll-photo);
+    border: 0;
+    border-radius: 0;
+  }
+
+  /* Quick Word shares Studio's accent settings. Honour the Ocean workspace even
+     on a light desk and retain the manuscript's separate typeface. */
+  :root[data-ll-style="1"] .ww-root :is(.ww-bar, .ww-footer, .ww-panel, .word-paper-page) {
+    background-image: var(--ll-paper-grain);
+    border-color: var(--rs-line);
+  }
+  :root[data-ll-style="1"] .ww-root .word-paper-scroll {
+    background-color: var(--ll-desk);
+    background-image: var(--ll-linen);
+  }
+  :root[data-ll-style="1"] .ww-root[data-accent="ocean"] .word-paper-scroll { background-color: var(--rs-paper); }
+  :root[data-ll-style="1"] .ww-root .word-paper-page {
+    border-color: transparent;
+    border-radius: var(--ll-corner);
+    box-shadow: var(--ll-shadow-paper);
+  }
+  :root[data-ll-style="1"] .ww-root .word-doc-title-input { border-block-end-color: var(--ll-rule-red); }
+  :root[data-ll-style="1"] .ww-root .word-mini-btn { border-radius: var(--ll-radius-hand); }
+  :root[data-ll-style="1"] .ww-root :is(.ww-insert, .ww-tabs, .ww-distribution, .ww-number, .ww-outline-icon, .ww-title > span, .ww-problems, .word-block-row) {
+    border-radius: var(--ll-corner);
+  }
+  :root[data-ll-style="1"] .ww-root .ww-tabs button[aria-pressed=true] {
+    background: var(--ll-swipe);
+    color: var(--ll-highlight-ink);
+    border-color: transparent;
+    border-radius: var(--ll-corner);
+    box-shadow: inset 0 -2px var(--rs-accent);
+  }
+  :root[data-ll-style="1"] .ww-root .ww-choices button {
+    border-radius: var(--ll-corner);
+    box-shadow: var(--ll-shadow-card);
+    background-color: var(--rs-paper);
+    background-image: var(--ll-paper-grain);
+  }
+  :root[data-ll-style="1"] .ww-root .ww-choices button:hover {
+    border-color: var(--rs-accent);
+    box-shadow: var(--ll-shadow-lift);
+  }
+  :root[data-ll-style="1"] :is(.ww-review, .ww-import) { background-image: var(--ll-paper-grain); }
+
+  /* Adjust to a split pane instead of reading the full window width. */
+  @container (width >= 940px) {
+    :root[data-ll-style="1"]:not([data-density="compact"]) .fks-sidebar::before {
+      content: "";
+      flex: 0 0 24px;
+      margin: -5px 0;
+      background: var(--ll-binder) center / contain no-repeat;
+      pointer-events: none;
+    }
+  }
+  @container (760px < width < 1050px) {
+    :root[data-ll-style="1"] .fks-body:has(.fks-inspector) {
+      display: grid;
+      grid-template-columns: 222px minmax(0, 1fr);
+      grid-template-rows: minmax(510px, 1fr) auto;
+    }
+    :root[data-ll-style="1"] .fks-body:has(.fks-inspector) > .fks-sidebar { width: auto; min-width: 0; }
+    :root[data-ll-style="1"] .fks-body > .fks-inspector {
+      grid-column: 1 / -1;
+      width: auto;
+      max-width: none;
+      max-height: 210px;
+    }
+    :root[data-ll-style="1"] .fks-body:has(.fks-inspector) .fks-minical-grid { gap: 0; }
+  }
+  @container (width < 760px) {
+    :root[data-ll-style="1"] .fks-split-panes { flex-direction: column; min-height: 300px; }
+    :root[data-ll-style="1"] .fks-editor-col { min-height: 150px; border-right: 0; border-bottom: 1px solid var(--ll-rule); }
+    :root[data-ll-style="1"] .fks-suite-tab { padding: 4px 7px; font-size: var(--suite-type); }
+    :root[data-ll-style="1"] .fks-empty-vault { padding: 14px; }
+    :root[data-ll-style="1"] :is(.fks-anki-card-box, .fks-empty-card) { padding: 14px; }
+    :root[data-ll-style="1"] .fks-empty-card { margin-block: auto; }
+  }
+}
+
+@media screen {
+  :root[data-ll-style="1"][data-touch="true"] :is(.fks-btn, .aos-btn, .fks-suite-tab, .aos-suite-tab, .sheet-tab-btn, .office-toolbar .btn) {
+    min-height: 44px;
+    min-width: 44px;
+  }
+}
+
+/* Slide names remain intact for tooltips, screen readers and wide sidebars. */
+.aos-root .aos-btn[data-sidx] {
+  justify-content: space-between;
+  text-align: left;
+  min-width: 0;
+  max-width: 100%;
+}
+.aos-root .aos-btn[data-sidx] .aos-muted { flex-shrink: 0; }
+.aos-root .aos-btn[data-sidx][aria-pressed="true"] {
+  border-color: var(--q-link);
+  background: color-mix(in srgb, var(--q-link) 16%, var(--q-surface));
+  font-weight: 700;
+}
+:root[data-ll-style="1"] .aos-root .aos-btn[data-sidx][aria-pressed="true"] {
+  color: var(--ll-highlight-ink);
+  background: var(--ll-highlight);
+  box-shadow: inset 3px 0 var(--ll-link);
+}
+:root[data-ll-style="1"] .aos-root .aos-btn[data-sidx][aria-pressed="true"] .aos-muted { color: var(--ll-muted); }
+
+@media screen and (prefers-reduced-motion: reduce) {
+  :root[data-ll-style="1"] :is(.aos-suite-tab, .fks-suite-tab) { transition: none; }
+}

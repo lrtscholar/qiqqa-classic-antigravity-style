@@ -1,0 +1,358 @@
+/* Research Studio, its dialogs and Quick Word share the rs-scope contract.
+   Keep Studio's five ink choices. Use the selected paper and typeface everywhere,
+   including modal bodies outside the dock. Deep ocean keeps its own dark stock. */
+[data-ll-style="1"] .rs-scope {
+  --ll-pen-w: inherit;
+  --ll-radius-hand: inherit;
+  --rs-display: var(--ui-font-sans);
+  --rs-radius: var(--ll-corner);
+  --rs-desk: var(--ll-desk);
+  --rs-pad: var(--ll-pad);
+  --rs-card: var(--ll-card);
+  --rs-link: var(--ll-link);
+  --rs-marker: var(--ll-action);
+  --rs-on-marker: var(--ll-action-ink);
+  --rs-highlight: var(--ll-highlight);
+  --rs-on-highlight: var(--ll-highlight-ink);
+  --rs-swipe: var(--ll-swipe);
+  --rs-inset: var(--ll-gutter);
+  font-family: var(--ui-font-sans);
+}
+
+[data-ll-style="1"] .rs-scope:not([data-accent="ocean"]) {
+  --rs-ink: var(--ll-text);
+  --rs-muted: var(--ll-muted);
+  --rs-paper: var(--ll-paper);
+  --rs-surface: var(--ll-slip);
+  --rs-line: var(--ll-rule);
+  --rs-control: var(--ll-control);
+  --rs-warning: var(--ll-warning);
+  --rs-tint: color-mix(in srgb, var(--rs-accent) 9%, var(--rs-surface));
+  --rs-on-accent: var(--rs-surface);
+  --rs-elevation: var(--ll-shadow-card);
+  --ll-photo: inherit;
+}
+
+[data-ll-style="1"][data-color-scheme="dark"] .rs-scope:not([data-accent]) {
+  --rs-accent: var(--rs-link);
+}
+
+[data-ll-style="1"] .rs-scope[data-accent="ocean"] {
+  /* Compound and native fields can also inherit these from the shell. */
+  --ll-text: var(--rs-ink);
+  --ll-muted: var(--rs-muted);
+  --ll-link: var(--rs-accent);
+  --ll-control: var(--rs-control);
+  --rs-desk: var(--rs-paper);
+  --rs-pad: var(--rs-surface);
+  --rs-card: var(--rs-surface);
+  --rs-link: var(--rs-accent);
+  --rs-marker: var(--rs-accent);
+  --rs-on-marker: var(--rs-on-accent);
+  --rs-highlight: var(--rs-tint);
+  --rs-on-highlight: var(--rs-accent);
+  --rs-swipe: linear-gradient(177deg, transparent 9%, var(--rs-highlight) 10% 85%, transparent 86%);
+}
+
+[data-ll-style="1"] .rs-scope :is(.rs-tag, .rs-state, .rs-sample, .rs-role,
+  .rs-map [data-kind], .rs-map-claim .rs-kicker, .rs-papers-heading h3) {
+  font-family: var(--rs-display);
+}
+[data-ll-style="1"] .rs-scope :is(h1, h2, h3, .rs-kicker, .rs-rail-heading) {
+  letter-spacing: normal;
+}
+[data-ll-style="1"] .rs-scope :is(.rs-kicker, .rs-rail-heading) {
+  text-transform: none;
+  font-size: var(--rs-md);
+}
+[data-ll-style="1"] .rs-scope .rs-link:not(:disabled) { color: var(--rs-link); }
+[data-ll-style="1"] .rs-result .rs-paper-link:not(:disabled) { color: var(--rs-ink); }
+
+/* The toolbar and section strip are one sheet. The optional rail becomes a
+   separate notepad only at the same breakpoint as the Studio navigation. */
+[data-ll-style="1"] .rs-root {
+  background-color: var(--rs-desk);
+  background-image: var(--ll-linen);
+}
+[data-ll-style="1"] .rs-root[data-compact="true"] {
+  --rs-inset: 7px;
+  --ll-tape: none;
+  --ll-binder: none;
+  --rs-elevation: var(--ll-shadow-ink);
+}
+[data-ll-style="1"] .rs-root :is(.rs-toolbar, .rs-nav) {
+  margin-inline: var(--rs-inset);
+  background-color: var(--rs-paper);
+  background-image: var(--ll-paper-grain);
+  padding-inline: max(12px, 1.25cqi, (100% - 1536px) / 2);
+  box-shadow: var(--ll-shadow-slip);
+  border-color: transparent;
+}
+[data-ll-style="1"] .rs-toolbar {
+  margin-block-start: var(--rs-inset);
+  padding-block: 10px 5px;
+}
+[data-ll-style="1"] .rs-symbol {
+  background: var(--rs-highlight);
+  color: var(--rs-on-highlight);
+  border-radius: var(--ll-radius-hand);
+}
+[data-ll-style="1"] .rs-root .rs-nav button {
+  color: var(--rs-ink);
+  isolation: isolate;
+  border-radius: var(--ll-corner);
+}
+[data-ll-style="1"] .rs-root .rs-nav button:hover { background-color: var(--rs-tint); }
+[data-ll-style="1"] .rs-root .rs-nav button[aria-current="page"] {
+  background-color: transparent;
+  color: var(--rs-on-highlight);
+}
+[data-ll-style="1"] .rs-nav button[aria-current="page"]::before {
+  content: "";
+  position: absolute;
+  inset: 11% 1px 9%;
+  z-index: -1;
+  pointer-events: none;
+  background-image: var(--rs-swipe);
+}
+[data-ll-style="1"] .rs-nav button[aria-current="page"]::after { background-color: var(--rs-link); }
+[data-ll-style="1"] .rs-content {
+  width: calc(100% - 2 * var(--rs-inset));
+  padding-block: max(14px, var(--rs-inset)) var(--rs-inset);
+}
+[data-ll-style="1"] .qiqqa-main-window:has(.rs-root[data-expanded="true"]) .qiqqa-statusbar {
+  font-family: var(--ui-font-sans);
+}
+
+@container studio (min-width: 1010px) {
+  [data-ll-style="1"] .rs-root[data-navigation="sidebar"] .rs-nav {
+    margin-inline-end: 0;
+    margin-block: max(14px, var(--rs-inset)) var(--rs-inset);
+    padding: 0 10px 12px;
+    gap: 0;
+    background-color: var(--rs-pad);
+    box-shadow: var(--ll-shadow-card);
+  }
+  [data-ll-style="1"] .rs-root[data-navigation="sidebar"] .rs-nav::before {
+    content: "";
+    flex: none;
+    height: 26px;
+    background: var(--ll-binder) center top / 37px 26px no-repeat;
+  }
+  [data-ll-style="1"][data-density="compact"] .rs-root[data-navigation="sidebar"] .rs-nav::before,
+  [data-ll-style="1"] .rs-root[data-navigation="sidebar"][data-compact="true"] .rs-nav::before { height: 8px; }
+  [data-ll-style="1"] .rs-root[data-navigation="sidebar"] .rs-nav button {
+    border-block-start: 1px solid var(--rs-line);
+    border-radius: 0;
+    flex-shrink: 0;
+  }
+  [data-ll-style="1"] .rs-root[data-navigation="sidebar"] .rs-rail-tools { gap: 0; }
+}
+
+/* Paper under every readable surface keeps labels off the linen, including
+   empty catalogs, section headers and the library name below the workspace. */
+[data-ll-style="1"] .rs-scope :is(.rs-panel, .rs-empty, .rs-pending, .rs-entry, .rs-idea,
+  .rs-papers-catalog, .rs-papers-sheet, .rs-papers-empty, .rs-writing-sheet, .rs-writing-rail,
+  .rs-steps) {
+  background-color: var(--rs-surface);
+  background-image: var(--ll-paper-grain);
+  border-radius: var(--ll-corner);
+  box-shadow: var(--rs-elevation);
+}
+[data-ll-style="1"] .rs-scope :is(.rs-panel, .rs-empty, .rs-pending, .rs-idea,
+  .rs-papers-catalog, .rs-papers-sheet, .rs-writing-sheet, .rs-writing-rail, .rs-steps) {
+  border-color: transparent;
+}
+[data-ll-style="1"] .rs-scope :is(.rs-footer, .rs-papers-toolbar, .rs-papers [data-rp-error]:not([hidden])),
+[data-ll-style="1"] :is(.rs-atlas, .rs-evidence, .rs-practice, .rs-brief, .rs-claim, [data-notebook]) > .rs-heading-row,
+[data-ll-style="1"] .rs-idea-workshop [data-notebook] > .rs-filter-row,
+[data-ll-style="1"] .rs-evidence > :is(.rs-filter-row, .rs-evidence-tools, .rs-summary:not(:empty)) {
+  padding: 8px max(10px, var(--rs-inset));
+  background-color: var(--rs-paper);
+  background-image: var(--ll-paper-grain);
+  border-radius: var(--ll-corner);
+  box-shadow: var(--ll-shadow-slip);
+}
+[data-ll-style="1"] .rs-scope .rs-footer { padding-block: 4px; }
+[data-ll-style="1"] .rs-scope :is(.rs-project-card, .rs-brief-page, .rs-writing-sheet,
+  .rs-prompt, .rs-papers-sheet) {
+  position: relative;
+  background-color: var(--rs-paper);
+  box-shadow: var(--ll-shadow-paper);
+}
+[data-ll-style="1"] .rs-scope :is(.rs-project-card, .rs-brief-page, .rs-writing-sheet,
+  .rs-prompt, .rs-papers-sheet)::before {
+  content: "";
+  position: absolute;
+  inset: -8px auto auto 50%;
+  transform: translateX(-50%) rotate(-1deg);
+  width: min(26%, 98px);
+  height: 18px;
+  pointer-events: none;
+  background: var(--ll-tape) center / 100% 100% no-repeat;
+}
+[data-ll-style="1"] .rs-project-card { overflow: visible; }
+[data-ll-style="1"] .rs-project-card .rs-heading-row .rs-link { background: var(--rs-paper); }
+[data-ll-style="1"] .rs-project-card h2 {
+  width: fit-content;
+  max-width: 100%;
+  font-weight: 700;
+  background-image: linear-gradient(179deg, transparent 59%, var(--rs-highlight) 60% 89%, transparent 90%);
+  background-size: 100% 1.12em;
+}
+[data-ll-style="1"] .rs-contours { opacity: .11; }
+[data-ll-style="1"] .rs-milestones { border-color: var(--ll-rule-red); }
+[data-ll-style="1"] .rs-scope :is(.rs-papers-catalog, .rs-writing-rail, .rs-brief-follow,
+  .rs-brief-check, .rs-recall-summary, .rs-matches, .rs-map-review, .rs-time-results,
+  [data-home-tasks]) {
+  background-color: var(--rs-pad);
+}
+[data-ll-style="1"] .rs-scope .rs-idea {
+  background-color: var(--rs-card);
+  box-shadow: var(--ll-shadow-sticky);
+}
+[data-ll-style="1"] .rs-scope .rs-papers-row:has([aria-current="true"]) {
+  box-shadow: inset 3px 0 var(--rs-link);
+}
+[data-ll-style="1"] .rs-scope :is(.rs-dash-main, .rs-dash-side, .rs-panel) .rs-empty {
+  box-shadow: none;
+  background-color: var(--rs-paper);
+}
+[data-ll-style="1"] .rs-bundle :is(.rs-archive-list, article),
+[data-ll-style="1"] .rs-scope :is(.rs-papers-links, .rs-papers-connections, .rs-papers-pick,
+  .rs-papers-col-label, .rs-papers-context, .rs-papers-row, .rs-time-area, .rs-time-jump,
+  .rs-topic-selection, .rs-topic-idea, .rs-time-empty, .rs-time-stat, .rs-brief-metric,
+  .rs-map-question, .rs-response, .rs-source-strip, .rs-topic-absent, .rs-writing-repair) {
+  border-radius: var(--ll-corner);
+}
+
+/* Use the chosen ruling sparingly behind diagrams. Keep dense tables, excerpts
+   and the manuscript itself unlined. Prose and code retain their reading fonts. */
+[data-ll-style="1"] .rs-scope :is(.rs-ribbons > svg, .rs-orbit, .rs-year svg) {
+  background-color: var(--rs-paper);
+  background-image: var(--ll-lines), var(--ll-paper-grain);
+  background-size: var(--ll-line-size), auto;
+  border-radius: var(--ll-corner);
+}
+[data-ll-style="1"] .rs-year .rs-grid-fill { fill: transparent; }
+[data-ll-style="1"] .rs-scope .rs-orbit :is(.rs-orbit-centre, .rs-satellite) {
+  border-radius: var(--ll-radius-hand);
+}
+[data-ll-style="1"] .rs-scope .rs-orbit .rs-satellite:not(:hover, [aria-pressed="true"]) {
+  box-shadow: var(--ll-shadow-slip);
+}
+[data-ll-style="1"] .rs-scope .rs-table-scroll table,
+[data-ll-style="1"] .rs-scope .rs-time-table { background-color: var(--rs-card); }
+[data-ll-style="1"] .rs-scope .rs-writing-content :is(textarea.rs-writing-editor, .rs-writing-preview) {
+  font-family: Georgia, Cambria, "Times New Roman", serif;
+  background-color: var(--rs-surface);
+  border-radius: var(--ll-corner);
+}
+[data-ll-style="1"] :is(#rs-editor, #rs-guide) .qiqqa-modal-window {
+  border-radius: var(--ll-corner);
+  box-shadow: var(--ll-shadow-lift);
+}
+[data-ll-style="1"] :is(#rs-editor, #rs-guide) .rs-scope:is(.rs-guide, .rs-dialog) {
+  color: var(--rs-ink);
+  background-color: var(--rs-surface);
+  background-image: var(--ll-paper-grain);
+}
+[data-ll-style="1"] :is(#rs-editor, #rs-guide) .qiqqa-modal-titlebar.rs-scope {
+  border-bottom-color: var(--ll-rule-red);
+  background-color: var(--rs-pad);
+  background-image: var(--ll-paper-grain);
+}
+
+/* Pen outlines for actions, quiet links for navigation and marker swipes for
+   choices. Preserve the existing focus rings, target sizes and disabled states. */
+[data-ll-style="1"] .rs-scope :is(.rs-button, .rs-filter, .rs-goals button, .rs-choice,
+  .rs-brief-option, .rs-papers-search, select, textarea) {
+  border-radius: var(--ll-radius-hand);
+}
+[data-ll-style="1"] .rs-scope :is(.rs-papers-search, .rs-papers-toolbar select, .rs-project-switch select) {
+  border-color: var(--rs-control);
+}
+[data-ll-style="1"] .rs-scope .rs-button:not(.is-quiet, :disabled, [aria-pressed]) {
+  border: var(--ll-pen-w) solid var(--rs-control);
+  box-shadow: var(--ll-shadow-ink);
+}
+[data-ll-style="1"] .rs-scope .rs-button:not(.is-primary):enabled:hover {
+  background-color: var(--rs-tint);
+  border-color: var(--rs-link);
+  color: var(--rs-ink);
+}
+[data-ll-style="1"] .rs-scope .rs-button.is-primary:enabled {
+  background-color: var(--rs-marker);
+  border-color: var(--rs-ink);
+  color: var(--rs-on-marker);
+}
+[data-ll-style="1"] .rs-scope .rs-button.is-primary:enabled:hover {
+  box-shadow: 0 0 0 2px var(--rs-surface), 0 0 0 3px var(--rs-ink);
+}
+[data-ll-style="1"] .rs-scope :is(.rs-button, .rs-filter)[aria-pressed="true"]:enabled {
+  background-color: var(--rs-highlight);
+  color: var(--rs-on-highlight);
+  border-color: var(--rs-control);
+  box-shadow: var(--ll-shadow-ink);
+}
+[data-ll-style="1"] .rs-scope :is(.rs-toggle, .rs-view-pick, .rs-writing-switch) {
+  background-color: var(--rs-paper);
+  border-radius: var(--ll-corner);
+}
+[data-ll-style="1"] .rs-scope .rs-choice:has(:checked),
+[data-ll-style="1"] .rs-scope .rs-brief-option:has(:checked) {
+  border-color: var(--rs-link);
+  box-shadow: inset 3px 0 var(--rs-link);
+}
+
+/* The timer is shared by Studio, Classic Home and the dock. Keep the digits
+   tabular and the Focus room's scenery, dial and scene-specific contrast. */
+[data-ll-style="1"] .q-quote-grid .q-focus-sprint-box {
+  background-color: var(--ll-slip);
+  background-image: var(--ll-paper-grain);
+  border-color: transparent;
+  border-radius: var(--ll-corner);
+  box-shadow: var(--ll-shadow-slip);
+}
+[data-ll-style="1"] :is(.ff-panel, .ff-controls, [data-ff-home-summary], .ff-heading,
+  .ff-status-button, .ff-scratchpad, .ff-draft-conflict:not([hidden]), .ff-room) {
+  font-family: var(--ui-font-sans);
+}
+[data-ll-style="1"] :is(.ff-panel, .q-focus-sprint-box, [data-ff-home-summary]) :is(button, select) {
+  border-radius: var(--ll-radius-hand);
+  border-color: var(--rs-control, var(--ll-control));
+}
+[data-ll-style="1"] :is(.ff-panel, .q-focus-sprint-box) .ff-phases {
+  background-color: var(--rs-paper, var(--ll-paper));
+  border-radius: var(--ll-corner);
+}
+[data-ll-style="1"] :is(.ff-panel, .q-focus-sprint-box) .ff-phases button:not([aria-pressed="true"]) {
+  border-color: transparent;
+}
+[data-ll-style="1"] :is(.ff-panel, .q-focus-sprint-box) .ff-controls button[aria-pressed="true"] {
+  background: var(--rs-highlight, var(--ll-highlight));
+  color: var(--rs-on-highlight, var(--ll-highlight-ink));
+  box-shadow: var(--ll-shadow-ink);
+}
+[data-ll-style="1"] :is(.ff-panel, .q-focus-sprint-box) .ff-controls .ff-action:enabled {
+  border-color: var(--rs-ink, var(--ll-text));
+  background: var(--rs-marker, var(--ll-action));
+  color: var(--rs-on-marker, var(--ll-action-ink));
+  box-shadow: var(--ll-shadow-ink);
+}
+[data-ll-style="1"] .ff-room :is(.fr-header h2, .fr-options button, .fr-scene-choice, [data-fr-stop],
+  .fr-target, .fr-bottom [data-ff-goal-display], .fr-controls .ff-end:not(:empty)) {
+  border-radius: var(--ll-radius-hand);
+}
+[data-ll-style="1"] .ff-room .fr-tools .ff-goal input[data-ff-goal] { font-family: var(--ui-font-sans); }
+
+@media (forced-colors: active) {
+  [data-ll-style="1"] .rs-scope :is(.rs-panel, .rs-empty, .rs-pending, .rs-idea,
+    .rs-papers-catalog, .rs-papers-sheet, .rs-writing-sheet, .rs-writing-rail, .rs-steps) {
+    border-color: CanvasText;
+  }
+  [data-ll-style="1"] .rs-scope button:is([aria-current="page"], [aria-pressed="true"]) {
+    text-decoration: underline;
+    text-underline-offset: .15em;
+  }
+}

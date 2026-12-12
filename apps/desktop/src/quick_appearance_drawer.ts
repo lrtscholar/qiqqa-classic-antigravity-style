@@ -1,6 +1,7 @@
 // Slide-over Quick Appearance, Sidebar & Workspace Preset drawer.
-
 import { icon } from './icons';
+import { html, setHtml } from './html_util';
+import { cycleDialogFocus } from './ui_modal';
 import { resetAllSidebarLayouts, swapViewSidebars } from './sidebar_layouts';
 import {
   type AppearanceSettings,
@@ -20,11 +21,9 @@ import {
   type UiFontFamilyId,
   type WorkspacePresetId,
 } from './theme_palettes';
-
 // ============================================================================
 // 3. Slide-Over Quick Appearance, Sidebar & Workspace Preset Drawer
 // ============================================================================
-
 export function openQuickAppearanceDrawer(opts: {
   appearance: AppearanceSettings;
   isNovice: boolean;
@@ -38,45 +37,50 @@ export function openQuickAppearanceDrawer(opts: {
 }) {
   const existing = document.getElementById('qiqqa-quick-appearance-drawer');
   if (existing) {
-    existing.remove();
+    existing.dispatchEvent(new Event('folio:close-appearance'));
     return;
   }
-
+  const trigger = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   const backdrop = document.createElement('div');
   backdrop.id = 'qiqqa-quick-appearance-drawer';
   backdrop.className = 'q-drawer-backdrop';
-
   // Search text, light/dark filter and open families survive the drawer's re-render after each change.
   const galleryState: ThemeGalleryState = { query: '', scheme: 'all', openGroups: new Set<string>() };
-
   const renderDrawer = () => {
     // Re-rendering replaces the drawer's markup: keep its scroll position (focus is restored by the gallery).
     const prevScroll = backdrop.querySelector<HTMLElement>('.q-drawer-body')?.scrollTop ?? 0;
+    const active = document.activeElement;
+    const key = active instanceof HTMLElement && backdrop.contains(active) ? active : null;
+    const byAttribute = key?.getAttributeNames().find(name => name.startsWith('data-qad-'));
+    const restore = key?.id ? `#${CSS.escape(key.id)}`
+      : key && byAttribute ? `[${byAttribute}="${CSS.escape(key.getAttribute(byAttribute) ?? '')}"]` : '';
     renderDrawerMarkup();
+    // The gallery restores its own focused card. Sample buttons and selects
+    // should retain their keyboard position when their markup changes too.
+    if (restore && !key?.hasAttribute('data-tg-card')) {
+      backdrop.querySelector<HTMLElement>(restore)?.focus({ preventScroll: true });
+    }
     const body = backdrop.querySelector<HTMLElement>('.q-drawer-body');
     if (body) body.scrollTop = prevScroll;
   };
-
   const renderDrawerMarkup = () => {
     const a = opts.appearance;
     const activePal = resolveActivePalette(a);
-
-    backdrop.innerHTML = `
-      <div class="q-appearance-drawer" role="dialog" aria-label="Themes, Sidebars &amp; Workspace Customization">
+    setHtml(backdrop, html`
+      <div class="q-appearance-drawer" role="dialog" aria-modal="true" aria-label="Themes, Sidebars &amp; Workspace Customization">
         <div class="q-drawer-header">
-          <div style="display:flex;align-items:center;gap:7px;font-weight:700;font-size:13.5px;">
-            ${icon('palette', 16)} Themes, Layout &amp; Preferences
+          <div class="q-drawer-title">
+            ${icon('palette', 16)} Appearance &amp; layout
           </div>
           <div class="is-31a824a">
-            <button class="aug-small-btn" id="qad-full-cfg" title="Open Full 10-Tab Qiqqa Configuration (Shift+F1)">All Settings</button>
-            <button class="aug-small-btn" id="qad-close" aria-label="Close appearance drawer" title="Close appearance drawer">✕</button>
+            <button class="aug-small-btn" id="qad-full-cfg" title="Open Configuration (Shift+F1)">All Settings</button>
+            <button class="aug-small-btn" id="qad-close" aria-label="Close appearance drawer" title="Close appearance drawer">${icon('close', 14)}</button>
           </div>
         </div>
-
         <div class="q-drawer-body">
           <!-- Workspace Presets -->
           <div class="q-drawer-section">
-            <div class="q-drawer-sec-title">1-Click Workspace Presets (Alt+1..4)</div>
+            <div class="q-drawer-sec-title">Workspace presets (Alt+1–4)</div>
             <div class="is-489324a">
               ${(
                 [
@@ -87,91 +91,65 @@ export function openQuickAppearanceDrawer(opts: {
                 ] as const
               )
                 .map(
-                  ([id, title, sub]) => `
-                  <button class="q-preset-card ${a.activePreset === id ? 'active' : ''}" data-qad-preset="${id}">
+                  ([id, title, sub]) => html`
+                  <button class="q-preset-card ${a.activePreset === id ? 'active' : ''}" data-qad-preset="${id}" aria-pressed="${String(a.activePreset === id)}">
                     <div class="is-f7979e6">${title}</div>
                     <div class="is-bffffa7">${sub}</div>
                   </button>`
-                )
-                .join('')}
+                )}
             </div>
           </div>
-
           <!-- 24 Looseleaf Matching Color Combinations + 16 Classic/Studio + Custom -->
           <div class="q-drawer-section">
-            <div class="q-drawer-sec-title">Primary Theme Switcher (Looseleaf Default ↔ Classic Qiqqa)</div>
+            <div class="q-drawer-sec-title">Theme</div>
             <div class="is-247fc4f">
               <button
                 class="is-6be0d8b q-preset-card ${a.themeId === 'looseleaf' ? 'active' : ''}"
-                data-qad-theme="looseleaf"
+                data-qad-theme="looseleaf" aria-pressed="${String(a.themeId === 'looseleaf')}"
                 id="qad-featured-looseleaf"
-               
               >
-                <div class="is-f7979e6">✎ Looseleaf (Default)</div>
+                <div class="is-f7979e6">${icon('ink', 14)} Looseleaf (default)</div>
                 <div class="is-bffffa7">Hand-drawn paper, ink &amp; highlighter</div>
               </button>
               <button
                 class="is-6be0d8b q-preset-card ${a.themeId === 'qiqqa-blue' ? 'active' : ''}"
-                data-qad-theme="qiqqa-blue"
+                data-qad-theme="qiqqa-blue" aria-pressed="${String(a.themeId === 'qiqqa-blue')}"
                 id="qad-featured-qiqqa"
-               
               >
-                <div class="is-f7979e6">🏛 Classic Qiqqa Blue</div>
-                <div class="is-bffffa7">Original WPF Powder Blue chrome</div>
+                <div class="is-f7979e6">${icon('library', 14)} Classic Qiqqa Blue</div>
+                <div class="is-bffffa7">Powder blue toolbars and tabs</div>
               </button>
             </div>
-
-            <!-- Looseleaf Stationer Customizer (Paper Rule, Pen Weight, Hand Corners) -->
-            <div class="is-8c509a2">
-              <div class="is-50c1f5a">
-                <strong class="is-f1974a4">✎ Looseleaf Stationer Customizer ${activePal.looseleafStyle ? '(Active)' : '(Select a Looseleaf palette)'}</strong>
-                <label class="is-17d0e15">
+            <div class="q-paper-options">
+              <div class="q-paper-heading">
+                <strong>${icon('ink', 16)} Looseleaf paper &amp; pen</strong>
+                <label>
                   <input type="checkbox" id="qad-ll-corners" ${a.llHandCorners !== false ? 'checked' : ''} />
-                  <span>Hand-Cut Corners</span>
+                  Hand-cut corners
                 </label>
               </div>
-              <div class="is-3be0ce5">
-                <div>
-                  <div class="is-a86e1d2">Sidebar Paper Rule</div>
-                  <div class="is-d185606">
-                    ${(
-                      [
-                        ['ruled', 'Ruled'],
-                        ['dots', 'Dot Grid'],
-                        ['graph', 'Graph'],
-                        ['plain', 'Plain'],
-                      ] as const
-                    )
-                      .map(
-                        ([id, lbl]) =>
-                          `<button class="is-54dd95f aug-small-btn ${(a.llRuleStyle || 'ruled') === id ? 'primary' : ''}" data-qad-ll-rule="${id}">${lbl}</button>`
-                      )
-                      .join('')}
-                  </div>
-                </div>
-                <div>
-                  <div class="is-a86e1d2">Fountain-Pen Outline</div>
-                  <div class="is-d185606">
-                    ${(
-                      [
-                        ['fine', '0.35 Fine'],
-                        ['fountain', '0.7 Fountain'],
-                        ['bold', '1.1 Bold'],
-                      ] as const
-                    )
-                      .map(
-                        ([id, lbl]) =>
-                          `<button class="is-54dd95f aug-small-btn ${(a.llPenWeight || 'fountain') === id ? 'primary' : ''}" data-qad-ll-pen="${id}">${lbl}</button>`
-                      )
-                      .join('')}
-                  </div>
-                </div>
+              ${!activePal.looseleafStyle && html`<div>These choices apply when you use a Looseleaf theme.</div>`}
+              <div role="group" aria-label="Paper pattern" class="q-paper-patterns">
+                ${([['ruled', 'Ruled'], ['dots', 'Dots'], ['graph', 'Graph'], ['plain', 'Plain']] as const)
+                  .map(([id, label]) => html`
+                    <button class="q-paper-choice" type="button" data-qad-ll-rule="${id}"
+                      aria-pressed="${String((a.llRuleStyle || 'ruled') === id)}">
+                      <span class="q-paper-sample" aria-hidden="true"></span>${label}
+                    </button>
+                  `)}
+              </div>
+              <div role="group" aria-label="Pen weight" class="q-paper-pens">
+                ${([['fine', 'Fine'], ['fountain', 'Fountain'], ['bold', 'Bold']] as const)
+                  .map(([id, label]) => html`
+                    <button class="q-paper-choice" type="button" data-qad-ll-pen="${id}"
+                      aria-pressed="${String((a.llPenWeight || 'fountain') === id)}">
+                      <span class="q-pen-sample" aria-hidden="true"></span>${label}
+                    </button>
+                  `)}
               </div>
             </div>
-
-            <div class="q-drawer-sec-title">Theme Gallery: ${ALL_THEMES.length} whole-app themes</div>
+            <div class="q-drawer-sec-title">Theme gallery (${ALL_THEMES.length})</div>
             ${renderThemeGallery({ activeId: a.themeId, dataAttr: 'qad-gallery-theme', ...galleryState })}
-
             <!-- Custom User Palette Builder -->
             <div class="is-3f8c66b">
               <div class="is-ec03bff">
@@ -192,7 +170,6 @@ export function openQuickAppearanceDrawer(opts: {
               </div>
             </div>
           </div>
-
           <!-- Typography, Scale & Density -->
           <div class="q-drawer-section">
             <div class="q-drawer-sec-title">Typography, UI Density &amp; Scale</div>
@@ -212,8 +189,7 @@ export function openQuickAppearanceDrawer(opts: {
                 <span>Text &amp; Control Scale (${a.uiScalePct}%)</span>
                 <select id="qad-scale" class="is-e253bfa">
                   ${[90, 100, 110, 125, 140, 150]
-                    .map((p) => `<option value="${p}" ${a.uiScalePct === p ? 'selected' : ''}>${p}%</option>`)
-                    .join('')}
+                    .map((p) => html`<option value="${p}" ${a.uiScalePct === p ? 'selected' : ''}>${p}%</option>`)}
                 </select>
               </label>
             </div>
@@ -221,34 +197,31 @@ export function openQuickAppearanceDrawer(opts: {
               ${(['compact', 'comfortable', 'spacious'] as UiDensityId[])
                 .map(
                   (d) =>
-                    `<button class="is-245e06d aug-small-btn ${a.uiDensity === d ? 'primary' : ''}" data-qad-density="${d}">${d}</button>`
-                )
-                .join('')}
+                    html`<button class="is-245e06d aug-small-btn ${a.uiDensity === d ? 'primary' : ''}" data-qad-density="${d}" aria-pressed="${String(a.uiDensity === d)}">${d}</button>`
+                )}
             </div>
           </div>
-
           <!-- PDF Paper Tint & Reading Aids -->
           <div class="q-drawer-section">
             <div class="q-drawer-sec-title">PDF / EPUB Paper Comfort &amp; Reading Aids</div>
             <div class="is-a6f47a8">
               ${(
                 [
-                  ['white', 'Crisp White', '#ffffff'],
-                  ['cream', 'Warm Cream', '#fbf6e8'],
-                  ['sepia', 'Archival Sepia', '#f1e4c8'],
-                  ['sage', 'Eye-Care Sage', '#e5f1e7'],
-                  ['mist', 'Nordic Mist', '#e8eef6'],
-                  ['oled_dim', 'Night Amber', '#dfd0b4'],
-                  ['dark_invert', 'Night Invert', '#18181b'],
+                  ['white', 'Crisp White'],
+                  ['cream', 'Warm Cream'],
+                  ['sepia', 'Archival Sepia'],
+                  ['sage', 'Eye-Care Sage'],
+                  ['mist', 'Nordic Mist'],
+                  ['oled_dim', 'Night Amber'],
+                  ['dark_invert', 'Night Invert'],
                 ] as const
               )
                 .map(
-                  ([id, lbl, hex]) => `
-                  <button class="is-f2f12e0 aug-small-btn ${a.pdfPaperTint === id ? 'primary' : ''}" data-qad-tint="${id}">
-                    <span style="width:11px;height:11px;border-radius:2px;background:${hex};border:1px solid #64748b;display:inline-block;"></span>${lbl}
+                  ([id, lbl]) => html`
+                  <button class="is-f2f12e0 aug-small-btn ${a.pdfPaperTint === id ? 'primary' : ''}" data-qad-tint="${id}" aria-pressed="${String(a.pdfPaperTint === id)}">
+                    <span class="q-tint-swatch" aria-hidden="true"></span>${lbl}
                   </button>`
-                )
-                .join('')}
+                )}
             </div>
             <div class="is-ed4af9b">
               <label class="is-f4ae19c">
@@ -261,7 +234,6 @@ export function openQuickAppearanceDrawer(opts: {
               </label>
             </div>
           </div>
-
           <!-- Sidebar Reshaping & Ergonomics -->
           <div class="q-drawer-section">
             <div class="q-drawer-sec-title">Sidebars, Touch &amp; Toolbar Mode</div>
@@ -283,8 +255,7 @@ export function openQuickAppearanceDrawer(opts: {
           </div>
         </div>
       </div>
-    `;
-
+    `);
     const commit = (patch: Partial<AppearanceSettings>) => {
       const next: AppearanceSettings = { ...opts.appearance, ...patch };
       opts.appearance = next;
@@ -293,7 +264,6 @@ export function openQuickAppearanceDrawer(opts: {
       opts.onApplyAppearance(next);
       renderDrawer();
     };
-
     backdrop.querySelector('#qad-close')?.addEventListener('click', closeDrawer);
     backdrop.querySelector('#qad-full-cfg')?.addEventListener('click', () => {
       closeDrawer();
@@ -363,7 +333,6 @@ export function openQuickAppearanceDrawer(opts: {
     bindCustomColor('#qad-c-surf', 'surface');
     bindCustomColor('#qad-c-text', 'text');
     bindCustomColor('#qad-c-acc', 'accent');
-
     backdrop.querySelector<HTMLSelectElement>('#qad-font')?.addEventListener('change', (e) => {
       commit({ uiFontFamily: (e.target as HTMLSelectElement).value as UiFontFamilyId });
     });
@@ -407,24 +376,30 @@ export function openQuickAppearanceDrawer(opts: {
       renderDrawer();
     });
   };
-
   const closeDrawer = () => {
     window.removeEventListener('keydown', onEscDrawer, true);
     // Closing never keeps an unsaved preview: repaint the saved appearance.
     applyAppearanceSettingsToDom(opts.appearance);
     backdrop.remove();
+    // Applying a new theme rebuilds the dock along with the original button.
+    const target = trigger?.isConnected ? trigger : trigger?.id ? document.getElementById(trigger.id) : null;
+    target?.focus({ preventScroll: true });
   };
+  backdrop.addEventListener('folio:close-appearance', closeDrawer, { once: true });
   const onEscDrawer = (e: KeyboardEvent) => {
+    if (document.getElementById('cs-picker')) return;
+    cycleDialogFocus(backdrop, e);
     if (e.key === 'Escape') {
+      e.preventDefault();
       e.stopPropagation();
       closeDrawer();
     }
   };
   window.addEventListener('keydown', onEscDrawer, true);
-
   renderDrawer();
   backdrop.addEventListener('click', (ev) => {
     if (ev.target === backdrop) closeDrawer();
   });
   document.body.appendChild(backdrop);
+  backdrop.querySelector<HTMLElement>('#qad-close')?.focus({ preventScroll: true });
 }

@@ -1,14 +1,8 @@
-// Theme-aware stylesheet for the Academic Office & Stats Lab, injected once.
-
-// ============================================================================
-// Idempotent Theme-Adaptive CSS Injection
-// ============================================================================
+// Mount once with the same CSP-safe path as the Knowledge suites.
+import { ensureStyleSheet } from './style_sheets';
 
 export function ensureOfficeStatsStyles(): void {
-  if (document.getElementById('folio-academic-office-stats-styles')) return;
-  const style = document.createElement('style');
-  style.id = 'folio-academic-office-stats-styles';
-  style.textContent = `
+  ensureStyleSheet('folio-academic-office-stats-styles', () => `
     .aos-root {
       display: flex;
       flex-direction: column;
@@ -400,6 +394,5 @@ export function ensureOfficeStatsStyles(): void {
       flex-wrap: wrap;
       gap: 5px;
     }
-  `;
-  document.head.appendChild(style);
+  `);
 }

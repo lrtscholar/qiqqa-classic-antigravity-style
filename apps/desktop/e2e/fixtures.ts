@@ -27,7 +27,42 @@ window.__folioAudit = function () {
   function lum(c){const f=v=>{v/=255;return v<=0.03928?v/12.92:Math.pow((v+0.055)/1.055,2.4)};return 0.2126*f(c.r)+0.7152*f(c.g)+0.0722*f(c.b);}
   function blend(top,bot){const a=top.a;return {r:top.r*a+bot.r*(1-a),g:top.g*a+bot.g*(1-a),b:top.b*a+bot.b*(1-a),a:1};}
   // All backgrounds the text can sit on: solid layers are composited; CSS gradients contribute each colour stop.
-  function bgsOf(el){const layers=[];let e=el;while(e&&e.nodeType===1){const cs=getComputedStyle(e);const img=cs.backgroundImage;if(img&&img!=='none'){if(img.includes('url('))return null;const stops=(img.match(/rgba?\\([^)]+\\)/g)||[]).map(parse).filter(Boolean);if(stops.length)layers.push(stops);}const c=parse(cs.backgroundColor);if(c&&c.a>0){layers.push([c]);if(c.a>=1&&!(img&&img!=='none'))break;if(c.a>=1)break;}e=e.parentElement;}let bases=[{r:255,g:255,b:255,a:1}];for(let i=layers.length-1;i>=0;i--){const next=[];for(const b of bases)for(const c of layers[i])next.push(blend(c,b));bases=next.slice(0,12);}return bases;}
+  // The known stationery tile is neutral grain (max alpha 9/255). Include both
+  // extrema over each real backing color so a texture cannot hide untested text.
+  // Other images can contain arbitrary artwork and still need visual inspection.
+  const tile = getComputedStyle(document.documentElement).getPropertyValue('--ll-paper-grain').trim();
+  // Vite emits a root-relative unquoted URL. Computed backgrounds expand
+  // that into a quoted absolute URL in the WebView and in Chromium.
+  const src = tile.startsWith('url(') ? tile.slice(4, -1).replace(/^["']|["']$/g, '') : '';
+  const grain = src ? 'url("' + new URL(src, document.baseURI).href + '")' : '';
+  function bgsOf(el) {
+    const layers = [];
+    for (let e = el; e && e.nodeType === 1; e = e.parentElement) {
+      const cs = getComputedStyle(e);
+      let img = cs.backgroundImage;
+      if (img && img !== 'none') {
+        if (grain && img.includes(grain)) {
+          layers.push([{r:29,g:29,b:29,a:9/255}, {r:255,g:255,b:255,a:9/255}]);
+          img = img.replace(grain, '');
+        }
+        if (img.includes('url(')) return null;
+        const stops = (img.match(/rgba?\\([^)]+\\)/g) || []).map(parse).filter(Boolean);
+        if (stops.length) layers.push(stops);
+      }
+      const c = parse(cs.backgroundColor);
+      if (c && c.a > 0) {
+        layers.push([c]);
+        if (c.a >= 1) break;
+      }
+    }
+    let bases = [{r:255,g:255,b:255,a:1}];
+    for (let i = layers.length - 1; i >= 0; i--) {
+      const next = [];
+      for (const b of bases) for (const c of layers[i]) next.push(blend(c, b));
+      bases = next.slice(0, 12);
+    }
+    return bases;
+  }
   let themeId='';try{themeId=JSON.parse(localStorage.getItem('folio_appearance_v7')||'{}').themeId||'';}catch(e){}
   const aaa=themeId.startsWith('hc-');
   const fails=[];let checked=0;const clipped=[];

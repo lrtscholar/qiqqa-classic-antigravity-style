@@ -131,10 +131,12 @@ export function mountSplitWorkspace(host: HTMLElement, ctx: SplitWorkspaceHostCt
 
     // Wire preset & quick-workflow buttons
     host.querySelectorAll<HTMLButtonElement>('[data-preset]').forEach((btn) => {
+      btn.setAttribute('aria-pressed', String(btn.dataset.preset === ws.preset));
       btn.addEventListener('click', () => {
         ws.preset = btn.dataset.preset as SplitLayoutPreset;
         ctx.onPersistState();
         render();
+        host.querySelector<HTMLButtonElement>('[data-preset][aria-pressed="true"]')?.focus({ preventScroll: true });
       });
     });
 

@@ -4,6 +4,8 @@ import type { NotionSuiteState, ResearchDatabase } from './knowledge_types';
 import { escapeHtml } from './knowledge_util';
 import { DB_TEMPLATE_CHOICES } from './knowledge_db_templates';
 import { markHorizontalOverflow } from './scroll_cue';
+import { html } from './html_util';
+import { icon } from './icons';
 
 /** Writes the Notion database frame into the host. */
 export function renderNotionFrame({
@@ -84,7 +86,7 @@ export function renderNotionFrame({
     <!-- Left Database Catalog Sidebar -->
     <aside class="is-9dc5b59 fks-sidebar">
       <div class="fks-section-title">
-        <span>🗄️ Research Databases</span>
+        <span>Databases</span>
         <button class="fks-btn fks-btn-xs fks-btn-primary" id="not-new-db">+ Custom DB</button>
       </div>
       <select class="fks-select" id="not-new-from-template" aria-label="New database from a template">
@@ -94,10 +96,11 @@ export function renderNotionFrame({
       <div style="display:flex;flex-direction:column;gap:3px;">
         ${notState.databases
           .map(
-            (d) => `<div class="fks-note-item ${d.id === db.id ? 'is-active' : ''}" data-not-select-db="${escapeHtml(d.id)}">
-              <span class="is-fb7680b" title="${escapeHtml(d.name)}">${escapeHtml(d.icon)} ${escapeHtml(d.name)}</span>
+            (d) => html`<button type="button" class="fks-note-item ${d.id === db.id ? 'is-active' : ''}"
+                data-not-select-db="${d.id}" aria-pressed="${String(d.id === db.id)}">
+              <span class="is-fb7680b" title="${d.name}">${d.icon} ${d.name}</span>
               <span class="fks-badge">${d.rows.length}</span>
-            </div>`
+            </button>`
           )
           .join('')}
       </div>
@@ -106,11 +109,11 @@ export function renderNotionFrame({
         <div class="is-a848666">${escapeHtml(db.icon)} ${escapeHtml(db.name)}</div>
         <div class="is-8159b37">${escapeHtml(db.description)}</div>
         <div class="is-a681341">
-          <button class="fks-btn fks-btn-xs" id="not-open-prop-modal">⚙️ + Add Typed Property</button>
-          <button class="fks-btn fks-btn-xs" id="not-export-csv">⬇ Export CSV</button>
-          <button class="fks-btn fks-btn-xs" id="not-export-md">⬇ Export Markdown Table</button>
-          <button class="fks-btn fks-btn-xs" id="not-export-json">⬇ Export JSON Schema+Rows</button>
-          <button class="fks-btn fks-btn-xs" id="not-import-data">⬆ Import CSV / JSON</button>
+          <button class="fks-btn fks-btn-xs" id="not-open-prop-modal">${icon('plus', 14)} Add property</button>
+          <button class="fks-btn fks-btn-xs" id="not-export-csv">${icon('export', 14)} Export CSV</button>
+          <button class="fks-btn fks-btn-xs" id="not-export-md">${icon('export', 14)} Export Markdown</button>
+          <button class="fks-btn fks-btn-xs" id="not-export-json" title="Export JSON schema and rows">${icon('export', 14)} Export JSON</button>
+          <button class="fks-btn fks-btn-xs" id="not-import-data">${icon('import', 14)} Import CSV / JSON</button>
         </div>
       </div>
     </aside>
@@ -118,13 +121,16 @@ export function renderNotionFrame({
     <!-- Center Multi-View Relational Workspace -->
     <section class="fks-main">
       <div class="fks-subbar">
-        <div class="is-6a485a1">
-          <button class="fks-btn fks-btn-xs ${db.activeView === 'table' ? 'fks-btn-primary' : ''}" data-not-view="table">⊞ Table Grid</button>
-          <button class="fks-btn fks-btn-xs ${db.activeView === 'kanban' ? 'fks-btn-primary' : ''}" data-not-view="kanban">Column Kanban</button>
-          <button class="fks-btn fks-btn-xs ${db.activeView === 'calendar' ? 'fks-btn-primary' : ''}" data-not-view="calendar">🗓️ Calendar</button>
-          <button class="fks-btn fks-btn-xs ${db.activeView === 'gantt' ? 'fks-btn-primary' : ''}" data-not-view="gantt">📊 Gantt Roadmap</button>
-          <button class="fks-btn fks-btn-xs ${db.activeView === 'gallery' ? 'fks-btn-primary' : ''}" data-not-view="gallery">❖ Gallery</button>
-          <button class="fks-btn fks-btn-xs ${db.activeView === 'list' ? 'fks-btn-primary' : ''}" data-not-view="list">☰ Grouped List</button>
+        <div class="fks-view-options" role="group" aria-label="Database view">
+          ${([
+            ['table', 'sheet', 'Table'],
+            ['kanban', 'split', 'Kanban'],
+            ['calendar', 'calendar', 'Calendar'],
+            ['gantt', 'chart', 'Gantt'],
+            ['gallery', 'matrix', 'Gallery'],
+            ['list', 'todo', 'Grouped list'],
+          ] as const).map(([view, glyph, label]) => html`<button class="fks-btn fks-btn-xs ${db.activeView === view ? 'fks-btn-primary' : ''}"
+            data-not-view="${view}" aria-pressed="${String(db.activeView === view)}">${icon(glyph, 14)} ${label}</button>`).join('')}
         </div>
         <div class="is-a720e0b">
           ${
