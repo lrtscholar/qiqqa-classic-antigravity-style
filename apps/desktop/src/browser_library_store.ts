@@ -81,8 +81,35 @@ function request<T>(req: IDBRequest<T>): Promise<T> {
 
 /** A record as stored: no in-memory PDF bytes, and a flag saying whether its PDF is stored. */
 export function toStoredDoc(d: DocRecord, pdfStored: boolean): StoredDoc {
-  const { localPdfBytes: _bytes, ...rest } = d;
-  return { ...rest, browserStoredPdf: pdfStored || Boolean(d.browserStoredPdf) };
+  const { localPdfBytes: _bytes, browserStoredPdf, ...rest } = d;
+  return { ...rest, browserStoredPdf: pdfStored || Boolean(browserStoredPdf) };
+}
+
+/** Compare saved metadata, including nested fields, without reading cached PDF content. */
+export function storedVersion(doc: DocRecord): string {
+  return JSON.stringify(toStoredDoc(doc, false));
+}
+
+function needsPdfWrite(doc: DocRecord): boolean {
+  return Boolean(doc.localPdfBytes?.byteLength && !doc.browserStoredPdf);
+}
+
+export function hasStoredChanges(docs: readonly DocRecord[], baseline: ReadonlyMap<string, string>): boolean {
+  return docs.length !== baseline.size || docs.some((doc) =>
+    needsPdfWrite(doc) || storedVersion(doc) !== baseline.get(doc.id));
+}
+
+/** Freeze the metadata to be written before awaiting IndexedDB. A later edit stays dirty. */
+export function changedStoredDocs(docs: readonly DocRecord[], baseline: ReadonlyMap<string, string>): DocRecord[] {
+  const pending: DocRecord[] = [];
+  for (const doc of docs) {
+    const writePdf = needsPdfWrite(doc);
+    if (!writePdf && storedVersion(doc) === baseline.get(doc.id)) continue;
+    const snapshot: DocRecord = structuredClone(toStoredDoc(doc, false));
+    if (writePdf) snapshot.localPdfBytes = doc.localPdfBytes;
+    pending.push(snapshot);
+  }
+  return pending;
 }
 
 /** Basic shape check, so a damaged entry is skipped instead of breaking the library. */
@@ -98,6 +125,63 @@ export function mergeRestoredDocs(current: DocRecord[], stored: DocRecord[]): Do
   return [...fresh, ...current];
 }
 
+/**
+ * A known ID can carry newer metadata. Adopt it only when this tab has no pending edit.
+ * A missing local row with a baseline is a pending deletion, not a new remote addition.
+ * Keep the last acknowledged version on conflicts so a later write cannot overwrite the peer.
+ */
+export function mergeBrowserUpdate(
+  current: readonly DocRecord[],
+  stored: readonly StoredDoc[],
+  baseline: ReadonlyMap<string, string>,
+  deleted: ReadonlySet<string>,
+  complete: boolean,
+): { docs: DocRecord[]; baseline: Map<string, string> } {
+  const remote = new Map(stored.map((doc) => [doc.id, doc]));
+  const next = new Map(baseline);
+  const retained: DocRecord[] = [];
+  for (const local of current) {
+    const { id } = local;
+    const saved = remote.get(id);
+    if (!saved) {
+      // A damaged row is skipped on read. Only infer a deletion from a complete snapshot.
+      if (!baseline.has(id) || (!complete && !deleted.has(id))) retained.push(local);
+      continue;
+    }
+    remote.delete(id);
+    const before = baseline.get(id);
+    const localVersion = storedVersion(local);
+    const savedVersion = storedVersion(saved);
+    if (needsPdfWrite(local) || (localVersion !== before && localVersion !== savedVersion)) {
+      // A move keeps its place in the live/trash lists even while a local draft awaits resolution.
+      if (local.trashed_at_ms !== saved.trashed_at_ms) {
+        const { trashed_at_ms: _old, ...rest } = local;
+        retained.push(saved.trashed_at_ms === undefined ? rest : { ...rest, trashed_at_ms: saved.trashed_at_ms });
+        // Rebase only a pure move, never an unrelated metadata edit made in the other tab.
+        if (storedVersion({ ...saved, trashed_at_ms: local.trashed_at_ms }) === before) next.set(id, savedVersion);
+      } else retained.push(local);
+      continue;
+    }
+    next.set(id, savedVersion);
+    if (localVersion === savedVersion) retained.push(local);
+    else if (local.browserStoredPdf && saved.browserStoredPdf && local.localPdfBytes &&
+      local.content_blake3 === saved.content_blake3) {
+      retained.push({ ...saved, localPdfBytes: local.localPdfBytes });
+    } else retained.push(saved);
+  }
+  const added: DocRecord[] = [];
+  for (const [id, doc] of remote) {
+    if (baseline.has(id)) continue;
+    added.push(doc);
+    next.set(id, storedVersion(doc));
+  }
+  const existing = new Set(stored.map((doc) => doc.id));
+  for (const id of baseline.keys()) {
+    if ((complete || deleted.has(id)) && !existing.has(id)) next.delete(id);
+  }
+  return { docs: [...added, ...retained], baseline: next };
+}
+
 export async function loadStoredDocs(): Promise<{ docs: StoredDoc[]; skipped: number }> {
   const db = await openDb();
   const all = await request(db.transaction(DOCS, 'readonly').objectStore(DOCS).getAll());
@@ -107,15 +191,16 @@ export async function loadStoredDocs(): Promise<{ docs: StoredDoc[]; skipped: nu
 
 /** Writes the document and any new PDF bytes, returning whether this write stored a PDF. */
 function storeDocument(doc: DocRecord, docs: IDBObjectStore, pdfs: IDBObjectStore): boolean {
-  const writePdf = Boolean(doc.localPdfBytes && doc.localPdfBytes.byteLength > 0 && !doc.browserStoredPdf);
+  const writePdf = needsPdfWrite(doc);
   if (writePdf) pdfs.put(doc.localPdfBytes!.slice(), doc.id);
   docs.put(toStoredDoc(doc, writePdf));
   return writePdf;
 }
 
-/** Saves the local library snapshot while respecting IDs permanently deleted by another tab. */
+/** Compare and write only this tab's edits in a single transaction. An omitted baseline is insert-only. */
 export async function saveStoredDocs(
   docs: DocRecord[], deletedIds: string[] = [], catalogId = browserCatalogId,
+  baseline: ReadonlyMap<string, string> = new Map(),
 ): Promise<{ written: string[]; purged: string[] }> {
   const db = await openDb(catalogId);
   const tx = db.transaction([DOCS, PDFS, PURGES], 'readwrite');
@@ -124,25 +209,46 @@ export async function saveStoredDocs(
   const written: string[] = [];
   const purged: string[] = [];
   const purges = tx.objectStore(PURGES);
+  let conflict = false;
+  const compareAndWrite = (id: string, doc?: DocRecord) => {
+    const get = docStore.get(id);
+    get.onsuccess = () => {
+      const current: unknown = get.result;
+      if (!doc && current === undefined) return;
+      const prior = isStoredDoc(current) ? storedVersion(current) : undefined;
+      if (doc && !needsPdfWrite(doc) && prior === storedVersion(doc)) return;
+      if (prior !== baseline.get(id) || (current !== undefined && prior === undefined)) {
+        conflict = true;
+        tx.abort();
+        return;
+      }
+      if (!doc) {
+        docStore.delete(id);
+        pdfStore.delete(id);
+      } else if (storeDocument(doc, docStore, pdfStore)) {
+        written.push(id);
+      }
+    };
+  };
   const ids = purges.getAll();
   ids.onsuccess = () => {
     const retired = new Map<string, StoredPurge>(ids.result.map((row: StoredPurge) => [row.id, row]));
-    for (const doc of docs) {
-      const prior = retired.get(doc.id);
-      if (prior) {
-        purged.push(doc.id);
-        // A stale tab can have written extra details separately before saving the record.
-        purges.put({ id: doc.id, pending: true, revision: (prior.revision ?? 0) + 1 } satisfies StoredPurge);
-      } else if (storeDocument(doc, docStore, pdfStore)) {
-        written.push(doc.id);
-      }
+    const changed = new Set(docs.map((d) => d.id));
+    for (const [id, prior] of retired) {
+      if (!baseline.has(id) && !changed.has(id)) continue;
+      purged.push(id);
+      // Even an unchanged stale row can have written extra details outside this transaction.
+      purges.put({ id, pending: true, revision: (prior.revision ?? 0) + 1 } satisfies StoredPurge);
     }
-    for (const id of deletedIds) {
-      docStore.delete(id);
-      pdfStore.delete(id);
-    }
+    for (const doc of docs) if (!retired.has(doc.id)) compareAndWrite(doc.id, doc);
+    for (const id of deletedIds) if (!retired.has(id)) compareAndWrite(id);
   };
-  await done(tx);
+  try {
+    await done(tx);
+  } catch (error) {
+    if (conflict) throw new Error('Another tab changed the same paper. Copy your edits before reloading the library.');
+    throw error;
+  }
   return { written, purged };
 }
 
@@ -191,6 +297,7 @@ export async function setStoredTrashState(
   const purges = tx.objectStore(PURGES);
   const changedDocs: DocRecord[] = [];
   const purged: string[] = [];
+  let missing = false;
   for (const doc of docs) {
     const check = purges.getKey(doc.id);
     check.onsuccess = () => {
@@ -200,14 +307,26 @@ export async function setStoredTrashState(
       }
       const get = docStore.get(doc.id);
       get.onsuccess = () => {
-        const { trashed_at_ms: prior, ...next } = isStoredDoc(get.result) ? get.result : doc;
+        // New local rows were saved before this move. A missing row here may have been removed
+        // elsewhere, and falling back to the stale local copy would bring it back.
+        if (!isStoredDoc(get.result)) {
+          missing = true;
+          tx.abort();
+          return;
+        }
+        const { trashed_at_ms: prior, ...next } = get.result;
         const updated = deletedAtMs === null ? next : { ...next, trashed_at_ms: prior ?? deletedAtMs };
         if (storeDocument(updated, docStore, pdfStore)) updated.browserStoredPdf = true;
         changedDocs.push(updated);
       };
     };
   }
-  await done(tx);
+  try {
+    await done(tx);
+  } catch (error) {
+    if (missing) throw new Error('A paper is missing from the saved library. Reload before trying again.');
+    throw error;
+  }
   return { changedDocs, purged };
 }
 
