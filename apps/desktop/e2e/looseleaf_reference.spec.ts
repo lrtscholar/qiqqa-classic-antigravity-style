@@ -29,22 +29,28 @@ test('Evidence fields identify the source and keep a literal quote tied to its p
   await page.addInitScript(() => {
     if (!localStorage.getItem('folio_discourse_qce_v7')) localStorage.setItem('folio_discourse_qce_v7', JSON.stringify([{
       id: 'claim"1', sourceLibraryId: 'default', questionText: 'Which view?', claimText: 'Compare two views.', evidence: [],
+    }, {
+      id: 'next', sourceLibraryId: 'default', questionText: 'What next?', claimText: 'Next claim', evidence: [],
     }]));
   });
   await boot(page);
   await runPaletteAction(page, 'QCE');
   const card = page.locator('.dl-sheet').first();
-  const doc = card.getByLabel('Paper', { exact: true });
+  const doc = card.getByRole('combobox', { name: 'Paper', exact: true });
   const quote = '<img src="invalid" alt=""> [@literal] "quoted"';
+  const pending = page.locator('.dl-sheet').last().getByLabel('Quote or finding');
+  await pending.fill('A second draft');
   await card.getByLabel('Quote or finding').fill(quote);
   await card.locator('[data-dl-add-ev]').click();
   await expect(doc).toBeFocused();
   await doc.selectOption('doc-fsrs');
-  await card.getByLabel('Relationship').selectOption('Contrasts');
+  await card.getByRole('combobox', { name: 'Relationship' }).selectOption('Contrasts');
   await card.getByLabel('Page or section').fill('Sec. 2');
   await card.locator('[data-dl-add-ev]').click();
   await expect(card.locator('blockquote')).toHaveText(quote);
   await expect(card.locator('blockquote img')).toHaveCount(0);
+  await expect(pending).toHaveValue('A second draft');
+  await expect(card.locator('[data-dl-add-ev]')).toBeFocused();
   await expect(card.locator('[data-dl-open]')).toHaveAttribute('data-dl-open', 'doc-fsrs');
   await expect(card.locator('.dl-count')).toContainText('1 contrasting or critical');
   await page.setViewportSize({ width: 690, height: 850 });

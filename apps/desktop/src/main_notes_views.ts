@@ -113,6 +113,7 @@ export function renderBrainstormTabView(container: HTMLElement) {
     );
     return;
   }
+  const libraryId = state.activeLibraryId;
   renderQiqqaBrainstormView(container, {
     bState: state.brainstormState,
     nodes: state.canvasNodes,
@@ -198,7 +199,7 @@ export function renderBrainstormTabView(container: HTMLElement) {
     },
     onOpenDocTab: (docId, page) => shell.openDocInReader(docId, page),
     onMutateDoc: (doc, addTags) => void shell.persistDocMutation(doc, addTags),
-    onOpenSniffer: (doc) => shell.openSnifferForDoc(doc),
+    onOpenSniffer: (doc) => shell.openSnifferForDoc({ doc, libraryId }),
     onAutoFindBibtex: (doc) => void shell.handleEnrichDoi(doc),
     onOpenAnnotationReport: (doc) => void shell.handleGenerateAnnotationReport([doc]),
     onToast: setToast,

@@ -222,7 +222,7 @@
   font: inherit;
   font-weight: normal;
 }
-.dl-ledger #dl-harvest-target { width: min(232px, 100%); }
+.dl-ledger #dl-harvest-target { width: 232px; max-width: 100%; }
 .dl-ledger .dl-fields :is(input, select, button), .dl-ledger #dl-harvest-target { min-height: 32px; }
 [data-ll-style="1"] .dl-sheet {
   border: var(--ll-pen-w) solid var(--ll-rule);
@@ -241,7 +241,7 @@
   box-shadow: var(--ll-shadow-sticky);
   padding: var(--ll-gutter) calc(1.5 * var(--ll-gutter));
 }
-[data-ll-style="1"] .dl-evidence blockquote { line-height: max(1.6em, var(--ll-row)); font-size: 1.06em; margin-top: 0; }
+[data-ll-style="1"] .dl-evidence blockquote { line-height: max(1.6em, var(--ll-row)); font-size: 1.06em; margin-top: 5px; }
 [data-ll-style="1"] .dl-intent {
   color: var(--ll-highlight-ink);
   background: var(--ll-swipe);

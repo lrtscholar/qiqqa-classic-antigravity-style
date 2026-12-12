@@ -305,7 +305,7 @@ export function buildPaletteActions(): PaletteActionItem[] {
       subtitle: 'Live Crossref & DOI metadata verification with Goodness-of-Fit highlights',
       shortcut: 'Ctrl+B',
       iconName: 'sniffer',
-      onExecute: () => shell.openSnifferForDoc(getSelectedDoc()),
+      onExecute: () => shell.openSnifferForDoc(),
     },
     {
       id: 'nav:expedition',

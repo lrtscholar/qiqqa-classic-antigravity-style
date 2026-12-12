@@ -499,8 +499,12 @@ export function applyWorkspacePresetNow(preset: WorkspacePresetId) {
 }
 
 export function openBibtexLinterNow() {
+  const libraryId = state.activeLibraryId;
+  const docs = [...state.docs];
   openBibtexLinterModal({
-    docs: state.docs,
+    docs,
+    isCurrent: () => libraryId === state.activeLibraryId && docs.length === state.docs.length &&
+      docs.every((doc, i) => state.docs[i] === doc),
     getExtra: getDocExtra,
     onMutateAll: () => {
       saveDocExtrasToStorage();
@@ -509,7 +513,7 @@ export function openBibtexLinterNow() {
       }
       shell.renderWorkspace();
     },
-    onOpenSniffer: (doc) => shell.openSnifferForDoc(doc),
+    onOpenSniffer: (doc) => shell.openSnifferForDoc({ doc, libraryId }),
     onToast: setToast,
   });
 }

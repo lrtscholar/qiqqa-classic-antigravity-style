@@ -9,7 +9,7 @@ import {
 import { copyTextReporting } from './copy_text';
 import { html, rawHtml, setHtml } from './html_util';
 import { openStudioModal } from './ui_modal';
-import { catalogThemes, expeditionLinks, type QiqqaExpeditionState } from './qiqqa_expedition_core';
+import { catalogThemes, expeditionLinks, normalizeAutoTagRules, type QiqqaExpeditionState } from './qiqqa_expedition_core';
 
 export interface QiqqaExpeditionCtx {
   libraryTitle: string;
@@ -35,16 +35,17 @@ export function openAutoTagBlackWhiteListModal(
   rules: AutoTagRuleState,
   onSave: (next: AutoTagRuleState) => void
 ) {
+  const normalized = normalizeAutoTagRules(rules);
   openStudioModal({
     id: 'qiqqa-bwl-modal',
     title: 'AutoTag rules',
     width: '680px',
     render: (body, modal) => {
       setHtml(body, html`
-        <p>Enter one term per line. Applying these rules runs Expedition and updates automatic tags.</p>
+        <p>Use one term per line. Expedition prefers terms found in the title or abstract, with up to five automatic tags per paper. Ignoring an exact term takes priority and leaves stored tags in place. Rules last for this session.</p>
         <div class="exp-rule-lists">
-          <label>Always include<textarea id="bwl-white" rows="10">${rules.whitelist.join('\n')}</textarea></label>
-          <label>Ignore<textarea id="bwl-black" rows="10">${rules.blacklist.join('\n')}</textarea></label>
+          <label>Prefer when matched<textarea id="bwl-white" rows="10">${normalized.whitelist.join('\n')}</textarea></label>
+          <label>Ignore on future runs<textarea id="bwl-black" rows="10">${normalized.blacklist.join('\n')}</textarea></label>
         </div>
         <div class="exp-actions">
           <button class="aug-small-btn" id="bwl-cancel">Cancel</button>
@@ -57,7 +58,7 @@ export function openAutoTagBlackWhiteListModal(
           .split('\n').map(line => line.trim()).filter(Boolean);
         const next = { whitelist: terms('#bwl-white'), blacklist: terms('#bwl-black') };
         modal.close();
-        onSave(next);
+        onSave(normalizeAutoTagRules(next));
       });
     },
   });
@@ -89,15 +90,15 @@ export function renderQiqqaExpeditionView(container: HTMLElement, ctx: QiqqaExpe
           <input id="exp-num-themes" type="number" min="2" max="30" required value="${es.numThemes}" />
         </label>
         ${rawHtml(renderToolbarButtonHtml({
-          id: 'exp-btn-refresh', iconName: 'expedition', caption: 'Refresh\nExpedition',
+          id: 'exp-btn-refresh', iconName: 'expedition', caption: 'Refresh',
           tooltip: 'Group up to 1,000 papers and update automatic tags locally.',
         }))}
         ${rawHtml(renderToolbarButtonHtml({
-          id: 'exp-btn-at-manage', iconName: 'filter', caption: 'Manage\nAutoTags',
+          id: 'exp-btn-at-manage', iconName: 'filter', caption: 'Tag rules',
           tooltip: 'Choose terms to include or ignore when updating automatic tags.',
         }))}
         ${rawHtml(renderToolbarButtonHtml({
-          id: 'exp-btn-export', iconName: 'export', caption: 'Copy\nthemes',
+          id: 'exp-btn-export', iconName: 'export', caption: 'Copy themes',
           tooltip: 'Copy numbered theme descriptions to the clipboard.',
         }))}
         <div class="exp-actions">
@@ -168,7 +169,7 @@ export function renderQiqqaExpeditionView(container: HTMLElement, ctx: QiqqaExpe
                 </div>`) : html`<p>No other available papers share these themes.</p>`}` : html`
               <p>${themes.length
                 ? 'This paper did not appear in a theme in the last run.'
-                : 'Refresh Expedition to see themes and the papers that share them.'}</p>`}` : html`
+                : 'Choose Refresh to see themes and the papers that share them.'}</p>`}` : html`
             <h2>Explore your library</h2>
             <p>Add a paper to this library to get started.</p>`}
         </article>
