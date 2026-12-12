@@ -12,7 +12,7 @@ import { openClaimMap } from './research_evidence';
 import { field, studioForm } from './research_dialogs';
 import { mapQuestion, type ClaimRow } from './research_map_core';
 import {
-  activeProject, BRIEF_FIELDS, emptyBrief, PROJECTS_KEY, researchLibrary, STANCES, type BriefField, type Evidence, type ProjectBrief,
+  BRIEF_FIELDS, emptyBrief, PROJECTS_KEY, verifiedProject, STANCES, type BriefField, type Evidence, type ProjectBrief,
 } from './research_project';
 import { clipText, formError, paperButton, plural, sampleTag, wirePaperButtons, type Studio } from './research_shared';
 import { projectWrite } from './research_store_lock';
@@ -249,10 +249,12 @@ function watchExport(panel: Element, check: () => void) {
 
 function mountExport(host: HTMLElement, studio: Studio) {
   const { options } = studio;
-  const latest = () => activeProject(researchLibrary(options.libraryId));
+  const latest = () => verifiedProject(options.libraryId, studio.project);
   // An export is a new read, even when the Review pane has been open for hours.
-  const project = latest();
+  const verified = latest();
+  const project = verified ?? studio.project;
   const review = reviewProject(project, options.docs);
+  const verify = options.sourceVerifier(new Map([...review.linked].map((id) => [id, review.byId.get(id)])));
   const withDraft = project.draft.trim() && !studio.hasPendingDraft();
   setHtml(host, html`<div class="rs-brief-export">
     <section class="rs-panel rs-brief-controls">
@@ -320,7 +322,7 @@ function mountExport(host: HTMLElement, studio: Studio) {
   const panel = host.querySelector<HTMLElement>('.rs-brief-export')!;
   const reload = host.querySelector<HTMLButtonElement>('[data-reload-brief]')!;
   const snapshot = JSON.stringify(project);
-  const current = () => panel.isConnected && options.isCurrent() && project.id === studio.project.id
+  const current = () => !!verified && panel.isConnected && options.isCurrent() && project.id === studio.project.id
     && snapshot === JSON.stringify(latest());
   let stale = false;
   let generation = 0;
@@ -331,15 +333,25 @@ function mountExport(host: HTMLElement, studio: Studio) {
     output.value = status.textContent = privacy.textContent = '';
     for (const control of panel.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLButtonElement>('button, select, input')) control.disabled = true;
     reload.disabled = reload.hidden = false;
-    formError(host, 'This project changed or could not be verified. Review the latest version before exporting.');
+    formError(host, verified
+      ? 'This project or one of its sources changed or could not be verified. Review the latest version before exporting.'
+      : 'Could not read the saved project. Check your library and reopen Folio before exporting.');
   };
-  reload.addEventListener('click', () => {
-    if (!options.isCurrent()) options.onRefresh();
-    else studio.refresh('[data-brief-view=review]');
+  reload.addEventListener('click', async () => {
+    if (!options.isCurrent()) return options.onRefresh();
+    reload.disabled = true;
+    await options.refreshSources();
+    if (panel.isConnected && options.isCurrent()) studio.refresh('[data-brief-view=review]');
+    else if (panel.isConnected) options.onRefresh();
+    else if (document.activeElement === document.body) {
+      document.querySelector<HTMLButtonElement>('.rs-root [data-brief-view=review]')?.focus();
+    }
   });
   watchExport(panel, () => { if (!current()) invalidate(); });
+  let prepared = false;
   const update = () => {
     if (stale || !current()) return invalidate();
+    if (!prepared) return;
     generation++;
     settings.evidence = depth.value as BriefExport['evidence'];
     settings.references = refs.value as BriefExport['references'];
@@ -391,12 +403,13 @@ function mountExport(host: HTMLElement, studio: Studio) {
     const version = generation;
     delivering = true;
     try {
-      const ok = await projectWrite(() => {
+      const allowed = await projectWrite(current, false);
+      const ok = allowed && await verify(() => {
         if (!panel.isConnected || version !== generation) return true;
         if (!current()) return false;
         action();
         return true;
-      }, false);
+      });
       if (!ok && version === generation) invalidate();
     } finally {
       delivering = false;
@@ -415,7 +428,15 @@ function mountExport(host: HTMLElement, studio: Studio) {
   note.addEventListener('click', () => void deliver(() => {
     if (!csl) options.onNote(`${project.title} — Brief`, output.value);
   }));
-  update();
+  save.disabled = copy.disabled = note.disabled = true;
+  if (!current()) return invalidate();
+  status.textContent = 'Checking sources…';
+  void verify(() => {
+    if (!current() || stale) return false;
+    prepared = true;
+    update();
+    return true;
+  }).then((valid) => { if (!valid) invalidate(); });
 }
 
 export function mountBrief(host: HTMLElement, studio: Studio, start?: 'export' | 'decision' | 'missing') {

@@ -3,7 +3,7 @@
 import { shell } from './app_shell';
 import { setToast, state } from './app_state';
 import { isTauriRuntime, type DocRecord } from './bridge';
-import { browserLibraryStatus, browserSourcesAvailable } from './browser_library';
+import { browserLibraryStatus, browserSourcesAvailable, refreshBrowserSources, sourceVerifier } from './browser_library';
 import { setFocusGoal } from './focus_panel';
 import { html, setHtml } from './html_util';
 import { clearPendingEvidence, setPendingEvidence } from './reader_evidence';
@@ -244,6 +244,7 @@ export function renderResearchHome(container: HTMLElement): boolean {
         }
         return false;
       },
+      sourceVerifier, refreshSources: refreshBrowserSources,
       checkSources: async (ids) => isTauriRuntime() || browserSourcesAvailable(ids),
       libraryId, libraryTitle: state.libraries.find((l) => l.id === libraryId)?.title ?? 'Current library',
       docs, getExtra: shell.getDocExtra, section,

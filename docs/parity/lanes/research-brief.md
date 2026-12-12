@@ -38,3 +38,10 @@ The design draws on [CEBMa’s guidelines for critically appraised topics](https
 - Export starts with the active saved project, even if the Review pane predates another window's edits. A relevant change clears the preview, blocks every output action, and offers the latest review. A second check under the project lock protects delayed storage events, pending preview changes and detached windows. No other project is silently substituted.
 - Repeated equality operators in passages and titles survive copying to Notes, including linked titles. An isolated equality sign in statistics remains readable in plain Markdown.
 - The production build, 173 targeted Node tests and 16 Chromium cases passed in the novice and low-vision profiles. Added cases cover withdrawal of a check before opening Export, removal during preview, and all three outputs with a suppressed storage event. See `judge-research-brief-r2.md`.
+
+## Round 3 repairs
+
+- Project reads now distinguish a new inbox from an unavailable, malformed or removed saved project. A failed read blocks saving or exporting fallback content and preserves the original bytes. A valid peer edit is still picked up when opening Export.
+- Export verifies linked metadata at preview time and immediately before a copy, download or handoff to Notes. Browser checks reread just those rows in a read-only IndexedDB transaction. Changes, deletions and restores invalidate the preview even when a suspended tab missed notifications. Review latest version reloads the browser sources.
+- Changed `research_project.ts`, `research_brief*.ts`, `browser_library*.ts`, `main_research.ts` and `research_shared.ts`. In `research_brief.spec.ts` the new disposable-storage probes cover denied reads, a removed inbox, source edits and a permanent deletion, all with notification delivery disabled where relevant.
+- Production build, 164 targeted Node 22 checks and 20 Chrome cases (Mateo and Arthur) passed. Desktop checks compare the active in-memory catalog. Reading an independent external modification to a live native SQLite database was not exercised. Independent round 4 pending.

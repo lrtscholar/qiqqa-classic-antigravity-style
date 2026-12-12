@@ -359,3 +359,101 @@ test('each export handoff validates its preview even without a storage event', a
   await other.close();
   expect(pageErrors).toEqual([]);
 });
+
+test('unreadable project storage and a removed inbox never export starting content', async ({ page, pageErrors, externalRequests }) => {
+  await start(page);
+  await page.locator('[data-edit-point=context]').click();
+  await form(page).locator('[name=context]').fill('Keep the original project');
+  await commit(page);
+  const key = 'folio_research_projects_v1';
+  const original = await page.evaluate((k) => localStorage.getItem(k), key);
+  expect(original).toContain('Keep the original project');
+  const blocked = async () => {
+    await page.locator('[data-brief-view=export]').click();
+    await expect(page.locator('[data-rs-error]')).toContainText('Could not read the saved project');
+    await expect(page.locator('[data-output]')).toHaveValue('');
+    for (const attr of ['note', 'copy', 'download']) await expect(page.locator(`[data-${attr}]`)).toBeDisabled();
+  };
+  await page.evaluate((k) => localStorage.removeItem(k), key);
+  await blocked();
+  await page.locator('[data-brief-view=review]').click();
+  await page.evaluate(({ key, original }) => {
+    localStorage.setItem(key, original!);
+    const get = Storage.prototype.getItem;
+    Storage.prototype.getItem = function (name) {
+      if (name === key) throw new Error('Test project storage offline');
+      return get.call(this, name);
+    };
+    window.addEventListener('restore-test-storage', () => { Storage.prototype.getItem = get; }, { once: true });
+  }, { key, original });
+  await blocked();
+  await page.evaluate(() => window.dispatchEvent(new Event('restore-test-storage')));
+  expect(await page.evaluate((k) => localStorage.getItem(k), key)).toBe(original);
+  expect(pageErrors).toEqual([]);
+  expect(externalRequests).toEqual([]);
+});
+
+test('a suspended export verifies the source on disk before each handoff and on opening', async ({ page, pageErrors, externalRequests }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(window, 'BroadcastChannel', { value: undefined });
+    window.addEventListener('storage', (event) => event.stopImmediatePropagation(), true);
+  });
+  await boot(page);
+  await page.locator('#hidden-file-picker').setInputFiles({
+    name: 'retire.bib', mimeType: 'text/plain', buffer: Buffer.from('@article{removeTest, title={Test source for deletion}, author={Example, Fixture}, year={2001}}'),
+  });
+  await expect(page.locator('#status-toast')).toContainText('Imported 1 reference');
+  await clickToolbarButton(page, '#sp-btn-research');
+  await page.locator('[data-section-nav=evidence]').click();
+  await observe(page, 'Test source for deletion', 'context', true);
+  await page.locator('[data-section-nav=brief]').click();
+  const downloads: string[] = [];
+  page.on('download', (file) => downloads.push(file.suggestedFilename()));
+  const notes = await page.evaluate(() => localStorage.getItem('folio_knowledge_suites_v1'));
+  // Simulate a peer commit, deliberately omitting both notification channels.
+  const mutate = (mode: 'edit' | 'restore' | 'delete') => page.evaluate(async (mode) => {
+    const handle = indexedDB.open('folio-studio-browser-library');
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+      handle.onsuccess = () => resolve(handle.result);
+      handle.onerror = () => reject(handle.error);
+    });
+    try {
+      const tx = db.transaction('docs', 'readwrite');
+      const store = tx.objectStore('docs');
+      const read = store.getAll();
+      read.onsuccess = () => {
+        const record = read.result.find((row) => row.title === 'Test source for deletion' || row.title === 'Revised source');
+        if (!record) return tx.abort();
+        if (mode === 'delete') store.delete(record.id);
+        else store.put({ ...record, title: mode === 'restore' ? 'Test source for deletion' : 'Revised source' });
+      };
+      await new Promise<void>((resolve, reject) => {
+        tx.oncomplete = () => resolve();
+        tx.onabort = () => reject(new Error('Could not update the test source'));
+      });
+    } finally { db.close(); }
+  }, mode);
+  const output = page.locator('[data-output]');
+  for (const action of ['copy', 'download', 'note']) {
+    await page.locator('[data-brief-view=export]').click();
+    if (action !== 'note') await page.locator('[data-format=refs]').click();
+    else await page.locator('[data-include=links]').check();
+    await expect(output).toHaveValue(/Test source for deletion/);
+    await mutate(action === 'note' ? 'delete' : 'edit');
+    await page.locator(`[data-${action}]`).click();
+    await expect(page.locator('[data-reload-brief]')).toBeEnabled();
+    await expect(output).toHaveValue('');
+    await page.locator('[data-brief-view=review]').click();
+    if (action !== 'note') await mutate('restore');
+  }
+  await page.locator('[data-brief-view=export]').click();
+  await expect(page.locator('[data-reload-brief]')).toBeEnabled();
+  await expect(output).toHaveValue('');
+  await expect(page.locator('[data-download]')).toBeDisabled();
+  expect(downloads).toEqual([]);
+  expect(await page.evaluate(() => localStorage.getItem('folio_knowledge_suites_v1'))).toBe(notes);
+  await page.locator('[data-reload-brief]').click();
+  await expect(page.locator('[data-metric=missing]')).toContainText('unavailable source');
+  expect(pageErrors).toEqual([]);
+  expect(externalRequests).toEqual([]);
+});
