@@ -1,6 +1,6 @@
 // A research project belongs to one library. A source reference is always a document id,
 // never a mutable citekey. Save a small title snapshot so removed sources stay legible.
-import { asRecord, loadLocalJson, reportLocalStoreProblem, saveLocalJson } from './local_store';
+import { asRecord, isLocalStoreLocked, loadLocalJson, preserveUnreadable, readLocal, reportLocalStoreProblem, saveLocalJson } from './local_store';
 import { newId } from './new_id';
 import { moveCaptures } from './writing_ranges';
 
@@ -199,18 +199,40 @@ export function parseResearchData(input: unknown): ResearchData | null {
   return { version: 1, libraries: data.libraries };
 }
 
-function loadProjects(): ResearchData {
-  return loadLocalJson(PROJECTS_KEY, 'Research Studio projects', parseResearchData, () => ({ version: 1, libraries: [] }));
+// A new, unsaved inbox is usable. A failed read must never authorize a write
+// or a handoff of the default inbox in place of someone's saved project.
+function loadProjects(): ResearchData | null {
+  const what = 'Research Studio projects';
+  const raw = readLocal(PROJECTS_KEY, undefined, what);
+  if (raw === null) return isLocalStoreLocked(PROJECTS_KEY) ? null : { version: 1, libraries: [] };
+  try {
+    const data = parseResearchData(JSON.parse(raw));
+    if (data) return data;
+  } catch { /* Save a recovery copy of unreadable JSON below. */ }
+  preserveUnreadable(PROJECTS_KEY, what);
+  return null;
 }
 
 export function researchLibrary(libraryId: string, data = loadProjects()): ResearchLibrary {
-  return data.libraries.find((lib) => lib.libraryId === libraryId) ?? {
+  return data?.libraries.find((lib) => lib.libraryId === libraryId) ?? {
     libraryId, activeId: 'inbox', projects: [createResearchProject('My research', '', 'inbox')],
   };
 }
 
 export function activeProject(library: ResearchLibrary): ResearchProject {
   return library.projects.find((p) => p.id === library.activeId)!;
+}
+
+/** Review may be open while someone edits the project elsewhere. A new
+ * snapshot may include those edits, but removing a saved library must never
+ * substitute the default project, even though both can have the id 'inbox'. */
+export function verifiedProject(libraryId: string, shown: ResearchProject): ResearchProject | null {
+  const data = loadProjects();
+  if (!data) return null;
+  const stored = data.libraries.find((lib) => lib.libraryId === libraryId);
+  if (stored) return activeProject(stored);
+  const fresh = activeProject(researchLibrary(libraryId, data));
+  return JSON.stringify(fresh) === JSON.stringify(shown) ? fresh : null;
 }
 
 function saveLibrary(data: ResearchData, library: ResearchLibrary): boolean {
@@ -225,6 +247,7 @@ function saveLibrary(data: ResearchData, library: ResearchLibrary): boolean {
 
 export function addProject(libraryId: string, project: ResearchProject): boolean {
   const data = loadProjects();
+  if (!data) return false;
   const lib = researchLibrary(libraryId, data);
   lib.projects.push({ ...project, updatedAt: new Date().toISOString() });
   lib.activeId = project.id;
@@ -234,6 +257,7 @@ export function addProject(libraryId: string, project: ResearchProject): boolean
 /** Archive only changes visibility. Selecting a project also restores it from the archive. */
 export function selectProject(libraryId: string, projectId: string, archive = false): boolean {
   const data = loadProjects();
+  if (!data) return false;
   const lib = researchLibrary(libraryId, data);
   const target = lib.projects.find((p) => p.id === projectId);
   if (!target) return false;
@@ -254,7 +278,11 @@ export type ProjectResult = { ok: true; project: ResearchProject } | { ok: false
  * but two edits to the same draft must never silently replace one another. */
 export function patchProject(libraryId: string, base: ResearchProject, patch: ProjectPatch): ProjectResult {
   const data = loadProjects();
+  if (!data) return { ok: false, conflict: false };
   const lib = researchLibrary(libraryId, data);
+  if (!data.libraries.includes(lib) && JSON.stringify(base) !== JSON.stringify(activeProject(lib))) {
+    return { ok: false, conflict: true };
+  }
   const current = lib.projects.find((p) => p.id === base.id);
   if (typeof patch.draft === 'string' && !('draftCaptured' in patch) && base.draftCaptured) {
     patch = { ...patch, draftCaptured: moveCaptures(base.draft, patch.draft, base.draftCaptured) };

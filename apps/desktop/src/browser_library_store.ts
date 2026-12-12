@@ -208,6 +208,36 @@ export async function storedSourcesAvailable(ids: string[]): Promise<boolean> {
   return available.every(Boolean);
 }
 
+/** Check only referenced records. Run the callback before the readonly
+ * transaction releases the rows, so an already queued deletion cannot slip
+ * between the check and a user-initiated handoff. No PDF bytes are loaded. */
+export async function withStoredSources(
+  expected: ReadonlyMap<string, string | undefined>, accept: () => boolean,
+): Promise<boolean> {
+  if (!expected.size) return accept();
+  const db = await openDb();
+  const tx = db.transaction(DOCS, 'readonly');
+  const docs = tx.objectStore(DOCS);
+  let valid = true;
+  let remaining = expected.size;
+  let accepted = false;
+  for (const [id, version] of expected) {
+    const row = docs.get(id);
+    row.onsuccess = () => {
+      try {
+        const record: unknown = row.result;
+        if (record !== undefined && !isStoredDoc(record)) valid = false;
+        const saved = isStoredDoc(record) && typeof record.trashed_at_ms !== 'number'
+          ? storedVersion(record) : undefined;
+        if (saved !== version) valid = false;
+        if (!--remaining && valid) accepted = accept();
+      } catch { tx.abort(); }
+    };
+  }
+  await done(tx);
+  return accepted;
+}
+
 export async function loadStoredDocs(): Promise<{ docs: StoredDoc[]; skipped: number }> {
   const db = await openDb();
   const all = await request(db.transaction(DOCS, 'readonly').objectStore(DOCS).getAll());

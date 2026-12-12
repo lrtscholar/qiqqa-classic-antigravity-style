@@ -42,6 +42,8 @@ export interface ResearchStudioOptions {
   libraryId: string;
   isCurrent: (sourceIds?: string[]) => boolean;
   checkSources: (sourceIds: string[]) => Promise<boolean>;
+  refreshSources: () => Promise<void>;
+  sourceVerifier: (linked: ReadonlyMap<string, DocRecord | undefined>) => (action: () => boolean) => Promise<boolean>;
   libraryTitle: string;
   docs: DocRecord[];
   getExtra: (doc: DocRecord) => DocExtraUserMeta;

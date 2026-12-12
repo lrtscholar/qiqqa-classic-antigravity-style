@@ -46,7 +46,7 @@ export function reviewProject(project: ResearchProject, docs: DocRecord[]) {
   const recalled = project.evidence.filter((e) => reviewed.get(e.id) === 'recalled').length;
   const attempted = project.evidence.filter((e) => reviewed.has(e.id)).length;
   return {
-    project, byId: catalog.byId, draft, rows, unassigned, missing, pending, uncovered, single, contested,
+    project, byId: catalog.byId, draft, rows, unassigned, missing, pending, uncovered, single, contested, linked,
     recordedTitles, covered: coverage.length, available: coverage.length + uncovered.length,
     recalled, attempted, samples: [...linked].filter(isSampleDoc).length,
   };

@@ -23,6 +23,7 @@ import {
   storedSourcesAvailable,
   storedVersion,
   withStoredSnapshot,
+  withStoredSources,
 } from './browser_library_store';
 import { SEED_DOCUMENTS } from './data';
 import { browserTrashDocs, setBrowserTrash, takeFromBrowserTrash } from './library_trash';
@@ -122,6 +123,38 @@ export async function browserSourcesAvailable(ids: string[]): Promise<boolean> {
   if (!stored.length) return true;
   if (saving) await saving;
   return storedSourcesAvailable(stored);
+}
+
+export async function refreshBrowserSources(): Promise<void> {
+  if (!isTauriRuntime() && restored && browserCatalogId === state.activeLibraryId) {
+    await refreshFromOtherTab([]);
+  }
+}
+
+/** Freeze metadata at preview time. A missing row must stay missing too:
+ * a restore can change its reference or reassign the same ID. */
+export function sourceVerifier(linked: ReadonlyMap<string, DocRecord | undefined>) {
+  const desktop = isTauriRuntime();
+  const versions = new Map([...linked].map(([id, doc]) => [id, doc && storedVersion(doc)]));
+  const expected = new Map([...versions].filter(([id]) => !SEED_IDS.has(id)));
+  const libraryId = state.activeLibraryId;
+  return async (action: () => boolean): Promise<boolean> => {
+    const accept = () => {
+      if (state.activeLibraryId !== libraryId) return false;
+      const live = new Map(state.docs.filter((doc) => versions.has(doc.id)).map((doc) => [doc.id, doc]));
+      for (const [id, version] of versions) {
+        const doc = live.get(id);
+        if ((doc && storedVersion(doc)) !== version) return false;
+      }
+      return action();
+    };
+    try {
+      if (desktop || !expected.size) return accept();
+      if (saving) await saving;
+      if (browserCatalogId !== libraryId || !restored || lastSaveError) return false;
+      return await withStoredSources(expected, accept);
+    } catch { return false; }
+  };
 }
 
 /** What this browser keeps: the user's records plus the ones in the trash (until deleted for good). */
