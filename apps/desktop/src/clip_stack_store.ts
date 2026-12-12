@@ -49,6 +49,12 @@ export function getClipStack(): ClipStackState {
   return current ??= read();
 }
 
+/** Paste safety must see the shared receipt even while this window has an
+ * optimistic edit waiting for the writer. Do not replace the UI draft. */
+export function committedClipStack(): ClipStackState {
+  return pending ? read() : latestClipStack();
+}
+
 /** Reconcile on open even when the browser has suppressed storage events. */
 export function latestClipStack(): ClipStackState {
   if (!pending) current = read();
@@ -215,14 +221,16 @@ export async function renameClipSources(
 /** A late clipboard promise cannot confirm a newer queue or a different source.
  * Ordinary in-app copies withdraw the receipt without sharing their contents. */
 export function confirmQueueCopy(output?: StackOutput) {
-  const receipt = output?.queue?.receipt ?? getClipStack().queue?.receipt;
+  const receipt = output?.queue?.receipt ?? committedClipStack().queue?.receipt;
   if (!receipt) return;
   const confirmed = !!output?.queue;
   return write((saved) => {
     const queue = saved.queue;
     if (!queue?.receipt || queue.receipt.revision !== receipt.revision || queue.receipt.confirmed === confirmed ||
         (confirmed && !matchesQueueWrite(output!, saved))) return saved;
-    return { ...saved, queue: { ...queue, receipt: { ...queue.receipt, confirmed } } };
+    const next = { ...queue.receipt, confirmed };
+    if (confirmed) delete next.prior;
+    return { ...saved, queue: { ...queue, receipt: next } };
   });
 }
 
@@ -232,7 +240,7 @@ export async function advanceQueueCopy(output: StackOutput) {
   let advanced: ClipStackState | undefined;
   const saved = await write((state) => {
     if (!state.queue?.receipt?.confirmed || !matchesQueueWrite(output, state)) return state;
-    advanced = prepareQueue(stepQueue(state, 1));
+    advanced = prepareQueue(stepQueue(state, 1), state);
     return advanced;
   });
   return saved ? advanced : undefined;

@@ -7,6 +7,8 @@ export interface QueueReceipt {
   source: string;
   digest: string;
   confirmed: boolean;
+  /** The clipboard may still contain this earlier output until replacement succeeds. */
+  prior?: { revision: string; digest: string };
 }
 
 export function parseQueueReceipt(value: unknown, formats: Set<string>) {
@@ -14,7 +16,13 @@ export function parseQueueReceipt(value: unknown, formats: Set<string>) {
   if (typeof r?.revision !== 'string' || !/^queue-[a-f0-9-]{32,36}$/.test(r.revision) ||
       !r.format || !formats.has(r.format) || typeof r.source !== 'string' || !/^[a-f0-9]{16}$/.test(r.source) ||
       typeof r.digest !== 'string' || !/^[a-f0-9]{16}$/.test(r.digest)) return {};
-  return { receipt: { revision: r.revision, format: r.format, source: r.source, digest: r.digest, confirmed: r.confirmed === true } };
+  const receipt: QueueReceipt = { revision: r.revision, format: r.format, source: r.source, digest: r.digest, confirmed: r.confirmed === true };
+  const prior = r.prior;
+  if (!receipt.confirmed && typeof prior?.revision === 'string' && /^queue-[a-f0-9-]{32,36}$/.test(prior.revision) &&
+      typeof prior.digest === 'string' && /^[a-f0-9]{16}$/.test(prior.digest)) {
+    receipt.prior = { revision: prior.revision, digest: prior.digest };
+  }
+  return { receipt };
 }
 
 // Keep different annotations separate even when a paper repeats the same
