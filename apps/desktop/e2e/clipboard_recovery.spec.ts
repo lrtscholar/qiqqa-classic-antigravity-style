@@ -486,3 +486,18 @@ test('Sheet rows preserve evidence as text until the researcher selects Auto', a
   await expect.poll(storedCell).toMatchObject({ input: text, display: text, literal: true });
   expect(pageErrors).toEqual([]);
 });
+
+test('case-sensitive units on one page survive separate captures and a reload', async ({ page, pageErrors }) => {
+  await boot(page);
+  const samples = ['5 mW', '5 MW', '5 mm', '5 mM'];
+  for (const text of samples) {
+    expect(await page.evaluate((text) => !window.dispatchEvent(new CustomEvent('folio:clip', {
+      detail: { text, docId: 'doc-fsrs', page: 3, contentType: 'quote' }, cancelable: true,
+    })), text)).toBe(true);
+    await expect.poll(() => pending(page)).toBe(0);
+  }
+  await page.reload();
+  await expect(page.locator('.qiqqa-statusbar')).toBeVisible();
+  expect((await saved(page)).clips.map((c: { text: string }) => c.text).sort()).toEqual(samples.sort());
+  expect(pageErrors).toEqual([]);
+});
