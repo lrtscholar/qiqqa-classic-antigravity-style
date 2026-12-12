@@ -17,10 +17,11 @@ let sessionStyle: string | null = null;
 export function openPopupInCiteModal(
   docs: DocRecord[],
   cslStyle: 'apa' | 'ieee' | 'chicago' | 'nature',
-  onCite: (formatted: string, citekeys: string[]) => void,
+  onCite: (formatted: string, citekeys: string[], keepLabel?: boolean) => void,
   getExtra: (d: DocRecord) => DocExtraUserMeta | null = () => null,
   /** The shortcut that opens the popup in the current keymap ('' when none), for the title. */
-  shortcut = ''
+  shortcut = '',
+  preceding: readonly string[] = [],
 ) {
   document.getElementById('qiqqa-popup-incite')?.remove();
   const backdrop = document.createElement('div');
@@ -73,7 +74,7 @@ export function openPopupInCiteModal(
         const r = await renderKeyClustersWithCsl([[key]], [d], getExtra, styleKey, false);
         const text = r.citations[0]?.text.trim();
         if (text) {
-          onCite(text, [key]);
+          onCite(text, [key], true);
           closePopup();
           return;
         }
@@ -100,10 +101,10 @@ export function openPopupInCiteModal(
       ],
       docs,
       cslStyle,
-      separateAuthor
+      separateAuthor, preceding
     );
     // onCite inserts and copies the citation, and reports whether the copy worked.
-    onCite(formatted, [d.citekey]);
+    onCite(formatted, [d.citekey], separateAuthor);
     closePopup();
   };
 

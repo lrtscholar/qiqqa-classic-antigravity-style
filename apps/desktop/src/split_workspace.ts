@@ -333,7 +333,7 @@ export function mountSingleWorkspacePane(
     <div class="split-pane-card">
       <div class="split-pane-header">
         <span class="split-pane-num">P${slotIdx + 1}</span>
-        <select class="inline-select split-kind-select" data-pkind>
+        <select class="inline-select split-kind-select" data-pkind aria-label="Content in pane ${slotIdx + 1}">
           ${(Object.keys(kindLabels) as PaneContentKind[])
             .map(
               (k) =>
@@ -378,6 +378,7 @@ export function mountSingleWorkspacePane(
         view: 'pane',
         kind: pane.kind,
         lib: ctx.libraryId,
+        folioLibrary: ctx.libraryId,
         doc: pane.docId,
         page: String(pane.page),
         note: pane.noteId,
@@ -401,6 +402,14 @@ export function mountSingleWorkspacePane(
       docModel: ctx.wordDoc,
       onChange: ctx.onWordChange,
       onMount: ctx.onWordMount,
+      numeric: ctx.numeric,
+      isCurrent: ctx.isWordCurrent,
+      onOpenDoc: ctx.onWordOpenSource,
+      onReplace: ctx.onWordReplace && (async (next) => {
+        const saved = await ctx.onWordReplace?.(next);
+        if (saved) ctx.wordDoc = saved;
+        return saved;
+      }),
       onToast: ctx.onToast,
     });
   } else if (pane.kind === 'sheet') {

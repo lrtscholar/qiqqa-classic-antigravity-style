@@ -729,17 +729,11 @@ impl StudioEngine {
         citekeys: &[String],
         numeric: bool,
     ) -> Result<(Vec<String>, Vec<String>)> {
-        let bib = self.export_library_bibtex(library_id)?;
-        let csl_xml = if numeric {
-            CLEAN_SHEET_NUMERIC_CSL
-        } else {
-            CLEAN_SHEET_AUTHOR_YEAR_CSL
-        };
-        let keys: Vec<&str> = citekeys.iter().map(|s| s.as_str()).collect();
-        if keys.is_empty() || bib.trim().is_empty() {
-            return Ok((Vec::new(), Vec::new()));
-        }
-        Ok(render_csl_bibliography(&bib, &keys, csl_xml, &[])?)
+        let groups: Vec<WordCitationSpan> = citekeys
+            .iter()
+            .map(|key| WordCitationSpan::single(key))
+            .collect();
+        self.render_word_clusters(library_id, &groups, numeric)
     }
 
     /// Detects the 1-based page/chapter number where a PDF or EPUB's "References" / "Bibliography"

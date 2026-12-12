@@ -8,7 +8,12 @@ export interface TextRange {
   /** True only for source material already escaped for storage in Notes. */
   markdownEscaped?: boolean;
 }
-export interface GeneratedReference extends TextRange { keys: string[]; docIds?: string[] }
+export interface GeneratedReference extends TextRange {
+  keys: string[];
+  docIds?: string[];
+  /** The author supplied pages, affixes, or a narrative form to keep during export. */
+  keepLabel?: boolean;
+}
 export interface WritingOrigins {
   captured?: TextRange[];
   formatted?: GeneratedReference[];
