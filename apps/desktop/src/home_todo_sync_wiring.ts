@@ -228,6 +228,13 @@ export async function runTodoSync(opts: { enable?: boolean } = {}): Promise<void
     again = true;
     return;
   }
+  // Sync now covers every edit already queued in this window. A second
+  // timer would only advance Home's revision, invalidating a fresh restore
+  // review. Edits that arrive during this pass still queue their own sync.
+  if (timer !== null) {
+    clearTimeout(timer);
+    timer = null;
+  }
   running = true;
   try {
     const sync = loadHomeHubState().todoSync;

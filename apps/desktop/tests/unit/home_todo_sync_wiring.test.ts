@@ -9,6 +9,7 @@ import {
   restoreSeparateTask,
   reviewTaskSync,
   runTodoSync,
+  scheduleTodoSync,
   setTodoBoardLoaderForTests,
   type TodoBoardApi,
 } from '../../src/home_todo_sync_wiring.ts';
@@ -83,6 +84,29 @@ function addHomeTodo(t: ResearchTodoItem) {
   hub.todos.unshift(t);
   saveHomeHubState(hub);
 }
+
+test('Sync now consumes a scheduled pass without invalidating a new review and still handles the next change', async (t) => {
+  await runTodoSync({ enable: true });
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let loads = 0;
+  setTodoBoardLoaderForTests(async () => { loads++; return board; });
+  addHomeTodo(todo('first', 'Finish the appendix'));
+  scheduleTodoSync();
+  await runTodoSync();
+  const reviewed = store.getItem(HOME_KEY);
+  assert.deepEqual(board.rows(), ['Finish the appendix']);
+  t.mock.timers.tick(500);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(loads, 1);
+  assert.equal(store.getItem(HOME_KEY), reviewed);
+
+  addHomeTodo(todo('second', 'Check the figures'));
+  scheduleTodoSync();
+  t.mock.timers.tick(500);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(loads, 2);
+  assert.deepEqual(board.rows().sort(), ['Check the figures', 'Finish the appendix']);
+});
 
 test('sync defers pending tasks, preserves an edited mirror, and resumes using only reviewed board values', async () => {
   const task = { ...todo('pending', 'Home draft'), quickCaptureBoardPending: true as const };
