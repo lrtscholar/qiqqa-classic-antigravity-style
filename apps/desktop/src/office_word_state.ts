@@ -18,6 +18,27 @@ type WordFile = {
   invalid?: boolean;
 };
 
+// One in-memory file can be open in several dock groups and split panes.
+// Keep registrations on the actual rendered roots so closed panes, including
+// their undo stacks and old document models, can be garbage-collected.
+const views = new WeakMap<Element, { model: WordDocumentModelDto; show: (next: WordDocumentModelDto) => void }>();
+const revisions = new WeakMap<WordDocumentModelDto, number>();
+export const wordRevision = (doc: WordDocumentModelDto) => revisions.get(doc) ?? 0;
+
+export function watchWordView(root: HTMLElement, model: WordDocumentModelDto, show: (next: WordDocumentModelDto) => void) {
+  views.set(root, { model, show });
+}
+
+export function updateWordViews(previous: WordDocumentModelDto, next: WordDocumentModelDto, sender?: HTMLElement) {
+  const revision = wordRevision(previous) + 1;
+  revisions.set(previous, revision);
+  if (typeof document !== 'undefined') for (const root of document.querySelectorAll('.ww-root')) {
+    const pane = views.get(root);
+    if (pane?.model === previous && root !== sender) pane.show(next);
+  }
+  return revision;
+}
+
 function parse(raw: string, libraryId?: string): WordFile | null {
   try {
     const data = asRecord(JSON.parse(raw));
@@ -73,15 +94,17 @@ export function wordFiles() {
     // Live keystrokes already update file.doc. An incoming transfer or citekey
     // edit is a separate copy and must also match the in-memory version.
     const replacement = file.doc !== doc || resolved !== undefined;
-    const original = replacement ? JSON.stringify(file.doc) : undefined;
+    const expected = file.doc;
+    const revision = wordRevision(expected);
+    const original = replacement ? JSON.stringify(expected) : undefined;
     const snapshot = structuredClone(doc);
     return writingWrite(key, 'your Quick Word document', () => {
       if (replacement && writingDraft('word', libraryId)) {
         reportLocalStoreProblem('Open Quick Word to resolve your unsaved edits before adding more text.');
         return false;
       }
-      if (file.raw !== readLocal(key) || !isCurrent() ||
-          (replacement && original !== JSON.stringify(file.doc))) {
+      if (files.get(libraryId) !== file || file.doc !== expected || file.raw !== readLocal(key) || !isCurrent() ||
+          (replacement && (revision !== wordRevision(expected) || original !== JSON.stringify(file.doc)))) {
         reportLocalStoreProblem('The saved Quick Word file changed. Copy your edits before reopening it.');
         return false;
       }
@@ -91,10 +114,14 @@ export function wordFiles() {
       file.normalized = file.raw;
       file.changed = undefined;
       file.resolved = data.resolvedLegacy;
-      if (replacement) file.doc = snapshot;
+      if (replacement) {
+        file.doc = snapshot;
+        // Do not run a UI callback inside the storage transaction.
+        queueMicrotask(() => updateWordViews(expected, snapshot));
+      }
       return true;
     }, false).then((saved) => {
-      if (!replacement && files.get(libraryId) === file) {
+      if (!replacement && files.get(libraryId) === file && file.doc === expected) {
         if (saved) releaseWritingDraft('word', libraryId);
         else {
           const copy = JSON.stringify({ ...file.doc, libraryId, resolvedLegacy: file.resolved });
@@ -132,9 +159,10 @@ export function wordFiles() {
       },
     };
   }
-  function recovery(libraryId: string, reopen: () => void) {
+  function recovery(libraryId: string, reopen: () => void, wordDocs: DocRecord[]) {
     return {
       key: wordLibraryKey(libraryId),
+      wordDocs,
       retry: () => {
         const file = files.get(libraryId);
         return file ? save(libraryId, file.doc) : Promise.resolve(false);

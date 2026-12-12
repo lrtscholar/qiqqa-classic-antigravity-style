@@ -10,6 +10,7 @@ import {
   type WordDocumentModelDto,
 } from './bridge';
 import { setHtml } from './html_util';
+import { updateWordViews, watchWordView, wordRevision } from './office_word_state';
 import { plainReferences, buildQuickWordFile, readQuickWordFile } from './word_browser';
 import { previewWordImport } from './word_import';
 import { watchWordClipboard } from './word_clipboard';
@@ -29,7 +30,7 @@ export interface WordPaneContext {
   libraryId: string;
   docs: DocRecord[];
   numeric?: boolean;
-  isCurrent?: () => boolean;
+  isCurrent?: (model: WordDocumentModelDto) => boolean;
   docModel: WordDocumentModelDto;
   onChange: (next: WordDocumentModelDto) => void;
   onReplace?: (next: WordDocumentModelDto) => Promise<WordDocumentModelDto | undefined>;
@@ -174,7 +175,9 @@ export function mountWordEditorPane(host: HTMLElement, ctx: WordPaneContext) {
   let numericStyle = ctx.docModel.numeric ?? !!ctx.numeric;
   let cslPreviewLines: string[] = [];
   let previewVersion = 0;
-  const stale = () => !host.isConnected || ctx.isCurrent?.() === false;
+  let visible: HTMLElement;
+  let revision = wordRevision(ctx.docModel);
+  const stale = () => !visible.isConnected || ctx.isCurrent?.(ctx.docModel) === false || revision !== wordRevision(ctx.docModel);
   const resetPreview = () => {
     ++previewVersion;
     cslPreviewLines = [];
@@ -192,6 +195,7 @@ export function mountWordEditorPane(host: HTMLElement, ctx: WordPaneContext) {
       host.querySelector('[data-ww-undo-outline]')?.remove();
     }
     ctx.onChange(ctx.docModel);
+    revision = updateWordViews(ctx.docModel, ctx.docModel, visible);
     if (pending !== undefined) clearTimeout(pending);
     pending = window.setTimeout(() => updatePanel?.(), 140);
   };
@@ -205,6 +209,34 @@ export function mountWordEditorPane(host: HTMLElement, ctx: WordPaneContext) {
       format: formatCslOnSave, numeric: numericStyle, desktop: isTauriRuntime(), preview: cslPreviewLines, canUndo: !!removed.length,
     }));
     const root = host.querySelector<HTMLElement>('.office-pane-shell')!;
+    visible = root;
+    revision = wordRevision(model);
+    watchWordView(root, model, (next) => {
+      if (!root.isConnected || root !== visible) return;
+      if (next !== model) {
+        removed.length = 0;
+        view.page = 0;
+        view.last = undefined;
+      }
+      pristineOutline = undefined;
+      resetPreview();
+      ctx.docModel = next;
+      numericStyle = next.numeric ?? !!ctx.numeric;
+      lastWordCursorState = wordCursor(next);
+      activeBlockIdx = Math.max(0, Math.min(lastWordCursorState.blockIdx, next.blocks.length - 1));
+      render();
+    });
+    // A queued input, an old clipboard target or a detached toolbar must
+    // never mutate a block by an index from the previous rendering.
+    const superseded = () => root !== visible || model !== ctx.docModel || stale();
+    for (const type of ['beforeinput', 'input', 'change', 'click', 'cut', 'paste', 'keydown']) {
+      root.addEventListener(type, (event) => {
+        if (!superseded()) return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        if (root.isConnected) ctx.onToast('Quick Word changed. Reopen the document before editing.');
+      }, true);
+    }
     ctx.onMount?.(root);
     const sources = mountSources(root, model, ctx.docs, catalog, view, {
       insert: insertCitation,
@@ -402,7 +434,7 @@ export function mountWordEditorPane(host: HTMLElement, ctx: WordPaneContext) {
       refreshWordLabels(next, ctx.docs, numericStyle);
       const loaded = ctx.onReplace ? await ctx.onReplace(next) : next;
       if (!loaded) return ctx.onToast('Could not save the new draft. Review local storage and reopen Quick Word.');
-      if (!host.isConnected) return;
+      if (!host.isConnected || !visible.isConnected || ctx.onReplace && ctx.isCurrent?.(loaded) === false) return;
       if (!ctx.onReplace) ctx.onChange(loaded);
       removed.length = 0;
       pristineOutline = undefined;
@@ -436,37 +468,7 @@ export function mountWordEditorPane(host: HTMLElement, ctx: WordPaneContext) {
         return ctx.onToast('The paper has no active citations. Turn off Format Citations to keep the existing list.');
       }
       const version = previewVersion;
-      const safeName = (ctx.docModel.title || 'Manuscript').replace(/[^a-zA-Z0-9_-]+/g, '_');
-      if (!isTauriRuntime()) {
-        try {
-          const bytes = buildQuickWordFile(document, plan, numericStyle);
-          triggerBinaryDownload(`${safeName}.docx`, bytes, 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
-          ctx.onToast(`Requested a .docx download${plan?.spans.length ? ' with plain citations and references' : ''}.`);
-        } catch (error) {
-          ctx.onToast(`Could not prepare the Word file. ${error instanceof Error ? error.message : 'Try a smaller document.'}`);
-        }
-        return;
-      }
-      const outPath = await pickNativeSavePath({
-        title: 'Save Microsoft Word Document (.docx)',
-        defaultPath: `${safeName}.docx`,
-        extensions: ['docx'],
-      });
-      if (!outPath) return;
-      if (stale() || version !== previewVersion) return ctx.onToast('The document changed. Review the latest text before saving.');
-      const bytes = await desktopStep<number>('export_word_docx_file', {
-        libraryId: ctx.libraryId,
-        document,
-        citationPlan: plan?.spans,
-        formatCsl: !!plan?.spans.length,
-        numeric: numericStyle,
-        outputPath: outPath,
-      }, 'save the Word file', ctx.onToast);
-      if (bytes.ok) {
-        ctx.onToast(
-          `Saved ${outPath} (${(bytes.value / 1024).toFixed(1)} KB${plan?.spans.length ? ' · CSL formatted' : ''})`
-        );
-      }
+      await saveWordCopy(document, ctx.libraryId, () => stale() || version !== previewVersion, ctx.onToast, plan, numericStyle);
     });
 
     // Wire editable text blocks & track cursor position
@@ -481,6 +483,7 @@ export function mountWordEditorPane(host: HTMLElement, ctx: WordPaneContext) {
       }
       watchWritingInput(el);
       const syncCaret = () => {
+        if (superseded()) return;
         activeBlockIdx = idx;
         lastWordCursorState.blockIdx = idx;
         lastWordCursorState.tableRow = null;
@@ -495,6 +498,7 @@ export function mountWordEditorPane(host: HTMLElement, ctx: WordPaneContext) {
       el.addEventListener('keyup', syncCaret);
       el.addEventListener('select', syncCaret);
       el.addEventListener('input', (event) => {
+        if (superseded()) return;
         syncCaret();
         const blk = ctx.docModel.blocks[idx];
         if (blk && blk.kind !== 'table') {
@@ -513,6 +517,7 @@ export function mountWordEditorPane(host: HTMLElement, ctx: WordPaneContext) {
       if (initial?.kind === 'table') el.value = initial.rows[rIdx][cIdx];
       watchWordClipboard(el, undefined, ctx.libraryId, ctx.onToast);
       const syncTblCaret = () => {
+        if (superseded()) return;
         activeBlockIdx = bIdx;
         lastWordCursorState.blockIdx = bIdx;
         lastWordCursorState.tableRow = rIdx;
@@ -527,6 +532,7 @@ export function mountWordEditorPane(host: HTMLElement, ctx: WordPaneContext) {
       el.addEventListener('keyup', syncTblCaret);
       el.addEventListener('select', syncTblCaret);
       el.addEventListener('input', () => {
+        if (superseded()) return;
         syncTblCaret();
         const blk = ctx.docModel.blocks[bIdx];
         if (blk && blk.kind === 'table' && blk.rows[rIdx]) {
@@ -621,6 +627,36 @@ export function mountWordEditorPane(host: HTMLElement, ctx: WordPaneContext) {
   };
 
   render();
+}
+
+/** Write a detached copy. Reports and other exports never need a live draft. */
+export async function saveWordCopy(
+  document: WordDocumentModelDto, libraryId: string, stale: () => boolean,
+  toast: (message: string) => void, plan?: WordCitationPlan, numeric = false,
+) {
+  if (stale()) return toast('The document changed. Review the latest text before saving.');
+  const safeName = (document.title || 'Manuscript').replace(/[^a-zA-Z0-9_-]+/g, '_').slice(0, 110);
+  if (!isTauriRuntime()) {
+    try {
+      const bytes = buildQuickWordFile(document, plan, numeric);
+      triggerBinaryDownload(`${safeName}.docx`, bytes, 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
+      toast(`Requested a .docx download${plan?.spans.length ? ' with plain citations and references' : ''}.`);
+    } catch (error) {
+      toast(`Could not prepare the Word file. ${error instanceof Error ? error.message : 'Try a smaller document.'}`);
+    }
+    return;
+  }
+  const outPath = await pickNativeSavePath({
+    title: 'Save Microsoft Word Document (.docx)', defaultPath: `${safeName}.docx`, extensions: ['docx'],
+  });
+  if (!outPath) return;
+  if (stale()) return toast('The document changed. Review the latest text before saving.');
+  const bytes = await desktopStep<number>('export_word_docx_file', {
+    libraryId, document, citationPlan: plan?.spans, formatCsl: !!plan?.spans.length, numeric, outputPath: outPath,
+  }, 'save the Word file', toast);
+  if (bytes.ok) toast(
+    `Saved ${outPath} (${(bytes.value / 1024).toFixed(1)} KB${plan?.spans.length ? ' · CSL formatted' : ''})`
+  );
 }
 
 /** The Quick Word preview and InCite's inserted list share the same

@@ -405,11 +405,7 @@ export function mountSingleWorkspacePane(
       numeric: ctx.numeric,
       isCurrent: ctx.isWordCurrent,
       onOpenDoc: ctx.onWordOpenSource,
-      onReplace: ctx.onWordReplace && (async (next) => {
-        const saved = await ctx.onWordReplace?.(next);
-        if (saved) ctx.wordDoc = saved;
-        return saved;
-      }),
+      onReplace: ctx.onWordReplace,
       onToast: ctx.onToast,
     });
   } else if (pane.kind === 'sheet') {

@@ -42,7 +42,7 @@ export interface SplitWorkspaceHostCtx {
   docs: DocRecord[];
   notes: NoteRecord[];
   notebooks: InkNotebookRecord[];
-  wordDoc: WordDocumentModelDto;
+  readonly wordDoc: WordDocumentModelDto;
   workbook: SpreadsheetWorkbookDto;
   citationNet: CitationNetworkDto | null;
   wsState: SplitWorkspaceState;
@@ -50,7 +50,7 @@ export interface SplitWorkspaceHostCtx {
   onWordMount?: (root: HTMLElement) => void;
   onWordOpenSource?: (id: string) => void;
   onWordReplace?: (next: WordDocumentModelDto) => Promise<WordDocumentModelDto | undefined>;
-  isWordCurrent?: () => boolean;
+  isWordCurrent?: (model: WordDocumentModelDto) => boolean;
   numeric?: boolean;
   onWorkbookChange: (next: SpreadsheetWorkbookDto) => void;
   onCitationNetChange: (next: CitationNetworkDto) => void;

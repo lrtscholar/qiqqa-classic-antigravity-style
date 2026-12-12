@@ -1,6 +1,7 @@
 // A rejected save is still the author's work. Keep a per-tab copy alongside
 // the original version so a retry can never adopt a newer file as its base.
 import { guardNativeClose } from './native_close';
+import type { DocRecord } from './bridge';
 import { html, setHtml } from './html_util';
 import { asRecord, loadLocalJson, readLocal, removeLocal, saveLocalJson } from './local_store';
 import { downloadBlobFile } from './home_pro_util';
@@ -119,6 +120,7 @@ export function releaseWritingDraft(kind: Kind, libraryId: string) {
 
 export interface RecoveryActions {
   key: string;
+  wordDocs?: DocRecord[];
   retry: () => Promise<boolean>;
   discard: () => void;
   busy: () => boolean;
@@ -129,7 +131,7 @@ function review(item: Pending, actions: RecoveryActions, current: () => boolean,
   const raw = readLocal(key);
   let proposal: ReturnType<typeof writingProposal>;
   try {
-    if (raw) proposal = writingProposal(item, raw);
+    if (raw) proposal = writingProposal(item, raw, actions.wordDocs);
   } catch {
     // Neither file may be overwritten if the latest file cannot be decoded.
   }

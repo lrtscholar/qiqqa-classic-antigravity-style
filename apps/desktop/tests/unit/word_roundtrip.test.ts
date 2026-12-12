@@ -6,6 +6,7 @@ import { reformatWordReferences, wordFormattingReview } from '../../src/word_cit
 import { importedWordDraft } from '../../src/word_import.ts';
 import { clipInputEvent, setWordText, watchWritingInput, type WritingOrigins } from '../../src/writing_ranges.ts';
 import { keepClusterLabel } from '../../src/qiqqa_incite_state.ts';
+import { changedParts, writingProposal } from '../../src/writing_versions.ts';
 
 const papers = [
   { id: 'a', citekey: 'Ann', authors_display: 'Ann, P.', year: 2022 },
@@ -127,4 +128,28 @@ test('editable copies collapse only exact generated clusters and leave authored 
   last.text = 'Manually revised';
   assert.equal(wordMarkerCopy(withList).blocks.length, 3);
   assert.equal(raw.blocks[0].kind === 'paragraph' && raw.blocks[0].text, prefix + cluster);
+});
+
+test('Quick Word recovery reviews Numeric even for a style-only change and reflows the latest generated labels', () => {
+  const libraryId = 'library';
+  const plain = { libraryId, numeric: true, ...model('An existing paragraph.') };
+  const base = JSON.stringify(plain);
+  const snapshot = JSON.stringify({ ...plain, numeric: false });
+  const latest = { ...plain, title: 'New saved title' };
+  const changed = changedParts('word', base, snapshot);
+  assert.deepEqual(changed, ['numeric']);
+  for (const recorded of [changed, []]) {
+    const proposal = writingProposal({ kind: 'word', libraryId, base, snapshot, changed: recorded }, JSON.stringify(latest), papers)!;
+    assert.deepEqual(proposal.changes, [{ name: 'Numeric citations', saved: 'true', proposed: 'false' }]);
+    assert.deepEqual(proposal.file, { ...latest, numeric: false });
+  }
+  const text = '[1] [@Ann]';
+  const old = { libraryId, numeric: true, ...model(text, { formatted: [{ start: 0, text, keys: ['Ann'], docIds: ['a'] }] }) };
+  const revised = { ...structuredClone(old), numeric: false };
+  reformatWordReferences(revised, papers, 'apa', true);
+  const remote = { ...structuredClone(old), title: 'New saved title' };
+  remote.blocks.push({ kind: 'paragraph', text: 'New saved text.' });
+  const proposal = writingProposal({ kind: 'word', libraryId, base: JSON.stringify(old), snapshot: JSON.stringify(revised),
+    changed: ['numeric', 'blocks'] }, JSON.stringify(remote), papers)!;
+  assert.deepEqual(proposal.file, { ...remote, numeric: false, blocks: [revised.blocks[0], remote.blocks[1]] });
 });

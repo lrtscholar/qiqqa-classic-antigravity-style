@@ -300,3 +300,114 @@ test('two InCite blocks switch numbers immediately and agree with the reordered 
   await expect(page.locator('.word-csl-bib-entry').last()).toHaveText(/^\[2\].*Stochastic Shortest Path/);
   expect(pageErrors).toEqual([]);
 });
+
+test('two split panes share live fields and reject stale input after replacing the document', async ({ page, pageErrors }) => {
+  await boot(page);
+  await runPaletteAction(page, 'Open Split Studio');
+  await page.locator('#btn-split-pdf-word').click();
+  await page.locator('[data-pkind]').first().selectOption('word');
+  const panes = page.locator('.split-pane-body .ww-root');
+  await expect(panes).toHaveCount(2);
+  const left = panes.first(), right = panes.last();
+  const old = await right.locator('[data-wblock="0"]').elementHandle();
+  await left.locator('[data-wblock="0"]').fill('First ' + marker);
+  await expect(right.locator('[data-wblock="0"]')).toHaveValue('First ' + marker);
+  await old!.evaluate((node: HTMLTextAreaElement) => {
+    node.value = 'Stale edit';
+    node.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText' }));
+  });
+  await right.locator('[data-wblock="0"]').press('Control+End');
+  await page.keyboard.insertText(' again');
+  await expect(left.locator('[data-wblock="0"]')).toHaveValue('First ' + marker + ' again');
+  await expect.poll(async () => (await draft(page))?.blocks[0]?.formatted?.[0]?.docIds).toEqual(['doc-fsrs']);
+  await left.locator('[data-wact=doc-title]').fill('Before replacement');
+  await expect(right.locator('[data-wact=doc-title]')).toHaveValue('Before replacement');
+  await right.locator('[data-wact=toggle-num]').check();
+  await expect(left.locator('[data-wact=toggle-num]')).toBeChecked();
+  await left.locator('[data-wact=add-table]').click();
+  await right.locator('[data-wtbl-row="1"][data-wtbl-col="1"]').fill('20\u201122');
+  await expect(left.locator('[data-wtbl-row="1"][data-wtbl-col="1"]')).toHaveValue('20\u201122');
+  const staleTitle = await right.locator('[data-wact=doc-title]').elementHandle();
+  const staleDelete = await right.locator('[data-wdel="0"]').elementHandle();
+  await open(page, xml(paragraph('Imported ' + paper) + paragraph('Second block')));
+  await page.locator('[data-ww-replace]').click();
+  await expect(right.locator('[data-wblock="0"]')).toHaveValue('Imported ' + paper);
+  await staleTitle!.evaluate((node: HTMLTextAreaElement) => {
+    node.value = 'Stale title';
+    node.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await staleDelete!.evaluate((node: HTMLElement) => node.click());
+  await right.locator('[data-wblock="0"]').press('Control+End');
+  await page.keyboard.insertText(' kept');
+  await expect(left.locator('[data-wblock="0"]')).toHaveValue('Imported ' + paper + ' kept');
+  await expect.poll(async () => (await draft(page))?.blocks[0]?.text).toBe('Imported ' + paper + ' kept');
+  const saved = await draft(page);
+  expect(saved.title).toBe('');
+  expect(saved.blocks[1].text).toBe('Second block');
+  expect(saved.blocks[0].captured).toEqual([{ start: 9, text: paper }]);
+  await page.reload();
+  await expect(page.locator('#sp-btn-research').first()).toBeAttached();
+  await runPaletteAction(page, 'Open Built-In Word');
+  await expect(field(page)).toHaveValue('Imported ' + paper + ' kept');
+  expect(pageErrors).toEqual([]);
+});
+
+test('Annotation Report saves a separate filtered DOCX and leaves the current manuscript unchanged', async ({ page, pageErrors }) => {
+  await start(page);
+  await page.locator('[data-wact=doc-title]').fill('Unrelated manuscript');
+  await field(page).fill('Keep this ' + marker);
+  await expect.poll(async () => (await draft(page))?.blocks[0]?.formatted?.[0]?.docIds).toEqual(['doc-fsrs']);
+  const before = await draft(page);
+  await runPaletteAction(page, 'Open Active Research Library');
+  await clickToolbarButton(page, '#lc-btn-report');
+  await page.locator('#ar-abs').uncheck();
+  await page.locator('#ar-generate').click();
+  await expect(page.getByText('Word export saves a separate text report.', { exact: false })).toBeVisible();
+  const file = page.waitForEvent('download');
+  await clickToolbarButton(page, '#rep-word');
+  const report = await file;
+  expect(report.suggestedFilename()).toBe('Qiqqa_Annotation_Report.docx');
+  const bytes = await readFile(await report.path());
+  const source = new TextDecoder().decode((await readZip(bytes)).get(part));
+  expect(source).toContain('Qiqqa Annotation Report');
+  expect(source).toContain('Stochastic Shortest Path');
+  expect(source).not.toContain('Abstract:');
+  expect(source).not.toContain('Unrelated manuscript');
+  expect(await draft(page)).toEqual(before);
+  await page.reload();
+  await expect(page.locator('#sp-btn-research').first()).toBeAttached();
+  await runPaletteAction(page, 'Open Built-In Word');
+  await expect(field(page)).toHaveValue('Keep this ' + marker);
+  await expect(page.locator('[data-wact=doc-title]')).toHaveValue('Unrelated manuscript');
+  expect(pageErrors).toEqual([]);
+});
+
+test('review of a stale style change retains newer text and recomputes labels in the chosen style', async ({ page, pageErrors }) => {
+  await incite(page, 'Text.', true);
+  const peer = await page.context().newPage();
+  await peer.route(/^https?:\/\/(?!127\.0\.0\.1|localhost)/, (route) => route.abort('internetdisconnected'));
+  peer.on('pageerror', (error) => pageErrors.push(error.message));
+  try {
+    await peer.goto('/?view=pane&kind=word&lib=default&folioLibrary=default');
+    await expect(peer.locator('[data-wact=toggle-num]')).toBeChecked();
+    await page.locator('[data-wact=doc-title]').fill('New title');
+    await field(page).press('Control+End');
+    await page.keyboard.insertText(' Newer text.');
+    await expect.poll(async () => (await draft(page))?.blocks[0]?.text).toContain('Newer text.');
+    await peer.locator('[data-wact=toggle-num]').uncheck();
+    await expect(peer.locator('[data-unsaved-file=word]')).toBeVisible();
+    await peer.reload();
+    await peer.locator('[data-review]').click();
+    await expect(peer.locator('#office-compare')).toContainText('Numeric citations');
+    await peer.getByRole('button', { name: 'Save reviewed changes' }).click();
+    await expect(peer.locator('[data-unsaved-file=word]')).not.toBeVisible();
+    await expect(peer.locator('[data-wact=toggle-num]')).not.toBeChecked();
+    await expect(peer.locator('[data-wact=doc-title]')).toHaveValue('New title');
+    await expect(field(peer)).toHaveValue(/2022, p\. 7\) \[@ye2022stochastic\] Newer text\.$/);
+    expect((await draft(peer)).numeric).toBe(false);
+    expect((await download(peer)).source).toContain('2022, p. 7) Newer text.');
+  } finally {
+    await peer.close();
+  }
+  expect(pageErrors).toEqual([]);
+});

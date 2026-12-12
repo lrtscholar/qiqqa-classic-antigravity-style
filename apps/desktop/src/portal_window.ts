@@ -262,11 +262,11 @@ async function mountPopOutPaneWindow(params: URLSearchParams) {
       docs,
       notes,
       notebooks,
-      wordDoc,
+      get wordDoc() { return wordDoc; },
       workbook,
       citationNet,
       wsState,
-      isWordCurrent: () => drafts.open(libraryId, docs).doc === wordDoc,
+      isWordCurrent: (model) => drafts.open(libraryId, docs).doc === model,
       onWordChange: (next) => {
         if (next !== wordDoc) return hostCtx.onToast('Quick Word changed. Reopen this pane to refresh it.');
         void drafts.save(libraryId, next).then((saved) => {
@@ -277,7 +277,7 @@ async function mountPopOutPaneWindow(params: URLSearchParams) {
         drafts.recovery(libraryId, () => {
           wordDoc = drafts.open(libraryId, docs).doc;
           renderWindow();
-        })),
+        }, docs)),
       onWordReplace: async (next) => {
         if (!await drafts.save(libraryId, next)) return;
         wordDoc = drafts.open(libraryId, docs).doc;
