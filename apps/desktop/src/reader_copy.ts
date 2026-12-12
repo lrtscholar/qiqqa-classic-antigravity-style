@@ -63,7 +63,14 @@ export function pageOfRange(range: Range, fallback: number, edge: 'start' | 'end
 export function wireReaderCopyProvenance(rv: ReaderSession): void {
   const { container, doc, rs, isEpub } = rv;
   const root = container.querySelector<HTMLElement>('#pr-root-focus');
-  if (root) root.dataset.clipDoc = doc.id;
+  // A native hydration can mutate the paper in place while the old text
+  // layer is still visible. Attribute both copy listeners to that layer.
+  const displayed = { ...doc };
+  if (root) {
+    root.dataset.clipDoc = rv.source.docId;
+    root.dataset.clipLibrary = rv.source.libraryId;
+    root.dataset.clipPdf = rv.source.pdfId ?? '';
+  }
   for (const sel of ['#pr-stage', '#pr-stage-secondary']) {
     const stage = container.querySelector<HTMLElement>(sel);
     if (!stage) continue;
@@ -75,7 +82,7 @@ export function wireReaderCopyProvenance(rv: ReaderSession): void {
       const range = s.getRangeAt(0);
       const page = isEpub ? rs.epubChapterIdx + 1 : pageOfRange(range, rs.page);
       const end = isEpub ? page : pageOfRange(range, page, 'end');
-      emitReaderClip(makeReaderClip(doc, isEpub, text, page, 'quote',
+      emitReaderClip(makeReaderClip(displayed, isEpub, text, page, 'quote',
         { sourceLibraryId: rv.ctx.libraryId, ...(end > page && { pageEnd: end }) }));
     });
   }

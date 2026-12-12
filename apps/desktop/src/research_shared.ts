@@ -72,7 +72,7 @@ export interface Studio {
   /** All current sources keyed by their immutable library id. */
   byId: Map<string, DocRecord>;
   paperDocs: DocRecord[];
-  save: (patch: ProjectPatch, sourceIds?: string[]) => Promise<boolean>;
+  save: (patch: ProjectPatch, sourceIds?: string[], verify?: () => Promise<boolean>) => Promise<boolean>;
   refresh: (focusSelector?: string) => Studio;
   navigate: (section: ResearchSection, docId?: string, start?: StudioStart) => void;
   atlas: (filter: AtlasFilter) => void;
@@ -96,14 +96,14 @@ export function sampleTag(id: string): SafeHtml {
 }
 
 export function paperButton(doc: DocRecord, page?: number): SafeHtml {
-  return html`<button type="button" class="rs-link rs-paper-link" data-rs-open="${doc.id}" data-page="${page}">
+  return html`<button type="button" class="rs-link rs-paper-link" data-rs-open="${doc.id}" data-page="${page}" data-source-file="${page && activePdfId(doc)}">
     ${icon('book', 15)}<span>${paperTitle(doc)}${page ? ` · ${sourceLocator(page, isChapterSource(doc))}` : ''}</span>
   </button>`;
 }
 
 export function wirePaperButtons(host: HTMLElement, studio: Studio): void {
   host.querySelectorAll<HTMLButtonElement>('[data-rs-open]').forEach((el) => {
-    el.addEventListener('click', () => studio.options.onOpen(el.dataset.rsOpen!, Number(el.dataset.page) || undefined));
+    el.addEventListener('click', () => studio.options.onOpen(el.dataset.rsOpen!, Number(el.dataset.page) || undefined, undefined, el.dataset.sourceFile || undefined));
   });
 }
 

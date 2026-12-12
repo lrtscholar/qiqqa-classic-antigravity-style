@@ -47,6 +47,20 @@ export function changedMatrixCell(
     : { ...cell!, value };
   if (spans.length === 1 && spans[0].start === 0 && spans[0].end === value.length) delete result.authoredSpans;
   else result.authoredSpans = spans;
+  if (manual && Array.isArray(cell?.contributors)) {
+    // Keep attribution only for unique, untouched whole lines. Deleting or
+    // rewriting the quotation transfers control of that text to the author.
+    const lines = value.split('\n');
+    const kept = cell.contributors.filter((source) => {
+      if (!source || typeof source.line !== 'string') return false;
+      const found = lines.filter((line) => line === source.line || line === '• ' + source.line);
+      if (found.length !== 1) return false;
+      const start = lines.slice(0, lines.indexOf(found[0])).reduce((n, line) => n + line.length + 1, 0);
+      const end = start + found[0].length;
+      return !spans.some((span) => span.start < end && span.end > start);
+    });
+    if (kept.length) result.contributors = kept;
+  }
   return result;
 }
 

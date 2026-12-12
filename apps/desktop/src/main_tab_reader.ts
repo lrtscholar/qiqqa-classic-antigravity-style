@@ -5,7 +5,7 @@ import { invokeDesktopOrThrow, invokeDesktopReporting, isTauriRuntime } from './
 import { recordResearchActivityPulse } from './home_library_reader_pro';
 import { shell } from './app_shell';
 import { openResearchStudio } from './main_research';
-import { activePdfId } from './pdf_file_details';
+import { activePdfId, pdfRevision } from './pdf_file_details';
 import type { DockTab } from './qiqqa_dock_layout';
 import { openAnnotationReportOptionsModal, openSpeedReadModal } from './qiqqa_incite_sniffer_config';
 import { createDefaultPdfReaderTabState, renderQiqqaReaderView } from './qiqqa_reader';
@@ -41,6 +41,8 @@ export function renderQiqqaReaderTab(container: HTMLElement, tab: DockTab) {
     return;
   }
 
+  const displayed = { ...doc };
+  const libraryId = state.activeLibraryId;
   renderQiqqaReaderView(container, {
     libraryId: state.activeLibraryId,
     doc,
@@ -57,7 +59,15 @@ export function renderQiqqaReaderTab(container: HTMLElement, tab: DockTab) {
       shell.renderWorkspace();
     },
     onMutateDoc: (d, addTags) => void shell.persistDocMutation(d, addTags),
-    onSaveHighlight: (d, quote, colorHex, loc) => shell.saveHighlightAndNote(d, quote, colorHex, loc),
+    onSaveHighlight: (d, quote, colorHex, loc, rects) => {
+      const current = state.docs.find((row) => row.id === d.id);
+      if (!current || libraryId !== state.activeLibraryId || current.content_blake3 !== displayed.content_blake3 ||
+          pdfRevision(libraryId, current) !== pdfRevision(libraryId, displayed)) {
+        setToast('The file changed. Reopen the paper before highlighting.');
+        return;
+      }
+      shell.saveHighlightAndNote(displayed, quote, colorHex, loc, rects);
+    },
     onCreateFlashcard: (d, front, back) => void shell.createFlashcardFromExcerpt(d, front, back),
     onResearchStudio: (d, selection) => openResearchStudio(selection ? 'evidence' : 'papers', {
       initialDocId: d.id,

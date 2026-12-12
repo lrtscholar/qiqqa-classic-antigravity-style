@@ -79,6 +79,8 @@ export interface SnapshotDocInput {
   id: string;
   browserStoredPdf?: boolean;
   browserPdfId?: string;
+  doc_kind?: import('./bridge').DocRecord['doc_kind'];
+  content_blake3?: string | null;
   citekey: string;
   tags: string[];
   reading_stage: string;
@@ -166,7 +168,7 @@ export function diffResearchSnapshots(prev: ResearchSnapshot, next: ResearchSnap
       const prov: Provenance = { ...file, docId, citekey: n.citekey, page: h.page, rect: h.rect, annotationId: hid };
       if (!old) {
         events.push({ type: 'highlight.added', prov, text: h.text, label: h.label, color: h.color, comment: h.comment });
-      } else if (old.text !== h.text || old.label !== h.label || old.comment !== h.comment) {
+      } else if (old.page !== h.page || old.text !== h.text || old.label !== h.label || old.comment !== h.comment) {
         events.push({ type: 'highlight.edited', prov, text: h.text, label: h.label, comment: h.comment });
       }
     }

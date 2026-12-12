@@ -2,7 +2,7 @@
 
 The Papers view uses the active library supplied by Research Studio. It adds no network requests,
 models or background polling. The host handles project writes, the evidence editor,
-Reader, Focus and the full synthesis matrix. Seven review rounds requested fixes. Independent re-review is pending.
+Reader, Focus and the full synthesis matrix. Nine rounds have requested fixes. Independent re-review of the latest changes is pending.
 
 | Workflow | Implementation | Checks |
 | --- | --- | --- |
@@ -311,3 +311,42 @@ TypeScript, the production build with the existing warnings and 447 targeted uni
 and guardrail checks on Node 22.24.0. Both Chrome profiles passed the new Reader
 copy, reload, late event, cross-library, disabled jump, return and Evidence case
 on port 45722. Its synthetic copy event leaves the system clipboard untouched.
+
+## Round 9 · File identity and concurrent edits
+
+- Clip Stack serializes shared changes and merges them by clip ID. Independent edits can coexist.
+  Conflicting edits retain a draft, and undo checks the current stack before restoring an item.
+  Captures in another library leave pins, notes and unrelated clips intact. A denied write leaves
+  a retryable copy in this window. The isolated Clip Stack commit is `62c4b5d`.
+- Desktop PDF links, Reader caches, clips and page details use the content hash. Promoting a
+  file checks both hashes and the document and library IDs before the native engine moves files.
+  Returning to the original PDF restores its marks. Unverified older desktop marks remain in
+  history without a live jump or overlay.
+- SQLite PDF locators carry an optional content hash. Existing serialized anchors still load.
+  Highlight saves compare the displayed hash under the engine lock and keep the actual page
+  rectangles. The annotation report labels previous or unverified PDFs. Pinned portals log
+  both anchors ahead of the link so a fresh peer can replay it.
+- Temporary evidence marks belong to one library, paper and file. Delayed callbacks cannot
+  paint or dismiss another file’s quote. A first page added to a saved reading note uses the
+  file shown in the editor and checks the source again on save. Historical pages retain their
+  original identity.
+- Matrix lines record the contributing annotation IDs and file IDs. Removing or moving one
+  annotation preserves the others and the reader’s own text. A source jump appears for an
+  unambiguous passage. Mixed cells, manually rewritten passages and unowned historical lines
+  cannot be mistaken for a single synchronized highlight.
+
+### Round 9 verification
+
+- Node 22.24.0 passed the application type check, production build and 402 focused unit and
+  guardrail checks. The build retained the existing mixed-import warning for the library
+  actions module. A separate strict check of the new Papers unit tests and browser-primary
+  scenarios used locally cached Node declarations.
+- All 155 focused Rust tests passed across folio-app, folio-model, folio-import-qiqqa and
+  folio-publish. Strict Clippy, formatting checks for the changed Rust files and an offline
+  locked Tauri check passed. The temporary desktop lock and generated schemas are excluded.
+- Chrome passed 60 serial cases in the Mateo and Arthur profiles on production preview
+  port 45730. These covered primary swaps, Clip Stack windows, Papers, the evidence editor,
+  the large catalog and cold EPUB retry. After tightening native swap validation and Matrix
+  link handling, both profiles passed a 14-case follow-up including undo and denied writes.
+  Copy tests used synthetic events. Desktop UI checks used a simulated Tauri bridge and local
+  PDF responses. These checks exclude an installed desktop executable and the full suite.

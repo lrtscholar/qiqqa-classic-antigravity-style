@@ -373,8 +373,13 @@ export function renameLinkedFile(a: AttachmentRecord, newName: string, report: R
   return desktop<AttachmentRecord>('rename_linked_attachment_file', { attachmentId: a.id, newName, baseDir: baseArg() }, 'rename the file on disk', report, a.library_id);
 }
 
-export function setAttachmentPrimaryDesktop(a: AttachmentRecord, previousName: string, report: Report) {
-  return desktop<NativeDocumentDto>('set_attachment_primary', { attachmentId: a.id, previousName }, 'make it the primary file', report, a.library_id);
+export function setAttachmentPrimaryDesktop(
+  a: AttachmentRecord, previousName: string, report: Report, previousHash: string | null | undefined,
+) {
+  const expected = {
+    library_id: a.library_id, doc_id: a.doc_id, previous_blake3: previousHash ?? null, next_blake3: a.content_blake3,
+  };
+  return desktop<NativeDocumentDto>('set_attachment_primary', { attachmentId: a.id, previousName, expected }, 'make it the primary file', report, a.library_id);
 }
 
 export function openAttachmentExternally(docId: string, a: AttachmentRecord | null, fileName: string | null, report: Report) {
@@ -442,6 +447,8 @@ export interface AttachmentHost {
   saveExtras: () => void;
   /** Browser build: saves a record (and its PDF) in this browser. */
   persistDoc: (doc: DocRecord) => Promise<boolean>;
+  /** Immediately use the committed file even for papers outside the startup catalog page. */
+  adoptDesktopPrimary?: (doc: DocRecord, saved: NativeDocumentDto) => boolean;
   promotePdf?: (doc: DocRecord, source: AttachmentRecord, previousName: string) => Promise<OpResult<true>>;
   /** Desktop: reloads the records after the engine changed them. */
   hydrate: () => Promise<void>;

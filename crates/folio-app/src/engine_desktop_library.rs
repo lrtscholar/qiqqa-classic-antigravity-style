@@ -301,12 +301,18 @@ impl StudioEngine {
         target_page: u32,
         label: String,
     ) -> Result<Portal> {
+        let doc = self
+            .store
+            .get_document(doc_id)?
+            .filter(|d| d.library_id == library_id && d.deleted_hlc.is_none())
+            .ok_or_else(|| AppError::NotFound(format!("document {doc_id}")))?;
         let ts = now_ms();
         let src_anchor = Anchor {
             id: new_id(),
             library_id: library_id.to_string(),
             target_id: doc_id.to_string(),
             locator: AnchorLocator::PdfRegion {
+                content_blake3: doc.content_blake3.clone(),
                 page: source_page,
                 quads: vec![NormRect::new(0.05, 0.05, 0.9, 0.9)],
                 rotation: 0,
@@ -320,6 +326,7 @@ impl StudioEngine {
             library_id: library_id.to_string(),
             target_id: doc_id.to_string(),
             locator: AnchorLocator::PdfRegion {
+                content_blake3: doc.content_blake3.clone(),
                 page: target_page,
                 quads: vec![NormRect::new(0.05, 0.05, 0.9, 0.9)],
                 rotation: 0,
@@ -330,10 +337,21 @@ impl StudioEngine {
         };
         self.store.upsert_anchor(&src_anchor)?;
         self.store.upsert_anchor(&dst_anchor)?;
-        let portal = self.create_portal(library_id, src_anchor.id, dst_anchor.id, label, false)?;
-        self.append_op(
+        let portal = self.create_portal(
             library_id,
-            OpPayload::UpsertPortal(Box::new(portal.clone())),
+            src_anchor.id.clone(),
+            dst_anchor.id.clone(),
+            label,
+            false,
+        )?;
+        // A peer needs both file-bound anchors before its portal foreign keys resolve.
+        self.append_ops(
+            library_id,
+            vec![
+                OpPayload::UpsertAnchor(Box::new(src_anchor)),
+                OpPayload::UpsertAnchor(Box::new(dst_anchor)),
+                OpPayload::UpsertPortal(Box::new(portal.clone())),
+            ],
         )?;
         Ok(portal)
     }

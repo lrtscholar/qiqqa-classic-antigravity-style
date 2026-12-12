@@ -172,8 +172,12 @@ function contextAt(node: Node | null): Partial<ClipInput> & { contentType: ClipC
   if (el?.closest('.katex, .katex-display, math')) contentType = 'equation';
   else if (el?.closest('table, .aos-calc-grid')) contentType = 'table';
   else if (pageEl || el?.closest('.epub-reader, [data-epub-text]')) contentType = 'quote';
+  const owner = docEl?.dataset.clipLibrary;
+  const file = docEl?.dataset.clipPdf;
+  const metadata = owner && owner !== state.activeLibraryId ? { sourceDocId: docId } : docProvenance(docId);
   return {
-    ...docProvenance(docId),
+    ...metadata,
+    ...(owner && { sourceLibraryId: owner, sourcePdfId: validPdfId(file) ? file : undefined }),
     page,
     origin: (tab && ORIGIN_BY_KIND[tab.kind]) || tab?.title || '',
     contentType,

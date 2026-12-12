@@ -278,6 +278,14 @@ export function evidenceEditor(studio: Studio, source?: Source, existing?: Evide
   const claims = [...new Set(project.evidence.map((e) => e.claim).filter(Boolean))];
   const fixedText = !!input?.text && !/^(sample · )?reading note$/i.test(input.kind);
   const fixedPage = fixedText && !!input?.page;
+  // Snapshot when the paper is shown. A native hydration can update this
+  // same DocRecord object in place while the reader is editing the note.
+  function shown(doc?: typeof knownDoc) {
+    if (!doc) return;
+    const verify = studio.options.sourceVerifier(new Map([[doc.id, doc]]));
+    return { id: doc.id, pdfId: activePdfId(doc), verify: () => verify(() => true) };
+  }
+  let displayed = shown(knownDoc);
   const choices = studio.paperDocs.length ? studio.paperDocs : studio.options.docs;
   const title = knownDoc ? paperTitle(knownDoc) : existing?.title;
   const kind = input?.kind || 'Reading note';
@@ -320,6 +328,7 @@ export function evidenceEditor(studio: Studio, source?: Source, existing?: Evide
       const select = form.querySelector<HTMLSelectElement>('[name=paper]')!;
       const search = form.querySelector<HTMLInputElement>('#rs-evidence-search')!;
       const updateLocator = () => {
+        displayed = shown(byId.get(select.value));
         form.querySelector('[data-locator]')!.textContent = isChapterSource(byId.get(select.value)) ? 'Chapter (optional)' : 'Page (optional)';
       };
       select.addEventListener('change', updateLocator);
@@ -347,7 +356,14 @@ export function evidenceEditor(studio: Studio, source?: Source, existing?: Evide
         return false;
       }
       const page = Number(field(data, 'page')) || undefined;
-      const pdfId = page ? input?.pdfId ?? (!existing && doc ? activePdfId(doc) : undefined) : undefined;
+      // A saved page is historical, even if it predates file IDs. Only a
+      // newly provided locator can take the identity of the displayed file.
+      const newLocation = !!page && !input?.page;
+      const pdfId = page ? (newLocation ? displayed?.pdfId : input?.pdfId) : undefined;
+      if (newLocation && (!displayed || displayed.id !== docId || !doc || displayed.pdfId !== activePdfId(doc))) {
+        formError(form, 'The source changed. Copy your changes and reopen the paper before assigning a page.');
+        return false;
+      }
       const cleanKind = doc && isSampleDoc(doc.id) && !/^sample\b/i.test(kind) ? `Sample · ${kind}` : kind;
       const entry: Evidence = {
         id: existing?.id ?? newId('evidence'), docId, title: doc ? paperTitle(doc) : existing!.title, text,
@@ -358,7 +374,8 @@ export function evidenceEditor(studio: Studio, source?: Source, existing?: Evide
         createdAt: existing?.createdAt ?? new Date().toISOString(),
       };
       const required = doc ? [docId] : [];
-      if (!await studio.save(saveEvidencePatch(studio.project, entry, rechecked), required)) {
+      const checkLocation = newLocation ? displayed?.verify : undefined;
+      if (!await studio.save(saveEvidencePatch(studio.project, entry, rechecked), required, checkLocation)) {
         formError(form, studio.options.isCurrent(required)
           ? 'Could not save this evidence. Check that the source is still in this library. Your changes are still here.'
           : 'The source is no longer available in this library. Restore it or copy your changes before closing.');

@@ -1,4 +1,5 @@
 // Library and document actions behind the shell's buttons and menus: create/import/export, DOI enrichment, annotation reports, flashcards, read-aloud and expeditions.
+import type { NormalizedPageRect } from './qiqqa_doc_extra';
 import { openReferenceLookup } from './main_metadata_lookup';
 import { changeBrowserDirectory, catalogLibraries } from './browser_catalog';
 import { openBrowserCatalog } from './browser_library';
@@ -395,7 +396,9 @@ export async function handleOpenDocRefsSplit(docId: string) {
   setToast(`Split Same Paper in DualTabbedLayout · ${describeReferencesJump(lookup, 'Right pane')}`);
 }
 
-export function saveHighlightAndNote(doc: DocRecord, quote: string, colorHex: string, loc: string) {
+export function saveHighlightAndNote(
+  doc: DocRecord, quote: string, colorHex: string, loc: string, rects: NormalizedPageRect[] = [],
+) {
   if (!state.marginNotes[doc.id]) state.marginNotes[doc.id] = [];
   state.marginNotes[doc.id].push(`[${loc}] "${quote.slice(0, 160)}"`);
   shell.saveDocExtrasToStorage();
@@ -407,7 +410,9 @@ export function saveHighlightAndNote(doc: DocRecord, quote: string, colorHex: st
         docId: doc.id,
         kind: 'highlight',
         page: pageNum,
-        epubCfi: loc.startsWith('epubcfi') ? loc : null,
+        epubCfi: doc.doc_kind.startsWith('epub') ? loc : null,
+        expectedBlake3: doc.content_blake3 ?? null,
+        quads: rects.map(({ left, top, width, height }) => ({ x: left, y: top, w: width, h: height })),
         quote,
         comment: '',
         colorArgb: hexToArgb(colorHex),

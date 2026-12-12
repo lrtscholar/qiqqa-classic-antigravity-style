@@ -9,6 +9,7 @@ import {
   type MatrixCellData, type MatrixColumnDef, type MatrixResult,
 } from './matrix_store';
 import { newId } from './new_id';
+import { withHighlightSource } from './matrix_highlights';
 import { changedMatrixCell } from './matrix_authorship';
 import { openStudioModal } from './ui_modal';
 import { icon } from './icons';
@@ -138,7 +139,7 @@ export interface SynthesisMatrixCallbacks {
   getExtra: (d: DocRecord) => DocExtraUserMeta;
   onOpenDoc: (docId: string) => void;
   /** Opens the page and marks the sentence a cell was filled from. */
-  onOpenDocAtEvidence?: (docId: string, page: number, quote: string) => void;
+  onOpenDocAtEvidence?: (docId: string, page: number, quote: string, pdfId?: string) => void;
   onSplitDocBesideMatrix: (docId: string) => void;
   onSendToIronCalc: (title: string, rows: string[][]) => void;
   onInsertIntoWord: (title: string, headers: string[], rows: string[][], citekeys: string[]) => void;
@@ -483,11 +484,11 @@ export function renderSynthesisMatrixTab(
                   </td>
                   ${st.columns
                     .map((col) => {
-                      const cell = st.cells[d.id]?.[col.id] ?? {
+                      const cell = withHighlightSource(st.cells[d.id]?.[col.id] ?? {
                         value: '',
                         verified: false,
                         autoExtracted: false,
-                      };
+                      });
                       return html`
                         <td style="vertical-align:top;padding:6px;">
                           <textarea
@@ -501,9 +502,9 @@ export function renderSynthesisMatrixTab(
                             <span data-sm-status="1" style="font-size:max(11px, calc(10px * var(--q-fs, 1)));color:var(--q-muted);">${cellStatusText(cell)}</span>
                             ${
                               cell.sourceQuote && cell.sourcePage && !pdfSourceAvailable(d, { page: cell.sourcePage, pdfId: cell.sourcePdfId })
-                                ? html`<span>p. ${cell.sourcePage} · Original PDF unavailable</span>`
+                                ? html`<span data-sm-src-unavailable>p. ${cell.sourcePage} · Original PDF unavailable</span>`
                                 : cell.sourceQuote && cell.sourcePage
-                                ? html`<button class="aug-small-btn" data-sm-src-doc="${d.id}" data-sm-src-page="${cell.sourcePage}" data-sm-src-quote="${cell.sourceQuote}" title="${`Source (${cell.sourceKind ?? 'paper'}): “${cell.sourceQuote}”`}" style="padding:0 5px;font-size:max(11px, calc(10px * var(--q-fs, 1)));">p. ${cell.sourcePage}</button>`
+                                ? html`<button class="aug-small-btn" data-sm-src-doc="${d.id}" data-sm-src-page="${cell.sourcePage}" data-sm-src-file="${cell.sourcePdfId}" data-sm-src-quote="${cell.sourceQuote}" title="${`Source (${cell.sourceKind ?? 'paper'}): “${cell.sourceQuote}”`}" style="padding:0 5px;font-size:max(11px, calc(10px * var(--q-fs, 1)));">p. ${cell.sourcePage}</button>`
                                 : ''
                             }
                             <button
@@ -577,7 +578,7 @@ export function renderSynthesisMatrixTab(
         const docId = b.dataset.smSrcDoc!;
         const page = Number(b.dataset.smSrcPage) || 1;
         const quote = b.dataset.smSrcQuote ?? '';
-        if (cb.onOpenDocAtEvidence) cb.onOpenDocAtEvidence(docId, page, quote);
+        if (cb.onOpenDocAtEvidence) cb.onOpenDocAtEvidence(docId, page, quote, b.dataset.smSrcFile || undefined);
         else cb.onOpenDoc(docId);
       })
     );
@@ -610,6 +611,9 @@ export function renderSynthesisMatrixTab(
         if (!st.cells[dId]) st.cells[dId] = {};
         st.cells[dId][cId] = changedMatrixCell(st.cells[dId][cId], ta.value, cb.libraryId);
         saveCell(dId, cId);
+        if (!withHighlightSource(st.cells[dId][cId]).sourceQuote) {
+          ta.parentElement?.querySelector('[data-sm-src-doc], [data-sm-src-unavailable]')?.remove();
+        }
         const statusSpan = ta.parentElement?.querySelector<HTMLElement>('[data-sm-status]');
         if (statusSpan) statusSpan.textContent = '✓ Checked by you';
         const verBtn = ta.parentElement?.querySelector<HTMLButtonElement>('[data-sm-ver-doc]');

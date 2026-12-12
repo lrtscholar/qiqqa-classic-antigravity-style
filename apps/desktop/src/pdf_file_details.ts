@@ -5,6 +5,7 @@ import type { DocExtraUserMeta, PdfFileExtra } from './qiqqa_doc_extra';
 import { newId } from './new_id';
 
 export const ORIGINAL_PDF = 'original';
+export const NO_PDF = 'no-pdf';
 const fields = [
   'primaryFileName', 'pdfPassword', 'highlights', 'boxAnnotations', 'inkStrokes',
   'ocrPages', 'deepOcrPages', 'userOutline', 'importedPdfAnnots',
@@ -14,15 +15,30 @@ export function validPdfId(value: unknown): value is string {
   return typeof value === 'string' && /^[a-zA-Z0-9_-]{1,96}$/.test(value) && !Object.hasOwn(Object.prototype, value);
 }
 
-export function activePdfId(doc: Pick<DocRecord, 'browserStoredPdf' | 'browserPdfId'>): string | undefined {
-  return doc.browserStoredPdf ? doc.browserPdfId ?? ORIGINAL_PDF : undefined;
+type PdfIdentity = Partial<Pick<DocRecord, 'doc_kind' | 'browserStoredPdf' | 'browserPdfId' | 'content_blake3'>>;
+
+export function activePdfId(doc: PdfIdentity): string | undefined {
+  if (doc.browserStoredPdf) return doc.browserPdfId ?? ORIGINAL_PDF;
+  if (doc.doc_kind === 'pdf' && doc.content_blake3 && /^[a-f0-9]{64}$/i.test(doc.content_blake3)) {
+    return 'blake3-' + doc.content_blake3.toLowerCase();
+  }
+  return undefined;
+}
+
+/** The same content can return under a new browser revision. Never reuse a
+ * Reader search, byte handle or page count from an earlier opening. */
+export function pdfRevision(libraryId: string, doc: DocRecord): string | undefined {
+  const id = activePdfId(doc);
+  if (id) return JSON.stringify([libraryId, doc.id, id, doc.browserPdfRevision]);
 }
 
 /** A legacy untagged page belongs to the original, never a newly promoted PDF. */
 export function pdfSourceAvailable(doc: DocRecord, source: { page?: number; pdfId?: string }): boolean {
   if (!source.page && !source.pdfId) return true;
   const active = activePdfId(doc);
-  return source.pdfId ? source.pdfId === active : !active || active === ORIGINAL_PDF;
+  if (source.pdfId) return source.pdfId === active;
+  if (doc.doc_kind === 'pdf' && doc.content_blake3 && !doc.browserStoredPdf) return false;
+  return !active || active === ORIGINAL_PDF;
 }
 
 export const UNAVAILABLE_PDF = 'This source belongs to a different PDF. Make the original file primary to open it.';

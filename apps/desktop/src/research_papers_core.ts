@@ -4,7 +4,8 @@ import type { DocRecord } from './bridge';
 import { parseAuthors } from './citation_format';
 import { isPlaceholder } from './metadata_resolve_core';
 import type { DocExtraUserMeta } from './qiqqa_doc_extra';
-import { activePdfId } from './pdf_file_details';
+import { withHighlightSource } from './matrix_highlights';
+import { NO_PDF, ORIGINAL_PDF, activePdfId } from './pdf_file_details';
 import { isSampleDoc } from './sample_library';
 import type { SynthesisMatrixPersistedState } from './synthesis_matrix';
 
@@ -217,7 +218,10 @@ export function annotationSources(doc: DocRecord, extra: DocExtraUserMeta): Pape
       add(box.extractedText, 'Box excerpt', box.page);
     }
   };
-  addFile(extra, extra.browserPdfId);
+  // Unversioned desktop marks are historical. They have no verified mapping to the current hash.
+  const unverified = doc.doc_kind === 'pdf' && doc.content_blake3 && !doc.browserStoredPdf;
+  const owner = extra.browserPdfId ?? (unverified ? ORIGINAL_PDF : undefined);
+  addFile(extra, owner === NO_PDF ? undefined : owner);
   for (const [id, file] of Object.entries(extra.otherPdfFiles ?? {})) {
     addFile(file, id);
   }
@@ -249,8 +253,9 @@ export function savedMatrixCells(doc: DocRecord, matrix: SynthesisMatrixPersiste
   const cells: PaperMatrixCell[] = [];
   for (const column of matrix.columns) {
     if (!column || typeof column.id !== 'string') continue;
-    const cell = row[column.id];
-    if (typeof cell?.value !== 'string' || placeholder(cell.value)) continue;
+    const saved = row[column.id];
+    if (typeof saved?.value !== 'string' || placeholder(saved.value)) continue;
+    const cell = withHighlightSource(saved);
     const status = cell.verified === true ? 'Verified matrix'
       : cell.autoExtracted === false ? 'Unchecked matrix' : 'Matrix suggestion';
     const fromModel = cell.fillMethod === 'local-model' || cell.unverifiedModelAnswer;

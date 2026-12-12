@@ -36,6 +36,11 @@ pub fn build_annotation_report_entries(
                 continue;
             }
             let (loc_label, page_rect) = match &anchor.locator {
+                AnchorLocator::PdfRegion { page, .. } | AnchorLocator::PdfRect { page, .. }
+                    if !anchor.locator.matches_document_file(doc) =>
+                {
+                    (format!("Page {page} (earlier or unverified PDF)"), None)
+                }
                 AnchorLocator::PdfRegion { page, quads, .. } => {
                     let merged = quads.iter().copied().reduce(|a, b| a.union(&b));
                     (format!("Page {page}"), merged)

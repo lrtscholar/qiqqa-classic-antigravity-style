@@ -41,7 +41,7 @@ async function inspect(page: Page) {
   await expect(page.locator('#att-add')).toBeAttached();
 }
 
-async function setup(page: Page) {
+async function setup(page: Page, replacement = supplement) {
   await page.context().addInitScript(() => Object.defineProperty(navigator, 'locks', { value: undefined }));
   await boot(page);
   await page.locator('#hidden-file-picker').setInputFiles({
@@ -52,7 +52,7 @@ async function setup(page: Page) {
   await inspect(page);
   const [picker] = await Promise.all([page.waitForEvent('filechooser'), page.locator('#att-add').click()]);
   expect(original.length).toBe(supplement.length);
-  await picker.setFiles([file('original.pdf', original), file('supplement.pdf', supplement)]);
+  await picker.setFiles([file('original.pdf', original), file('supplement.pdf', replacement)]);
   await expect(page.locator('#status-toast')).toContainText('Added 2 files');
   await expect(page.locator('[data-att-primary]')).toHaveCount(1);
 }
@@ -128,9 +128,24 @@ async function papers(page: Page) {
   await expect(page.locator('[data-rp-open]').first()).toBeVisible();
 }
 
+async function copyReaderText(page: Page) {
+  // Exercise Reader's copy listener without writing to the system clipboard.
+  await layer(page).locator('span').first().evaluate((span) => {
+    const range = document.createRange();
+    range.selectNodeContents(span);
+    const selection = getSelection()!;
+    selection.removeAllRanges();
+    selection.addRange(range);
+    span.dispatchEvent(new ClipboardEvent('copy', { bubbles: true, cancelable: true }));
+    selection.removeAllRanges();
+  });
+}
+
 async function underline(page: Page, id: string, n: number) {
-  await clickToolbarButton(page, '#pr-tool-hl');
-  await page.locator('[data-markup-style=underline]').click();
+  const button = page.locator('[data-markup-style=underline]');
+  // The tool persists between files. Clicking an active highlighter opens its colour menu.
+  if (!await button.isVisible()) await clickToolbarButton(page, '#pr-tool-hl');
+  await button.click();
   const span = page.locator('[data-pdf-text-layer="' + n + '"] span').first();
   await page.locator('#pr-stage [data-page-sheet="' + n + '"]').scrollIntoViewIfNeeded();
   await expect(span).toBeVisible();
@@ -341,16 +356,7 @@ test('a Reader clip keeps its PDF through a swap and can become Evidence when th
   const before = await saved(page);
   await page.locator('#att-p-open').click();
   await expect(layer(page)).toContainText(originalText);
-  // Exercise Reader's copy listener without writing to the system clipboard.
-  await layer(page).locator('span').first().evaluate((span) => {
-    const range = document.createRange();
-    range.selectNodeContents(span);
-    const selection = getSelection()!;
-    selection.removeAllRanges();
-    selection.addRange(range);
-    span.dispatchEvent(new ClipboardEvent('copy', { bubbles: true, cancelable: true }));
-    selection.removeAllRanges();
-  });
+  await copyReaderText(page);
   const clips = () => page.evaluate(() => JSON.parse(localStorage.getItem('folio_clip_stack_v1') || '{}').clips);
   await expect.poll(clips).toEqual([expect.objectContaining({ sourceDocId: before.id, sourcePdfId: before.fileId,
     sourceLibraryId: 'default', page: 1, text: originalText })]);
@@ -529,5 +535,257 @@ test('stale primary and attachment edits cannot replace a concurrent swap', asyn
   await stale.locator('#att-p-open').click();
   await expect(layer(stale)).toContainText(supplementText, { timeout: 15000 });
   await peer.close();
+  expect(pageErrors).toEqual([]);
+});
+
+// A legitimate correction may contain the same sentence at the same position.
+// Keep the text layer identical and change the file bytes after the EOF marker.
+const correction = Buffer.concat([original, Buffer.from('\n% corrected edition\n')]);
+
+test('an edited reading note gains a verified page and keeps that file after replacement', async ({ page, pageErrors }) => {
+  await setup(page);
+  const before = await saved(page);
+  await papers(page);
+  await page.locator('[data-rp-detail] [data-rp-note]').click();
+  const form = page.locator('#rs-editor form');
+  await form.locator('[name=text]').fill('Method belongs to the original study');
+  await form.getByRole('button', { name: 'Save evidence' }).click();
+  await expect(form).toHaveCount(0);
+  await page.locator('[data-section-nav=evidence]').click();
+  const item = page.locator('[data-evidence]');
+  await item.locator('[data-act=edit]').click();
+  await form.locator('[name=page]').fill('1');
+  await form.getByRole('button', { name: 'Save changes' }).click();
+  await expect(form).toHaveCount(0);
+  await expect(item.locator('[data-act=source]')).toBeVisible();
+  const entry = () => page.evaluate(() =>
+    JSON.parse(localStorage.getItem('folio_research_projects_v1')!).libraries[0].projects[0].evidence[0]);
+  expect(await entry()).toMatchObject({ pdfId: before.fileId, page: 1 });
+  await page.reload();
+  await expect(page.locator('#status-toast')).toContainText('Loaded 1 reference');
+  await papers(page);
+  await page.locator('[data-section-nav=evidence]').click();
+  await item.locator('[data-act=source]').click();
+  await expect(layer(page)).toContainText(originalText);
+  await inspect(page);
+  await promote(page);
+  await expect(page.locator('#status-toast')).toContainText('now the primary file');
+  await papers(page);
+  await page.locator('[data-section-nav=evidence]').click();
+  await item.locator('[data-act=edit]').click();
+  await form.locator('[name=interpretation]').fill('Check this against the previous version');
+  await form.getByRole('button', { name: 'Save changes' }).click();
+  await expect(form).toHaveCount(0);
+  await expect(item).toContainText('different PDF');
+  await expect(item.locator('[data-act=source]')).toHaveCount(0);
+  expect(await entry()).toMatchObject({ pdfId: before.fileId, page: 1 });
+  expect(pageErrors).toEqual([]);
+});
+
+test('adding a page to an open note rejects a missed peer promotion and keeps the draft', async ({ page, pageErrors }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(window, 'BroadcastChannel', { value: undefined });
+    window.addEventListener('storage', (event) => event.stopImmediatePropagation(), true);
+  });
+  await setup(page);
+  const peer = await otherWindow(page, pageErrors);
+  await papers(page);
+  await page.locator('[data-rp-detail] [data-rp-note]').click();
+  const form = page.locator('#rs-editor form');
+  await form.locator('[name=text]').fill('Paper note');
+  await form.getByRole('button', { name: 'Save evidence' }).click();
+  await expect(form).toHaveCount(0);
+  await page.locator('[data-section-nav=evidence]').click();
+  await page.locator('[data-evidence] [data-act=edit]').click();
+  await form.locator('[name=text]').fill('Still editing my original note');
+  await form.locator('[name=page]').fill('1');
+  await promote(peer);
+  await expect(peer.locator('#status-toast')).toContainText('now the primary file');
+  await form.getByRole('button', { name: 'Save changes' }).click();
+  await expect(form).toContainText('Could not save');
+  await expect(form.locator('[name=text]')).toHaveValue('Still editing my original note');
+  const stored = await page.evaluate(() =>
+    JSON.parse(localStorage.getItem('folio_research_projects_v1')!).libraries[0].projects[0].evidence[0]);
+  expect(stored.text).toBe('Paper note');
+  expect(stored.page).toBeUndefined();
+  await peer.close();
+  expect(pageErrors).toEqual([]);
+});
+
+test('repeated words retain the other PDF’s Matrix line when a highlight is erased', async ({ page, pageErrors }) => {
+  await setup(page, correction);
+  const before = await saved(page);
+  const metric = () => page.evaluate((id) =>
+    JSON.parse(localStorage.getItem('folio_synthesis_matrix_v7') || '{}').cells?.[id]?.metric, before.id);
+  await page.locator('#att-p-open').click();
+  await expect(layer(page)).toContainText(originalText);
+  await underline(page, before.id, 1);
+  const first = (await details(page, before.id)).highlights[0].id;
+  await expect.poll(metric).toMatchObject({ contributors: [{ pdfId: before.fileId, annotationId: first }] });
+  const originalLine = (await metric()).value;
+  await papers(page);
+  await page.locator('[data-rp-section=annotations]').click();
+  await page.locator('[data-rp-capture]').first().click();
+  await page.locator('#rs-editor form').getByRole('button', { name: 'Save evidence' }).click();
+  await expect(page.locator('#rs-editor')).toHaveCount(0);
+  await page.locator('[data-section-nav=evidence]').click();
+  await page.locator('[data-act=source]').click();
+  await expect(page.locator('.pdf-evidence-rect').first()).toBeVisible();
+  await inspect(page);
+  await promote(page);
+  await expect(page.locator('#status-toast')).toContainText('now the primary file');
+  const corrected = await saved(page);
+  expect(corrected.fileId).not.toBe(before.fileId);
+  await page.locator('#att-p-open').click();
+  await expect(layer(page)).toContainText(originalText);
+  await expect(page.locator('.pdf-mark-underline, .pdf-evidence-rect')).toHaveCount(0);
+  await underline(page, before.id, 1);
+  const second = (await details(page, before.id)).highlights[0].id;
+  await expect.poll(metric).toMatchObject({ value: originalLine, contributors: [
+    { pdfId: before.fileId, annotationId: first }, { pdfId: corrected.fileId, annotationId: second },
+  ] });
+  await page.locator('#pr-hl-eraser').click();
+  await page.locator('.pdf-mark-underline').first().click();
+  await expect(page.locator('.pdf-mark-underline')).toHaveCount(0);
+  await expect.poll(metric).toMatchObject({
+    value: originalLine, contributors: [{ pdfId: before.fileId, annotationId: first }],
+  });
+  await inspect(page);
+  await promote(page);
+  await expect(page.locator('#status-toast')).toContainText('now the primary file');
+  await page.reload();
+  await expect(page.locator('#status-toast')).toContainText('Loaded 1 reference');
+  expect((await metric()).value).toBe(originalLine);
+  await papers(page);
+  await page.locator('[data-rp-section=matrix]').click();
+  await expect(page.locator('.rs-papers-source').first()).toContainText(originalText);
+  await page.locator('[data-rp-matrix]').click();
+  await page.locator('[data-sm-src-doc="' + before.id + '"]').first().click();
+  await expect(page.locator('.pdf-evidence-rect').first()).toBeVisible();
+  await expect(page.locator('.pdf-mark-underline').first()).toBeVisible();
+  const peer = await otherWindow(page, pageErrors);
+  await promote(peer);
+  await expect(peer.locator('#status-toast')).toContainText('now the primary file');
+  await expect(page.locator('#pr-root-focus')).toHaveAttribute('data-clip-pdf', corrected.fileId);
+  await expect(layer(page)).toContainText(originalText);
+  await expect(page.locator('.pdf-mark-underline, .pdf-evidence-rect')).toHaveCount(0);
+  await peer.close();
+  await papers(page);
+  await page.locator('[data-rp-section=matrix]').click();
+  await expect(page.locator('.rs-papers-source').first()).toContainText('different PDF');
+  await page.locator('[data-rp-matrix]').click();
+  const field = page.locator('[data-sm-doc="' + before.id + '"][data-sm-col=metric]');
+  await expect(page.locator('[data-sm-src-unavailable]')).toBeVisible();
+  await field.fill('My own interpretation.');
+  await expect(page.locator('[data-sm-src-unavailable], [data-sm-src-doc]')).toHaveCount(0);
+  await expect.poll(metric).toMatchObject({ value: 'My own interpretation.' });
+  expect((await metric()).contributors).toBeUndefined();
+  expect(pageErrors).toEqual([]);
+});
+
+test('native primary replacement opens its actual bytes and restores only that file’s marks', async ({ page, pageErrors }) => {
+  const id = 'paper-native';
+  const hashA = 'a'.repeat(64), hashB = 'b'.repeat(64);
+  const pdfId = 'blake3-' + hashA;
+  const files = { [hashA]: original.toString('base64'), [hashB]: supplement.toString('base64') };
+  await page.route('http://studio-pdf.localhost/**', (route) => {
+    const hash = new URL(route.request().url()).pathname.slice(1, -4);
+    return route.fulfill({
+      headers: { 'access-control-allow-origin': '*' }, contentType: 'application/pdf',
+      body: Buffer.from(files[hash], 'base64'),
+    });
+  });
+  // Simulate only the local commands used by the Reader and Attachments. Boot and
+  // reopen keep the document ID, while Get PDF and Set primary use the actual hash.
+  await page.addInitScript(({ id, title, files, hashA, hashB }) => {
+    const library = { id: 'library-native', title: 'Desktop library', watch_folders: [] };
+    const doc = {
+      id, title, library_id: library.id, doc_kind: 'pdf', content_blake3: sessionStorage.getItem('primary') || hashA,
+      authors_display: 'Example', year: 2000, venue: '', citekey: 'Example2000', rating: 0, reading_stage: 'Unread',
+      page_or_spine_cnt: 1, abstract_text: '',
+    };
+    const attachment = () => {
+      const content_blake3 = doc.content_blake3 === hashA ? hashB : hashA;
+      const name = content_blake3 === hashA ? 'original' : 'supplement';
+      return {
+        id: name, kind: 'stored', doc_id: id, library_id: library.id, content_blake3, title: name,
+        file_name: name + '.pdf', ext: 'pdf', size_bytes: 600, mime: 'application/pdf', highlights: [],
+      };
+    };
+    Object.defineProperty(window, '__TAURI_EVENT_PLUGIN_INTERNALS__', { value: { unregisterListener() {} } });
+    Object.defineProperty(window, '__TAURI_INTERNALS__', { value: {
+      metadata: { currentWindow: { label: 'main' }, currentWebview: { label: 'main', windowLabel: 'main' } },
+      transformCallback: () => 1,
+      invoke: async (cmd: string, args: {
+        attachmentId?: string;
+        blake3: string;
+        expected?: { doc_id: string; library_id: string; previous_blake3: string; next_blake3: string };
+      }) => {
+        if (cmd === 'bootstrap_library_state') return {
+          active_library_id: library.id, libraries: [library], documents: [{ document: { ...doc }, tags: [] }],
+          notebooks: [], default_notebook_id: 'notes', due_cards: [],
+        };
+        if (cmd === 'get_attachment_index') return { attachments: [attachment()], primary_bytes: { [id]: 600 } };
+        if (cmd === 'list_doc_attachments') return [{ attachment: attachment(), exists: true }];
+        if (cmd === 'set_attachment_primary' && args.attachmentId === attachment().id) {
+          const expected = args.expected;
+          if (!expected || expected.library_id !== library.id || expected.doc_id !== id ||
+              expected.previous_blake3 !== doc.content_blake3 || expected.next_blake3 !== attachment().content_blake3) {
+            throw new Error('The files changed.');
+          }
+          doc.content_blake3 = attachment().content_blake3;
+          sessionStorage.setItem('primary', doc.content_blake3);
+          return { ...doc };
+        }
+        if (cmd === 'read_cas_blob_base64') return files[args.blake3];
+        if (cmd === 'add_document_annotation') sessionStorage.setItem('annotation', JSON.stringify(args));
+        return null;
+      },
+    } });
+  }, { id, title, files, hashA, hashB });
+  await boot(page);
+  await expect(page.locator('#status-toast')).toContainText('Vault hydrated');
+  await inspect(page);
+  await page.locator('#att-p-open').click();
+  await expect(layer(page)).toContainText(originalText);
+  await copyReaderText(page);
+  const clips = () => page.evaluate(() => JSON.parse(localStorage.getItem('folio_clip_stack_v1') || '{}').clips);
+  await expect.poll(clips).toEqual([expect.objectContaining({
+    sourceDocId: id, sourceLibraryId: 'library-native', sourcePdfId: pdfId, text: originalText,
+  })]);
+  await underline(page, id, 1);
+  const annotation = await page.evaluate(() => JSON.parse(sessionStorage.getItem('annotation') || '{}'));
+  expect(annotation).toMatchObject({ expectedBlake3: hashA, quote: originalText, page: 1 });
+  expect(annotation.quads[0].w).toBeGreaterThan(0);
+  await inspect(page);
+  await promote(page);
+  await expect(page.locator('.att-row.is-primary')).toContainText('supplement.pdf');
+  for (const cold of [false, true]) {
+    if (cold) {
+      await page.reload();
+      await expect(page.locator('#status-toast')).toContainText('Vault hydrated');
+    }
+    await papers(page);
+    await page.locator('[data-rp-section=annotations]').click();
+    const archived = page.locator('.rs-papers-source').filter({ hasText: originalText });
+    await expect(archived).toContainText('different PDF');
+    await expect(archived.locator('[data-rp-page], [data-rp-capture]')).toHaveCount(0);
+    await page.locator('[data-rp-open]').first().click();
+    await expect(layer(page)).toContainText(supplementText);
+    await expect(page.locator('.pdf-mark-underline')).toHaveCount(0);
+  }
+  await papers(page);
+  await page.locator('[data-section-nav=evidence]').click();
+  await page.locator('[data-clip-import]').click();
+  await expect(page.locator('#rs-clip-picker [data-clip]').filter({ hasText: originalText })).toBeDisabled();
+  await page.keyboard.press('Escape');
+  await inspect(page);
+  await promote(page);
+  await expect(page.locator('.att-row.is-primary')).toContainText('original.pdf');
+  await papers(page);
+  await page.locator('[data-rp-section=annotations]').click();
+  await page.locator('[data-rp-page="1"]').click();
+  await expect(layer(page)).toContainText(originalText);
+  await expect(page.locator('.pdf-mark-underline').first()).toBeVisible();
   expect(pageErrors).toEqual([]);
 });

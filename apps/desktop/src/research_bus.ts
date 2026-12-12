@@ -9,14 +9,13 @@ import { activePdfId } from './pdf_file_details';
 // to the exact PDF page and bounding box.
 
 import type { DocRecord, SrsCardItem } from './bridge';
-import { loadSynthesisMatrixState, saveSynthesisMatrixState, setSynthesisCellValue } from './research_power_tools';
+import { syncMatrixHighlight } from './matrix_store';
 import {
   buildResearchSnapshot,
   diffResearchSnapshots,
   matrixColumnForLabel,
   parseProvenanceUrl,
   provenanceUrl,
-  removeBulletFromCell,
   citationStores,
   renameSuiteCitations,
   type Provenance,
@@ -33,7 +32,6 @@ import { editKnowledgeRecord } from './knowledge_store_lock';
 import { editWritingRecord } from './writing_store_lock';
 import { sourceLocator } from './research_project';
 import { isChapterSource } from './source_metadata';
-import { authoredSpans, changedMatrixCell } from './matrix_authorship';
 
 const BUS_KEY = 'folio_research_bus_v1';
 
@@ -251,28 +249,21 @@ async function propagate(events: ResearchEvent[], previous: ResearchSnapshot, li
 
   for (const ev of events) {
     const targets: string[] = [];
-    if (ev.type === 'highlight.added' && rules.matrix) {
+    if (rules.matrix && (ev.type === 'highlight.added' || ev.type === 'highlight.edited' || ev.type === 'highlight.removed')) {
+      const { docId, annotationId, pdfId, page } = ev.prov;
+      const old = annotationId && previous[docId]?.highlights[annotationId];
       const col = matrixColumnForLabel(ev.label);
-      if (col && ev.text.trim()) {
-        const result = await setSynthesisCellValue(ev.prov.docId, col, `${ev.text.trim()} (${location(ev.prov)})`, true, libraryId);
+      const oldCol = old && matrixColumnForLabel(old.label);
+      const quote = ev.text.trim();
+      const changed = ev.type !== 'highlight.edited' || !old || old.text !== ev.text || old.page !== page || col !== oldCol;
+      if (changed && annotationId && (col || oldCol)) {
+        const next = col && quote && ev.type !== 'highlight.removed'
+          ? { column: col, page, quote, line: quote.replace(/[\r\n]+/g, ' ') + ' (' + location(ev.prov) + ')' }
+          : undefined;
+        const result = await syncMatrixHighlight(libraryId, docId, { annotationId, pdfId }, next);
         if (ctx.getLibraryId() !== libraryId) return;
-        if (result === 'saved') targets.push(`Synthesis Matrix · ${col}`);
-      }
-    }
-    if (ev.type === 'highlight.removed' && rules.matrix) {
-      const col = matrixColumnForLabel(ev.label);
-      if (col) {
-        const st = loadSynthesisMatrixState(libraryId);
-        const cell = st.cells[ev.prov.docId]?.[col];
-        if (cell) {
-          const nextVal = removeBulletFromCell(cell.value, `${ev.text.trim()} (${location(ev.prov)})`, authoredSpans(cell, libraryId));
-          if (nextVal !== cell.value) {
-            st.cells[ev.prov.docId][col] = changedMatrixCell(cell, nextVal, libraryId, false);
-            const result = await saveSynthesisMatrixState(st);
-            if (ctx.getLibraryId() !== libraryId) return;
-            if (result === 'saved') targets.push(`Synthesis Matrix · ${col}`);
-          }
-        }
+        if (result === 'saved') targets.push(`Synthesis Matrix · ${col || oldCol}`);
+        else if (result !== 'unchanged') ctx.onToast('The highlight could not update the Matrix. Review the saved cell.');
       }
     }
     if (ev.type === 'highlight.added' && rules.anki && ev.text.trim().length > 12) {

@@ -383,7 +383,7 @@ export function openDocInReader(docId: string, page?: number, targetLocation?: D
   } else if (targetLocation) {
     existing.location = targetLocation;
   }
-  if (doc?.browserStoredPdf) {
+  if (doc && activePdfId(doc)) {
     const reader = state.readerStateByTab[existing.id] ??= createDefaultPdfReaderTabState(state.qConfig.isNovice);
     // A pending page jump is tied to the file that the source view displayed.
     reader.requestedPdfId = page ? activePdfId(doc) : undefined;

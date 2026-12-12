@@ -105,7 +105,8 @@ export function applySafeEpubHighlights(
               ctx.onToast('Saved EPUB highlight note & tags');
             },
             onSendMatrixSlot: async (colId, colName) => {
-              if (await setSynthesisCellValue(ctx.doc.id, colId, `[ch.${hl.page}] ${hl.text}`, true, ctx.libraryId) !== 'saved') return;
+              const passage = { page: hl.page, quote: hl.text };
+              if (await setSynthesisCellValue(ctx.doc.id, colId, `[ch.${hl.page}] ${hl.text}`, true, ctx.libraryId, passage) !== 'saved') return;
               ctx.onToast(`Saved passage to Synthesis Matrix → "${colName}" (✓ Verified)`);
             },
             onMakeCard: () =>
@@ -221,6 +222,7 @@ export function openCameraActionChooserDialog(
     const isTable = snap.tableRows.length > 1 && snap.tableRows.some((r) => r.length > 1);
     emitReaderClip(
       makeReaderClip(doc, false, isTable ? tsvText : rawText, page, isTable ? 'table' : 'image', {
+        sourceLibraryId: ctx.libraryId,
         imageDataUrl: snap.imageDataUrl || undefined,
         tableRows: isTable ? snap.tableRows : undefined,
       })

@@ -70,6 +70,7 @@ impl StudioEngine {
                             library_id: library_id.to_string(),
                             target_id: doc.id.clone(),
                             locator: AnchorLocator::PdfRect {
+                                content_blake3: doc.content_blake3.clone(),
                                 page: link.source_page,
                                 rect: NormRect::new(0.1, 0.1, 0.8, 0.05),
                                 region_type: "smart_jump_src".into(),
@@ -83,6 +84,7 @@ impl StudioEngine {
                             library_id: library_id.to_string(),
                             target_id: doc.id.clone(),
                             locator: AnchorLocator::PdfRect {
+                                content_blake3: doc.content_blake3.clone(),
                                 page: link.target_page,
                                 rect: NormRect::new(0.08, 0.1, 0.84, 0.35),
                                 region_type: link.kind.to_lowercase(),
