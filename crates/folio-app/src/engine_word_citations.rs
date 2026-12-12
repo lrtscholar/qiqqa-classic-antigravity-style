@@ -383,6 +383,19 @@ mod tests {
     }
 
     #[test]
+    fn oversized_docx_is_rejected_at_the_file_boundary() {
+        let dir = tempfile::tempdir().unwrap();
+        let engine = StudioEngine::open(dir.path()).unwrap();
+        let path = dir.path().join("oversize.docx");
+        std::fs::File::create(&path)
+            .unwrap()
+            .set_len(64 * 1024 * 1024 + 1)
+            .unwrap();
+        let error = engine.import_word_docx_file(&path).unwrap_err();
+        assert!(error.to_string().contains("64 MB"));
+    }
+
+    #[test]
     fn docx_round_trip_respects_protected_tokens_and_first_use() {
         let dir = tempfile::tempdir().unwrap();
         let mut engine = StudioEngine::open(dir.path()).unwrap();
@@ -431,6 +444,7 @@ mod tests {
             .export_word_docx_selected(&lib, &document, &plan, true, &path)
             .unwrap();
         let imported = engine.import_word_docx_file(&path).unwrap();
+        assert_eq!(imported.title, document.title);
         let flat = |i| match &imported.blocks[i] {
             WordBlock::Heading { text, .. }
             | WordBlock::Paragraph { text, .. }

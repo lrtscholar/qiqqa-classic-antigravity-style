@@ -159,13 +159,7 @@ impl StudioEngine {
 
     /// Imports a Microsoft Word `.docx` file from disk into an editable [`WordDocumentModel`].
     pub fn import_word_docx_file(&self, path: impl AsRef<Path>) -> Result<WordDocumentModel> {
-        let p = path.as_ref();
-        let fallback_title = p
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or("Untitled Document");
-        let bytes = fs::read(p)?;
-        Ok(import_docx_bytes(&bytes, fallback_title)?)
+        Ok(import_docx_file(path)?)
     }
 
     /// Exports an editable [`WordDocumentModel`] to a real `.docx` file on disk, optionally

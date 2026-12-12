@@ -72,7 +72,7 @@ use folio_notes::{build_graph_edges_for_note, extract_note_semantics};
 use folio_office::{
     SpreadsheetCell, SpreadsheetSheet, SpreadsheetWorkbook, WordBlock, WordDocumentModel,
     evaluate_workbook, export_docx_bytes, export_sheet_csv, export_xlsx_bytes, import_csv_text,
-    import_docx_bytes, import_xlsx_bytes,
+    import_docx_file, import_xlsx_bytes,
 };
 use folio_pdf::{
     FallbackTileRenderer, PdfVectorStroke, detect_smart_jump_links, export_ink_notebook_pdf,
