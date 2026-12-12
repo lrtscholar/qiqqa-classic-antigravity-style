@@ -51,6 +51,17 @@ class Control extends MiniElement {
   get textContent() { return super.textContent; }
   set textContent(value: string) { this.childNodes = [new MiniNode(value)]; }
   setAttribute(name: string, value: string) { this.attrs.set(name, value); }
+  set id(value: string) { this.setAttribute('id', value); }
+  appendChild(child: Control) {
+    child.parentElement = this;
+    this.childNodes.push(child);
+  }
+  remove() {
+    const parent = this.parentElement;
+    if (parent) parent.childNodes = parent.childNodes.filter(node => node !== this);
+    this.parentElement = null;
+    this.isConnected = false;
+  }
   addEventListener(name: string, cb: (e: object) => void) { this.handlers.set(name, cb); }
   focus() { this.focused = true; }
   fire(name = 'click', key = '') {
@@ -74,21 +85,45 @@ function fixture(initial = '') {
     }) },
   };
   const browser = {} as BrowserModule;
+  const body = new Control(parseHtml('<body><main id="app"><aside>Private Reader annotation</aside><section id="web-host"></section></main></body>').children[0]);
+  const host = body.querySelector('#web-host') as Control;
+  const classes = new Set<string>();
+  const print = {
+    pages: [] as Control[], signals: true, failed: false, warnings: [] as string[],
+    listeners: new Set<() => void>(), timers: [] as (() => void)[],
+    inPrintMode: () => classes.has('sw-printing'),
+  };
+  const document = {
+    body, getElementById: (id: string) => body.querySelector('#' + id),
+    documentElement: { classList: { add: (c: string) => classes.add(c), remove: (c: string) => classes.delete(c) } },
+    createElement: (tag: string) => new Control(new MiniElement(tag, new Map())),
+  };
   script.runInNewContext({
-    exports: browser, require: (id: string) => dependencies[id], URL, window: { print: () => actions.push('print') },
+    exports: browser, require: (id: string) => dependencies[id], URL, document,
+    window: {
+      addEventListener: (e: string, fn: () => void) => e === 'afterprint' && print.listeners.add(fn),
+      removeEventListener: (e: string, fn: () => void) => e === 'afterprint' && print.listeners.delete(fn),
+      setTimeout: (fn: () => void) => print.timers.push(fn),
+      print() {
+        actions.push('print');
+        const page = document.getElementById('sw-print-root');
+        if (page instanceof Control && page.parentElement === body && print.inPrintMode()) print.pages.push(page);
+        if (print.failed) throw new Error('No print dialog');
+        if (print.signals) for (const listener of print.listeners) listener();
+      },
+    },
   });
-  const host = new Control(parseHtml('<main></main>').children[0]);
   const state = browser.createDefaultWebBrowserState(initial);
   const mount = () => browser.renderQiqqaWebBrowserView(host as unknown as HTMLElement, state,
     () => assert.fail('unexpected shell redraw'), (r) => imports.push(r),
-    (ident) => actions.push(ident ?? 'review'), (msg) => assert.fail(msg));
+    (ident) => actions.push(ident ?? 'review'), (msg) => print.failed ? print.warnings.push(msg) : assert.fail(msg));
   const get = (selector: string) => {
     const result = host.querySelector(selector);
     assert.ok(result instanceof Control, selector);
     return result;
   };
   mount();
-  return { get, host, mount, state, requests, urls, imports, actions };
+  return { get, host, mount, state, requests, urls, imports, actions, document, print, browser };
 }
 
 test('query and address have distinct actions, a live destination and no automatic requests', () => {
@@ -125,8 +160,9 @@ test('query and address have distinct actions, a live destination and no automat
   get('#web-open-ext').fire();
   assert.deepEqual(urls, [custom, custom, generated]);
   get('#web-grab-doi').fire();
+  assert.equal(get('#web-print').disabled, true);
   get('#web-print').fire();
-  assert.deepEqual(actions, ['review', 'print']);
+  assert.deepEqual(actions, ['review']);
   assert.equal(requests.length, 0);
   get('#web-q-input').fire('keydown', 'Enter');
   assert.equal(requests[0].query, 'A & B / café');
@@ -229,4 +265,84 @@ test('no results and network failures have distinct states and support a retry',
   assert.match(get('#web-status').textContent, /could not be reached.*Try again/);
   assert.equal(get('#web-run-live').disabled, false);
   assert.deepEqual(imports, []);
+});
+
+test('repeated Reader commands restore the requested address while ordinary redraws retain edits', () => {
+  const { get, state, browser, mount, urls, requests } = fixture();
+  const lookup = () => {
+    browser.startReaderWebLookup(state, 'same word', 'dict');
+    mount();
+  };
+  lookup();
+  const requested = 'https://en.wiktionary.org/wiki/same%20word';
+  assert.equal(get('#web-url-input').value, requested);
+  get('#web-url-input').type('https://example.org/unrelated');
+  mount();
+  assert.equal(get('#web-target-name').textContent, 'Custom address');
+  assert.equal(get('#web-url-input').value, 'https://example.org/unrelated');
+  lookup();
+  assert.equal(get('#web-url-input').value, requested);
+  assert.equal(get('#web-reset').hidden, true);
+  get('#web-open-ext').fire();
+  assert.deepEqual(urls, [requested]);
+  assert.equal(requests.length, 0);
+});
+
+test('print snapshots contain only the displayed Crossref metadata and omit provisional citation keys', async () => {
+  const { get, requests, document, print, imports, mount } = fixture('A & B <study>');
+  get('#web-url-input').type('https://example.org/private');
+  get('#web-run-live').fire();
+  assert.equal(get('#web-print').disabled, true);
+  const candidates = Array.from({ length: 6 }, (_, i) => crossrefItemToCandidate({
+    title: [`${i + 1}. Research <img src=x> & ${'methods '.repeat(140)}`],
+    author: [{ family: 'Researcher' }], 'container-title': ['Journal of Methods'],
+  }, new Set()));
+  requests[0].resolve({ candidates, error: null });
+  await Promise.resolve();
+  const button = get('#web-print');
+  assert.equal(button.disabled, false);
+  assert.doesNotMatch(get('#web-records').textContent, /@researcher/);
+  button.fire();
+  assert.equal(print.pages.length, 1);
+  const page = print.pages[0];
+  assert.match(page.textContent, /6 records for “A & B <study>”/);
+  assert.equal(page.querySelectorAll('li').length, 6);
+  assert.equal(page.querySelectorAll('h2').at(-1)?.textContent, candidates[5].title);
+  assert.match(page.textContent, /Journal of Methods/);
+  assert.doesNotMatch(page.textContent, /Private Reader|example.org|Web address|Add to library|@researcher/);
+  assert.equal(page.querySelector('img, button, input, select'), null);
+  assert.equal(document.getElementById('sw-print-root'), null);
+  assert.equal(print.inPrintMode(), false);
+  assert.equal(print.listeners.size, 0);
+  assert.ok(document.body.textContent.includes('Private Reader annotation'));
+  get('[data-web-import=5]').fire();
+  assert.deepEqual(imports, [candidates[5]]);
+  mount();
+  button.fire();
+  get('#web-q-input').type('next query');
+  assert.equal(get('#web-print').disabled, true);
+  get('#web-print').fire();
+  assert.equal(print.pages.length, 1);
+});
+
+test('print cleanup handles a webview without afterprint and a failed print dialog', async () => {
+  const { get, requests, document, print } = fixture('review');
+  get('#web-run-live').fire();
+  requests[0].resolve({ candidates: [crossrefItemToCandidate({ title: ['Study'] }, new Set())], error: null });
+  await Promise.resolve();
+  print.signals = false;
+  get('#web-print').fire();
+  assert.equal(print.inPrintMode(), true);
+  get('#web-print').fire();
+  assert.equal(print.pages.length, 1);
+  print.timers.shift()!();
+  assert.equal(document.getElementById('sw-print-root'), null);
+  assert.equal(print.inPrintMode(), false);
+  assert.equal(print.listeners.size, 0);
+  print.failed = true;
+  get('#web-print').fire();
+  assert.match(print.warnings[0], /Could not open print preview/);
+  assert.equal(document.getElementById('sw-print-root'), null);
+  assert.equal(print.inPrintMode(), false);
+  assert.equal(print.listeners.size, 0);
 });

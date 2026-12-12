@@ -13,6 +13,7 @@ import { activePdfId, pdfRevision } from './pdf_file_details';
 import type { DockTab } from './qiqqa_dock_layout';
 import { openSpeedReadModal } from './qiqqa_incite_sniffer_config';
 import { createDefaultPdfReaderTabState, renderQiqqaReaderView } from './qiqqa_reader';
+import { startReaderWebLookup } from './qiqqa_web_browser';
 import { withSuite } from './suite_loader';
 import { lookupIdentifier } from './identifier_lookup_ui';
 import { describeImport, importParsedRecords } from './library_import';
@@ -145,8 +146,7 @@ export function renderQiqqaReaderTab(container: HTMLElement, tab: DockTab) {
     onOpenSniffer: (d, initialQuery) => shell.openSnifferForDoc({ doc: d, libraryId, initialQuery }),
     onAutoFindBibtex: (d) => void shell.handleEnrichDoi(d),
     onOpenWebSearch: (query, engine) => {
-      state.webState.searchQuery = query;
-      if (engine) state.webState.activeTabId = engine;
+      startReaderWebLookup(state.webState, query, engine);
       shell.openToolMdiTab('web', 'Web Browser', 'globe');
     },
     onSearchLibrary: (query) => {

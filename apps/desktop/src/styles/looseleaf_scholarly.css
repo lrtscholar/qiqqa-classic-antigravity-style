@@ -250,8 +250,36 @@
 @media (forced-colors: active) {
   .sw-tabs button[aria-selected="true"] { outline: 2px solid Highlight; outline-offset: -2px; }
 }
+/* Only the explicit Print results action isolates the page. A temporary
+   sibling of the dock can paginate independently of its fixed-height panes. */
+#sw-print-root { display: none; }
 @media print {
+  /* Keep custom addresses and proxy settings off ordinary window printouts too. */
   .sw-index, .sw-slip, .sw-actions, .sw-search, .sw-records button { display: none; }
   .scholarly-web, .sw-desk, .sw-paper { display: block; height: auto; overflow: visible; padding: 0; }
   .sw-records li { break-inside: avoid; }
+  html.sw-printing,
+  html.sw-printing body,
+  html.sw-printing #sw-print-root {
+    display: block;
+    width: auto;
+    height: auto;
+    max-height: none;
+    overflow: visible;
+    padding: 0;
+    margin: 0;
+    color-scheme: light;
+    color: #000;
+    background: #fff;
+  }
+  html.sw-printing body > :not(#sw-print-root) { display: none !important; }
+  #sw-print-root {
+    font: 11pt/1.45 system-ui, sans-serif;
+    overflow-wrap: anywhere;
+  }
+  #sw-print-root h1 { margin: 0; font-size: 16pt; }
+  #sw-print-root h2 { margin: 0; font-size: 12pt; }
+  #sw-print-root p { margin: .2em 0; color: inherit; font-size: inherit; }
+  #sw-print-root ol { padding-inline-start: 1.8em; }
+  #sw-print-root li { break-inside: avoid; margin-block: 1em; }
 }
