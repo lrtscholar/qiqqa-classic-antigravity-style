@@ -1,0 +1,178 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import type { DocRecord } from '../../src/bridge.ts';
+import { SEED_DOCUMENTS } from '../../src/data.ts';
+import { resetLocalStoreForTests } from '../../src/local_store.ts';
+import { appendToWriterProManuscript, appendWriterMarkdown } from '../../src/office_clip_target.ts';
+import { buildWriterDocx, citationClustersOf } from '../../src/office_docx.ts';
+import { createDefaultState, loadState, saveState } from '../../src/office_state.ts';
+import { buildWriterLatex, extractCitedKeysInOrder, renderRichScholarlyMarkdown } from '../../src/office_writer_core.ts';
+import { readZip } from '../../src/ooxml_zip.ts';
+import { renderWritingPreview } from '../../src/research_writing.ts';
+import {
+  analyzeDraft, argumentPlan, evidenceMarkdown, markdownForNotes, sourceInsertionPoint, writingCatalog, writingCitation,
+} from '../../src/research_writing_core.ts';
+import { writingCitations } from '../../src/writing_citations.ts';
+
+function paper(id: string, citekey: string, title: string, authors: string): DocRecord {
+  return { ...SEED_DOCUMENTS[0], id, citekey, title, authors_display: authors, doi: null, venue: '', year: 2020 };
+}
+const docs = [paper('first-record', 'SourceA', 'First article', 'First, J.'),
+  paper('second-record', 'SourceB', 'Second article', 'Second, S.')];
+const sourceLines = [
+  'First [@SourceA] [@sourceb]. Again [@SourceA,@SourceB] and [@SOURCEB; @sourceb].',
+  'Contact team@SourceA.org or read \\@SourceA and \\[@SourceA] literally.',
+  '`@example` and [link](https://example.test/@SourceA) and $x @formula$.',
+  '```ts', 'const text = "[@example]";', '```',
+  '    @indented', '~~~', '[@fenced]', '~~~', 'Then **[@SourceA]**.',
+];
+
+test('Writing, Writer, and the Word export share offsets and source identities for real citation tokens only', async () => {
+  const md = sourceLines.join('\r\n');
+  const cites = writingCitations(md);
+  assert.deepEqual(cites.map((c) => md.slice(c.start, c.end)), [
+    '@SourceA', '@sourceb', '@SourceA', '@SourceB', '@SOURCEB', '@sourceb', '@SourceA',
+  ]);
+  const review = analyzeDraft(md, writingCatalog(docs));
+  assert.deepEqual(review.issues, []);
+  assert.deepEqual([...review.citedIds], docs.map((d) => d.id));
+  assert.equal(review.mentions.get(docs[1].id)?.length, 4);
+  assert.deepEqual(extractCitedKeysInOrder(md), ['SourceA', 'sourceb', 'SourceB', 'SOURCEB']);
+  assert.deepEqual(citationClustersOf(md), [['SourceA'], ['sourceb'], ['SourceA', 'SourceB'], ['SOURCEB', 'sourceb'], ['SourceA']]);
+  const rendered = renderRichScholarlyMarkdown(md, 'ieee', docs, []);
+  assert.match(rendered.bodyHtml, /First \[1\] \[2\]\. Again \[1, 2\] and \[2\]\./);
+  assert.match(rendered.bodyHtml, /team@SourceA\.org or read @SourceA and \[@SourceA\] literally/);
+  assert.match(rendered.bodyHtml, /<code>@example<\/code>/);
+  assert.match(rendered.bodyHtml, /const text = &quot;\[@example\]&quot;/);
+  assert.match(rendered.bodyHtml, /<strong>\[1\]<\/strong>/);
+  assert.deepEqual(rendered.orderedEntries.map((e) => e.docId), docs.map((d) => d.id));
+  assert.match(rendered.referencesHtml, /\[1\].*First article.*\[2\].*Second article/);
+  assert.doesNotMatch(rendered.referencesHtml, /example|formula|indented|fenced|@SourceA\.org/);
+
+  const writer = { ...createDefaultState([]).writer, bodyMarkdown: md, abstractText: '', citationStyle: 'ieee' as const,
+    marginComments: [], trackedChanges: [] };
+  const zip = await readZip(buildWriterDocx(writer, docs).bytes);
+  const document = new TextDecoder().decode(zip.get('word/document.xml'));
+  assert.match(document, /\[1, 2\]/);
+  assert.match(document, /team@SourceA\.org/);
+  assert.match(document, /@indented/);
+  assert.equal(document.match(/First article/g)?.length, 1);
+  assert.equal(document.match(/Second article/g)?.length, 1);
+  assert.doesNotMatch(document, /Reference not found/);
+  const latex = buildWriterLatex(writer, docs);
+  assert.match(latex, /\\cite\{SourceA,SourceB\}/);
+  assert.equal(latex.match(/\\bibitem\{SourceB\}/g)?.length, 1);
+  assert.ok(latex.includes('team@SourceA.org'));
+  assert.ok(!latex.includes('\\cite{example}') && !latex.includes('\\cite{indented}'));
+});
+
+test('unsupported suffixes stay literal in the destination and never resolve to a valid prefix', () => {
+  const md = 'Checking [@SourceA.v2] and [@SourceB+edition].';
+  const review = analyzeDraft(md, writingCatalog(docs));
+  assert.equal(review.issues.length, 2);
+  assert.equal(review.citedIds.size, 0);
+  assert.deepEqual(extractCitedKeysInOrder(md), []);
+  const destination = renderRichScholarlyMarkdown(md, 'ieee', docs, []);
+  assert.ok(destination.bodyHtml.includes(md));
+  assert.equal(destination.orderedEntries.length, 0);
+});
+
+test('EPUB evidence labels the chapter, retains its reader position, and recognizes existing page-style locators', () => {
+  const book = { ...docs[0], doc_kind: 'epub_reflow' as const };
+  const catalog = writingCatalog([book, docs[1]]);
+  const capture = {
+    id: 'e', docId: book.id, kind: 'Reading note', text: 'Check this chapter.', page: 3,
+    stance: 'context' as const, claim: 'Notes', interpretation: '',
+  };
+  const chapter = '[@SourceA] (ch. 3)';
+  assert.equal(writingCitation(book, catalog, 3), chapter);
+  assert.equal(writingCitation({ ...book, doc_kind: 'epub_fixed' }, catalog, 3), chapter);
+  assert.ok(evidenceMarkdown(capture, catalog).endsWith(chapter));
+  assert.ok(argumentPlan('', [capture], catalog).includes(chapter));
+  assert.equal(sourceInsertionPoint(chapter, chapter.indexOf(']')), chapter.length);
+  for (const text of [chapter, '[@SourceA] (p. 3)']) {
+    const rendered = renderWritingPreview(text, catalog).toString();
+    assert.ok(rendered.includes(chapter));
+    assert.ok(rendered.includes('data-rw-page="3"'));
+    assert.equal(markdownForNotes(text, catalog), '[@SourceA] [ch. 3](folio://doc/first-record?page=3)');
+    assert.equal(analyzeDraft(`${text}. Next thought.`, catalog).paragraphs[0].lead, `${text}.`);
+  }
+  const pdfChapter = '[@SourceB] (ch. 3)';
+  assert.equal(markdownForNotes(pdfChapter, catalog), pdfChapter);
+  assert.equal(writingCitation(docs[1], catalog, 3), '[@SourceB] (p. 3)');
+});
+
+test('unique legacy aliases and document IDs match the same page and reference number in both editors', () => {
+  const record = { ...docs[0], legacyNativeCitekey: 'old-key' };
+  const catalog = writingCatalog([record]);
+  const md = '[@old-key] (p. 45), [@first-record] (p. 1), [@SourceA].';
+  assert.equal(analyzeDraft(md, catalog).citedIds.size, 1);
+  assert.ok(markdownForNotes(md, catalog).includes('folio://doc/first-record?page=45'));
+  assert.match(renderWritingPreview(md, catalog).toString(), /data-rw-page="45"/);
+  const writer = renderRichScholarlyMarkdown(md, 'ieee', [record], []);
+  assert.equal(writer.orderedEntries.length, 1);
+  assert.equal(writer.bodyHtml.match(/\[1\]/g)?.length, 3);
+});
+
+test('metadata, names, title fallbacks and literal spans are escaped exactly once and never reparsed', () => {
+  const records = [
+    paper('one', 'FirstKey', 'Title & <i>subtitle</i>', 'A<img>@SourceB, Jo'),
+    paper('two', 'Other', 'Study<img> & @SourceB', ''),
+    ...docs,
+  ];
+  const md = 'A [@FirstKey] compared with [@Other]. Literal @@MATH_0@@.';
+  for (const style of ['apa7', 'harvard', 'amj', 'chicago', 'ieee', 'nature', 'biblatex'] as const) {
+    const output = renderRichScholarlyMarkdown(md, style, records, []);
+    assert.doesNotMatch(output.bodyHtml + output.referencesHtml, /<img|<i>|&amp;lt;|Second article/);
+    assert.match(output.referencesHtml, /&lt;img&gt;/i);
+    assert.ok(output.bodyHtml.includes('@@MATH_0@@'));
+    assert.equal(output.orderedEntries.length, 2);
+    if (style === 'apa7' || style === 'harvard') {
+      assert.match(output.bodyHtml, /A&lt;img&gt;@SourceB/);
+      assert.match(output.bodyHtml, /Study&lt;img&gt; &amp; @SourceB/);
+    }
+  }
+  const missing = renderRichScholarlyMarkdown('[@constructor] and [@__proto__]', 'apa7', [], []);
+  assert.ok(missing.orderedEntries.every((e) => e.missing));
+});
+
+test('appending preserves both original manuscripts and supplies only the absent line breaks', () => {
+  for (const nl of ['\n', '\r\n']) {
+    const first = 'Prior text  ';
+    const second = '    indented code' + nl + 'New text  ';
+    for (let before = 0; before <= 3; before++) for (let after = 0; after <= 3; after++) {
+      const left = first + nl.repeat(before);
+      const right = nl.repeat(after) + second;
+      const separator = before || after || second.includes('\r\n') ? nl : '\n';
+      assert.equal(appendWriterMarkdown(left, right), left + separator.repeat(Math.max(0, 2 - before - after)) + right);
+    }
+    assert.equal(appendWriterMarkdown('', second), second);
+    assert.equal(appendWriterMarkdown(first, ''), first);
+  }
+});
+
+test('Writer saves the exact previous ending, incoming indentation and hard break, even on reload', (t) => {
+  const values = new Map<string, string>();
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    value: {
+      getItem: (key: string) => values.get(key) ?? null,
+      setItem: (key: string, value: string) => values.set(key, value),
+    },
+  });
+  t.after(() => {
+    resetLocalStoreForTests();
+    if (previous) Object.defineProperty(globalThis, 'localStorage', previous);
+    else Reflect.deleteProperty(globalThis, 'localStorage');
+  });
+  const state = createDefaultState(docs);
+  const before = 'Prior text  \n\n\n';
+  const draft = '    indented code\n\nNew text  ';
+  state.writer.bodyMarkdown = before;
+  assert.equal(saveState(state), true);
+  appendToWriterProManuscript(docs, draft);
+  const saved = loadState(docs);
+  assert.equal(saved.activeSubSuite, 'writer');
+  assert.equal(saved.writer.bodyMarkdown, before + draft);
+});

@@ -9,6 +9,7 @@ import {
 } from './office_writer_core';
 import { html, rawHtml, type SafeHtml } from './html_util';
 import { buildZip, readZip, xmlText, xmlUnescape } from './ooxml_zip';
+import { writingCitationGroups, writingInlineParts, writingLines } from './writing_citations';
 
 interface Seg {
   text: string;
@@ -41,10 +42,8 @@ export interface DocxCslOutput {
 
 /** Every citation cluster in a writer text, as citekey lists (same syntax as inlineSegments). */
 export function citationClustersOf(text: string): string[][] {
-  const out: string[][] = [];
-  const re = /\[((?:@[A-Za-z0-9_:-]+(?:\s*[;,]\s*)?)+)\]|(?<![\w@])@([A-Za-z0-9_:-]+)/g;
-  for (const m of text.matchAll(re)) out.push(m[1] !== undefined ? Array.from(m[1].matchAll(/@([A-Za-z0-9_:-]+)/g)).map((k) => k[1]) : [m[2]]);
-  return out;
+  return writingCitationGroups(text).flatMap((part) => part.citations?.every((c) => c.supported)
+    ? [part.citations.map((c) => c.key)] : []);
 }
 
 function citationSeg(keys: string[], style: CitationStyleId, docs: DocRecord[], order: Map<string, number>, csl?: DocxCslOutput): Seg {
@@ -56,23 +55,15 @@ function citationSeg(keys: string[], style: CitationStyleId, docs: DocRecord[], 
 
 /** Turns one markdown line into formatted runs: **bold**, *italic*, $math$ and [@citations]. */
 export function inlineSegments(line: string, style: CitationStyleId, docs: DocRecord[], order: Map<string, number>, csl?: DocxCslOutput): Seg[] {
-  const out: Seg[] = [];
-  const re = /\*\*([^*]+)\*\*|\*([^*]+)\*|\$([^$\n]+)\$|\[((?:@[A-Za-z0-9_:-]+(?:\s*[;,]\s*)?)+)\]|(?<![\w@])@([A-Za-z0-9_:-]+)/g;
-  let last = 0;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(line)) !== null) {
-    if (m.index > last) out.push({ text: line.slice(last, m.index) });
-    if (m[1] !== undefined) out.push({ text: m[1], bold: true });
-    else if (m[2] !== undefined) out.push({ text: m[2], italic: true });
-    else if (m[3] !== undefined) out.push({ text: m[3], math: true, italic: true });
-    else if (m[4] !== undefined) {
-      const keys = Array.from(m[4].matchAll(/@([A-Za-z0-9_:-]+)/g)).map((k) => k[1]);
-      out.push(citationSeg(keys, style, docs, order, csl));
-    } else if (m[5] !== undefined) out.push(citationSeg([m[5]], style, docs, order, csl));
-    last = m.index + m[0].length;
-  }
-  if (last < line.length) out.push({ text: line.slice(last) });
-  return out.filter((s) => s.text.length > 0);
+  return writingInlineParts(line).map((piece) => {
+    const seg: Seg = piece.citations?.every((c) => c.supported)
+      ? citationSeg(piece.citations.map((c) => c.key), style, docs, order, csl)
+      : { text: piece.text };
+    if (piece.kind === 'math') { seg.math = true; seg.italic = true; }
+    if (piece.bold) seg.bold = true;
+    if (piece.italic) seg.italic = true;
+    return seg;
+  });
 }
 
 type ParaKind = 'Title' | 'Subtitle' | 'Heading1' | 'Heading2' | 'Heading3' | 'Quote' | 'Equation' | 'ListBullet' | 'Bibliography' | 'Normal';
@@ -178,7 +169,7 @@ export interface DocxBuildResult {
 
 /** Builds a Word .docx of the manuscript with its open comments and pending tracked changes. */
 export function buildWriterDocx(w: WriterState, docs: DocRecord[], sampleNote = '', csl?: DocxCslOutput): DocxBuildResult {
-  const { entries, order } = writerReferenceOrder(w.bodyMarkdown, docs);
+  const { entries, order } = writerReferenceOrder(`${w.abstractText}\n${w.bodyMarkdown}`, docs);
   const style = w.citationStyle;
   const seg = (line: string) => inlineSegments(line, style, docs, order, csl);
 
@@ -194,7 +185,12 @@ export function buildWriterDocx(w: WriterState, docs: DocRecord[], sampleNote = 
   }
   if (w.keywords.trim()) paras.push({ kind: 'Normal', segs: [{ text: 'Keywords: ', bold: true }, { text: w.keywords, italic: true }] });
   const bodyStart = paras.length;
-  for (const raw of w.bodyMarkdown.split('\n')) {
+  for (const { raw, code } of writingLines(w.bodyMarkdown)) {
+    if (code === 'fence') continue;
+    if (code === 'content') {
+      paras.push({ kind: 'Normal', segs: [{ text: raw }] });
+      continue;
+    }
     const t = raw.trim();
     if (!t) continue;
     if (t.startsWith('$$') && t.endsWith('$$') && t.length > 4) paras.push({ kind: 'Equation', segs: [{ text: t.slice(2, -2).trim(), math: true, italic: true }] });
