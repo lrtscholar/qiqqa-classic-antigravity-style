@@ -5,6 +5,7 @@ import { literalMask, moveBindings, moveCaptures } from './writing_ranges';
 import { literaturePrefix } from './literature_source';
 import { texCitationCalls } from './writing_markers';
 import { findNoteByTarget } from './knowledge_md_frontmatter';
+import { BLOCK_REF_RE } from './knowledge_block_refs';
 import type { VaultNote } from './knowledge_types';
 import { inNoteLibrary, noteBody, notePaperIndex, noteProse } from './note_sources';
 
@@ -19,6 +20,10 @@ export interface UnlinkedMentionHit {
   snippet: string;
 }
 
+function hide(text: string): string {
+  return text.replace(/[^\r\n]/g, '\uFFFC');
+}
+
 function mentionText(note: VaultNote): string {
   // The detector and Link action must agree on exactly which text is editable.
   // Keep offsets when hiding source fields, captured quotes and bound keys.
@@ -26,7 +31,7 @@ function mentionText(note: VaultNote): string {
   if (note.bindings?.length) body = literalMask(body, note.bindings, '\uFFFC');
   if (note.literatureSource) {
     const prefix = literaturePrefix(note.literatureSource);
-    if (note.body.startsWith(prefix)) body = body.slice(0, prefix.length).replace(/[^\r\n]/g, '\uFFFC') + body.slice(prefix.length);
+    if (note.body.startsWith(prefix)) body = hide(body.slice(0, prefix.length)) + body.slice(prefix.length);
   }
   // TeX commands may include multiple keys and optional locators. Hide
   // the whole call before Markdown consumes the first backslash.
@@ -34,23 +39,33 @@ function mentionText(note: VaultNote): string {
   // Generated snapshots escape the brackets and the at-sign. Hiding
   // punctuation alone leaves the word inside a literal example editable.
   const visible = body.replace(/\\\[\\\[[^\n]{0,1024}?\\\]\\\]|\\@[\p{L}\p{N}_.:-]+/gu,
-    (s) => '\uFFFC'.repeat(s.length));
+    hide);
   // A key like @alpha.2026 can also be a literature note alias. Neither
   // the key nor any of its parts is a plain mention of another note.
-  return noteProse(visible).replace(/!?\[\[[^\]]+\]\]|^#{1,6} .*$|\{@?[\w:.-]+\}|@[\p{L}\p{N}\p{M}_.:+/-]+/gmu,
-    (m) => '\uFFFC'.repeat(m.length));
+  // Treat brace groups as opaque even for TeX dialects the citation
+  // parser does not support. Linking edits prose, never notation.
+  return noteProse(visible)
+    .replace(/!?\[\[[^\]]+\]\]|^#{1,6} .*$/gm, hide)
+    .replace(BLOCK_REF_RE, hide)
+    .replace(/\{[^{}]*\}|\$\$[\s\S]*?\$\$|\$(?!\s)[^$\n]+(?<!\s)\$(?!\d)/g, hide)
+    .replace(/@[\p{L}\p{N}\p{M}_.:+/-]+/gu, hide);
 }
 
 export function escapeRegExp(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+// Markdown consumes escapes, inline code, entities, math and block references
+// before resolving a wiki target. Keep those out of generated labels too.
+const wikiSyntax = /[\u0000\[\]|\r\n\\`$]|\(\(|&(?:amp|lt|gt);/;
+
 // A heading fragment, a paper key or an ambiguous title can point at a
 // different note. Use the stable vault ID when a title cannot round-trip.
 function noteLink(notes: VaultNote[], target: VaultNote, matched: string): string | undefined {
-  if (/[\[\]|\r\n\\`]/.test(matched)) return undefined;
+  if (wikiSyntax.test(matched)) return undefined;
   const title = target.title.trim();
-  if (title && !/^@|[\[\]#|\r\n\\`]/.test(title) && findNoteByTarget(notes, title) === target) {
+  if (title && !title.startsWith('@') && !title.includes('#') && !wikiSyntax.test(title) &&
+      findNoteByTarget(notes, title) === target) {
     return matched.toLowerCase() === title.toLowerCase() ? `[[${title}]]` : `[[${title}|${matched}]]`;
   }
   if (!/^[\w.:-]+$/.test(target.id) || findNoteByTarget(notes, target.id) !== target) return undefined;

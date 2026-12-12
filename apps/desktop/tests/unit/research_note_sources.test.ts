@@ -146,7 +146,8 @@ test('mention suggestions skip citation tokens, generated source text and bound 
 
 test('Link never rewrites TeX keys, cite clusters, locators or InCite syntax before a plain mention', () => {
   const protectedText = 'See \\cite{Alpha}, \\citep[pp. 2–4]{Beta, Alpha}, \\textcite[Alpha]{Beta},\r\n' +
-    '\\parencite{Alpha,\r\nBeta}, {Alpha}, {@Alpha}, [@Alpha, p. 3], @prefix.Alpha and [@Beta; @Alpha].';
+    '\\parencite{Alpha,\r\nBeta}, {Alpha}, {@Alpha}, [@Alpha, p. 3], @prefix.Alpha and [@Beta; @Alpha]. ' +
+    '\\citep*{Alpha, Beta}, \\citep {Alpha, Beta}, \\footcite{Alpha,Beta}, ((Alpha)), $Alpha$ and $$\nAlpha\n$$.';
   assert.ok(createResearchNote('Reading log', protectedText, library, 'draft'));
   const obs = loadSuiteState().obsidian;
   const n = obs.notes.find((row) => row.id === obs.activeNoteId)!;
@@ -168,7 +169,8 @@ test('unlinked mentions use an exact note ID when a title is ambiguous or contai
   const obs = loadSuiteState().obsidian;
   const n = obs.notes.find((row) => row.id === obs.activeNoteId)!;
   const other = { ...n, id: 'unrelated', title: 'Protocols', body: '' };
-  for (const title of ['Protocols #2', 'Protocols|design', 'Protocols] 2', 'Protocols', '@Alpha']) {
+  for (const title of ['Protocols #2', 'Protocols|design', 'Protocols] 2', 'Protocols', '@Alpha',
+    'Measuring $R^2$ in trials', 'A &amp; B', 'A ((Table1)) reference']) {
     const dst = { ...n, id: 'chosen', title, body: '', frontmatter: { ...n.frontmatter, aliases: ['research design'] } };
     const source = { ...n };
     const notes = [source, other, dst];
