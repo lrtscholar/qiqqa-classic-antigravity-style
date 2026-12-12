@@ -188,6 +188,87 @@ test('a focused board drawer remains connected after a capture in another window
   expect(pageErrors).toEqual([]);
 });
 
+for (const source of ['Markdown import', 'new Zettel'] as const) {
+  test(`a focused note keeps a remote ${source} through body autosave, Split and reload`, async ({ page, pageErrors }) => {
+    const [mine, other] = await tabs(page, pageErrors);
+    await mine.keyboard.press('Alt+n');
+    await mine.locator('#qcm-editor').fill('First draft for review.');
+    await mine.locator('#qcm-to-obsidian').click();
+    await expect(mine.locator('#qcm-editor')).toHaveCount(0);
+    await Promise.all([openNotes(mine), openNotes(other)]);
+    const editor = mine.locator('#obs-md-textarea');
+    await expect(editor).toHaveValue(/First draft for review/);
+    await editor.focus();
+    if (source === 'Markdown import') {
+      const choosing = other.waitForEvent('filechooser');
+      await other.locator('#obs-import-bundle').click();
+      await (await choosing).setFiles({
+        name: 'Field-notes.md', mimeType: 'text/markdown', buffer: Buffer.from('# Separate finding\n\nPreserve this field observation.'),
+      });
+      await expect(other.locator('#status-toast')).toContainText('Imported 1 Markdown note');
+      await expectNotes(mine, ['First draft for review.', 'Preserve this field observation.']);
+    } else {
+      await other.locator('#obs-new-zettel').click();
+      await expect.poll(() => getNotes(mine)).toHaveLength(2);
+    }
+    const remote = (await getNotes(mine))[0];
+    await expect(editor).toHaveValue(/First draft for review/);
+    await editor.fill('Revised local draft.');
+    await expect.poll(() => getNotes(mine)).toEqual([remote, 'Revised local draft.']);
+    await mine.locator('[data-obs-mode=split]').click();
+    const selection = () => mine.evaluate((key) => {
+      const vault = JSON.parse(localStorage.getItem(key)!).obsidian;
+      return [vault.workspaceMode, vault.notes.findIndex((n: { id: string }) => n.id === vault.activeNoteId)];
+    }, knowledge);
+    await expect.poll(selection).toEqual(['split', 1]);
+    await expect(editor).toHaveValue('Revised local draft.');
+    await mine.reload();
+    expect(await getNotes(mine)).toEqual([remote, 'Revised local draft.']);
+    await other.close();
+    expect(pageErrors).toEqual([]);
+  });
+}
+
+test('a rejected Markdown import or board deletion stays out of unrelated saves', async ({ page, pageErrors }) => {
+  await boot(page);
+  await openNotes(page);
+  await noteInput(page).fill('An earlier finding.');
+  await submit(page).click();
+  await expectNotes(page, ['An earlier finding.']);
+  const status = page.locator('#status-toast');
+  const importFile = async () => {
+    const choosing = page.waitForEvent('filechooser');
+    await page.locator('#obs-import-bundle').click();
+    await (await choosing).setFiles({
+      name: 'Trial.md', mimeType: 'text/markdown', buffer: Buffer.from('An independent observation.'),
+    });
+  };
+  await blockWrites(page);
+  await importFile();
+  await expect(status).toContainText('Note not saved');
+  await allow(page);
+  await page.locator('[data-obs-mode=split]').click();
+  await expectNotes(page, ['An earlier finding.']);
+  await importFile();
+  await expect(status).toContainText('Imported 1 Markdown note');
+  await page.locator('[data-fks-suite=notion]').click();
+  await page.locator('#fks-quick-kind').selectOption('kanban_task');
+  await noteInput(page).fill('Check this coding category.');
+  await submit(page).click();
+  const remove = page.locator('[data-db-del-row]').first();
+  await expect(remove).toBeVisible();
+  await blockWrites(page);
+  await remove.click();
+  await expect(status).toContainText('Row not deleted');
+  await allow(page);
+  await page.locator('[data-not-select-db]').nth(1).click();
+  await page.reload();
+  await expectNotes(page, ['An earlier finding.', 'An independent observation.']);
+  expect(await page.evaluate((key) => JSON.parse(localStorage.getItem(key)!).notion.databases[0].rows[0].cells.title, knowledge))
+    .toEqual('Check this coding category.');
+  expect(pageErrors).toEqual([]);
+});
+
 test('typing in an open Markdown note survives a competing capture, failed edit and retry', async ({ page, pageErrors }) => {
   const [mine, other] = await tabs(page, pageErrors);
   await Promise.all([openNotes(mine), openNotes(other)]);
@@ -269,6 +350,90 @@ test('evidence flashcards and notes share the same writer as the quick capture b
   await notes.close();
   expect(pageErrors).toEqual([]);
 });
+
+for (const change of ['delete', 'edit', 'retain', 'retry insert'] as const) {
+  test(`Quick Capture checks the original database after ${change} and a switch of boards`, async ({ page, pageErrors }) => {
+    const [mine, board] = await tabs(page, pageErrors);
+    await runPaletteAction(board, 'Notion');
+    await board.locator('[data-not-view=table]').click();
+    const line = 'Check the institutional sample';
+    const home = 'folio_home_hub_v10';
+    // Opening the board earns its own point. Measure the task separately.
+    await expect.poll(() => getPoints(mine)).toBe(1);
+    const baseline = await getPoints(mine);
+    const activity = async () => await getPoints(mine) - baseline;
+    const snapshot = () => mine.evaluate(({ home, knowledge }) => {
+      const todos = JSON.parse(localStorage.getItem(home) ?? '{}').todos ?? [];
+      const notion = JSON.parse(localStorage.getItem(knowledge)!).notion;
+      return {
+        tasks: todos.map((t: { id: string; quickCaptureBoardPending?: boolean }) => ({ id: t.id, pending: !!t.quickCaptureBoardPending })),
+        rows: notion.databases.flatMap((db: { id: string; rows: Array<{ id: string; cells: { title: string } }> }) =>
+          db.rows.map((row) => ({ id: row.id, title: row.cells.title, db: db.id }))),
+        active: notion.activeDbId,
+      };
+    }, { home, knowledge });
+    const original = (await snapshot()).active;
+    await mine.keyboard.press('Alt+n');
+    await mine.locator('#qcm-editor').fill(line);
+    await expect(mine.locator('#qcm-wc')).toContainText('Saved locally');
+    if (change === 'retry insert') {
+      await blockWrites(mine);
+    } else {
+      await mine.evaluate((key) => {
+        const original = Storage.prototype.setItem;
+        let writes = 0;
+        Storage.prototype.setItem = function (k, v) {
+          if (k === key && ++writes === 2) {
+            Storage.prototype.setItem = original;
+            throw new DOMException('Home acknowledgement rejected', 'QuotaExceededError');
+          }
+          original.call(this, k, v);
+        };
+      }, home);
+    }
+    const send = mine.locator('#qcm-to-todo');
+    await send.click();
+    await expect(send).toHaveText(change === 'retry insert' ? 'Retry board copy' : 'Retry confirmation');
+    const pending = await snapshot();
+    expect(pending.tasks).toEqual([{ id: expect.any(String), pending: true }]);
+    const id = pending.tasks[0].id;
+    const row = { id, title: line, db: original };
+    expect(pending.rows).toEqual(change === 'retry insert' ? [] : [row]);
+    expect(await activity()).toBe(0);
+    if (change === 'delete') {
+      await board.locator('[data-db-del-row]').first().click();
+      await expect.poll(async () => (await snapshot()).rows).toHaveLength(0);
+    } else if (change === 'edit') {
+      const title = board.locator('input[data-db-cell$="::title"]').first();
+      await title.fill('An edited row');
+      await title.blur();
+      await expect.poll(async () => (await snapshot()).rows).toEqual([{ ...row, title: 'An edited row' }]);
+    } else if (change === 'retry insert') {
+      await allow(mine);
+    }
+    await board.locator('[data-not-select-db]').nth(1).click();
+    await expect.poll(async () => (await snapshot()).active).not.toBe(original);
+    await send.click();
+    const conflict = change === 'delete' || change === 'edit';
+    await expect(mine.locator('#qcm-result')).toContainText(conflict ? 'changed or was removed' : 'Added to Home and the board');
+    await mine.reload();
+    if (conflict) {
+      // The durable receipt must still disallow recreation after the dialog and
+      // its in-memory retry action have both been lost.
+      await expect(mine.locator('.qiqqa-statusbar')).toBeVisible();
+      await mine.keyboard.press('Alt+n');
+      await expect(mine.locator('#qcm-editor')).toHaveValue(line);
+      await send.click();
+      await expect(mine.locator('#qcm-result')).toContainText('changed or was removed');
+    }
+    const after = await snapshot();
+    expect(after.tasks).toEqual([{ id, pending: conflict }]);
+    expect(after.rows).toEqual(change === 'delete' ? [] : [{ ...row, title: change === 'edit' ? 'An edited row' : line }]);
+    expect(await activity()).toBe(conflict ? 0 : 1);
+    await board.close();
+    expect(pageErrors).toEqual([]);
+  });
+}
 
 test('retry a denied activity credit without duplicating the saved note', async ({ page, pageErrors }) => {
   await boot(page);

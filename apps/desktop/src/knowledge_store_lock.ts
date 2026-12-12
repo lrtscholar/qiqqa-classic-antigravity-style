@@ -1,16 +1,19 @@
 // Home board sync, Knowledge transfers and citation edits can touch the same records.
-// Only serialized mutations advance this receipt. Other suite saves carry it forward.
+// Every mutation advances the suite revision. Only serialized mutations advance
+// the IndexedDB receipt. Synchronous suite saves carry that receipt forward.
 import { localRevisionWrite } from './local_revision_lock';
 import { editSavedLocalRecord, readLocal } from './local_store';
 import { newId } from './new_id';
 
 export const KNOWLEDGE_KEY = 'folio_knowledge_suites_v1';
 
-function storedRevision(key: string, field: string, subject: string): string | undefined {
+function storedRevision(key: string, field: string, subject: string, receipt = false): string | undefined {
   const raw = readLocal(key, undefined, subject);
   if (!raw) return;
   try {
-    const revision = JSON.parse(raw)?.[field];
+    const saved = JSON.parse(raw);
+    if (receipt && typeof saved?.knowledgeReceipt === 'string') return saved.knowledgeReceipt || undefined;
+    const revision = saved?.[field];
     return typeof revision === 'string' ? revision : undefined;
   } catch {
     // The suite loader or raw record editor preserves the unreadable value.
@@ -24,7 +27,7 @@ export function knowledgeRevision(): string | undefined {
 
 function currentRevision(): string | undefined {
   const home = storedRevision('folio_home_hub_v10', 'homeRevision', 'Home');
-  const knowledge = knowledgeRevision();
+  const knowledge = storedRevision(KNOWLEDGE_KEY, 'knowledgeRevision', 'the knowledge suite', true);
   return home || knowledge ? JSON.stringify([home, knowledge]) : undefined;
 }
 
@@ -45,6 +48,7 @@ export function editKnowledgeRecord(
   return withHomeKnowledgeWrite(() => editSavedLocalRecord(KNOWLEDGE_KEY, what, (raw) => {
     if (!edit(raw)) return false;
     raw.knowledgeRevision = newId('knowledge');
+    delete raw.knowledgeReceipt;
     return true;
   }), false);
 }

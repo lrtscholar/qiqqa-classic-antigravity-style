@@ -353,7 +353,7 @@ export function renderKnowledgeProductivitySuiteTab(
         const parsed = JSON.parse(await file.text()) as Partial<PersistedKnowledgeSuitesState>;
         if (parsed.obsidian && parsed.notion && parsed.anki) {
           const saved = await withHomeKnowledgeWrite(() => saveLocalJson(STORAGE_KEY, {
-            ...state, ...parsed, version: 1, knowledgeRevision: newId('knowledge'),
+            ...state, ...parsed, version: 1, knowledgeRevision: newId('knowledge'), knowledgeReceipt: undefined,
           }, 'the restored Knowledge Suites snapshot'), false);
           if (!saved) return;
           invalidateKnowledgeSuiteCache();

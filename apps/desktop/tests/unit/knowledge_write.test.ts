@@ -61,6 +61,95 @@ test('a cached view cannot replace a capture or an intervening raw citation chan
   assert.deepEqual(loadSuiteState().obsidian.notes, notes);
 });
 
+test('every synchronous suite mutation advances its revision and keeps the last serialized receipt', async () => {
+  assert.equal(await capture('Keep this paper'), true);
+  const first = loadSuiteState();
+  const original = first.knowledgeRevision;
+  let revision = original;
+  const changes = [
+    (s: PersistedKnowledgeSuitesState) => { s.anki.decks.push('New material'); },
+    (s: PersistedKnowledgeSuitesState) => { s.notion.databases[0].name = 'Studies'; },
+    (s: PersistedKnowledgeSuitesState) => { s.obsidian.canvases[0].title = 'Unrelated diagram'; },
+  ];
+  for (const update of changes) {
+    invalidateKnowledgeSuiteCache();
+    const next = loadSuiteState();
+    update(next);
+    assert.equal(saveSuiteState(next), true);
+    assert.notEqual(knowledgeRevision(), revision);
+    revision = knowledgeRevision();
+    assert.equal(stored().knowledgeReceipt, original);
+  }
+  const visible = first.obsidian.notes[0];
+  assert.equal(await saveLiveNote(first, visible, { ...visible, body: 'A clearer claim' }, 'A clearer claim', false), true);
+  assert.equal(first.knowledgeRevision, original);
+  assert.equal(stored().knowledgeReceipt, undefined);
+  first.obsidian.workspaceMode = 'split';
+  assert.equal(saveSuiteState(first), false);
+  assert.equal(saveSuiteState(first, { publishAfterSave: true }), false);
+  const current = stored();
+  assert.ok(current.anki.decks.includes('New material'));
+  assert.equal(current.notion.databases[0].name, 'Studies');
+  assert.equal(current.obsidian.canvases[0].title, 'Unrelated diagram');
+  assert.equal(current.obsidian.notes[0].body, 'A clearer claim');
+});
+
+test('an older writer that did not advance its revision still cannot be overwritten by an editor snapshot', async () => {
+  assert.equal(await capture('Original'), true);
+  const editor = loadSuiteState();
+  const note = editor.obsidian.notes[0];
+  const update = stored();
+  update.obsidian.notes.unshift({ ...note, id: 'imported', body: 'From a regular file import' });
+  update.notion.databases[0].description = 'Different analysis';
+  storage.set(STORAGE_KEY, JSON.stringify(update));
+  assert.equal(saveSuiteState(editor), false);
+  assert.equal(await saveLiveNote(editor, note, { ...note, body: 'Revision' }, 'Revision', false), true);
+  assert.equal(saveSuiteState(editor), false);
+  assert.deepEqual(stored().obsidian.notes.map((n) => n.body), ['From a regular file import', 'Revision']);
+  assert.equal(stored().notion.databases[0].description, 'Different analysis');
+});
+
+test('a rejected whole-view mutation cannot leak into another suite through its cache or stale controls', async () => {
+  assert.equal(await capture('Do not remove'), true);
+  const before = storage.get(STORAGE_KEY);
+  const failed = loadSuiteState();
+  failed.obsidian.notes = [];
+  denied = true;
+  assert.equal(saveSuiteState(failed), false);
+  denied = false;
+  failed.activeSubSuite = 'anki';
+  assert.equal(saveSuiteState(failed), false);
+  assert.equal(storage.get(STORAGE_KEY), before);
+  const next = loadSuiteState();
+  assert.equal(next.obsidian.notes.length, 1);
+  next.anki.decks.push('Test');
+  assert.equal(saveSuiteState(next), true);
+  assert.equal(stored().obsidian.notes.length, 1);
+  assert.equal(stored().anki.decks.at(-1), 'Test');
+  assert.equal(await editKnowledgeRecord('citation key', (raw) => {
+    const rec = raw.obsidian as PersistedKnowledgeSuitesState['obsidian'];
+    rec.notes[0].frontmatter.citekey = 'a-new-key';
+    return true;
+  }), true);
+  assert.equal(stored().knowledgeReceipt, undefined);
+  assert.equal(saveSuiteState(next), false);
+});
+
+test('a change during serialization wins over a whole-view write', async () => {
+  assert.equal(await capture('Original'), true);
+  const old = loadSuiteState();
+  const next = stored();
+  next.anki.decks.push('Committed during serialization');
+  const title = 'Local change';
+  Object.defineProperty(old.obsidian.canvases[0], 'title', { enumerable: true, get() {
+    storage.set(STORAGE_KEY, JSON.stringify(next));
+    return title;
+  } });
+  assert.equal(saveSuiteState(old), false);
+  assert.equal(stored().anki.decks.at(-1), 'Committed during serialization');
+  assert.notEqual(stored().obsidian.canvases[0].title, title);
+});
+
 test('only confirmed inserts advance the receipt or replace a working cache', async () => {
   assert.equal(await capture('saved'), true);
   const prior = loadSuiteState();

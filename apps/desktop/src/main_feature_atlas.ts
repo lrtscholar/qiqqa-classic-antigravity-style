@@ -169,9 +169,9 @@ export function openQuickCaptureNow() {
     docs: state.docs,
     onSendToObsidian: (md) => appendQuickCaptureToVaultLazy(md, 'fleeting_note'),
     onRecordActivity: recordResearchActivityPulse,
-    onAddTodo: async (taskText, retryId) => {
+    onAddTodo: async (taskText, retryId, confirmationOnly) => {
       const result = await captureHomeTask(taskText, (task) =>
-        appendQuickCaptureToVaultLazy(task.text, 'kanban_task', task), retryId);
+        appendQuickCaptureToVaultLazy(task.text, 'kanban_task', task), retryId, confirmationOnly);
       if (result.status !== 'home-failed' && state.tab === 'start') shell.renderWorkspace();
       return result;
     },

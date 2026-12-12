@@ -27,7 +27,7 @@ const missedCredits = new Set<MissedCredit>();
 let refreshActions: (() => void) | undefined;
 
 export type CaptureTaskResult =
-  | { status: 'saved' | 'home-failed' | 'home-changed' }
+  | { status: 'saved' | 'home-failed' | 'home-changed' | 'board-changed' }
   | { status: 'activity-failed'; taskId: string; day: string }
   | { status: 'board-failed' | 'confirmation-failed'; taskId: string };
 
@@ -61,7 +61,7 @@ export function openGlobalQuickCaptureModal(opts: {
   docs: DocRecord[];
   onSendToObsidian: (markdown: string) => Promise<boolean>;
   onRecordActivity: (points: 1 | 2, day: string) => Promise<boolean>;
-  onAddTodo: (taskText: string, retryId?: string) => Promise<CaptureTaskResult>;
+  onAddTodo: (taskText: string, retryId?: string, confirmationOnly?: boolean) => Promise<CaptureTaskResult>;
   onToast: (msg: string) => void;
 }) {
   const existing = document.getElementById('folio-quick-capture-modal');
@@ -211,7 +211,7 @@ export function openGlobalQuickCaptureModal(opts: {
   const retryHost = wrap.querySelector<HTMLElement>('#qcm-credits')!;
   const addLabel = toTask.textContent;
   const sendLabel = toNote.textContent;
-  let retryTask: { line: string; id: string; label: string } | undefined;
+  let retryTask: { line: string; id: string; confirmationOnly: boolean } | undefined;
   const taskCreditFailed = 'Task saved on Home and on the board. Retry activity only to add the missing point.';
   const noteCreditFailed = 'Note saved. Activity could not be recorded. Retry to add the points without sending another note.';
   const taskLine = () => retryTask?.line || ed.value.slice(ed.selectionStart, ed.selectionEnd).trim()
@@ -224,7 +224,8 @@ export function openGlobalQuickCaptureModal(opts: {
     toNote.disabled = sending || noteSent;
     toTask.disabled = sending || taskSent;
     toNote.textContent = noteSent ? 'Note already saved' : sendLabel;
-    toTask.textContent = taskSent ? 'Task already saved' : retryTask?.label ?? addLabel;
+    toTask.textContent = taskSent ? 'Task already saved' : !retryTask ? addLabel
+      : retryTask.confirmationOnly ? 'Retry confirmation' : 'Retry board copy';
   };
   function resetDestinations() {
     retryTask = undefined;
@@ -267,7 +268,7 @@ export function openGlobalQuickCaptureModal(opts: {
     if (toTask.disabled) return;
     const draft = ed.value;
     void deliver(async () => {
-      const result = await opts.onAddTodo(line, retryTask?.id);
+      const result = await opts.onAddTodo(line, retryTask?.id, retryTask?.confirmationOnly);
       if (result.status === 'activity-failed') {
         missedCredits.add({ kind: 'task', day: result.day, text: line });
         retryTask = undefined;
@@ -275,8 +276,7 @@ export function openGlobalQuickCaptureModal(opts: {
       }
       if (result.status === 'board-failed' || result.status === 'confirmation-failed') {
         if (ed.value === draft) {
-          const label = result.status === 'board-failed' ? 'Retry board copy' : 'Retry confirmation';
-          retryTask = { line, id: result.taskId, label };
+          retryTask = { line, id: result.taskId, confirmationOnly: result.status === 'confirmation-failed' };
         }
         return report(result.status === 'board-failed'
           ? 'Task saved on Home. The board copy failed. Retry to copy only the missing row.'
@@ -285,6 +285,7 @@ export function openGlobalQuickCaptureModal(opts: {
       if (result.status === 'home-failed') return report('Task not saved on Home. Check storage and retry.');
       retryTask = undefined;
       if (result.status === 'home-changed') return report('The Home task changed. Check Home and the board before adding it again.');
+      if (result.status === 'board-changed') return report('The original board row changed or was removed. Check Home and the board. No new row was added.');
       report(`Added to Home and the board. “${line.slice(0, 48)}”`);
     });
   });
