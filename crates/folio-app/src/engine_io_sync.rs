@@ -11,7 +11,8 @@ impl StudioEngine {
         question: &str,
         max_excerpts: usize,
     ) -> Result<(Vec<SearchHit>, Vec<GroundedExcerpt>)> {
-        let mut hits = self.search_hybrid(library_id, question, (max_excerpts * 3).max(8))?;
+        let mut hits =
+            self.search_hybrid(library_id, question, max_excerpts.saturating_mul(3).max(8))?;
         let cands: Vec<RerankCandidate> = hits
             .iter()
             .map(|h| RerankCandidate {
@@ -34,14 +35,34 @@ impl StudioEngine {
 
         let mut passages = Vec::new();
         for h in hits.iter().take(6) {
-            if let Ok(Some(doc)) = self.store.get_document(&h.doc_id) {
-                let text = if doc.abstract_text.is_empty() {
-                    doc.title
-                } else {
-                    format!("{}. {}", doc.title, doc.abstract_text)
-                };
-                passages.push((h.doc_id.clone(), h.location.clone(), text));
+            let Some(doc) = self.store.get_document(&h.doc_id)? else {
+                continue;
+            };
+            if doc.library_id != library_id || doc.deleted_hlc.is_some() {
+                continue;
             }
+            // Only a matching chunk can establish the page. A dense match or a
+            // title-only hit must not lend its page to the document abstract.
+            let (source, text) = if h.location != "semantic" && !h.snippet_html.trim().is_empty() {
+                // Remove Tantivy match delimiters before decoding source text once.
+                let text = h
+                    .snippet_html
+                    .replace("<b>", "")
+                    .replace("</b>", "")
+                    .replace("&lt;", "<")
+                    .replace("&gt;", ">")
+                    .replace("&quot;", "\"")
+                    .replace("&#x27;", "'")
+                    .replace("&#39;", "'")
+                    .replace("&#x2F;", "/")
+                    .replace("&amp;", "&");
+                (h.location.as_str(), text)
+            } else if !doc.abstract_text.trim().is_empty() {
+                ("abstract", doc.abstract_text)
+            } else {
+                ("title", doc.title)
+            };
+            passages.push((h.doc_id.clone(), source.to_owned(), text));
         }
         let excerpts = grounded_extractive_answer(question, &passages, max_excerpts);
         Ok((hits, excerpts))

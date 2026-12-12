@@ -242,6 +242,18 @@ impl StudioStore {
         Ok(docs.len())
     }
 
+    /// Restrict ranked index candidates without loading every document's text and metadata.
+    pub fn live_search_document_ids(
+        &self,
+        library_id: &str,
+    ) -> Result<std::collections::HashSet<String>> {
+        let mut statement = self
+            .conn
+            .prepare("SELECT id FROM documents WHERE library_id = ?1 AND deleted_hlc IS NULL")?;
+        let ids = statement.query_map(params![library_id], |row| row.get(0))?;
+        Ok(ids.collect::<rusqlite::Result<_>>()?)
+    }
+
     pub fn get_document(&self, id: &str) -> Result<Option<Document>> {
         self.conn
             .query_row(
