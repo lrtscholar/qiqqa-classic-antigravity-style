@@ -32,9 +32,11 @@ import {
   type PasteFormatId,
 } from './clip_stack_core';
 import { TYPE_BADGE, renderClipList, type ClipStackCtx } from './clip_stack_list';
-import { canUndoClipStack, commitClipStack, getClipStack, subscribeClipStack, undoClipStack } from './clip_stack_store';
+import { canUndoClipStack, commitClipStack, discardUnsavedClip, getClipStack, latestClipStack,
+  retryUnsavedClip, subscribeClipStack, undoClipStack, unsavedClips } from './clip_stack_store';
 import { html, setHtml } from './html_util';
 import { newId } from './new_id';
+import { nativeSaveWarning } from './native_close';
 
 const SEPARATORS: { id: string; label: string; value: string }[] = [
   { id: 'blank', label: 'Blank line', value: '\n\n' },
@@ -48,12 +50,19 @@ interface PaneUi {
   filter: ClipFilter;
   selected: Set<string>;
   anchor: string | null;
-  editingId: string | null;
+  edit?: { base: ClipStackState; clip: Clip; text: string; note: string; tags: string; busy?: boolean; error?: string };
   showPreview: boolean;
   tagDraft: string;
 }
 
-const ui: PaneUi = { filter: {}, selected: new Set(), anchor: null, editingId: null, showPreview: true, tagDraft: '' };
+const ui: PaneUi = { filter: {}, selected: new Set(), anchor: null, showPreview: true, tagDraft: '' };
+
+const protectEdit = nativeSaveWarning('Save the open clip or cancel the edit in Clipboard Stack before closing.', () => !!ui.edit);
+function guardEdit(event: BeforeUnloadEvent) {
+  if (!ui.edit) return;
+  event.preventDefault();
+  event.returnValue = true;
+}
 
 /** Clips the paste actions use: the selection in collection order, else the collection, else none. */
 export function pasteSet(state: ClipStackState, selected: Set<string>): { clips: Clip[]; source: 'selection' | 'collection' | 'none' } {
@@ -87,6 +96,7 @@ function sepId(value: string): string {
 }
 
 export function renderClipStackPane(container: HTMLElement, ctx: ClipStackCtx): void {
+  latestClipStack();
   container.classList.add('cs-pane-host');
   const root = document.createElement('section');
   root.className = 'cs-pane';
@@ -105,6 +115,9 @@ export function renderClipStackPane(container: HTMLElement, ctx: ClipStackCtx): 
     const known = new Set(s.clips.map((c) => c.id));
     for (const id of [...ui.selected]) if (!known.has(id)) ui.selected.delete(id);
     const visible = filterClips(s.clips, ui.filter);
+    // Keep a competing deletion from closing the form or replacing its draft.
+    const edit = ui.edit;
+    if (edit && !visible.some((c) => c.id === edit.clip.id)) visible.push(edit.clip);
     const groups = paperGroups(s.clips);
     const tags = allTags(s.clips);
     const coll = collectionClips(s);
@@ -138,6 +151,11 @@ export function renderClipStackPane(container: HTMLElement, ctx: ClipStackCtx): 
             <button class="aug-small-btn" id="cs-clear" ${s.clips.some((c) => !c.pinned) ? '' : 'disabled'} title="Remove every clip except pinned ones (undoable)">Clear unpinned</button>
           </div>
         </header>
+        ${unsavedClips().map((clip) => html`<div class="cs-queue" role="alert">
+          <div>Unsaved clip <span class="cs-text">${clip.text}</span>${clip.note ? html`<div>${clip.note}</div>` : ''}</div>
+          <button class="aug-small-btn" data-cs-retry="${clip.id}">Retry save</button>
+          <button class="aug-small-btn" data-cs-discard="${clip.id}">Discard unsaved clip</button>
+        </div>`)}
         ${s.queue && head
           ? html`<div class="cs-queue" role="status">
               <span><b>Paste queue</b> · clip ${s.queue.index + 1} of ${s.queue.ids.length} is on the clipboard. Pasting inside Folio moves to the next one; for other apps press Next after each paste.</span>
@@ -209,7 +227,7 @@ export function renderClipStackPane(container: HTMLElement, ctx: ClipStackCtx): 
       visible,
       selected: ui.selected,
       collectionIds: new Set(coll.map((c) => c.id)),
-      editingId: ui.editingId,
+      editingId: edit?.clip.id ?? null,
       anchorId: ui.anchor,
       dragFormat: s.format,
       separator: s.separator,
@@ -219,23 +237,35 @@ export function renderClipStackPane(container: HTMLElement, ctx: ClipStackCtx): 
         render();
       },
       onCopyOne: (c) => void ctx.copy(formatClips([c], s.format, s.separator), 'Copied the clip'),
-      onTogglePin: (c) => commitClipStack(updateClip(getClipStack(), c.id, { pinned: !c.pinned })),
+      onTogglePin: (c) => commitClipStack(updateClip(s, c.id, { pinned: !c.pinned }), undefined, s),
       onEdit: (id) => {
-        ui.editingId = id;
+        if (ui.edit?.busy) return;
+        if (id && ui.edit) return ctx.onToast('Save or cancel the open clip first.');
+        const clip = s.clips.find((c) => c.id === id);
+        if (!clip) return endEdit();
+        ui.edit = { base: s, clip, text: clip.text, note: clip.note, tags: clip.tags.join(', ') };
+        window.addEventListener('beforeunload', guardEdit);
+        protectEdit();
         render();
-        if (id) root.querySelector<HTMLTextAreaElement>('.cs-edit-text')?.focus();
+        root.querySelector<HTMLTextAreaElement>('.cs-edit-text')?.focus();
       },
-      onSaveEdit: (id, patch) => {
-        ui.editingId = null;
-        const cur = getClipStack();
-        const was = cur.clips.find((c) => c.id === id);
-        // Saving without changes only closes the form; it adds no undo step.
-        if (!was || isNoopClipEdit(was, patch)) render();
-        else commitClipStack(updateClip(cur, id, patch), 'edit clip');
+      onSaveEdit: async (id, patch) => {
+        if (!edit || edit.busy || ui.edit !== edit) return;
+        if (isNoopClipEdit(edit.clip, patch)) return endEdit();
+        edit.busy = true;
+        const form = root.querySelector<HTMLElement>('.cs-edit');
+        form?.querySelectorAll<HTMLInputElement>('input,textarea,button').forEach((el) => el.disabled = true);
+        const ok = await commitClipStack(updateClip(edit.base, id, patch), 'edit clip', edit.base);
+        edit.busy = false;
+        if (ok) return endEdit();
+        edit.error = 'Could not save this clip. Copy your draft before canceling. Check for changes in another window or retry the save.';
+        render();
+        root.querySelector<HTMLTextAreaElement>('.cs-edit-text')?.focus();
       },
-      onDelete: (ids) => {
+      onDelete: async (ids) => {
+        if (edit && ids.includes(edit.clip.id)) return ctx.onToast('Save or cancel the open clip first.');
         for (const id of ids) ui.selected.delete(id);
-        commitClipStack(removeClips(getClipStack(), ids), ids.length === 1 ? 'delete clip' : `delete ${ids.length} clips`);
+        if (!await commitClipStack(removeClips(s, ids), ids.length === 1 ? 'delete clip' : `delete ${ids.length} clips`, s)) return;
         ctx.onToast(`Deleted ${ids.length} clip${ids.length === 1 ? '' : 's'}. Undo is in the Clipboard Stack.`);
       },
       onMove: (ids, to) => commitClipStack(moveClipsTo(getClipStack(), ids, to)),
@@ -246,6 +276,33 @@ export function renderClipStackPane(container: HTMLElement, ctx: ClipStackCtx): 
         root.querySelector<HTMLElement>(`.cs-card[data-clip-id="${CSS.escape(id)}"]`)?.focus();
       },
     });
+    if (edit) {
+      const form = root.querySelector<HTMLElement>('.cs-edit')!;
+      const text = form.querySelector<HTMLTextAreaElement>('.cs-edit-text')!;
+      const note = form.querySelector<HTMLInputElement>('.cs-edit-note')!;
+      const tags = form.querySelector<HTMLInputElement>('.cs-edit-tags')!;
+      text.value = edit.text;
+      note.value = edit.note;
+      tags.value = edit.tags;
+      form.addEventListener('input', () => Object.assign(edit, { text: text.value, note: note.value, tags: tags.value }));
+      if (edit.busy) form.querySelectorAll<HTMLInputElement>('input,textarea,button').forEach((el) => el.disabled = true);
+      if (edit.error) {
+        const warning = document.createElement('div');
+        warning.setAttribute('role', 'alert');
+        warning.textContent = edit.error;
+        form.prepend(warning);
+      }
+    }
+    for (const button of root.querySelectorAll<HTMLButtonElement>('[data-cs-retry]')) {
+      button.onclick = async () => {
+        button.disabled = true;
+        if (await retryUnsavedClip(button.dataset.csRetry!)) ctx.onToast('Clip saved.');
+        else button.disabled = false;
+      };
+    }
+    for (const button of root.querySelectorAll<HTMLButtonElement>('[data-cs-discard]')) {
+      button.onclick = () => discardUnsavedClip(button.dataset.csDiscard!);
+    }
     if (focusKey) {
       const byId = root.querySelector<HTMLElement>(`#${CSS.escape(focusKey)}`);
       if (byId) byId.focus();
@@ -254,7 +311,15 @@ export function renderClipStackPane(container: HTMLElement, ctx: ClipStackCtx): 
     wire(root, ctx, s, toPaste, formatted, visible, render);
   };
 
-  unsub = subscribeClipStack(() => render());
+  function endEdit() {
+    ui.edit = undefined;
+    window.removeEventListener('beforeunload', guardEdit);
+    protectEdit();
+    render();
+  }
+  unsub = subscribeClipStack(() => {
+    if (!ui.edit || !root.isConnected) render();
+  });
   // Keep "Insert at caret" honest when the caret field changes without a stack change.
   unsubCursor = ctx.onCursorChange?.(() => {
     if (!root.isConnected) {
@@ -285,14 +350,16 @@ function wire(
     $(id)?.addEventListener('change', (e) => fn(e.target as HTMLInputElement & HTMLSelectElement));
 
   onChange('cs-collection', (el) => {
-    commitClipStack(setCollectionMode(getClipStack(), el.checked, Date.now()));
-    ctx.onToast(el.checked ? 'Collection Mode on: every copy joins one collection, and Ctrl+V pastes all of it.' : 'Collection Mode off.');
+    const on = el.checked;
+    void commitClipStack(setCollectionMode(s, on, Date.now()), undefined, s).then((saved) => {
+      if (saved) ctx.onToast(on ? 'Collection Mode on. Every copy joins one collection, and Ctrl+V pastes all of it.' : 'Collection Mode off.');
+    });
   });
   onChange('cs-capture', (el) => commitClipStack({ ...getClipStack(), captureAll: el.checked }));
   onChange('cs-dedupe', (el) => commitClipStack({ ...getClipStack(), dedupe: el.checked }));
-  $('cs-undo')?.addEventListener('click', () => {
+  $('cs-undo')?.addEventListener('click', async () => {
     const res = undoClipStack();
-    if (!res) return;
+    if (!res || !await res.saved) return;
     const parts = [`Undid: ${res.label}.`];
     if (res.restored) parts.push(`${res.restored === 1 ? '1 clip is' : `${res.restored} clips are`} back.`);
     if (res.keptMerged) parts.push('The merged clip was changed since, so it stays next to the originals.');
@@ -307,10 +374,11 @@ function wire(
     if (res.evicted) parts.push(`The stack is full, so the ${res.evicted === 1 ? 'oldest unpinned clip was' : `${res.evicted} oldest unpinned clips were`} removed.`);
     ctx.onToast(parts.join(' '));
   });
-  $('cs-clear')?.addEventListener('click', () => {
-    const n = getClipStack().clips.filter((c) => !c.pinned).length;
+  $('cs-clear')?.addEventListener('click', async () => {
+    if (ui.edit) return ctx.onToast('Save or cancel the open clip first.');
+    const n = s.clips.filter((c) => !c.pinned).length;
     ui.selected.clear();
-    commitClipStack(clearUnpinned(getClipStack()), `clear ${n} clips`);
+    if (!await commitClipStack(clearUnpinned(s), `clear ${n} clips`, s)) return;
     ctx.onToast(`Cleared ${n} clip${n === 1 ? '' : 's'}. Pinned clips stay. Press Undo to bring them back.`);
   });
 
@@ -360,12 +428,14 @@ function wire(
     ui.selected = new Set(s.clips.filter((c) => c.tags.includes(el.value)).map((c) => c.id));
     render();
   });
-  $('cs-merge')?.addEventListener('click', () => {
+  $('cs-merge')?.addEventListener('click', async () => {
+    if (ui.edit) return ctx.onToast('Save or cancel the open clip first.');
     const ids = s.clips.filter((c) => ui.selected.has(c.id)).map((c) => c.id);
     const id = newId('clip');
+    if (!await commitClipStack(mergeClips(s, ids, Date.now(), id, s.separator === ' ' ? ' ' : '\n\n'), `merge ${ids.length} clips`, s)) return;
     ui.selected = new Set([id]);
     ui.anchor = id;
-    commitClipStack(mergeClips(getClipStack(), ids, Date.now(), id, s.separator === ' ' ? ' ' : '\n\n'), `merge ${ids.length} clips`);
+    render();
     ctx.onToast(`Merged ${ids.length} clips into one.`);
   });
   $('cs-pin-sel')?.addEventListener('click', () => {
@@ -376,7 +446,7 @@ function wire(
   });
   const tagInput = $<HTMLInputElement>('cs-tag-input');
   tagInput?.addEventListener('input', () => (ui.tagDraft = tagInput.value));
-  const addTag = () => {
+  const addTag = async () => {
     const tag = (tagInput?.value ?? '').replace(/^#/, '').trim();
     if (!tag) {
       tagInput?.focus();
@@ -384,18 +454,22 @@ function wire(
     }
     let next = getClipStack();
     for (const c of next.clips) if (ui.selected.has(c.id)) next = updateClip(next, c.id, { tags: [...c.tags, tag] });
-    ui.tagDraft = '';
-    commitClipStack(next);
+    if (!await commitClipStack(next)) return;
+    if (ui.tagDraft === tagInput?.value) {
+      ui.tagDraft = '';
+      render();
+    }
     ctx.onToast(`Tagged ${ui.selected.size} clip${ui.selected.size === 1 ? '' : 's'} #${tag}.`);
   };
   $('cs-tag-sel')?.addEventListener('click', addTag);
   tagInput?.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') addTag();
   });
-  $('cs-del-sel')?.addEventListener('click', () => {
+  $('cs-del-sel')?.addEventListener('click', async () => {
+    if (ui.edit) return ctx.onToast('Save or cancel the open clip first.');
     const ids = [...ui.selected];
     ui.selected.clear();
-    commitClipStack(removeClips(getClipStack(), ids), `delete ${ids.length} clips`);
+    if (!await commitClipStack(removeClips(s, ids), `delete ${ids.length} clips`, s)) return;
     ctx.onToast(`Deleted ${ids.length} clip${ids.length === 1 ? '' : 's'}. Press Undo to restore.`);
   });
 
