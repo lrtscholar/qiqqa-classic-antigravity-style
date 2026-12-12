@@ -126,7 +126,7 @@ for (const silent of [false, true]) {
   });
 }
 
-test('a conflicting Sheet draft survives a remount, download and cancelled discard', async ({ page, context, pageErrors }) => {
+test('a conflicting Sheet draft survives remount, download, canceled discard and scoped restore', async ({ page, context, pageErrors }) => {
   const peer = await windows(page, context, pageErrors, true);
   await selectClip(page, 'Initial row');
   await transfer(page);
@@ -162,6 +162,41 @@ test('a conflicting Sheet draft survives a remount, download and cancelled disca
   await discard.click();
   await expect(retry).toHaveCount(0);
   await expect(cell).toHaveText('Winning text');
+
+  // Use the actual download and ensure it can never clear the rest of the Studio.
+  const original = await read(peer);
+  const intact = () => Promise.all([stack, word, 'folio_knowledge_suites_v1'].map((key) => read(peer, key)));
+  const before = await intact();
+  const pick = async (file: object) => {
+    await peer.keyboard.press('Control+Alt+b');
+    await peer.locator('#svm-restore-file').setInputFiles({
+      name: 'sheet.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(file)),
+    });
+  };
+  const restore = async (file: object) => {
+    await pick(file);
+    await expect(peer.locator('#svm-restore-notice')).toContainText('Only the spreadsheet will be replaced');
+    const loaded = peer.waitForEvent('domcontentloaded');
+    await peer.locator('#svm-restore-confirm').click();
+    await loaded;
+    await expect(peer.locator('.qiqqa-statusbar')).toBeVisible();
+  };
+  await pick({ ...bundle, entries: { [workbook]: original } });
+  await expect(peer.locator('#studio-vault-modal')).toContainText('Integrity check failed');
+  await expect(peer.locator('#svm-restore-confirm')).toHaveCount(0);
+  await peer.keyboard.press('Escape');
+  await restore(bundle);
+  expect(await read(peer)).toBe(bundle.entries[workbook]);
+  expect(await intact()).toEqual(before);
+  await peer.keyboard.press('Control+Alt+b');
+  const oldFile = peer.waitForEvent('download');
+  await peer.getByRole('button', { name: 'Download previous copy of the spreadsheet' }).click();
+  const previous = JSON.parse((await downloadBytes(await oldFile)).toString());
+  expect(previous.entries[workbook]).toBe(original);
+  await peer.keyboard.press('Escape');
+  await restore({ ...previous, format: 'folio-studio-suites' });
+  expect(await read(peer)).toBe(original);
+  expect(await intact()).toEqual(before);
   expect(pageErrors).toEqual([]);
 });
 
