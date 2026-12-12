@@ -244,3 +244,41 @@
   .ww-root { overflow-y: auto; }
   .ww-grid { min-height: 185px; }
 }
+
+.rs-scope.ww-import { padding: 22px; display: grid; gap: 15px; background: var(--rs-surface); }
+.ww-import blockquote { margin: 0; font: 400 var(--rs-lead)/1.55 var(--rs-display); background: var(--rs-paper); border-inline-start: 3px solid var(--rs-accent); padding: 10px 14px; }
+.ww-import label { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+.ww-import input[type=checkbox] { width: 24px; height: 24px; }
+.ww-import .rs-actions { justify-content: flex-end; }
+.ww-import [data-ww-replace] { color: var(--rs-warning); }
+
+.ww-starters { margin-top: clamp(30px, 10cqi, 84px); }
+.ww-idea-line, .ww-sections { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.ww-idea-line { justify-content: space-between; margin-bottom: 15px; }
+.ww-idea-line strong { font: 600 1.42em/1.24 var(--rs-display); }
+.ww-choices { display: grid; gap: 12px; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.ww-choices button {
+  display: flex;
+  flex-direction: column;
+  align-items: start;
+  gap: 6px;
+  padding: 18px;
+  border: 1px solid var(--rs-line);
+  border-radius: 13px;
+  background: var(--rs-surface);
+  box-shadow: var(--rs-elevation);
+  white-space: normal;
+  line-height: 1.35;
+}
+.ww-choices button:hover { background: var(--rs-paper); border-color: var(--rs-accent); }
+.ww-choices button strong { font-size: var(--rs-md); letter-spacing: -.012em; }
+.ww-outline-icon { background: var(--rs-tint); color: var(--rs-accent); display: grid; place-items: center; width: 38px; height: 38px; border-radius: 11px; margin-bottom: 12px; }
+.ww-sections { color: var(--rs-accent); font-size: var(--rs-fine); font-weight: 600; padding-top: 10px; margin-top: auto; }
+@container manuscript (width < 508px) {
+  .ww-starters { margin-top: 20px; }
+  .ww-choices { grid-template-columns: 1fr; gap: 8px; }
+  .ww-choices button { display: grid; align-items: center; padding: 10px; grid-template-columns: auto minmax(0, 1fr); gap: 5px 10px; }
+  .ww-choices .ww-outline-icon { grid-row: 1 / 4; margin: 0; }
+  .ww-choices .ww-sections { grid-column: 2; padding: 0; }
+}
+.split-pane-header .split-kind-select { min-height: 28px; }

@@ -89,17 +89,34 @@ export function buildZip(entries: ZipEntryInput[]): Uint8Array {
   return out;
 }
 
-async function inflateRaw(data: Uint8Array): Promise<Uint8Array> {
+async function inflateRaw(data: Uint8Array, limit?: number): Promise<Uint8Array> {
   if (typeof DecompressionStream === 'undefined') {
     throw new Error('this system cannot unpack compressed files (DecompressionStream is missing)');
   }
   const ds = new DecompressionStream('deflate-raw');
   const stream = new Blob([data as BlobPart]).stream().pipeThrough(ds);
-  return new Uint8Array(await new Response(stream).arrayBuffer());
+  if (limit === undefined) return new Uint8Array(await new Response(stream).arrayBuffer());
+  // Verify the size while decoding, before creating an unbounded buffer.
+  const reader = stream.getReader();
+  const bytes = new Uint8Array(limit);
+  let offset = 0;
+  while (true) {
+    const chunk = await reader.read();
+    if (chunk.done) break;
+    if (offset + chunk.value.length > bytes.length) {
+      await reader.cancel();
+      throw new Error('a document part exceeded its declared size');
+    }
+    bytes.set(chunk.value, offset);
+    offset += chunk.value.length;
+  }
+  return bytes.subarray(0, offset);
 }
 
-/** Reads every entry of a ZIP archive into memory, keyed by entry name. */
-export async function readZip(bytes: Uint8Array): Promise<Map<string, Uint8Array>> {
+/** Select only the bounded document parts needed to open text without processing media. */
+export async function readZip(
+  bytes: Uint8Array, selected?: ReadonlyMap<string, number>,
+): Promise<Map<string, Uint8Array>> {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   let eocd = -1;
   for (let i = bytes.length - 22; i >= Math.max(0, bytes.length - 22 - 0xffff); i--) {
@@ -121,15 +138,31 @@ export async function readZip(bytes: Uint8Array): Promise<Map<string, Uint8Array
     const extraLen = view.getUint16(p + 30, true);
     const commentLen = view.getUint16(p + 32, true);
     const localOff = view.getUint32(p + 42, true);
+    const expected = view.getUint32(p + 24, true);
+    const checksum = view.getUint32(p + 16, true);
+    const encrypted = !!(view.getUint16(p + 8, true) & 1);
     const name = dec.decode(bytes.subarray(p + 46, p + 46 + nameLen));
+    p += 46 + nameLen + extraLen + commentLen;
+    if (selected) {
+      const max = selected.get(name);
+      if (max === undefined) continue;
+      if (out.has(name)) throw new Error('the archive has duplicate document parts');
+      if (encrypted) throw new Error('open a copy without password protection');
+      if (expected > max) throw new Error('the document text is too large to open in this browser');
+      if (view.getUint32(localOff, true) !== 0x04034b50) throw new Error('the document header is damaged');
+    }
     const lNameLen = view.getUint16(localOff + 26, true);
     const lExtraLen = view.getUint16(localOff + 28, true);
     const start = localOff + 30 + lNameLen + lExtraLen;
+    if (selected && (start + compSize > bytes.length || (method === 0 && expected !== compSize))) {
+      throw new Error('a document part is incomplete');
+    }
     const raw = bytes.subarray(start, start + compSize);
     if (method === 0) out.set(name, raw.slice());
-    else if (method === 8) out.set(name, await inflateRaw(raw));
+    else if (method === 8) out.set(name, await inflateRaw(raw, selected ? expected : undefined));
     else throw new Error(`unsupported ZIP compression method ${method} in ${name}`);
-    p += 46 + nameLen + extraLen + commentLen;
+    const data = out.get(name)!;
+    if (selected && (data.length !== expected || crc32(data) !== checksum)) throw new Error('a document part is damaged');
   }
   return out;
 }

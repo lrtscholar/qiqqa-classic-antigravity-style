@@ -10,11 +10,15 @@ import {
   type WordDocumentModelDto,
 } from './bridge';
 import { setHtml } from './html_util';
+import { plainReferences, buildQuickWordFile, readQuickWordFile } from './word_browser';
+import { previewWordImport } from './word_import';
+import { triggerBinaryDownload } from './office_download';
+import { canStartOutline, outlineBlocks } from './word_outlines';
 import { wordWorkspace } from './word_workspace';
 import { mountSources, type WordSourceState } from './word_sources';
 import { WRITER_KEY } from './writing_citations';
-import { setWordText } from './writing_ranges';
-import { wordCitationPlan, wordReferenceWarning, wordWithoutList, wordSourceIndex, type WordCitationPlan } from './word_citation_plan';
+import { quotedText, setWordText, verifiedCaptures } from './writing_ranges';
+import { canFormatWordReference, insideWordReference, wordCitationPlan, wordReferenceWarning, wordWithoutList, wordSourceIndex, type WordCitationPlan } from './word_citation_plan';
 import { reformatWordReferences } from './word_citations';
 
 export interface WordPaneContext {
@@ -24,6 +28,7 @@ export interface WordPaneContext {
   isCurrent?: () => boolean;
   docModel: WordDocumentModelDto;
   onChange: (next: WordDocumentModelDto) => void;
+  onReplace?: (next: WordDocumentModelDto) => Promise<WordDocumentModelDto | undefined>;
   onMount?: (root: HTMLElement) => void;
   onOpenDoc?: (id: string) => void;
   onToast: (msg: string) => void;
@@ -37,25 +42,43 @@ export interface WordCursorState {
   tableCol: number | null;
 }
 
-const lastWordCursorState: WordCursorState = {
-  blockIdx: 1,
-  selectionStart: null,
-  selectionEnd: null,
-  tableRow: null,
-  tableCol: null,
-};
+const carets = new WeakMap<WordDocumentModelDto, WordCursorState>();
+function wordCursor(model: WordDocumentModelDto): WordCursorState {
+  let caret = carets.get(model);
+  if (!caret) {
+    let blockIdx = model.blocks.length;
+    for (let i = model.blocks.length - 1; i >= 0; i--) {
+      const block = model.blocks[i];
+      if (block.kind === 'paragraph' && !block.generatedList) {
+        blockIdx = i;
+        break;
+      }
+    }
+    caret = { blockIdx, selectionStart: null, selectionEnd: null, tableRow: null, tableCol: null };
+    carets.set(model, caret);
+  }
+  return caret;
+}
+
+/** A confirmed replacement is a new object. Never transfer another library's caret. */
+export function keepWordCursor(before: WordDocumentModelDto, next: WordDocumentModelDto) {
+  const caret = carets.get(before);
+  if (caret) carets.set(next, { ...caret });
+}
 
 /** Number a citation at its insertion point, even before an earlier citation. */
 export function precedingCitations(model: WordDocumentModelDto, docs: DocRecord[]): string[] {
-  const block = Math.max(0, Math.min(lastWordCursorState.blockIdx, model.blocks.length - 1));
-  const offset = lastWordCursorState.selectionStart ?? Number.POSITIVE_INFINITY;
+  const caret = wordCursor(model);
+  const offset = caret.selectionEnd ?? Number.POSITIVE_INFINITY;
   const order = new Set<string>();
   for (const site of wordCitationPlan(model, docs).spans) {
-    if (site.block > block || site.block === block && site.start + site.text.length > offset) break;
+    if (site.block > caret.blockIdx || site.block === caret.blockIdx && site.start + site.text.length > offset) break;
     for (const id of site.docIds) order.add(id);
   }
   return [...order];
 }
+
+export const WORD_POSITION_ERROR = 'Place the cursor in your own paragraph, heading or list item, outside quotations, tables and existing citations.';
 
 export function insertTextIntoWordModelAtCursor(
   docModel: WordDocumentModelDto,
@@ -63,71 +86,46 @@ export function insertTextIntoWordModelAtCursor(
   generatedKeys?: string[],
   docIds?: string[],
   keepLabel = false,
-) {
-  const idx = Math.max(0, Math.min(lastWordCursorState.blockIdx, docModel.blocks.length - 1));
+): boolean {
+  const caret = wordCursor(docModel);
+  const idx = Math.max(0, Math.min(caret.blockIdx, docModel.blocks.length));
   const target = docModel.blocks[idx];
-  if (
-    target &&
-    target.kind === 'table' &&
-    lastWordCursorState.tableRow !== null &&
-    lastWordCursorState.tableCol !== null &&
-    target.rows[lastWordCursorState.tableRow]?.[lastWordCursorState.tableCol] !== undefined
-  ) {
-    const cur = target.rows[lastWordCursorState.tableRow][lastWordCursorState.tableCol];
-    const s =
-      lastWordCursorState.selectionStart !== null
-        ? Math.max(0, Math.min(lastWordCursorState.selectionStart, cur.length))
-        : cur.length;
-    const e =
-      lastWordCursorState.selectionEnd !== null
-        ? Math.max(s, Math.min(lastWordCursorState.selectionEnd, cur.length))
-        : s;
-    const before = cur.slice(0, s);
-    const after = cur.slice(e);
-    const padBefore = before.length > 0 && !/\s$/.test(before) ? ' ' : '';
-    const padAfter = after.length > 0 && !/^[\s.,;:!?)\]]/.test(after) ? ' ' : '';
-    const inserted = `${padBefore}${snippet}${padAfter}`;
-    target.rows[lastWordCursorState.tableRow][lastWordCursorState.tableCol] = `${before}${inserted}${after}`;
-    const newCaret = before.length + inserted.length;
-    lastWordCursorState.selectionStart = newCaret;
-    lastWordCursorState.selectionEnd = newCaret;
-    return;
+  if (target && (target.kind === 'quote' || target.kind === 'table' || target.generatedList)) return false;
+  const block: WordBlockDto = target ?? { kind: 'paragraph', text: '' };
+  const current = block.text;
+  // A chart jump selects the citation. Adding another paper must never
+  // overwrite the selection or rewrite the inside of an existing marker.
+  const at = Math.max(0, Math.min(caret.selectionEnd ?? current.length, current.length));
+  const inside = (range: { start: number; text: string }) => range.start < at && at < range.start + range.text.length;
+  if (insideWordReference(block, at) || verifiedCaptures(current, block.captured).some(inside) || quotedText(current).some(inside)
+      || Array.isArray(block.formatted) && block.formatted.some((r) => r && typeof r.text === 'string' && inside(r))) return false;
+  const left = current.slice(0, at);
+  const right = current.slice(at);
+  const prefix = left.length && !/\s$/.test(left) ? ' ' : '';
+  const suffix = right.length && !/^[\s.,;:!?)\]]/.test(right) ? ' ' : '';
+  const insertion = prefix + snippet + suffix;
+  const start = at + prefix.length;
+  const draft = structuredClone(block);
+  setWordText(draft, left + insertion + right, [{ start: at, end: at, replacement: insertion }]);
+  if (generatedKeys?.length) {
+    const ref = { start, text: snippet, keys: [...generatedKeys], docIds, ...(keepLabel && { keepLabel }) };
+    (draft.formatted ??= []).push(ref);
+    if (!canFormatWordReference(draft, start, snippet)) return false;
   }
-  if (target && target.kind !== 'table') {
-    const cur = target.text;
-    const s =
-      lastWordCursorState.selectionStart !== null
-        ? Math.max(0, Math.min(lastWordCursorState.selectionStart, cur.length))
-        : cur.length;
-    const e =
-      lastWordCursorState.selectionEnd !== null
-        ? Math.max(s, Math.min(lastWordCursorState.selectionEnd, cur.length))
-        : s;
-    const before = cur.slice(0, s);
-    const after = cur.slice(e);
-    const padBefore = before.length > 0 && !/\s$/.test(before) ? ' ' : '';
-    const padAfter = after.length > 0 && !/^[\s.,;:!?)\]]/.test(after) ? ' ' : '';
-    const inserted = `${padBefore}${snippet}${padAfter}`;
-    setWordText(target, before + inserted + after, [{ start: s, end: e, replacement: inserted }]);
-    if (generatedKeys?.length && target.kind !== 'quote') {
-      (target.formatted ??= []).push({ start: s + padBefore.length, text: snippet, keys: [...generatedKeys], docIds, ...(keepLabel && { keepLabel }) });
-    }
-    const newCaret = before.length + inserted.length;
-    lastWordCursorState.selectionStart = newCaret;
-    lastWordCursorState.selectionEnd = newCaret;
-  } else {
-    docModel.blocks.push({ kind: 'paragraph', text: snippet,
-      ...(generatedKeys?.length && { formatted: [{ start: 0, text: snippet, keys: [...generatedKeys], docIds, ...(keepLabel && { keepLabel }) }] }) });
-    lastWordCursorState.blockIdx = docModel.blocks.length - 1;
-    lastWordCursorState.tableRow = null;
-    lastWordCursorState.tableCol = null;
-    lastWordCursorState.selectionStart = snippet.length;
-    lastWordCursorState.selectionEnd = snippet.length;
+  if (target) Object.assign(target, draft);
+  else {
+    const list = docModel.blocks.findIndex((b) => b.generatedList);
+    caret.blockIdx = list < 0 ? docModel.blocks.length : list;
+    docModel.blocks.splice(caret.blockIdx, 0, draft);
   }
+  caret.selectionStart = caret.selectionEnd = at + insertion.length;
+  caret.tableRow = caret.tableCol = null;
+  return true;
 }
 
 /// Mounts a full open-source WYSIWYG Word (.docx) document editor inside any host container.
 export function mountWordEditorPane(host: HTMLElement, ctx: WordPaneContext) {
+  let lastWordCursorState = wordCursor(ctx.docModel);
   let activeBlockIdx = Math.min(
     Math.max(0, lastWordCursorState.blockIdx),
     Math.max(0, ctx.docModel.blocks.length - 1)
@@ -137,6 +135,7 @@ export function mountWordEditorPane(host: HTMLElement, ctx: WordPaneContext) {
   const view: WordSourceState = { tab: 'cited', query: '', page: 0 };
   let pending: number | undefined;
   let updatePanel: (() => void) | undefined;
+  let pristineOutline: string | undefined;
   let formatCslOnSave = true;
   let numericStyle = !!ctx.numeric;
   let cslPreviewLines: string[] = [];
@@ -150,6 +149,12 @@ export function mountWordEditorPane(host: HTMLElement, ctx: WordPaneContext) {
 
   const notifyEdit = () => {
     resetPreview();
+    const outline = host.querySelector<HTMLElement>('[data-ww-starters]');
+    if (outline) outline.hidden = !canStartOutline(ctx.docModel.blocks);
+    if (pristineOutline && JSON.stringify(ctx.docModel.blocks) !== pristineOutline) {
+      pristineOutline = undefined;
+      host.querySelector('[data-ww-undo-outline]')?.remove();
+    }
     ctx.onChange(ctx.docModel);
     if (pending !== undefined) clearTimeout(pending);
     pending = window.setTimeout(() => updatePanel?.(), 140);
@@ -159,6 +164,7 @@ export function mountWordEditorPane(host: HTMLElement, ctx: WordPaneContext) {
     const scroll = host.querySelector('.word-paper-scroll')?.scrollTop ?? 0;
     if (pending !== undefined) clearTimeout(pending);
     setHtml(host, wordWorkspace(model, {
+      canUndoOutline: !!pristineOutline,
       format: formatCslOnSave, numeric: numericStyle, desktop: isTauriRuntime(), preview: cslPreviewLines, canUndo: !!removed.length,
     }));
     const root = host.querySelector<HTMLElement>('.office-pane-shell')!;
@@ -189,6 +195,28 @@ export function mountWordEditorPane(host: HTMLElement, ctx: WordPaneContext) {
       else field.select();
       field.scrollIntoView({ block: 'nearest' });
     };
+    const startOutline = (blocks: WordBlockDto[]) => {
+      sources.returnToPaper();
+      pristineOutline = blocks.length > 1 ? JSON.stringify(blocks) : undefined;
+      model.blocks = blocks;
+      activeBlockIdx = blocks.length > 1 ? 1 : 0;
+      Object.assign(lastWordCursorState, { blockIdx: activeBlockIdx, selectionStart: 0, selectionEnd: 0, tableRow: null, tableCol: null });
+      view.tab = blocks.length > 1 ? 'outline' : 'cited';
+      notifyEdit();
+      render();
+      focusBlock(activeBlockIdx, 0);
+    };
+    root.querySelectorAll<HTMLButtonElement>('[data-ww-outline]').forEach((choice) => {
+      choice.addEventListener('click', () => {
+        if (!canStartOutline(model.blocks) || stale()) return;
+        const blocks = outlineBlocks(Number(choice.dataset.wwOutline));
+        if (blocks.length) startOutline(blocks);
+      });
+    });
+    root.querySelector('[data-ww-undo-outline]')?.addEventListener('click', () => {
+      if (stale() || JSON.stringify(model.blocks) !== pristineOutline) return;
+      startOutline([{ kind: 'paragraph', text: '' }]);
+    });
     const insertAt = (idx: number, block: WordBlockDto) => {
       sources.returnToPaper();
       ctx.docModel.blocks.splice(idx, 0, block);
@@ -215,26 +243,26 @@ export function mountWordEditorPane(host: HTMLElement, ctx: WordPaneContext) {
     const addBlock = (block: WordBlockDto) => insertAt(Math.min(activeBlockIdx + 1, model.blocks.length), block);
 
     host.querySelector('[data-wact="add-h1"]')?.addEventListener('click', () =>
-      addBlock({ kind: 'heading', level: 1, text: 'Section Heading' })
+      addBlock({ kind: 'heading', level: 1, text: '' })
     );
     host.querySelector('[data-wact="add-h2"]')?.addEventListener('click', () =>
-      addBlock({ kind: 'heading', level: 2, text: 'Subsection Heading' })
+      addBlock({ kind: 'heading', level: 2, text: '' })
     );
     host.querySelector('[data-wact="add-p"]')?.addEventListener('click', () =>
       addBlock({ kind: 'paragraph', text: '' })
     );
     host.querySelector('[data-wact="add-bullet"]')?.addEventListener('click', () =>
-      addBlock({ kind: 'bullet', text: 'Key point...' })
+      addBlock({ kind: 'bullet', text: '' })
     );
     host.querySelector('[data-wact="add-quote"]')?.addEventListener('click', () =>
-      addBlock({ kind: 'quote', text: 'Excerpt quote...' })
+      addBlock({ kind: 'quote', text: '' })
     );
     host.querySelector('[data-wact="add-table"]')?.addEventListener('click', () =>
       addBlock({
         kind: 'table',
         rows: [
           ['Column A', 'Column B', 'Notes'],
-          ['Value 1', 'Value 2', ''],
+          ['', '', ''],
         ],
       })
     );
@@ -254,7 +282,10 @@ export function mountWordEditorPane(host: HTMLElement, ctx: WordPaneContext) {
       }
       sources.returnToPaper();
       lastWordCursorState.blockIdx = activeBlockIdx;
-      insertTextIntoWordModelAtCursor(model, `[@${key}]`, [key], [doc.id]);
+      if (!insertTextIntoWordModelAtCursor(model, `[@${key}]`, [key], [doc.id])) {
+        ctx.onToast(WORD_POSITION_ERROR);
+        return;
+      }
       reformatWordReferences(model, ctx.docs, numericStyle ? 'ieee' : 'apa', true);
       activeBlockIdx = lastWordCursorState.blockIdx;
       const caret = lastWordCursorState.selectionStart ?? undefined;
@@ -292,32 +323,59 @@ export function mountWordEditorPane(host: HTMLElement, ctx: WordPaneContext) {
     host.querySelector('[data-wact="open-docx"]')?.addEventListener('click', async () => {
       if (stale()) return;
       const version = previewVersion;
-      const paths = await pickNativeFiles({
-        title: 'Open Microsoft Word Document (.docx)',
-        multiple: false,
-        extensions: ['docx'],
-      });
-      const path = paths?.[0];
-      if (!path) return;
-      const res = await desktopStep<WordDocumentModelDto>('import_word_docx_file', { filePath: path }, 'open the Word file', ctx.onToast);
-      const loaded = res.ok ? res.value : null;
-      if (loaded) {
-        if (stale() || version !== previewVersion) return ctx.onToast('The document changed. Open the file again to replace it.');
-        removed.length = 0;
-        resetPreview();
-        sources.returnToPaper();
-        view.page = 0;
-        view.last = undefined;
-        view.tab = 'cited';
-        lastWordCursorState.selectionStart = null;
-        lastWordCursorState.selectionEnd = null;
-        ctx.docModel = loaded;
-        activeBlockIdx = 0;
-        lastWordCursorState.blockIdx = 0;
-        ctx.onChange(loaded);
-        ctx.onToast(`Opened Word document: ${loaded.title} (${loaded.blocks.length} blocks)`);
-        render();
+      const before = JSON.stringify(ctx.docModel);
+      const changed = () => stale() || version !== previewVersion || before !== JSON.stringify(ctx.docModel);
+      let incoming: WordDocumentModelDto;
+      if (isTauriRuntime()) {
+        const paths = await pickNativeFiles({
+          title: 'Open Microsoft Word Document (.docx)', multiple: false, extensions: ['docx'],
+        });
+        const filePath = paths?.[0];
+        if (!filePath) return;
+        const result = await desktopStep<WordDocumentModelDto>('import_word_docx_file', { filePath }, 'open the Word file', ctx.onToast);
+        if (!result.ok) return;
+        incoming = result.value;
+      } else {
+        const file = await new Promise<File | undefined>((resolve) => {
+          const input = document.createElement('input');
+          input.type = 'file';
+          input.accept = '.docx';
+          input.addEventListener('change', () => resolve(input.files?.[0]), { once: true });
+          input.addEventListener('cancel', () => resolve(undefined), { once: true });
+          input.click();
+        });
+        if (!file) return;
+        try {
+          incoming = await readQuickWordFile(file);
+        } catch (error) {
+          ctx.onToast(`Could not open that Word file. ${error instanceof Error ? error.message : 'Check the file and try again.'}`);
+          return;
+        }
       }
+      if (changed()) return ctx.onToast('The draft changed. Open the file again to review it.');
+      const next = await previewWordImport(ctx.docModel, incoming);
+      if (!next) return;
+      if (changed()) return ctx.onToast('The draft changed. Open the file again to review it.');
+      const loaded = ctx.onReplace ? await ctx.onReplace(next) : next;
+      if (!loaded) return ctx.onToast('Could not save the new draft. Review local storage and reopen Quick Word.');
+      if (!host.isConnected) return;
+      if (!ctx.onReplace) ctx.onChange(loaded);
+      removed.length = 0;
+      pristineOutline = undefined;
+      resetPreview();
+      sources.returnToPaper();
+      view.page = 0;
+      view.last = undefined;
+      view.tab = 'cited';
+      ctx.docModel = loaded;
+      lastWordCursorState = wordCursor(loaded);
+      activeBlockIdx = 0;
+      Object.assign(lastWordCursorState, {
+        blockIdx: 0, selectionStart: null, selectionEnd: null, tableRow: null, tableCol: null,
+      });
+      render();
+      host.querySelector<HTMLTextAreaElement>('[data-wact="doc-title"]')?.focus();
+      ctx.onToast(`Opened ${incoming.title || 'Word document'} (${incoming.blocks.length} blocks).`);
     });
 
     host.querySelector('[data-wact="save-docx"]')?.addEventListener('click', async () => {
@@ -333,6 +391,16 @@ export function mountWordEditorPane(host: HTMLElement, ctx: WordPaneContext) {
       }
       const version = previewVersion;
       const safeName = (ctx.docModel.title || 'Manuscript').replace(/[^a-zA-Z0-9_-]+/g, '_');
+      if (!isTauriRuntime()) {
+        try {
+          const bytes = buildQuickWordFile(document, plan, numericStyle);
+          triggerBinaryDownload(`${safeName}.docx`, bytes, 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
+          ctx.onToast(`Requested a .docx download${plan?.spans.length ? ' with plain citations and references' : ''}.`);
+        } catch (error) {
+          ctx.onToast(`Could not prepare the Word file. ${error instanceof Error ? error.message : 'Try a smaller document.'}`);
+        }
+        return;
+      }
       const outPath = await pickNativeSavePath({
         title: 'Save Microsoft Word Document (.docx)',
         defaultPath: `${safeName}.docx`,
@@ -515,11 +583,7 @@ export async function renderWordReferences(
     toast('Insert a citation in Quick Word before building a reference list.');
     return;
   }
-  if (!isTauriRuntime()) return plan.cited.map((doc, index) => {
-    const prefix = numeric ? `[${index + 1}] ` : '';
-    const venue = doc.venue.trim() ? ` ${doc.venue}.` : '';
-    return `${prefix}${doc.authors_display || doc.citekey} (${doc.year ?? 'n.d.'}). ${doc.title}.${venue}`;
-  });
+  if (!isTauriRuntime()) return plainReferences(plan.cited, numeric);
   const result = await desktopStep<[string[], string[]]>('render_library_csl_preview', {
     libraryId, citekeys: plan.cited.map((doc) => doc.citekey), docIds: plan.cited.map((doc) => doc.id), numeric,
   }, 'format the cited references', toast);

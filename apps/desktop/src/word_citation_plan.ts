@@ -27,14 +27,15 @@ export interface WordCitationPlan {
 function candidates(block: WordBlockDto, placeholders: boolean) {
   if (block.kind === 'quote' || block.kind === 'table' || block.generatedList) return [];
   const body = block.text;
-  const frozen: TextRange[] = [...verifiedCaptures(body, block.captured), ...quotedText(body)];
+  const captured = verifiedCaptures(body, block.captured);
+  const frozen: TextRange[] = [...captured, ...quotedText(body)];
   const hits: Site[] = [];
-  for (const { raw, start, code } of writingLines(body)) {
-    if (code || /^\s*>/.test(raw)) {
+  for (const { raw, syntax, start, code } of writingLines(body, captured)) {
+    if (code || /^\s*>/.test(syntax)) {
       frozen.push({ start, text: raw });
       continue;
     }
-    for (const part of writingInlineParts(raw, start)) {
+    for (const part of writingInlineParts(raw, start, captured)) {
       if (part.citations) {
         if (part.citations.every((c) => c.supported)) {
           hits.push({ kind: 'author', start: part.start, text: body.slice(part.start, part.end),
@@ -46,7 +47,7 @@ function candidates(block: WordBlockDto, placeholders: boolean) {
           if (!match[1] && /^\d+$/.test(match[2])) continue;
           hits.push({ kind: 'placeholder', start: part.start + match.index!, text: match[0], keys: [match[2]] });
         }
-      } else {
+      } else if (part.kind !== 'literal') {
         frozen.push({ start: part.start, text: body.slice(part.start, part.end) });
       }
     }
@@ -69,6 +70,20 @@ function candidates(block: WordBlockDto, placeholders: boolean) {
   }
   return [...generated, ...hits.filter((hit) => !overlaps(frozen, hit.start, hit.start + hit.text.length))]
     .sort((a, b) => a.start - b.start);
+}
+
+/** Imported files have no stable Folio IDs. Save every recognized spelling,
+ * including a bare key, as literal text until the user opts into matching. */
+export function importedCitationRanges(block: WordBlockDto): TextRange[] {
+  return candidates(block, true).map(({ start, text }) => ({ start, text }));
+}
+
+export function canFormatWordReference(block: WordBlockDto, start: number, text: string) {
+  return candidates(block, false).some((site) => site.kind === 'generated' && site.start === start && site.text === text);
+}
+
+export function insideWordReference(block: WordBlockDto, offset: number) {
+  return candidates(block, false).some((site) => site.start < offset && offset < site.start + site.text.length);
 }
 
 /** Resolve unambiguous keys in first-use order. The library sort is irrelevant. */

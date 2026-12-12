@@ -2,8 +2,13 @@
 // 1. Sioyek Portals (`?view=portal&doc=<id>&page=<n>`)
 // 2. Popped-Out Split Workspace Panes (`?view=pane&kind=doc|word|sheet|note|ink|citnet&lib=...`)
 
-import { escapeHtml } from './html_util';
+import { escapeHtml, html, setHtml } from './html_util';
+import { browserCatalogId } from './browser_catalog';
+import { loadStoredDocs, mergeRestoredDocs } from './browser_library_store';
+import { wordFiles } from './office_word_state';
+import { mountWritingRecovery } from './writing_recovery';
 import {
+  desktopStep,
   invokeDesktop,
   isTauriRuntime,
   mapNativeDocToRecord,
@@ -18,7 +23,6 @@ import {
 import { SEED_DOCUMENTS } from './data';
 import {
   createDefaultSpreadsheet,
-  createDefaultWordDocument,
 } from './office_panes';
 import { loadPdfDocument, renderPdfPageToCanvas } from './pdf_reader';
 import {
@@ -146,7 +150,11 @@ async function mountPopOutPaneWindow(params: URLSearchParams) {
   if (!root) return;
 
   const requestedLib = params.get('lib') || undefined;
-  let libraryId = requestedLib || 'demo-lib';
+  const fail = (message: string) => setHtml(root, html`<section class="rs-scope ww-import" role="alert">
+    <h2>Could not open this pane</h2><p>${message}</p>
+    <p>Return to the library and open this pane again.</p>
+  </section>`);
+  let libraryId = requestedLib || browserCatalogId;
   let docs: DocRecord[] = [...SEED_DOCUMENTS];
   let notes: NoteRecord[] = [];
   let notebooks: InkNotebookRecord[] = [
@@ -158,14 +166,37 @@ async function mountPopOutPaneWindow(params: URLSearchParams) {
     const boot = await invokeDesktop<NativeBootstrapPayload>('bootstrap_library_state', {
       libraryId: requestedLib ?? null,
     });
+    if (!boot || requestedLib && boot.active_library_id !== requestedLib) {
+      return fail('The requested library is unavailable.');
+    }
     if (boot) {
       libraryId = boot.active_library_id;
       const completeLibrary = boot.document_count === boot.documents.length;
       docs = boot.documents.map((d) => mapNativeDocToRecord(d.document, d.tags, completeLibrary));
+      if (!completeLibrary) {
+        const result = await desktopStep<NativeBootstrapPayload['documents']>(
+          'read_library_catalog', { libraryId }, 'read the full citation library', fail,
+        );
+        if (!result.ok) return;
+        if (!Array.isArray(result.value) || result.value.some((row) => row.document.library_id !== libraryId)) {
+          return fail('The citation library changed.');
+        }
+        docs = result.value.map((row) => mapNativeDocToRecord(row.document, row.tags, true));
+      }
       if (boot.notebooks.length > 0) notebooks = boot.notebooks;
       citationNet = await invokeDesktop<CitationNetworkDto>('get_citation_network_view', {
         libraryId,
       });
+    }
+  } else {
+    if (libraryId !== browserCatalogId) return fail('The link does not match the active library.');
+    try {
+      const stored = await loadStoredDocs();
+      if (stored.skipped) return fail('Some saved documents are unreadable.');
+      docs = mergeRestoredDocs(libraryId === 'default' ? docs : [],
+        stored.docs.filter((doc) => typeof doc.trashed_at_ms !== 'number') as DocRecord[]);
+    } catch {
+      return fail('The browser could not read the saved library.');
     }
   }
 
@@ -196,7 +227,8 @@ async function mountPopOutPaneWindow(params: URLSearchParams) {
 
   let theme: 'qiqqa' | 'dark' = 'qiqqa';
   let toastText = '';
-  let wordDoc = createDefaultWordDocument(docs);
+  const drafts = wordFiles();
+  let wordDoc = drafts.open(libraryId, docs).doc;
   let workbook = createDefaultSpreadsheet(docs);
   const wsState = createDefaultSplitWorkspaceState(docs, notes, notebooks);
   wsState.preset = 'single';
@@ -204,18 +236,19 @@ async function mountPopOutPaneWindow(params: URLSearchParams) {
 
   const renderWindow = () => {
     document.documentElement.setAttribute('data-theme', theme);
-    root.innerHTML = `
+    document.documentElement.dataset.colorScheme = theme === 'dark' ? 'dark' : 'light';
+    setHtml(root, html`
       <div class="portal-window-shell">
         <div class="portal-header">
           <span>FOLIO STUDIO · POPPED-OUT MONITOR PANE</span>
           <div class="is-01ef7fc">
-            ${toastText ? `<span class="is-9432a3f">${escapeHtml(toastText)}</span>` : ''}
+            <span class="is-9432a3f" role="status" data-pane-status>${toastText}</span>
             <button class="btn" id="pop-theme">${theme === 'qiqqa' ? 'Dark' : 'Qiqqa Blue'}</button>
           </div>
         </div>
         <div id="pop-slot" class="is-f45fb38"></div>
       </div>
-    `;
+    `);
     document.getElementById('pop-theme')?.addEventListener('click', () => {
       theme = theme === 'qiqqa' ? 'dark' : 'qiqqa';
       renderWindow();
@@ -233,8 +266,22 @@ async function mountPopOutPaneWindow(params: URLSearchParams) {
       workbook,
       citationNet,
       wsState,
+      isWordCurrent: () => drafts.open(libraryId, docs).doc === wordDoc,
       onWordChange: (next) => {
-        wordDoc = next;
+        if (next !== wordDoc) return hostCtx.onToast('Quick Word changed. Reopen this pane to refresh it.');
+        void drafts.save(libraryId, next).then((saved) => {
+          if (!saved) hostCtx.onToast('Your draft needs review. Copy any unsaved text before closing.');
+        });
+      },
+      onWordMount: (host) => mountWritingRecovery(host, 'word', libraryId,
+        drafts.recovery(libraryId, () => {
+          wordDoc = drafts.open(libraryId, docs).doc;
+          renderWindow();
+        })),
+      onWordReplace: async (next) => {
+        if (!await drafts.save(libraryId, next)) return;
+        wordDoc = drafts.open(libraryId, docs).doc;
+        return wordDoc;
       },
       onWorkbookChange: (next) => {
         workbook = next;
@@ -245,8 +292,8 @@ async function mountPopOutPaneWindow(params: URLSearchParams) {
       onSaveNote: async (rec) => (await import('./knowledge_productivity_suites')).saveVaultNoteRecord(rec),
       onToast: (msg) => {
         toastText = msg;
-        const hdr = root.querySelector('.portal-header span:last-of-type');
-        if (hdr && hdr.textContent !== 'FOLIO STUDIO · POPPED-OUT MONITOR PANE') {
+        const hdr = root.querySelector('[data-pane-status]');
+        if (hdr) {
           hdr.textContent = msg;
         }
       },

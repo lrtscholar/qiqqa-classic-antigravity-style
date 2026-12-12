@@ -1,6 +1,7 @@
 import type { WordBlockDto, WordDocumentModelDto } from './bridge';
 import { html, type SafeHtml } from './html_util';
 import { icon } from './icons';
+import { canStartOutline, outlineChoices } from './word_outlines';
 import { loadResearchLayout } from './research_project';
 
 function editActions(block: WordBlockDto, index: number, length: number) {
@@ -43,6 +44,8 @@ function renderBlock(block: WordBlockDto, index: number, total: number) {
   return html`<div class="word-block-row${style}" data-word-row="${index}" data-kind="${block.kind}" data-level="${heading ? block.level : undefined}">
     <span class="word-block-badge" aria-hidden="true">${badge}</span>
     <textarea aria-label="${label}" class="${heading || block.kind === 'bullet' ? 'word-block-input' : 'word-block-textarea'}"
+      placeholder="${block.prompt || (heading ? 'Section heading' : block.kind === 'bullet' ? 'List item' :
+        block.kind === 'quote' ? 'Add an excerpt' : index === 0 && total === 1 ? 'Start writing, or use an outline below…' : 'Write a paragraph…')}"
       data-wblock="${index}" rows="${heading || block.kind === 'bullet' ? 1 : 3}">${block.text}</textarea>
     ${actions}
   </div>`;
@@ -52,6 +55,7 @@ export interface WordAppearance {
   format: boolean;
   numeric: boolean;
   canUndo: boolean;
+  canUndoOutline: boolean;
   preview: string[];
   desktop: boolean;
 }
@@ -75,7 +79,7 @@ export function wordWorkspace(model: WordDocumentModelDto, style: WordAppearance
         <button class="rs-button" data-ww-cite>${icon('citations', 16)} Cite</button>
         <button class="rs-button is-quiet" data-wact="csl-preview" title="Preview the cited references">${icon('review', 16)} References</button>
         <button class="rs-button" data-wact="open-docx" aria-label="Open .docx" title="Open .docx">${icon('folder', 16)} <span>Open</span></button>
-        <button class="rs-button is-primary" data-wact="save-docx">${icon('export', 15)} Save .docx</button>
+        <button class="rs-button is-primary" data-wact="save-docx" title="${style.desktop ? 'Save a Word copy' : 'Download a Word copy'}">${icon('export', 15)} Save .docx</button>
         <button class="rs-button is-quiet" data-ww-toggle aria-label="Source panel" title="Source panel" aria-expanded="false">${icon('dock_right', 18)}</button>
       </div>
     </header>
@@ -83,10 +87,12 @@ export function wordWorkspace(model: WordDocumentModelDto, style: WordAppearance
       <div class="word-paper-scroll" aria-label="Document" role="region">
         <div class="word-paper-page">
           <div class="ww-paper-line"><span class="rs-kicker">Manuscript</span>
+            ${style.canUndoOutline && html`<button class="rs-button" data-ww-undo-outline>${icon('arrow_left', 14)} Remove outline</button>`}
             ${style.canUndo && html`<button class="rs-button" data-ww-undo>${icon('arrow_left', 14)} Undo removal</button>`}
           </div>
           <textarea aria-label="Document title" class="word-doc-title-input" data-wact="doc-title" rows="1" placeholder="Document title">${model.title}</textarea>
           <div class="word-blocks-list">${model.blocks.map((b, i) => renderBlock(b, i, model.blocks.length))}</div>
+          ${canStartOutline(model.blocks) && outlineChoices()}
           ${style.preview.length > 0 && html`<section class="word-csl-bib-box" tabindex="-1" aria-label="Bibliography preview">
             <h2 class="word-csl-bib-title">References</h2>
             <p class="rs-muted">${style.desktop ? 'CSL preview' : 'Plain preview'} · In order of first citation</p>
@@ -99,7 +105,7 @@ export function wordWorkspace(model: WordDocumentModelDto, style: WordAppearance
     <footer class="ww-footer">
       <span data-ww-count></span>
       <div class="ww-flags" role="group" aria-label="DOCX export settings">
-        <label><input type="checkbox" data-wact="toggle-csl" ${style.format && html`checked`} /> Format citations on save</label>
+        <label><input type="checkbox" data-wact="toggle-csl" ${style.format && html`checked`} /> ${style.desktop ? 'Format citations on save' : 'Use plain citations on save'}</label>
         <label><input type="checkbox" data-wact="toggle-num" ${style.numeric && html`checked`} /> Numeric</label>
       </div>
     </footer>

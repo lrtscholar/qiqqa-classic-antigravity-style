@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { DocRecord, WordBlockDto, WordDocumentModelDto } from '../../src/bridge.ts';
-import { wordCitationPlan, wordWithList, wordWithoutList } from '../../src/word_citation_plan.ts';
+import { importedCitationRanges, wordCitationPlan, wordWithList, wordWithoutList } from '../../src/word_citation_plan.ts';
 import { reformatWordReferences } from '../../src/word_citations.ts';
 
 const paper = (id: string, citekey: string) => ({ id, citekey, authors_display: id, title: id, year: 2017 }) as DocRecord;
@@ -68,4 +68,32 @@ test('reference refresh recognises only intact generated blocks, never a typed h
   assert.equal(wordWithList(twice, ['No']), undefined);
   once.blocks.pop();
   assert.equal(wordWithoutList(once), undefined);
+});
+
+test('a manually styled or structurally edited generated list requires review', () => {
+  const current = wordWithList(manuscript(paragraph('[@Ann]')), ['Source'])!;
+  const entry = current.blocks[2];
+  if (entry.kind !== 'paragraph') throw new Error('a reference should be a paragraph');
+  entry.italic = true;
+  assert.equal(wordWithoutList(current), undefined);
+  entry.italic = false;
+  assert.ok(wordWithoutList(current));
+  const title = current.blocks[1];
+  if (title.kind !== 'heading') throw new Error('a bibliography should have a heading');
+  title.level = 1;
+  assert.equal(wordWithoutList(current), undefined);
+});
+
+test('captured Markdown fences cannot mask a later independently authored citation', () => {
+  const literal = '~~~\nA source uses [@Ann].\n';
+  const model = manuscript({ kind: 'paragraph', text: literal + 'Compare [@Ben].', captured: [{ start: 0, text: literal }] });
+  assert.deepEqual(wordCitationPlan(model, docs).cited.map((d) => d.id), ['b']);
+});
+
+test('outside documents preserve every recognized spelling unless the user matches keys', () => {
+  const block = paragraph('Use @Ann, [ @Ben ; @Other ], {Ann} and {@Other}.');
+  block.captured = importedCitationRanges(block);
+  assert.deepEqual(block.captured.map((s) => s.text), ['@Ann', '[ @Ben ; @Other ]', '{Ann}', '{@Other}']);
+  assert.equal(wordCitationPlan(manuscript(block), docs).spans.length, 0);
+  assert.equal(reformatWordReferences(manuscript(block), docs, 'ieee'), 0);
 });

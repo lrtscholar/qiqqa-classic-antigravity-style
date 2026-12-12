@@ -95,6 +95,50 @@ fn split_utf16(input: &str, count: usize) -> Result<(&str, &str)> {
     }
 }
 
+// Accept the editor's exact bare marker, bracketed cluster or generated
+// label followed by separate markers. A matching offset alone is insufficient
+// if the requested key is not the one the author actually wrote.
+fn carries_keys(span: &WordCitationSpan) -> bool {
+    if span.keys.is_empty()
+        || span.keys.iter().any(|key| {
+            key.is_empty()
+                || !key
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || b"_:-".contains(&c))
+        })
+    {
+        return false;
+    }
+    if let Some(key) = span.text.strip_prefix('@') {
+        return span.keys.len() == 1 && span.keys[0] == key;
+    }
+    if let Some(group) = span
+        .text
+        .strip_prefix('[')
+        .and_then(|s| s.strip_suffix(']'))
+    {
+        let mut keys = group.split([',', ';']).map(|s| s.trim().strip_prefix('@'));
+        if span
+            .keys
+            .iter()
+            .all(|key| keys.next() == Some(Some(key.as_str())))
+            && keys.next().is_none()
+        {
+            return true;
+        }
+    }
+    let markers = span
+        .keys
+        .iter()
+        .map(|key| format!("[@{key}]"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    span.text.strip_suffix(&markers).is_some_and(|label| {
+        label.is_empty()
+            || label.ends_with(' ') && !label.contains("[@") && !label.contains(['\n', '\r'])
+    })
+}
+
 fn replace_spans(input: &str, spans: &[WordCitationSpan], labels: &[String]) -> Result<String> {
     let mut result = String::with_capacity(input.len());
     let mut remaining = input;
@@ -102,7 +146,7 @@ fn replace_spans(input: &str, spans: &[WordCitationSpan], labels: &[String]) -> 
     for (span, rendered) in spans.iter().zip(labels) {
         let delta = span.start.checked_sub(cursor).ok_or_else(bad_range)?;
         let (prefix, tail) = split_utf16(remaining, delta)?;
-        if span.text.is_empty() || span.keys.is_empty() || !span.text.contains('@') {
+        if !carries_keys(span) {
             return Err(bad_range());
         }
         remaining = tail.strip_prefix(&span.text).ok_or_else(bad_range)?;
@@ -307,6 +351,35 @@ mod tests {
             replace_spans(&custom.text, std::slice::from_ref(&custom), &labels).unwrap(),
             "see [1, page 9]"
         );
+    }
+
+    #[test]
+    fn selected_text_must_match_the_ordered_citation_keys() {
+        let cluster = |text: &str| WordCitationSpan {
+            text: text.to_owned(),
+            keys: vec!["alpha".into(), "beta".into()],
+            ..Default::default()
+        };
+        for valid in [
+            "[@alpha; @beta]",
+            "[ @alpha, @beta ]",
+            "[1, 2] [@alpha] [@beta]",
+        ] {
+            assert!(carries_keys(&cluster(valid)));
+        }
+        for invalid in [
+            "[@beta, @alpha]",
+            "note@alpha",
+            "[@alpha; @beta; @c]",
+            "[@c] [@alpha] [@beta]",
+        ] {
+            assert!(!carries_keys(&cluster(invalid)));
+        }
+        let mismatched = WordCitationSpan {
+            text: "[@wrong]".into(),
+            ..span(0, 0, "x", "doc")
+        };
+        assert!(replace_spans("[@wrong]", &[mismatched], &["[1]".into()]).is_err());
     }
 
     #[test]

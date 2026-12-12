@@ -178,9 +178,9 @@
 .rs-button:active { transform: translateY(1px); }
 .rs-button.is-primary { background: var(--rs-accent); border-color: var(--rs-accent); color: var(--rs-on-accent); }
 .rs-button.is-primary:enabled:hover {
-  background: color-mix(in srgb, var(--rs-accent) 90%, var(--rs-ink));
+  background: var(--rs-accent);
   color: var(--rs-on-accent);
-  box-shadow: 0 2px 6px #122b2426;
+  box-shadow: 0 0 0 2px var(--rs-surface), 0 0 0 3px var(--rs-accent);
 }
 .rs-button:disabled { background: var(--rs-paper); color: var(--rs-muted); }
 .rs-link {

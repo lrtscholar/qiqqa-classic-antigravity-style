@@ -1,0 +1,57 @@
+import type { WordBlockDto, WordDocumentModelDto } from './bridge';
+import { html, setHtml } from './html_util';
+import { openStudioModal } from './ui_modal';
+import { importedCitationRanges } from './word_citation_plan';
+import { loadResearchLayout } from './research_project';
+
+export function previewWordImport(current: WordDocumentModelDto, incoming: WordDocumentModelDto) {
+  if (document.getElementById('ww-open')) return Promise.resolve(undefined);
+  const { accent, typeSize } = loadResearchLayout();
+  return new Promise<WordDocumentModelDto | undefined>((resolve) => {
+    let choice: WordDocumentModelDto | undefined;
+    openStudioModal({
+      id: 'ww-open', title: 'Open a Word document', width: '570px',
+      onClose: () => resolve(choice),
+      render: (body, modal) => {
+        body.classList.add('rs-scope', 'ww-import');
+        body.dataset.accent = accent;
+        body.dataset.typeSize = typeSize;
+        const first = incoming.blocks.find((b) => b.kind !== 'table' && b.text.trim());
+        const count = incoming.blocks.length;
+        const markers = incoming.blocks.map(importedCitationRanges);
+        const hasMarkers = markers.some((spans) => spans.length);
+        setHtml(body, html`
+          <span class="rs-kicker">${count} ${count === 1 ? 'block' : 'blocks'}</span>
+          <h2>${incoming.title || 'Untitled document'}</h2>
+          ${first && first.kind !== 'table' && html`<blockquote>${first.text.slice(0, 230)}${first.text.length > 230 ? '…' : ''}</blockquote>`}
+          <p>Quick Word imports text and simple tables. Comments, media, layout, change history and some formatting won’t carry over. Your original file stays unchanged.</p>
+          ${hasMarkers && html`<label><input type="checkbox" data-ww-resolve> Match citation markers such as [@key] to this library</label>`}
+          <p>Append to <strong>${current.title || 'Untitled document'}</strong> or replace that draft. Save a copy first if you want to keep it separately.</p>
+          <div class="rs-actions">
+            <button class="rs-button" data-ww-cancel>Cancel</button>
+            <button class="rs-button" data-ww-replace>Replace draft</button>
+            <button class="rs-button is-primary" data-ww-append>Append to draft</button>
+          </div>`);
+        const open = (append: boolean) => {
+          const loaded = structuredClone(incoming);
+          if (hasMarkers && !body.querySelector<HTMLInputElement>('[data-ww-resolve]')?.checked) {
+            loaded.blocks.forEach((block, i) => {
+              if (markers[i].length) block.captured = markers[i];
+            });
+          }
+          if (append) {
+            const heading: WordBlockDto[] = loaded.title ? [{ kind: 'heading', level: 1, text: loaded.title }] : [];
+            const at = current.blocks.findIndex((b) => b.generatedList);
+            const blocks = [...current.blocks];
+            blocks.splice(at === -1 ? blocks.length : at, 0, ...heading, ...loaded.blocks);
+            choice = { ...current, blocks };
+          } else choice = loaded;
+          modal.close();
+        };
+        body.querySelector('[data-ww-cancel]')!.addEventListener('click', modal.close);
+        body.querySelector('[data-ww-replace]')!.addEventListener('click', () => open(false));
+        body.querySelector('[data-ww-append]')!.addEventListener('click', () => open(true));
+      },
+    });
+  });
+}

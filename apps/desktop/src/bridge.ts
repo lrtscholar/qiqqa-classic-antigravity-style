@@ -344,6 +344,8 @@ export interface SpreadsheetWorkbookDto {
 export type WordBlockDto = import('./writing_ranges').WritingOrigins & {
   /** Only this exact group of generated blocks may be refreshed as a bibliography. */
   generatedList?: { text: string; index: number; count: number };
+  /** An optional writing prompt shown only while an outline paragraph is blank. */
+  prompt?: string;
 } & (
   | { kind: 'heading'; level: number; text: string }
   | { kind: 'paragraph'; text: string; bold?: boolean; italic?: boolean }

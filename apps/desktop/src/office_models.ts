@@ -13,30 +13,9 @@ export function colIndexToLetters(col: number): string {
   return out || 'A';
 }
 
-export function createDefaultWordDocument(docs: DocRecord[]): WordDocumentModelDto {
-  const firstCite = docs[0]?.citekey || 'citekey';
-  return {
-    title: 'Research Synthesis Manuscript',
-    blocks: [
-      { kind: 'heading', level: 1, text: 'Research Synthesis Manuscript' },
-      {
-        kind: 'paragraph',
-        text: `Draft directly alongside your PDFs, EPUBs, and spreadsheets. Cite any paper in your vault using [@${firstCite}] — Folio Studio formats inline citations and builds a Hayagriva CSL 1.0.2 References section automatically when saving .docx.`,
-      },
-      { kind: 'heading', level: 2, text: '1. Your first section' },
-      {
-        kind: 'bullet',
-        text: 'Use the "+ Cite @key" picker above to insert citations from your active library.',
-      },
-      {
-        kind: 'table',
-        rows: [
-          ['Study', 'Method', 'Key result', 'Notes'],
-          [`@${firstCite}`, '(fill in)', '(fill in)', ''],
-        ],
-      },
-    ],
-  };
+/** A new document is empty. Examples and writing prompts belong to the editor. */
+export function createDefaultWordDocument(_docs: DocRecord[]): WordDocumentModelDto {
+  return { title: '', blocks: [{ kind: 'paragraph', text: '' }] };
 }
 
 export function createDefaultSpreadsheet(docs: DocRecord[], maxRows = 6): SpreadsheetWorkbookDto {
