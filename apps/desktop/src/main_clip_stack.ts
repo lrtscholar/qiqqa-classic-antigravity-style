@@ -11,15 +11,17 @@ import type { DocRecord } from './bridge';
 import { clipWordBlocks, wordPasteReferences } from './word_transfer';
 import { sourceVerifier } from './browser_library';
 import { activePdfId, pdfSourceAvailable, UNAVAILABLE_PDF, validPdfId } from './pdf_file_details';
-import { insertWritingText } from './writing_history';
+import { insertWritingText, pendingStackPastes } from './writing_history';
 import { bindCitations, citationScope } from './writing_bindings';
 import { clipInputEvent, compactCaptures, protectExcept, registerWordPaste, type TextRange } from './writing_ranges';
 import {
+  CLIP_DRAG_MIME,
   clipsToRows,
   clipCaptures,
   collectionClips,
   formatClips,
   paperLabel,
+  parseClipStackState,
   queueCurrent,
   stepQueue,
   clipTimeFromEvent,
@@ -92,12 +94,32 @@ function rememberField(el: HTMLElement) {
   setLastField({ el, label: fieldLabel(el), range: null });
 }
 
-function insertIntoField(text: string, captured: TextRange[] = [], clips: Clip[] = []): boolean | 'blocked' {
-  const f = lastField;
-  if (!f || !f.el.isConnected) return false;
-  const el = f.el;
+function insertIntoField(text: string, captured: TextRange[] = [], clips: Clip[] = [],
+  transfer?: { target: HTMLElement; inputType: 'insertFromPaste' | 'insertFromDrop' }): boolean | 'blocked' {
+  const el = transfer?.target ?? lastField?.el;
+  if (!el?.isConnected || !text) return false;
   if (el.matches('#aos-w-body-ta, #aos-w-abs, .rs-writing-editor, [data-wblock]') && !checkWritingSources(clips)) return 'blocked';
   if (el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement) {
+    // Split notes and memo fields lack the vault editor's captured ranges.
+    const memo = el.matches('#not-peek-md, #not-peek-title');
+    if ((memo || el.matches('[data-nbody], [data-ntitle], #obs-note-title')) &&
+        /@[\p{L}\p{N}_:.-]|\[\[|folio:\/\/doc\//iu.test(text) && !clipSources(clips).owned.every(Boolean)) {
+      setToast(`Cannot verify this source. Use Clipboard Stack → ${memo ? 'Notion row' : 'Obsidian note'} to keep the passage without linking it to a local paper.`);
+      return 'blocked';
+    }
+    if (transfer) {
+      if (el instanceof HTMLInputElement && /[\r\n]/.test(text)) {
+        setToast('This field accepts one line. Choose a multiline editor to keep all lines.');
+        return 'blocked';
+      }
+      el.focus();
+      // Omit data so the editor's large-text shortcut leaves this insertion
+      // to the captured-range path below.
+      if (!el.dispatchEvent(new InputEvent('beforeinput', {
+        bubbles: true, cancelable: true, inputType: transfer.inputType,
+      })) || !el.isConnected || el.disabled || el.readOnly) return false;
+    }
+    const before = el.value;
     // Single-line Word headings and bullets strip newlines. Retain the
     // resulting passage as one literal span if the field normalizes it.
     const normalized = text.replace(/\r\n?|\n/g, el instanceof HTMLInputElement ? '' : '\n');
@@ -107,6 +129,10 @@ function insertIntoField(text: string, captured: TextRange[] = [], clips: Clip[]
     }
     const start = el.selectionStart ?? el.value.length;
     const end = el.selectionEnd ?? start;
+    if (el.maxLength >= 0 && before.length - (end - start) + text.length > el.maxLength) {
+      setToast('The full passage does not fit in this field. Choose a longer text field.');
+      return 'blocked';
+    }
     if (el instanceof HTMLTextAreaElement && el.matches('#aos-w-body-ta, #aos-w-abs, .rs-writing-editor, #obs-md-textarea')) {
       // A note may belong to a different library. Its renderer escapes
       // captured Markdown. Only the explicit note destination makes links.
@@ -114,7 +140,7 @@ function insertIntoField(text: string, captured: TextRange[] = [], clips: Clip[]
         captured = compactCaptures(text, [...captured, ...protectExcept(text, captured)].sort((a, b) => a.start - b.start));
       }
       insertWritingText(el, { edit: { start, end, replacement: text }, captured });
-      return true;
+      return !transfer || el.value !== before;
     }
     el.focus();
     el.setRangeText(text, start, end, 'end');
@@ -125,18 +151,20 @@ function insertIntoField(text: string, captured: TextRange[] = [], clips: Clip[]
       registerWordPaste(event, { edit, captured, bindings }, wordPasteReferences(text, captured, bindings));
     }
     el.dispatchEvent(event);
-    return true;
+    return !transfer || el.value !== before;
   }
   el.focus();
   const sel = window.getSelection();
-  if (sel && f.range && el.contains(f.range.startContainer)) {
+  const range = lastField?.el === el ? lastField.range : null;
+  if (sel && range && el.contains(range.startContainer)) {
     sel.removeAllRanges();
-    sel.addRange(f.range);
+    sel.addRange(range);
   }
+  const before = el.textContent;
   // CodeMirror and other contenteditable editors handle the beforeinput/input this produces.
   // execCommand is deprecated but remains the only way to insert into an editor's undo history.
   // eslint-disable-next-line @typescript-eslint/no-deprecated
-  return document.execCommand('insertText', false, text);
+  return document.execCommand('insertText', false, text) && (!transfer || el.textContent !== before);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -400,23 +428,58 @@ async function writeInternal(text: string): Promise<boolean> {
   return res.ok;
 }
 
-/** FIFO queue: a paste inside Folio of the clip on the clipboard moves the queue to the next clip. */
+/** Identify an exact queued paste before the large-paste shortcut runs. At
+ * the end of bubbling, respect cancellations and the actual destination. */
 function onPasteEvent(e: ClipboardEvent): void {
+  if (e.defaultPrevented || !e.cancelable || !(e.target instanceof Element)) return;
   const s = getClipStack();
   const head = queueCurrent(s);
   if (!head || !s.queue) return;
   const pasted = e.clipboardData?.getData('text/plain') ?? '';
   const lines = (text: string) => text.replace(/\r\n?/g, '\n');
-  if (lines(pasted) !== lines(formatClips([head], s.format, s.separator))) return;
-  window.setTimeout(() => {
+  const formatted = formatClips([head], s.format, s.separator);
+  if (!formatted || lines(pasted) !== lines(formatted)) return;
+  const target = editableOf(e.target);
+  if (!target) return;
+  pendingStackPastes.set(e, () => {
+    if (e.defaultPrevented) return;
+    e.preventDefault();
+    const captured = clipCaptures([head], s.format, formatted, s.separator);
+    if (insertIntoField(formatted, captured, [head], { target, inputType: 'insertFromPaste' }) !== true) return;
     const current = getClipStack();
     // A second paste or a manual jump may have advanced the queue already.
     if (JSON.stringify(current.queue) !== JSON.stringify(s.queue) || queueCurrent(current)?.id !== head.id) return;
     const next = stepQueue(current, 1);
-    void commitClipStack(next, undefined, current);
-    if (next.queue) void copyQueueHead(clipCtx(), next);
-    else setToast('Paste queue finished: every clip has been pasted.');
-  }, 0);
+    void commitClipStack(next, undefined, current).then((saved) => {
+      const latest = getClipStack();
+      if (!saved || JSON.stringify(latest.queue) !== JSON.stringify(next.queue)) return;
+      if (latest.queue) void copyQueueHead(clipCtx(), latest);
+      else setToast('Paste queue finished: every clip has been pasted.');
+    });
+  });
+}
+
+/** Boards handle Stack drags themselves before they reach the window. */
+function onClipDrag(e: DragEvent): void {
+  const data = e.dataTransfer;
+  if (e.defaultPrevented || !data?.types.includes(CLIP_DRAG_MIME) || !(e.target instanceof Element)) return;
+  const target = editableOf(e.target);
+  if (!target) return;
+  e.preventDefault();
+  if (e.type === 'dragover') {
+    data.dropEffect = 'copy';
+    return;
+  }
+  const text = data.getData('text/plain');
+  let raw: unknown;
+  try { raw = JSON.parse(data.getData(CLIP_DRAG_MIME)); } catch { raw = null; }
+  const clips = parseClipStackState({ clips: raw })?.clips;
+  if (!text || !clips?.length || !Array.isArray(raw) || raw.length !== clips.length) {
+    setToast('Cannot read this Stack selection. Select the clips and try dragging again.');
+    return;
+  }
+  const { format, separator } = getClipStack();
+  insertIntoField(text, clipCaptures(clips, format, text, separator), clips, { target, inputType: 'insertFromDrop' });
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -683,7 +746,10 @@ export function installClipStackCapture(): void {
   subscribeClipStack(checkRecovery);
   checkRecovery();
   document.addEventListener('copy', onCopyEvent);
-  document.addEventListener('paste', onPasteEvent);
+  window.addEventListener('paste', onPasteEvent, true);
+  window.addEventListener('paste', (event) => pendingStackPastes.get(event)?.());
+  window.addEventListener('dragover', onClipDrag);
+  window.addEventListener('drop', onClipDrag);
   window.addEventListener(FOLIO_CLIP_EVENT, onClipEvent);
   onTextCopied(onProgrammaticCopy);
   document.addEventListener('focusin', (e) => {

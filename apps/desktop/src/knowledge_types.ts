@@ -78,6 +78,12 @@ export interface VaultNote {
 
 export interface JsonCanvasNode {
   citationLibraryId?: string;
+  /** A captured source survives independently of any current local link. */
+  sourceLibraryId?: string;
+  sourceDocId?: string;
+  sourceCitekey?: string;
+  sourcePdfId?: string;
+  sourcePage?: number;
   id: string;
   type: 'text' | 'file' | 'link' | 'group';
   x: number;

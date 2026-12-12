@@ -9,6 +9,10 @@ export interface WritingState {
   bindings?: CitationBinding[];
 }
 
+// The Stack recognizes its own paste in capture phase and applies it after
+// editor cancellation checks. Never splice a large queued quote as raw text.
+export const pendingStackPastes = new WeakMap<ClipboardEvent, () => void>();
+
 interface Caret {
   start: number;
   end: number;
@@ -165,7 +169,7 @@ export function watchWritingHistory<T = never>(
     return true;
   }
   field.addEventListener('paste', (event) => {
-    if (event.isTrusted) largePaste(event, event.clipboardData?.getData('text/plain'));
+    if (event.isTrusted && !pendingStackPastes.has(event)) largePaste(event, event.clipboardData?.getData('text/plain'));
   });
   field.addEventListener('beforeinput', (event) => {
     selected = caret(field);
