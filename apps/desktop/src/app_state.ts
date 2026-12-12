@@ -503,6 +503,7 @@ export function setToastAction(msg: string, label: string, run: () => void) {
   const b = document.createElement('button');
   b.type = 'button';
   b.className = 'aug-small-btn status-toast-action';
+  b.dataset.toastLibrary = state.activeLibraryId;
   b.textContent = label;
   b.setAttribute('aria-label', `${label}: ${msg}`);
   b.addEventListener('click', () => {

@@ -257,7 +257,7 @@ export function renderLibraryCatalogHtml({
                           ex.doc_id;
                         return `<div class="is-c328852">
                           <div>"${escapeHtml(ex.sentence)}" <span class="is-81b933e">— <strong>${escapeHtml(dt)}</strong> (${escapeHtml(ex.location)})</span></div>
-                          <button class="aug-small-btn" data-qa-open="${escapeHtml(ex.doc_id)}" data-qa-page="${/^page:([1-9]\d*)$/.exec(ex.location)?.[1] ?? ''}">Open</button>
+                          <button class="aug-small-btn" data-qa-open="${escapeHtml(ex.doc_id)}" data-qa-page="${escapeHtml(/^page:([1-9]\d*)$/.exec(ex.location)?.[1] ?? '')}">Open</button>
                         </div>`;
                       })
                       .join('')

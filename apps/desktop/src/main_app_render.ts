@@ -98,6 +98,11 @@ export function renderApp() {
   const root = document.getElementById('app');
   if (!root) return;
 
+  // A background hydration rebuilds the status bar. Reuse an action only
+  // while both its owning library and its accompanying message are current.
+  const action = root.querySelector<HTMLButtonElement>('#status-toast .status-toast-action');
+  const restoreAction = action?.dataset.toastLibrary === state.activeLibraryId && action.parentElement?.title === state.toast;
+  const actionFocused = action && document.activeElement === action;
   setHtml(root, html`
     <div class="qiqqa-main-window ${state.qConfig.hideToolbarCaptions ? 'qiqqa-hide-captions' : ''}">
       <input id="hidden-file-picker" type="file" accept=".pdf,.epub,.bib,.bibtex,.ris,.json,.nbib,.medline,.xml,.txt" multiple class="is-6b99de8" />
@@ -148,6 +153,10 @@ export function renderApp() {
     </div>
   `);
 
+  if (action && restoreAction) {
+    document.getElementById('status-toast')?.prepend(action);
+    if (actionFocused) action.focus({ preventScroll: true });
+  }
   mountFocusStatus(document.getElementById('sb-focus')!, setToast,
     () => openResearchStudio('overview', { focus: true }), fitStatusBarByPriority);
   fitStatusBarByPriority();
