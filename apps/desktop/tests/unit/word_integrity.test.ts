@@ -462,6 +462,43 @@ test('a measurement inside a straight quotation cannot expose a sample citation'
   }
 });
 
+test('a quoted number competes with earlier inch marks across locators, sentences and paragraphs', async () => {
+  for (const sample of [marker, '[@' + key + ', p. 4]', '[@' + key + ', pp. 4–7]']) {
+    const lead = 'The instructions read "Use a 12" display';
+    const tail = sample + ' in Trial 2" and cite ' + other + '.';
+    for (const doc of [model(lead + ' ' + tail), model(lead + '. Follow the example ' + tail), model(lead + ' or 24" display.', tail)]) {
+      const imported = await readDocxFile(buildQuickWordFile(doc));
+      const writer = { ...createDefaultState(docs).writer, bodyMarkdown: imported.markdown, captured: imported.captured,
+        title: '', authors: '', affiliation: '', abstractText: '', marginComments: [], trackedChanges: [], citationStyle: 'ieee' as const };
+      const prompts: string[] = [];
+      assert.equal(matchImportedKeys(writer, docs, 0, imported.markdown.length, (passage, papers) => {
+        prompts.push(papers);
+        assert.ok(passage.includes(sample + ' in Trial 2'));
+        return false;
+      }), 1);
+      assert.deepEqual(prompts, ['@' + key + ' — ' + first.title]);
+      bindWriter(writer, catalog, true);
+      assert.deepEqual(writer.bindings?.map((b) => b.docId), [second.id]);
+      pinWordReferences(doc, docs);
+      const plan = wordCitationPlan(doc, docs);
+      assert.deepEqual(plan.cited, [second]);
+      assert.deepEqual(plan.unresolved.map((s) => [s.text, s.possibleQuote]), [[sample, true]]);
+      assert.throws(() => buildQuickWordFile(doc, plan, true));
+      const literal = reviewedWord(doc, plan.unresolved[0], docs, 'literal', true)!;
+      const checked = wordCitationPlan(literal, docs);
+      assert.deepEqual(checked.issues, []);
+      for (const bytes of [buildWriterDocx(writer, docs).bytes, buildQuickWordFile(literal, checked, true)]) {
+        const output = await xml(bytes);
+        assert.ok(output.includes(sample) && output.includes('How to Take Smart Notes'));
+        assert.doesNotMatch(output, /Stochastic Shortest Path/);
+      }
+      assert.equal(matchImportedKeys(writer, docs, 0, imported.markdown.length, () => true), 1);
+      const approved = reviewedWord(doc, plan.unresolved[0], docs, 'current', true, plan.unresolved[0].cluster)!;
+      assert.deepEqual(wordCitationPlan(approved, docs).cited, docs);
+    }
+  }
+});
+
 test('a whole paragraph edit preserves the old identity and demands review of its altered locator', async () => {
   for (const revised of ['Revised. [1, page 8] ' + marker + ' next.', 'Revised. [1, page 8] ' + marker,
     '📝 Revised. [1, page 8]' + marker + ' next.', 'Before. [1, page 8] ' + marker + ' next.']) {
@@ -688,6 +725,13 @@ test('unmatched DOCX TeX lists survive Inspector renames with both authors and e
       assert.ok(saved.includes('Appendix ' + marker));
       assert.ok(!saved.includes('Machine Learning Framework'));
     }
+    const before = 'Methods ' + command + '. Appendix ' + marker + '.';
+    const reordered = importedWordDraft(model(''), model(before), false, false);
+    const block = reordered.blocks[0];
+    assert.ok(block.kind === 'paragraph');
+    setWordText(block, 'Appendix ' + marker + '. Methods ' + command + '.');
+    assert.equal(renameWordBatch(reordered, rename), 0, 'a relocated TeX example stays literal');
+    assert.deepEqual(block.captured?.map((s) => s.text), [marker, command]);
     const authored = model('Methods ' + command + '.');
     assert.equal(renameWordBatch(authored, rename), 1, 'a real manuscript citation can still follow the owner');
   }

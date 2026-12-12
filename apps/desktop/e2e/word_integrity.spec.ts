@@ -357,6 +357,73 @@ test('reordering a citation and a quoted copy preserves the unresolved owner thr
   expect(pageErrors).toEqual([]);
 });
 
+for (const match of [true, false]) test('a sentence swap preserves ' +
+  (match ? 'Keep as literal text' : 'an unmatched import') + ' through undo, redo and export', async ({ page, pageErrors }) => {
+    await start(page);
+    await changeKey(page, 'doc-asreview', key);
+    const example = 'Use ' + marker + ' as an example.';
+    const live = 'Compare ' + other + ' for details.';
+    const before = example + ' ' + live, after = live + ' ' + example;
+    await openWord(page, [before], match);
+    await rename(page);
+    await runPaletteAction(page, 'Open Built-In Word');
+    await page.locator('[data-wact=toggle-num]').first().check();
+    const warnings = page.locator('[data-ww-warnings]');
+    if (match) {
+      await expect(warnings).toContainText('1 to check');
+      await warnings.click();
+      await page.locator('[data-ww-review]').first().click();
+      await expect(page.locator('#ww-review')).toContainText('Machine Learning Framework');
+      await page.locator('[data-ww-choice=literal]').click();
+    }
+    for (const [action, text] of [['', before], ['swap', after], ['Control+z', before], ['Control+y', after]]) {
+      if (action === 'swap') {
+        await field(page).press('Control+a');
+        await page.keyboard.insertText(text);
+      } else if (action) await field(page).press(action);
+      await savedText(page).toBe(text);
+      await expect(warnings).toBeHidden();
+      const expected = (match ? [marker] : [marker, other]).map((m) => ({ start: text.indexOf(m), text: m }));
+      await expect.poll(async () => (await draft(page)).blocks[0].captured).toEqual(expected.sort((a, b) => a.start - b.start));
+      const pins = (await draft(page)).blocks[0].formatted ?? [];
+      expect(pins.flatMap((p: { docIds: string[] }) => p.docIds)).toEqual(match ? ['doc-epub-book'] : []);
+      const xml = await download(page);
+      expect(xml).toContain(match ? text.replace(other, '[1]') : text);
+      expect(xml.includes('How to Take Smart Notes')).toBe(match);
+      expect(xml).not.toContain('Machine Learning Framework');
+      expect(xml).not.toContain('Stochastic Shortest Path');
+    }
+    expect(pageErrors).toEqual([]);
+  });
+
+test('Writer keeps relocated DOCX examples available for explicit matching after a sentence swap', async ({ page, pageErrors }) => {
+  await start(page);
+  await runPaletteAction(page, 'Writer Pro');
+  const markerWithPage = '[@' + key + ', p. 4]';
+  const example = 'Use ' + markerWithPage + ' as an example.';
+  const live = 'Compare ' + other + ' for details.';
+  const before = example + ' ' + live, after = live + ' ' + example;
+  await page.locator('#aos-w-docx-in').setInputFiles(documentFile([before]));
+  const body = page.locator('#aos-w-body-ta');
+  await expect(body).toHaveValue(before);
+  await body.press('Control+a');
+  await page.keyboard.insertText(after);
+  await expect(body).toHaveValue(after);
+  const original = await download(page, '[data-wexp=docx]');
+  expect(original).toContain(markerWithPage);
+  expect(original).toContain(other);
+  expect(original).not.toContain('Stochastic Shortest Path');
+  expect(original).not.toContain('How to Take Smart Notes');
+  await body.press('Control+a');
+  await page.locator('#aos-w-match-docx').click();
+  await expect(page.locator('#status-toast')).toContainText('Matched 2 imported citations.');
+  const matched = await download(page, '[data-wexp=docx]');
+  expect(matched).toContain('Stochastic Shortest Path');
+  expect(matched).toContain('How to Take Smart Notes');
+  expect(matched).not.toContain(markerWithPage);
+  expect(pageErrors).toEqual([]);
+});
+
 test('competing possessives let the author verify the real Word citation and keep numbering in order', async ({ page, pageErrors }) => {
   await start(page);
   const text = 'The term ‘Results’ in ' + marker + ' reflects the reviewers’ concerns. Then see ' + other + '.';
@@ -401,6 +468,48 @@ test('an inch mark inside a quotation keeps the example literal in both Word exp
   expect(quick).toContain('Then cite [1].');
   expect(pageErrors).toEqual([]);
 });
+
+for (const locator of [true, false]) test('competing inch marks require confirmation across ' +
+  (locator ? 'a page locator' : 'a sentence break') + ' in Quick Word and Writer', async ({ page, pageErrors }) => {
+    await start(page);
+    const sample = locator ? '[@' + key + ', p. 4]' : marker;
+    const text = (locator ? 'The instructions read "Use a 12" display ' : 'They wrote "Use a 12" display. Follow the example ') +
+      sample + ' in Trial 2" and cite ' + other + '.';
+    await openWord(page, [text], true);
+    await page.locator('[data-wact=toggle-num]').first().check();
+    const warnings = page.locator('[data-ww-warnings]');
+    await expect(warnings).toContainText('1 to check');
+    await page.locator('[data-wact=save-docx]').first().click();
+    await expect(page.locator('#status-toast')).toContainText('part of a quotation');
+    await warnings.click();
+    await page.locator('[data-ww-review]').first().click();
+    await expect(page.locator('#ww-review blockquote')).toContainText(sample + ' in Trial 2');
+    await page.locator('[data-ww-choice=literal]').click();
+    await expect(warnings).toBeHidden();
+    const quick = await download(page);
+    expect(quick).toContain('and cite [1].');
+    await runPaletteAction(page, 'Writer Pro');
+    await page.locator('#aos-w-docx-in').setInputFiles(documentFile([text]));
+    const body = page.locator('#aos-w-body-ta');
+    await expect(body).toHaveValue(text);
+    await body.press('Control+a');
+    const dialog = page.waitForEvent('dialog');
+    const action = page.locator('#aos-w-match-docx').click();
+    const prompt = await dialog;
+    const message = prompt.message();
+    await prompt.dismiss();
+    await action;
+    expect(message).toContain(sample + ' in Trial 2');
+    expect(message).toContain('Stochastic Shortest Path');
+    await expect(page.locator('#status-toast')).toContainText('Matched 1 imported citation.');
+    const writer = await download(page, '[data-wexp=docx]');
+    for (const output of [quick, writer]) {
+      expect(output).toContain(sample);
+      expect(output).toContain('How to Take Smart Notes');
+      expect(output).not.toContain('Stochastic Shortest Path');
+    }
+    expect(pageErrors).toEqual([]);
+  });
 
 test('inch marks preserve both citations and a quotation ending in a number stays literal', async ({ page, pageErrors }) => {
   await start(page);
