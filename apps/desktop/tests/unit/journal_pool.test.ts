@@ -116,3 +116,16 @@ test('sync reuses words but reassigns positions, relevance counts exclude metada
   assert.deepEqual(Array.from(scores), [0, 4]);
   assert.deepEqual(Array.from(itemsMatching(updated, 'attention')), [0, 1]);
 });
+
+test('a longer prefix may start later in an article, and an earlier non-word match must be ignored', () => {
+  const pool = [
+    work('x', { title: 'Roles in organizations', abstract_text: 'Brisk markets and risk assessment' }),
+    work('y', { title: 'Return to work', abstract_text: 'Brisk markets' }),
+    work('z', { title: 'Risk redistribution' }),
+  ];
+  const index = buildPoolIndex(pool);
+  for (const term of ['r', 'ri', 'ris', 'risk', 'risk.', 'red', 'redi', 'redistribution', 'riz']) {
+    assert.deepEqual(scanMatches(pool, term), itemsMatching(index, term), term);
+  }
+  assert.deepEqual(Array.from(scanMatches(pool, 'risk')), [1, 0, 1]);
+});
