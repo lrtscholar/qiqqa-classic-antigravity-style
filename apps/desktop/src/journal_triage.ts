@@ -1,17 +1,12 @@
-// Journal pool radar UI: keyboard triage (J/K to move, S star, I import, X hide, C copy BibTeX,
-// O open DOI), "New since your last visit" badges, per-watchlist new counts, and open-access
-// links from OpenAlex. Works on the cards journal_alerts.ts draws, by their data attributes.
-
-import type { JournalAlertsPersistedState, JournalWorkItemDto } from './journal_catalog';
-import { newSince } from './journal_radar';
+// Journal Radar keyboard actions and focus handoff between pages and redraws.
 import { readLocal, saveLocal } from './local_store';
-import { safeUrl } from './html_util';
+import type { JournalWorkItemDto } from './journal_catalog';
 
 const SEEN_KEY = 'folio_journal_seen_v1';
+export const PAGE_SIZE = 20;
 
-/** The visit-time boundary for "new": read once per app session, then the stored time moves on. */
+/** Read the boundary once per app session. Only the visit time is device-local. */
 let sessionSince: number | null = null;
-
 export function visitBoundary(now = Date.now()): number {
   if (sessionSince === null) {
     const prev = Number(readLocal(SEEN_KEY));
@@ -21,136 +16,111 @@ export function visitBoundary(now = Date.now()): number {
   return sessionSince;
 }
 
-let focusedDoi = '';
-const wired = new WeakSet<HTMLElement>();
-
-const KEY_TO_ACTION: Record<string, string> = {
-  s: '[data-jw-star]',
-  i: '[data-jw-grab]',
-  x: '[data-jw-dismiss]',
-  c: '[data-jw-copy-bib]',
-  o: '[data-jw-doi]',
+const ACTIONS: Record<string, string> = {
+  s: '[data-jw-star]', i: '[data-jw-grab]', x: '[data-jw-dismiss]',
+  c: '[data-jw-copy-bib]', o: '[data-jw-doi]',
 };
+const CARD = '[data-jw-card-doi]';
 
-function cards(container: HTMLElement): HTMLElement[] {
-  return Array.from(container.querySelectorAll<HTMLElement>('[data-jw-card-doi]'));
-}
-
-function focusCard(container: HTMLElement, idx: number): void {
-  const list = cards(container);
-  if (!list.length) return;
-  const i = Math.max(0, Math.min(list.length - 1, idx));
-  for (const c of list) c.removeAttribute('aria-current');
-  const card = list[i];
-  card.setAttribute('aria-current', 'true');
-  focusedDoi = card.dataset.jwCardDoi ?? '';
-  card.focus({ preventScroll: false });
+export function focusArticle(root: HTMLElement, index: number): void {
+  const card = root.querySelector<HTMLElement>(`[data-jw-index="${index}"]`);
+  if (!card) return;
+  card.focus({ preventScroll: true });
   card.scrollIntoView({ block: 'nearest' });
 }
 
-function typing(target: EventTarget | null): boolean {
-  const el = target as HTMLElement | null;
-  return Boolean(el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)));
-}
-
-export interface StreamEnhanceCtx {
-  items: JournalWorkItemDto[];
-  st: JournalAlertsPersistedState;
-  /** New matches per saved watchlist since the last visit. */
-  watchlistNew: Record<string, number>;
-}
-
-/** Called after every render of the pool. */
-export function enhanceJournalStream(container: HTMLElement, ctx: StreamEnhanceCtx): void {
-  const since = visitBoundary();
-  const fresh = newSince(ctx.items, since);
-  const byDoi = new Map(ctx.items.map((it) => [it.doi.toLowerCase(), it]));
-  const list = cards(container);
-  list.forEach((card) => {
-    card.tabIndex = 0;
-    card.setAttribute('aria-keyshortcuts', 'J K S I X C O');
-    const it = byDoi.get((card.dataset.jwCardDoi ?? '').toLowerCase());
-    if (!it) return;
-    const actions = card.querySelector<HTMLElement>('[data-jw-dismiss]')?.parentElement;
-    if (fresh.has(it.doi.toLowerCase()) && !card.querySelector('.jw-new-badge')) {
-      const b = document.createElement('span');
-      b.className = 'jw-new-badge';
-      b.textContent = 'New';
-      b.title = 'Arrived in your pool since your last visit';
-      card.prepend(b);
-    }
-    const oa = safeUrl(it.oa_url);
-    if (oa && actions && !card.querySelector('[data-jw-oa]')) {
-      const a = document.createElement('a');
-      a.className = 'aug-small-btn';
-      a.dataset.jwOa = it.doi;
-      a.href = oa;
-      a.target = '_blank';
-      a.rel = 'noopener noreferrer';
-      a.textContent = 'Open-access PDF ↗';
-      a.title = 'Free full text reported by OpenAlex';
-      actions.insertBefore(a, actions.querySelector('[data-jw-dismiss]'));
-    }
+/** The active article itself must have focus. Never act on a remembered DOI,
+ * a checkbox, another pane, an IME keystroke or a shortcut in the toolbar. */
+export function wireJournalTriage(root: HTMLElement, moveTo: (index: number) => void): void {
+  root.addEventListener('focusin', (e) => {
+    root.querySelector(`${CARD}[aria-current]`)?.removeAttribute('aria-current');
+    const el = e.target as HTMLElement;
+    if (el.matches(CARD)) el.setAttribute('aria-current', 'true');
   });
-  // Watchlists: show how many matches are new.
-  container.querySelectorAll<HTMLElement>('[data-jw-alert]').forEach((b) => {
-    const n = ctx.watchlistNew[b.dataset.jwAlert ?? ''] ?? 0;
-    b.querySelector('.jw-new-count')?.remove();
-    if (n > 0) {
-      const c = document.createElement('span');
-      c.className = 'jw-new-count';
-      c.textContent = `${n} new`;
-      c.title = `${n} matching article${n === 1 ? '' : 's'} arrived since your last visit`;
-      b.append(' ', c);
-    }
+  root.addEventListener('focusout', (e) => {
+    const el = e.target as HTMLElement;
+    if (el.matches(CARD)) el.removeAttribute('aria-current');
   });
-  const streamHost = list[0]?.parentElement;
-  if (streamHost && !container.querySelector('.jw-triage-hint')) {
-    const hint = document.createElement('p');
-    hint.className = 'jw-triage-hint';
-    hint.textContent = `Keys: J/K next/previous · S star · I add to library · X hide · C copy BibTeX · O open DOI${fresh.size ? ` · ${fresh.size} new since your last visit` : ''}`;
-    streamHost.before(hint);
-  }
-  // Keep the keyboard place across re-renders (a hidden card hands focus to the next one).
-  if (focusedDoi && container.contains(document.activeElement) === false) {
-    const idx = list.findIndex((c) => c.dataset.jwCardDoi === focusedDoi);
-    if (idx >= 0) focusCard(container, idx);
-  }
-  if (wired.has(container)) return;
-  wired.add(container);
-  container.addEventListener('focusin', (e) => {
-    const card = (e.target as HTMLElement).closest<HTMLElement>('[data-jw-card-doi]');
-    if (card) focusedDoi = card.dataset.jwCardDoi ?? '';
-  });
-  container.addEventListener('keydown', (e) => {
-    if (e.ctrlKey || e.metaKey || e.altKey || typing(e.target)) return;
-    const k = e.key.toLowerCase();
-    const all = cards(container);
-    const cur = all.findIndex((c) => c.dataset.jwCardDoi === focusedDoi);
-    if (k === 'j' || k === 'k') {
+  root.addEventListener('keydown', (e) => {
+    const card = e.target as HTMLElement;
+    if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || e.isComposing ||
+        card !== document.activeElement || !card.matches(CARD)) return;
+    const key = e.key.toLowerCase();
+    if (key === 'j' || key === 'k') {
       e.preventDefault();
-      focusCard(container, cur < 0 ? 0 : cur + (k === 'j' ? 1 : -1));
+      moveTo(Number(card.dataset.jwIndex) + (key === 'j' ? 1 : -1));
       return;
     }
-    const sel = KEY_TO_ACTION[k];
-    if (!sel || cur < 0) return;
-    e.preventDefault();
-    const card = all[cur];
-    if (k === 'x') focusedDoi = all[cur + 1]?.dataset.jwCardDoi ?? all[cur - 1]?.dataset.jwCardDoi ?? '';
-    card.querySelector<HTMLElement>(sel)?.click();
-    if (k !== 'x') {
-      // The click re-renders the pool; put the keyboard back on the same article.
-      const again = cards(container).findIndex((c) => c.dataset.jwCardDoi === card.dataset.jwCardDoi);
-      if (again >= 0) focusCard(container, again);
-    } else {
-      const next = cards(container).findIndex((c) => c.dataset.jwCardDoi === focusedDoi);
-      if (next >= 0) focusCard(container, next);
+    const action = ACTIONS[key];
+    if (action && !e.repeat) {
+      e.preventDefault();
+      card.querySelector<HTMLElement>(action)?.click();
     }
   });
 }
 
-/** Test hook. */
-export function resetTriageForTests(): void {
-  sessionSince = null;
-  focusedDoi = '';
+export function captureJournalFocus(root: HTMLElement) {
+  const el = document.activeElement as HTMLElement | null;
+  const active = el && root.contains(el) ? el : null;
+  const card = active?.closest<HTMLElement>(CARD);
+  const data = active?.getAttributeNames().find((key) => key.startsWith('data-jw-'));
+  const input = active instanceof HTMLInputElement && active.selectionStart !== null ? active : null;
+  return {
+    active: !!active,
+    id: active?.id,
+    selector: data ? `[${data}="${CSS.escape(active!.getAttribute(data)!)}"]` : null,
+    doi: card?.dataset.jwCardDoi,
+    index: Number(card?.dataset.jwIndex),
+    start: input?.selectionStart,
+    end: input?.selectionEnd,
+    rail: root.querySelector('.jw-rail')?.scrollTop ?? 0,
+    results: root.querySelector('#jw-pool-results-list')?.scrollTop ?? 0,
+    expanded: Array.from(root.querySelectorAll<HTMLDetailsElement>('details[open][id]'), (d) => d.id),
+  };
+}
+export type JournalFocus = ReturnType<typeof captureJournalFocus>;
+
+/** If a star, import, read or hide removes a card, the next survivor occupies
+ * its index. At the end of the list, hand off to the last remaining article. */
+export function survivingIndex(focus: JournalFocus, filtered: JournalWorkItemDto[]): number {
+  if (!focus.doi || !filtered.length) return -1;
+  const match = filtered.findIndex((it) => it.doi === focus.doi);
+  return match < 0 ? Math.min(focus.index, filtered.length - 1) : match;
+}
+
+export function restoreJournalFocus(root: HTMLElement, focus: JournalFocus, index: number, resetScroll: boolean): void {
+  for (const id of focus.expanded) {
+    const details = root.querySelector<HTMLDetailsElement>(`details#${CSS.escape(id)}`);
+    if (details) details.open = true;
+  }
+  const rail = root.querySelector<HTMLElement>('.jw-rail');
+  if (rail) rail.scrollTop = focus.rail;
+  const results = root.querySelector<HTMLElement>('#jw-pool-results-list');
+  if (results && !resetScroll) results.scrollTop = focus.results;
+  if (!focus.active) return;
+  const selector = focus.id ? `#${CSS.escape(focus.id)}` : focus.selector;
+  const prev = selector ? root.querySelector<HTMLElement>(selector) : null;
+  if (prev && !prev.matches(':disabled') && !prev.closest('[hidden]')) {
+    prev.focus({ preventScroll: true });
+    if (prev instanceof HTMLInputElement && focus.start != null) prev.setSelectionRange(focus.start, focus.end ?? focus.start);
+    prev.scrollIntoView({ block: 'nearest' });
+  } else if (index >= 0) {
+    focusArticle(root, index);
+  } else {
+    const fallback = selector?.includes('del-alert') ? '#jw-new-input'
+      : selector?.includes('del-author') ? '#jw-author-input' : '#jw-instant-search';
+    (root.querySelector<HTMLElement>(fallback) ?? root.querySelector<HTMLElement>('[data-jw-subview][aria-pressed=true]'))?.focus();
+  }
+}
+
+/** Importing a record can repaint the entire shell twice. Capture the control that
+ * has focus at that instant, even if the user moved while a PDF was downloading. */
+export function keepJournalFocus(render: () => void) {
+  const old = document.activeElement?.closest<HTMLElement>('.jw-radar');
+  const location = old?.closest<HTMLElement>('[data-dtl-content]')?.dataset.dtlContent;
+  const bookmark = old && captureJournalFocus(old);
+  render();
+  if (!bookmark || !location || document.activeElement !== document.body) return;
+  const next = document.querySelector<HTMLElement>(`[data-dtl-content="${CSS.escape(location)}"] .jw-radar`);
+  next?.dispatchEvent(new CustomEvent('jw-restore-focus', { detail: bookmark }));
 }

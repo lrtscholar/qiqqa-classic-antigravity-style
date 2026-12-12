@@ -41,6 +41,8 @@ export function journalList(items: string[]): WatchList {
 
 export interface LibraryFacts {
   dois: Set<string>;
+  /** Map to the live library array so replacing a record with the same DOI stays visible. */
+  byDoi: Map<string, number>;
   terms: Set<string>;
 }
 
@@ -82,7 +84,12 @@ export function libraryFacts(docs: DocRecord[]): LibraryFacts {
   for (const d of lead) {
     for (const tok of `${d.title} ${d.tags?.join(' ') ?? ''}`.toLowerCase().split(/[^a-z0-9]+/)) if (tok.length >= 5) terms.add(tok);
   }
-  const facts = { dois: new Set(docs.map((d) => (d.doi ?? '').toLowerCase()).filter(Boolean)), terms };
+  const byDoi = new Map<string, number>();
+  for (let i = 0; i < docs.length; i++) {
+    const doi = docs[i].doi?.toLowerCase();
+    if (doi && !byDoi.has(doi)) byDoi.set(doi, i);
+  }
+  const facts = { dois: new Set(byDoi.keys()), byDoi, terms };
   libCache.set(docs, {
     facts,
     dois: docs.map((d) => d.doi),
@@ -146,6 +153,16 @@ function scratch(slot: 0 | 1, n: number): Float64Array {
   return view;
 }
 
+/** Keep the preset and the search box separate, especially for "a OR b" within "c OR d". */
+function parseTerms(text: string) {
+  const parts = text.toLowerCase().split(/\s+/).filter(Boolean);
+  return {
+    exclude: parts.filter((p) => p.startsWith('-') && p.length > 1).map((p) => p.slice(1)),
+    any: parts.includes('or'),
+    positive: parts.filter((p) => !p.startsWith('-') && p !== 'or' && p !== 'and'),
+  };
+}
+
 export function filterDownloadedPoolSync(
   st: JournalAlertsPersistedState,
   docs: DocRecord[],
@@ -154,6 +171,8 @@ export function filterDownloadedPoolSync(
     fieldId: ResearchFieldId | 'ALL_FIELDS' | 'saved_alerts';
     issn: string;
     query: string;
+    withinQuery: string;
+    withinIssns: string[];
     statusFilter: PoolStatusFilter;
     yearMin: number;
     minCitations: number;
@@ -168,14 +187,18 @@ export function filterDownloadedPoolSync(
   const minCitations = overrides?.minCitations ?? st.minCitationsFilter;
   const sortBy = overrides?.sortBy ?? st.sortBy;
 
-  let activeQuery = (overrides?.query ?? st.searchQuery).trim();
+  const activeQuery = (overrides?.query ?? st.searchQuery).trim();
+  // Home and the preset counters provide their own field, independent of the open view.
+  const ownField = overrides?.fieldId !== undefined;
+  let withinQuery = overrides?.withinQuery ?? (ownField ? undefined : st.withinQuery);
+  const withinIssns = overrides?.withinIssns ?? (ownField ? undefined : st.withinIssns);
   let alertIssns: Set<string> | null = null;
   if (fieldId === 'saved_alerts') {
     const al = st.savedAlerts.find((a) => a.id === st.activeAlertId) ?? st.savedAlerts[0];
-    if (al) {
-      if (al.issns.length > 0) alertIssns = new Set(al.issns.map((x) => x.toUpperCase()));
-      if (al.query && !activeQuery) activeQuery = al.query;
-    }
+    if (al?.issns.length) alertIssns = new Set(al.issns.map((x) => x.toUpperCase()));
+    withinQuery = al?.query;
+  } else if (withinIssns?.length) {
+    alertIssns = new Set(withinIssns.map((x) => x.toUpperCase()));
   }
 
   const dismissedSet = journalList(st.dismissedDois).keys;
@@ -185,10 +208,10 @@ export function filterDownloadedPoolSync(
   const watchedLower = journalList(st.watchedAuthors).lower;
 
   // Parse simple Boolean/exclude query tokens (`-exclude`, `OR`, space-separated terms)
-  const rawParts = activeQuery.toLowerCase().split(/\s+/).filter(Boolean);
-  const excludeTerms = rawParts.filter((p) => p.startsWith('-') && p.length > 1).map((p) => p.slice(1));
-  const hasOr = rawParts.includes('or');
-  const posTerms = rawParts.filter((p) => !p.startsWith('-') && p !== 'or' && p !== 'and');
+  const search = parseTerms(activeQuery);
+  const scope = withinQuery ? parseTerms(withinQuery) : null;
+  const posTerms = scope ? search.positive.concat(scope.positive) : search.positive;
+  const excludeTerms = scope ? search.exclude.concat(scope.exclude) : search.exclude;
 
   const normalizedTarget = fieldId !== 'ALL_FIELDS' && fieldId !== 'saved_alerts' ? normalizeFieldId(fieldId) : 'ALL_FIELDS';
   const pool = st.localPool;
@@ -198,7 +221,8 @@ export function filterDownloadedPoolSync(
   const index = needsText ? readyPoolIndex(pool) : null;
   const termBits = (t: string): Uint8Array => (index ? itemsMatching(index, t) : scanMatches(pool, t));
   const excludeBits = excludeTerms.map(termBits);
-  const posBits = posTerms.map(termBits);
+  const posBits = search.positive.map(termBits);
+  const scopeBits = scope?.positive.map(termBits);
 
   const orders = poolOrders(pool);
   // No library words means no overlap: skip it, so the cached base order is reused.
@@ -217,7 +241,8 @@ export function filterDownloadedPoolSync(
     if (yearMin > 0 && (it.year ?? 0) < yearMin) continue;
     if (minCitations > 0 && (it.cited_by_count ?? 0) < minCitations) continue;
     if (excludeBits.length && excludeBits.some((b) => b[i] === 1)) continue;
-    if (posBits.length > 0 && !(hasOr ? posBits.some((b) => b[i] === 1) : posBits.every((b) => b[i] === 1))) continue;
+    if (scopeBits?.length && !(scope?.any ? scopeBits.some((b) => b[i] === 1) : scopeBits.every((b) => b[i] === 1))) continue;
+    if (posBits.length > 0 && !(search.any ? posBits.some((b) => b[i] === 1) : posBits.every((b) => b[i] === 1))) continue;
     if (alertIssns && alertIssns.size > 0 && !it.issns.some((x) => alertIssns!.has(x.toUpperCase()))) continue;
     if (issn && !it.issns.some((x) => x.toUpperCase() === issn)) continue;
     if (anyDoiSets) {

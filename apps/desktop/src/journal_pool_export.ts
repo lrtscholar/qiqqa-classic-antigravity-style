@@ -29,7 +29,7 @@ export function formatPoolAsRis(items: JournalWorkItemDto[]): string {
         `TI  - ${it.title}`,
         auLines,
         `JO  - ${it.venue}`,
-        `PY  - ${it.year ?? 2026}`,
+        it.year == null ? '' : `PY  - ${it.year}`,
         `DO  - ${it.doi}`,
         `UR  - ${it.url}`,
         it.abstract_text ? `AB  - ${it.abstract_text}` : '',

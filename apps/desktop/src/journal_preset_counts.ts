@@ -34,6 +34,8 @@ export function presetNewCounter(
               fieldId: v.fieldId as JournalAlertsPersistedState['activeFieldId'],
               issn: v.issn,
               query: v.query,
+              withinQuery: v.withinQuery ?? '',
+              withinIssns: v.withinIssns ?? [],
               rankFilter: v.rankFilter,
               statusFilter: v.statusFilter,
               yearMin: v.yearMinFilter,

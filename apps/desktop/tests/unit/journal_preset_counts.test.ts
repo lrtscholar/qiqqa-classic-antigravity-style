@@ -5,6 +5,8 @@ import { RESEARCH_FIELDS, type JournalWorkItemDto, type SavedJournalAlert } from
 import { relevanceKey, poolOrders } from '../../src/journal_pool_index';
 import { loadJournalAlertsState, mergeWorksIntoLocalPool } from '../../src/journal_pool_state';
 import { presetNewCounter } from '../../src/journal_preset_counts';
+import { filterDownloadedPoolSync } from '../../src/journal_pool_filter';
+import { applyView, newViewPreset, openFilterPreset, sanitizeSavedAlerts } from '../../src/journal_saved_views';
 
 const FIELDS = RESEARCH_FIELDS.map((f) => f.id);
 const SINCE = 1000;
@@ -45,6 +47,41 @@ test('journal and keyword presets count by their own definition, whatever venue 
   assert.deepEqual(presetNewCounter(FIELDS)(st2, [], SINCE), { j: 2, k: 2 });
   // The same counter, switched venue: the memo must not hand back a count made under other filters.
   assert.deepEqual(count(st2, [], SINCE), { j: 2, k: 2 });
+});
+
+test('an opened keyword clears stale text, then intersects its Boolean expression with subsequent searches', () => {
+  const st = state();
+  st.searchQuery = 'platform';
+  st.savedAlerts[1].query = 'routines OR missing -earlier';
+  openFilterPreset(st, 'k');
+  assert.equal(st.searchQuery, '');
+  const matches = () => filterDownloadedPoolSync(st, []).map((it) => it.doi);
+  assert.deepEqual(matches(), ['10.1/a', '10.1/c']);
+  st.searchQuery = 'platform OR teams';
+  assert.deepEqual(matches(), ['10.1/a']);
+  const preset = newViewPreset(st, 'narrowed', Date.now());
+  st.savedAlerts.push(preset);
+  const counts = presetNewCounter(FIELDS)(st, [], SINCE);
+  assert.equal(counts.k, 2);
+  assert.equal(counts[preset.id], 1);
+  st.savedAlerts = sanitizeSavedAlerts([JSON.parse(JSON.stringify(preset))], FIELDS)!;
+  applyView(st, st.savedAlerts[0].view!, FIELDS);
+  assert.deepEqual(matches(), ['10.1/a'], 'the view retains both expressions after the preset is removed');
+  assert.deepEqual(filterDownloadedPoolSync(st, [], { fieldId: 'ALL_FIELDS', query: 'platform' }).map((x) => x.doi),
+    ['10.1/b'], 'an independent Home search does not inherit a hidden keyword');
+  st.searchQuery = '';
+  assert.deepEqual(matches(), ['10.1/a', '10.1/c']);
+});
+
+test('a multi-journal preset keeps its journal list when saved as a view', () => {
+  const st = state();
+  st.savedAlerts[0].issns.push('3333-3333');
+  openFilterPreset(st, 'j');
+  const view = newViewPreset(st, 'journals', 1);
+  st.savedAlerts = [view];
+  applyView(st, view.view!, FIELDS);
+  assert.deepEqual(filterDownloadedPoolSync(st, []).map((it) => it.doi), ['10.1/a', '10.1/b', '10.1/old']);
+  assert.equal(presetNewCounter(FIELDS)(st, [], SINCE)[view.id], 2);
 });
 
 test('preset counts are computed again when the pool, the library, the lists or the presets change', () => {

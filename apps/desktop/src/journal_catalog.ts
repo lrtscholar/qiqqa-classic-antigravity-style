@@ -82,6 +82,9 @@ export interface SavedPoolView {
   fieldId: string;
   issn: string;
   query: string;
+  /** Preserve a preset and the user's query as two independent Boolean expressions. */
+  withinQuery?: string;
+  withinIssns?: string[];
   rankFilter: PoolRankFilter;
   statusFilter: PoolStatusFilter;
   yearMinFilter: number;
@@ -94,6 +97,12 @@ export type PoolRankFilter = 'ALL' | 'ABDC A*' | 'ABDC A' | 'Nature/Science';
 export type PoolStatusFilter = 'all' | 'unread' | 'starred' | 'in_library' | 'watched_authors';
 
 export interface JournalAlertsPersistedState {
+  /** Identifies a committed write across windows. */
+  revision?: string;
+  /** Explicit search changes invalidate older, device-local typing. */
+  queryVersion?: string;
+  withinQuery?: string;
+  withinIssns?: string[];
   activeFieldId: ResearchFieldId | 'ALL_FIELDS' | 'saved_alerts';
   selectedJournalIssn: string;
   activeAlertId: string;
@@ -113,7 +122,7 @@ export interface JournalAlertsPersistedState {
   localPool: JournalWorkItemDto[];
   lastPoolSyncMs: number;
   lastSyncAddedCount: number;
-  lastSyncSource: 'seed-pool' | 'crossref-live' | 'rust-live';
+  lastSyncSource: 'seed-pool' | 'crossref-live' | 'rust-live' | 'openalex-live';
   cachedFeeds: Record<
     string,
     {

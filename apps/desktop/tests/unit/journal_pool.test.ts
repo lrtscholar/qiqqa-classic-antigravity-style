@@ -79,6 +79,7 @@ test('CSV export quotes fields and escapes embedded quotes; RIS has one ER per r
   const ris = formatPoolAsRis(items);
   assert.equal(ris.match(/^ER {2}- $/gm)?.length, 2);
   assert.match(ris, /^AU {2}- Smith, J$/m);
+  assert.doesNotMatch(formatPoolAsRis([work('10.1/undated', { year: null })]), /^PY  -/m);
 });
 
 test('journal prefix matches agree while warming and after indexing, even when punctuation changes the mode', () => {

@@ -5,6 +5,7 @@ import { readLocal, resetLocalStoreForTests, saveLocalJson } from '../../src/loc
 class MemoryStorage {
   data = new Map<string, string>();
   writes = 0;
+  rejectKey = '';
   get length() {
     return this.data.size;
   }
@@ -15,6 +16,7 @@ class MemoryStorage {
     return this.data.get(k) ?? null;
   }
   setItem(k: string, v: string) {
+    if (this.rejectKey === k) throw new DOMException('Full', 'QuotaExceededError');
     this.writes++;
     this.data.set(k, String(v));
   }
@@ -66,20 +68,20 @@ test('an immediate save replaces a pending one, and flush writes what is pending
   st.searchQuery = 'pending';
   state.saveJournalQuerySoon(st, 1000);
   const before = storage.writes;
-  state.flushJournalAlertsSave();
+  await state.flushJournalAlertsSave();
   assert.equal(storage.writes, before + 1);
-  state.flushJournalAlertsSave();
+  await state.flushJournalAlertsSave();
   assert.equal(storage.writes, before + 1, 'nothing left to flush');
   st.searchQuery = 'soon';
   state.saveJournalQuerySoon(st, 20);
-  st.searchQuery = 'now';
-  state.saveJournalAlertsState(st);
+  await state.editJournal('the new search', (fresh) => { fresh.searchQuery = 'now'; }, true);
   await new Promise((r) => setTimeout(r, 60));
   assert.equal(JSON.parse(readLocal(KEY)!).searchQuery, 'now');
-  assert.deepEqual(JSON.parse(readLocal(QUERY_KEY)!), { q: 'now' }, 'the cancelled pending save does not run later');
+  assert.deepEqual(JSON.parse(readLocal(QUERY_KEY)!), { q: 'pending' }, 'the cancelled pending save does not run later');
+  assert.equal(state.loadJournalAlertsState().searchQuery, 'now', 'the earlier device-local query cannot override the change');
 });
 
-test('Home parses the saved pool once per change and sees every change', () => {
+test('Home parses the saved pool once per change and sees every change', async () => {
   saveLocalJson(KEY, { ...state.loadJournalAlertsState(), localPool: [item('10.1/a'), item('10.1/b')] }, 'test');
   const a = state.peekJournalAlertsState();
   assert.equal(state.peekJournalAlertsState(), a, 'no re-parse while nothing changed');
@@ -91,7 +93,7 @@ test('Home parses the saved pool once per change and sees every change', () => {
   const editable = state.journalStateForEditing();
   editable.readDois.push('10.1/a');
   assert.equal(state.peekJournalAlertsState().readDois.length, 0, 'edits to the copy do not leak into the cache');
-  state.saveJournalAlertsState(editable);
+  await state.editJournal('the read status', (fresh) => { fresh.readDois.push('10.1/a'); });
 
   const b = state.peekJournalAlertsState();
   assert.notEqual(b, a, 'a save makes the next read parse again');
@@ -141,4 +143,92 @@ test('a venue saved under a preset by an older build is dropped on load; outside
   assert.equal(state.loadJournalAlertsState().selectedJournalIssn, '');
   saveLocalJson(KEY, { ...state.loadJournalAlertsState(), activeFieldId: 'ALL_FIELDS', selectedJournalIssn: '0363-7425' }, 'test');
   assert.equal(state.loadJournalAlertsState().selectedJournalIssn, '0363-7425');
+});
+
+test('failed changes do not leak into the read cache or the query, and retry rebases on a peer edit', async () => {
+  const prior = { starredDois: ['one'], savedAlerts: [], searchQuery: 'brisk', queryVersion: 'before' };
+  saveLocalJson(KEY, prior, 'test');
+  saveLocalJson(QUERY_KEY, { q: 'old', version: 'before' }, 'test');
+  const cached = state.peekJournalAlertsState();
+  storage.rejectKey = KEY;
+  const ok = await state.editJournal('the saved view', (fresh) => {
+    fresh.searchQuery = '';
+    fresh.savedAlerts.unshift({ id: 'saved', label: 'Trust', kind: 'keyword', query: 'trust', issns: [], createdAtMs: 1 });
+  }, true);
+  assert.equal(ok, false);
+  assert.match(state.journalSaveFailure()!, /saved view/);
+  assert.equal(state.peekJournalAlertsState(), cached);
+  assert.deepEqual(JSON.parse(readLocal(KEY)!), prior);
+  assert.equal(JSON.parse(readLocal(QUERY_KEY)!).q, 'old');
+  // Simulate localStorage becoming current before a storage event is delivered.
+  storage.rejectKey = '';
+  storage.setItem(KEY, JSON.stringify({ ...prior, starredDois: ['two'], revision: 'peer' }));
+  assert.equal(await state.retryJournalSave(), true);
+  assert.equal(state.journalSaveFailure(), null);
+  assert.deepEqual(state.peekJournalAlertsState().starredDois, ['two']);
+  assert.deepEqual(state.peekJournalAlertsState().savedAlerts.map((a) => a.id), ['saved']);
+  assert.equal(state.journalStateForEditing().searchQuery, '', 'versioned query suppresses the older device-local text');
+});
+
+test('a rejected search remains editable and retries only the small query key', async () => {
+  const full = readLocal(KEY);
+  const st = state.journalStateForEditing();
+  storage.rejectKey = QUERY_KEY;
+  st.searchQuery = 'draft';
+  state.saveJournalQuerySoon(st, 1000);
+  assert.equal(await state.flushJournalAlertsSave(), false);
+  assert.equal(state.journalStateForEditing().searchQuery, 'draft');
+  assert.equal(state.loadJournalAlertsState().searchQuery, '');
+  storage.rejectKey = '';
+  assert.equal(await state.retryJournalSave(), true);
+  assert.equal(state.loadJournalAlertsState().searchQuery, 'draft');
+  assert.equal(readLocal(KEY), full);
+});
+
+test('a view saved while typing persists its query atomically without a second write', async () => {
+  const st = state.journalStateForEditing();
+  const before = storage.writes;
+  st.searchQuery = 'newly typed';
+  state.saveJournalQuerySoon(st, 1000);
+  assert.equal(await state.editJournal('sort', (fresh) => { fresh.sortBy = 'rank'; }), true);
+  assert.equal(JSON.parse(readLocal(KEY)!).searchQuery, st.searchQuery);
+  assert.equal(state.loadJournalAlertsState().searchQuery, st.searchQuery);
+  await state.flushJournalAlertsSave();
+  assert.equal(storage.writes, before + 1);
+});
+
+test('a sort preserves a large saved pool, histories and unrecognized fields', async () => {
+  const ids = Array.from({ length: 3100 }, (_, i) => 'article-' + i);
+  saveLocalJson(KEY, {
+    localPool: ids.map(item), readDois: ids, starredDois: ids, dismissedDois: ids, extra: 'retained',
+  }, 'test');
+  await state.editJournal('sort', (fresh) => { fresh.sortBy = 'rank'; });
+  const latest = JSON.parse(readLocal(KEY)!);
+  assert.equal(latest.sortBy, 'rank');
+  assert.equal(latest.extra, 'retained');
+  assert.equal(latest.localPool.length, ids.length);
+  assert.deepEqual(latest.starredDois, ids);
+  assert.deepEqual(latest.readDois, ids);
+  assert.deepEqual(latest.dismissedDois, ids);
+});
+
+test('restore takes the journal writer lock when replacing or removing a saved record', async () => {
+  const { restoredRevisions } = await import('../../src/studio_vault_core');
+  const before = { [KEY]: JSON.stringify({ revision: 'before' }) };
+  const after = { [KEY]: JSON.stringify({ revision: 'after' }) };
+  assert.deepEqual(restoredRevisions(before, after), [{ name: 'folio-journal-pool', before: 'before', after: 'after', hash: true }]);
+  assert.deepEqual(restoredRevisions(after, {}), [{ name: 'folio-journal-pool', before: 'after', after: undefined, hash: true }]);
+});
+
+test('a legacy stale ID falling back to a saved view applies the filters that will be marked current', () => {
+  saveLocalJson(KEY, {
+    activeFieldId: 'saved_alerts', activeAlertId: 'removed', searchQuery: 'brisk',
+    savedAlerts: [{ id: 'v', kind: 'view', label: 'Trust', issns: [], view: { query: 'trust', sortBy: 'rank' } }],
+  }, 'test');
+  saveLocalJson(QUERY_KEY, { q: 'brisk' }, 'test');
+  const st = state.loadJournalAlertsState();
+  assert.equal(st.activeAlertId, 'v');
+  assert.equal(st.activeFieldId, 'ALL_FIELDS');
+  assert.equal(st.searchQuery, 'trust');
+  assert.equal(st.sortBy, 'rank');
 });

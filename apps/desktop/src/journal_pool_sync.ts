@@ -20,7 +20,9 @@ import {
   OFFLINE_FLAGSHIP_JOURNAL_SEED,
   parseCrossrefWebviewPayload,
   peekJournalAlertsState,
-  saveJournalAlertsState,
+  editJournal,
+  journalSaveFailure,
+  journalStateForEditing,
 } from './journal_pool_state';
 
 // ============================================================================
@@ -49,32 +51,34 @@ export function poolSyncFromDate(lastSyncMs: number, now = Date.now()): string {
   return localYmd(new Date(from));
 }
 
-/**
- * Second step of a sync: the same journals from OpenAlex, which often has the abstracts and
- * open-access links Crossref lacks. Its failure never fails the sync; it is reported beside it.
- */
-async function withOpenAlex(st: JournalAlertsPersistedState, issns: string[], fromDate: string, res: PoolSyncResult): Promise<PoolSyncResult> {
-  try {
-    const items = parseOpenAlexPoolWorks(await fetchScholarlyJson(openAlexPoolUrl(issns, fromDate)));
-    const { merged, addedCount } = mergeWorksIntoLocalPool(st.localPool, items, 'openalex-live');
-    st.localPool = merged;
-    saveJournalAlertsState(st);
-    return { ...res, addedCount: res.addedCount + addedCount, totalPool: merged.length, openAlexAdded: addedCount };
-  } catch (err) {
-    return { ...res, openAlexError: err instanceof Error ? err.message : String(err) };
+/** Network requests finish before the short, exclusive local write. A rejected save
+ * retains the downloaded rows for Retry, without sending another request. */
+async function saveDownload(
+  crossref: JournalWorkItemDto[], alex: JournalWorkItemDto[], desktop: boolean,
+  crossrefError?: string, openAlexError?: string,
+): Promise<PoolSyncResult> {
+  const before = journalStateForEditing();
+  const previous = { addedCount: 0, totalPool: before.localPool.length, source: before.lastSyncSource };
+  if (crossrefError && openAlexError) {
+    return { ...previous, failed: true, error: `${crossrefError}. OpenAlex also failed (${openAlexError})` };
   }
-}
-
-/** Crossref failed: OpenAlex alone can still bring the new articles in. */
-async function openAlexOnly(st: JournalAlertsPersistedState, issns: string[], fromDate: string, crossrefError: string): Promise<PoolSyncResult> {
-  const res = await withOpenAlex(st, issns, fromDate, { addedCount: 0, totalPool: st.localPool.length, source: 'openalex-live' });
-  if (res.openAlexError !== undefined) {
-    return { ...res, source: st.lastSyncSource, failed: true, error: `${crossrefError}; OpenAlex: ${res.openAlexError}` };
-  }
-  st.lastPoolSyncMs = Date.now();
-  st.lastSyncAddedCount = res.addedCount;
-  saveJournalAlertsState(st);
-  return { ...res, crossrefError };
+  const source = crossrefError ? 'openalex-live' : desktop ? 'rust-live' : 'crossref-live';
+  const time = Date.now();
+  const result: PoolSyncResult = { ...previous, source, crossrefError, openAlexError };
+  const saved = await editJournal('the downloaded articles', (fresh) => {
+    const existing = new Set(fresh.localPool.map((it) => it.doi.toLowerCase()));
+    const first = mergeWorksIntoLocalPool(fresh.localPool, crossref, source).merged;
+    const next = mergeWorksIntoLocalPool(first, alex, 'openalex-live').merged;
+    const added = next.filter((it) => !existing.has(it.doi.toLowerCase()));
+    fresh.localPool = next;
+    fresh.lastPoolSyncMs = Math.max(time, fresh.lastPoolSyncMs || 0);
+    fresh.lastSyncSource = source;
+    fresh.lastSyncAddedCount = result.addedCount = added.length;
+    result.totalPool = next.length;
+    result.openAlexAdded = added.filter((it) => it.syncSource === 'openalex-live').length;
+  });
+  if (!saved) return { ...previous, failed: true, error: journalSaveFailure() ?? 'Could not save the download' };
+  return result;
 }
 
 /** The toast after a successful sync. */
@@ -85,7 +89,7 @@ export function describePoolSyncSuccess(res: PoolSyncResult): string {
       ? ` Crossref failed (${res.crossrefError}), so these came from OpenAlex only.`
       : '';
   return res.addedCount > 0
-    ? `Added ${res.addedCount} new article${res.addedCount === 1 ? '' : 's'} from Crossref and OpenAlex (${res.totalPool} in your pool).${oa}`
+    ? `Added ${res.addedCount} new article${res.addedCount === 1 ? '' : 's'} (${res.totalPool} in your pool).${oa}`
     : `Your pool is up to date (${res.totalPool} articles saved).${oa}`;
 }
 
@@ -117,7 +121,7 @@ export async function syncAbdcAndNaturePoolInBackground(
   activePoolSyncPromise = (async () => {
     try {
       const untilPubDate = localYmd(new Date(Date.now() + 30 * 86400000));
-      const fromPubDate = poolSyncFromDate(st.lastPoolSyncMs);
+      const fromPubDate = poolSyncFromDate(journalStateForEditing().lastPoolSyncMs);
       // Representative high-velocity batch across Nature, Science, ABDC A* & ABDC A flagships
       const batchIssns =
         opts?.targetIssns && opts.targetIssns.length > 0
@@ -145,68 +149,48 @@ export async function syncAbdcAndNaturePoolInBackground(
               '0148-2963', // Journal of Business Research (A)
             ];
 
-      // 1. Desktop: the Rust command is the only route (the webview CSP blocks direct Crossref calls),
-      // so its error is the one the user needs to see.
-      if (isTauriRuntime()) {
-        const rust = await desktopStep<JournalWorkItemDto[]>('fetch_journal_latest_works', {
-          request: {
-            issns: batchIssns,
-            query: null,
-            container_title: null,
-            from_pub_date: fromPubDate,
-            until_pub_date: untilPubDate,
-            sort: 'published',
-            rows: 50,
-          },
-        }, 'fetch the latest articles', () => {});
-        if (!rust.ok) return openAlexOnly(st, batchIssns, fromPubDate, rust.error);
-        const { merged, addedCount } = mergeWorksIntoLocalPool(st.localPool, rust.value, 'rust-live');
-        st.localPool = merged;
-        st.lastPoolSyncMs = Date.now();
-        st.lastSyncAddedCount = addedCount;
-        st.lastSyncSource = 'rust-live';
-        saveJournalAlertsState(st);
-        return withOpenAlex(st, batchIssns, fromPubDate, { addedCount, totalPool: st.localPool.length, source: 'rust-live' });
-      }
-
-      // 2. Try Direct Crossref Multi-ISSN Batch REST API
-      const sel =
-        'DOI,title,author,published,published-online,published-print,issued,container-title,volume,issue,page,abstract,URL,type,is-referenced-by-count,ISSN';
-      const issnFilter = batchIssns.map((i) => `issn:${i}`).join(',');
-      const url = `https://api.crossref.org/works?filter=${issnFilter},type:journal-article,from-pub-date:${fromPubDate},until-pub-date:${untilPubDate}&sort=published&order=desc&rows=50&select=${sel}`;
-
-      let data: unknown;
+      const desktop = isTauriRuntime();
+      let crossref: JournalWorkItemDto[] = [];
+      let alex: JournalWorkItemDto[] = [];
+      let crossrefError: string | undefined;
+      let openAlexError: string | undefined;
       try {
-        data = await fetchScholarlyJson(url, { timeoutMs: 7500 });
-      } catch (err) {
-        return openAlexOnly(st, batchIssns, fromPubDate, `Crossref: ${err instanceof Error ? err.message : String(err)}`);
+        if (desktop) {
+          const rust = await desktopStep<JournalWorkItemDto[]>('fetch_journal_latest_works', {
+            request: {
+              issns: batchIssns, query: null, container_title: null, from_pub_date: fromPubDate,
+              until_pub_date: untilPubDate, sort: 'published', rows: 50,
+            },
+          }, 'fetch the latest articles', () => {});
+          if (!rust.ok) crossrefError = rust.error;
+          else crossref = rust.value;
+        } else {
+          const sel =
+            'DOI,title,author,published,published-online,published-print,issued,container-title,volume,issue,page,abstract,URL,type,is-referenced-by-count,ISSN';
+          const issnFilter = batchIssns.map((i) => `issn:${i}`).join(',');
+          const url = `https://api.crossref.org/works?filter=${issnFilter},type:journal-article,from-pub-date:${fromPubDate},until-pub-date:${untilPubDate}&sort=published&order=desc&rows=50&select=${sel}`;
+          crossref = parseCrossrefWebviewPayload(await fetchScholarlyJson(url, { timeoutMs: 7500 }));
+        }
+      } catch (error) {
+        crossrefError = describeDesktopError(error);
       }
-      const parsed = parseCrossrefWebviewPayload(data);
-      if (parsed.length > 0) {
-        const { merged, addedCount } = mergeWorksIntoLocalPool(
-          st.localPool,
-          parsed,
-          'crossref-live'
-        );
-        st.localPool = merged;
-        st.lastPoolSyncMs = Date.now();
-        st.lastSyncAddedCount = addedCount;
-        st.lastSyncSource = 'crossref-live';
-        saveJournalAlertsState(st);
-        return withOpenAlex(st, batchIssns, fromPubDate, { addedCount, totalPool: st.localPool.length, source: 'crossref-live' });
+      try {
+        alex = parseOpenAlexPoolWorks(await fetchScholarlyJson(openAlexPoolUrl(batchIssns, fromPubDate)));
+      } catch (error) {
+        openAlexError = describeDesktopError(error);
       }
-      // Crossref answered with nothing new in the window: OpenAlex may still have articles.
-      return withOpenAlex(st, batchIssns, fromPubDate, { addedCount: 0, totalPool: st.localPool.length, source: 'crossref-live' });
+      return await saveDownload(crossref, alex, desktop, crossrefError, openAlexError);
     } catch (err) {
       // Offline or timed out: keep whatever real records earlier syncs downloaded, and tell the caller why.
       const error = err instanceof DOMException && err.name === 'AbortError' ? 'Crossref did not answer in time' : describeDesktopError(err);
       return { addedCount: 0, totalPool: st.localPool.length, source: st.lastSyncSource, failed: true, error };
     }
-    return { addedCount: 0, totalPool: st.localPool.length, source: st.lastSyncSource };
   })().finally(() => {
     activePoolSyncPromise = null;
     // The pool changed: rebuild its search index now rather than on the next keystroke.
-    warmPoolIndex(st.localPool);
+    const latest = journalStateForEditing();
+    Object.assign(st, latest);
+    warmPoolIndex(latest.localPool);
   });
 
   return activePoolSyncPromise;
@@ -226,8 +210,7 @@ export async function searchCrossrefJournalByTitle(
   return null;
 }
 
-// Preserved compatibility helper for Home Hub (`qiqqa_start.ts`):
-// Unless `forceRefresh` is explicitly clicked, returns instantaneously from the pre-downloaded `st.localPool`!
+// Read-only compatibility helper for Home. Only a user's Sync button starts a download.
 export async function fetchJournalFeedSmart(
   st: JournalAlertsPersistedState,
   req: {
@@ -236,16 +219,12 @@ export async function fetchJournalFeedSmart(
     query?: string;
     sort?: 'published' | 'is-referenced-by-count';
     rows?: number;
-    forceRefresh?: boolean;
   }
 ): Promise<{
   source: 'live-rust' | 'live-crossref' | 'offline-seed';
   fetchedAtMs: number;
   items: JournalWorkItemDto[];
 }> {
-  if (req.forceRefresh) {
-    await syncAbdcAndNaturePoolInBackground(st, { force: true, targetIssns: req.issns });
-  }
   const issnSet = new Set(req.issns.map((x) => x.toUpperCase()));
   let items = st.localPool.filter((it) => {
     if (issnSet.size > 0 && !it.issns.some((i) => issnSet.has(i.toUpperCase()))) return false;
