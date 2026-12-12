@@ -271,11 +271,82 @@ test('accepting a formerly ambiguous marker preserves adjacent page prose in the
     expect(pageErrors).toEqual([]);
   });
 
-test('Writer matches real citations beyond imported paragraph quotes and leaves the example in both DOCX files',
+for (const known of [false, true]) test('a bare colon preserves the ' + (known ? 'saved' : 'unresolved') +
+  ' source through revision, undo, redo and export', async ({ page, pageErrors }) => {
+    await start(page);
+    if (!known) await changeKey(page, 'doc-asreview', key);
+    const original = 'Compare ' + marker + '.';
+    const prior = known ? '“' + original + '”' : original;
+    await openWord(page, [original], true);
+    if (known) {
+      await field(page).fill(prior);
+      await savedText(page).toBe(prior);
+    }
+    await rename(page, known);
+    await runPaletteAction(page, 'Open Built-In Word');
+    const ids = async () => (await draft(page)).blocks?.[0]?.formatted?.[0]?.docIds;
+    const owner = [known ? 'doc-fsrs' : ''];
+    await expect(field(page)).toHaveValue(prior);
+    await expect.poll(ids).toEqual(owner);
+    const revised = 'See @' + key + ': a replication study.';
+    await field(page).press('Control+a');
+    await page.keyboard.insertText(revised);
+    await savedText(page).toBe(revised);
+    await expect.poll(ids).toEqual(owner);
+    const warnings = page.locator('[data-ww-warnings]');
+    await expect(warnings).toContainText('1 to check');
+    await field(page).press('Control+z');
+    await savedText(page).toBe(prior);
+    await expect.poll(ids).toEqual(owner);
+    await field(page).press('Control+y');
+    await savedText(page).toBe(revised);
+    await expect.poll(ids).toEqual(owner);
+    await expect(warnings).toContainText('1 to check');
+    await page.locator('[data-wact=toggle-num]').first().check();
+    await page.locator('[data-wact=save-docx]').first().click();
+    await expect(page.locator('#status-toast')).toContainText('Check @' + key);
+    await warnings.click();
+    await page.locator('[data-ww-review]').first().click();
+    await expect(page.locator('#ww-review blockquote')).toHaveText('@' + key);
+    await expect(page.locator('#ww-review')).toContainText(known ? 'Stochastic Shortest Path' : 'No unique saved source');
+    await expect(page.locator('#ww-review')).toContainText('Machine Learning Framework');
+    await page.locator(known ? '[data-ww-choice=original]' : '[data-ww-choice=current]').click();
+    await expect(warnings).toBeHidden();
+    await expect.poll(ids).toEqual([known ? 'doc-fsrs' : 'doc-asreview']);
+    const output = await download(page);
+    expect(output).toContain('See [1]: a replication study.');
+    expect(output).toContain(known ? 'Stochastic Shortest Path' : 'Machine Learning Framework');
+    expect(output).not.toContain(known ? 'Machine Learning Framework' : 'Stochastic Shortest Path');
+    expect(pageErrors).toEqual([]);
+  });
+
+test('inch marks preserve both citations and a quotation ending in a number stays literal', async ({ page, pageErrors }) => {
+  await start(page);
+  const measurements = 'Participants used 12" displays ' + marker + ' and 24" displays ' + other + '.';
+  const example = '"See ' + marker + ' in chapter 12" then cite ' + other + '.';
+  await openWord(page, [measurements, example], true);
+  const saved = await draft(page);
+  expect(saved.blocks[0].formatted).toMatchObject([{ docIds: ['doc-fsrs'] }, { docIds: ['doc-epub-book'] }]);
+  expect(saved.blocks[1].formatted).toMatchObject([{ docIds: ['doc-epub-book'] }]);
+  await page.locator('[data-wact=toggle-num]').first().check();
+  const output = await download(page);
+  expect(output).toContain('displays [1] and 24');
+  expect(output).toContain('displays [2].');
+  expect(output).toContain('See ' + marker + ' in chapter 12');
+  expect(output).toContain('then cite [2].');
+  expect(output).toContain('How to Take Smart Notes');
+  expect(output).toContain('Stochastic Shortest Path');
+  expect(pageErrors).toEqual([]);
+});
+
+for (const possessive of [false, true]) test('Writer matches real citations beyond imported paragraph quotes and leaves the example in both DOCX files' +
+  (possessive ? ' with a plural possessive' : ''),
   async ({ page, pageErrors }) => {
     await start(page);
     await runPaletteAction(page, 'Writer Pro');
-    const lines = ['Instructions said “Use the abbreviation', marker + ' in the text.” Then cite ' + other + '.'];
+    const lines = possessive
+      ? ['The editors wrote ‘The reviewers’ instructions say', marker + ' is an example.’ Then cite ' + other + '.']
+      : ['Instructions said “Use the abbreviation', marker + ' in the text.” Then cite ' + other + '.'];
     await page.locator('#aos-w-docx-in').setInputFiles(documentFile(lines));
     const body = page.locator('#aos-w-body-ta');
     await expect(body).toHaveValue(lines.join('\n\n'));
@@ -295,6 +366,34 @@ test('Writer matches real citations beyond imported paragraph quotes and leaves 
     }
     expect(pageErrors).toEqual([]);
   });
+
+test('Writer asks about an uncertain possessive before matching a possible quoted example', async ({ page, pageErrors }) => {
+  await start(page);
+  await runPaletteAction(page, 'Writer Pro');
+  const lines = ['The editors wrote ‘The reviewers’ instructions say', marker + ' is an example. Then cite ' + other + '.'];
+  await page.locator('#aos-w-docx-in').setInputFiles(documentFile(lines));
+  const body = page.locator('#aos-w-body-ta');
+  await expect(body).toHaveValue(lines.join('\n\n'));
+  for (const allow of [false, true]) {
+    await body.press('Control+a');
+    const dialog = page.waitForEvent('dialog');
+    const action = page.locator('#aos-w-match-docx').click();
+    const prompt = await dialog;
+    const message = prompt.message();
+    if (allow) await prompt.accept();
+    else await prompt.dismiss();
+    await action;
+    expect(message).toContain(marker);
+    expect(message).toContain('Stochastic Shortest Path');
+    await expect(page.locator('#status-toast')).toContainText('Matched 1 imported citation.');
+    await expect.poll(async () => page.evaluate((k) => JSON.parse(localStorage.getItem(k)!).writer.bindings?.length, office))
+      .toBe(allow ? 2 : 1);
+    const output = await download(page, '[data-wexp=docx]');
+    expect(output.includes(marker)).toBe(!allow);
+    expect(output.includes('Stochastic Shortest Path')).toBe(allow);
+  }
+  expect(pageErrors).toEqual([]);
+});
 
 test('Inspector rename preserves unmatched external TeX lists throughout save and download', async ({ page, pageErrors }) => {
   await start(page);

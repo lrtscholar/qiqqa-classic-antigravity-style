@@ -98,6 +98,79 @@ test('a Writer or Project revision retains an earlier source through temporary q
   }
 });
 
+test('Writer and Project retain the old owner when a revision moves a bare key next to a colon', async () => {
+  const updated = writingCatalog(reassigned, 'default');
+  const prior = 'Compare ' + marker + '.';
+  const after = 'See @' + key + ': a replication study.';
+  for (const known of [true, false]) {
+    const original = known ? catalog : writingCatalog([...docs, reassigned[2]], 'default');
+    const initial = bindDraftCitations(prior, undefined, undefined, original, true);
+    const expected = known ? first.id : null;
+    for (const quoted of ['“Example @' + key + ': a test.”', '“Example\n@' + key + ': a test.”']) {
+      const hidden = bindDraftCitations(quoted, undefined, editBindings(prior, quoted, initial), original, true);
+      const writer = { ...createDefaultState(docs).writer, bodyMarkdown: quoted, bindings: hidden,
+        title: '', authors: '', affiliation: '', abstractText: '', marginComments: [], trackedChanges: [] };
+      const copy = { title: '', blocks: writerToWord(writer) };
+      const block = copy.blocks.at(-1)!;
+      assert.ok(block.kind === 'paragraph');
+      assert.deepEqual(block.formatted?.map((r) => r.docIds), [[expected ?? '']]);
+      assert.deepEqual(wordCitationPlan(copy, reassigned).cited, []);
+      replaceWriterBody(writer, after);
+      bindWriter(writer, updated, true);
+      assert.deepEqual(writer.bindings, [{ start: 4, text: '@' + key, docId: expected, libraryId: 'default' }]);
+      assert.deepEqual(analyzeDraft(after, updated, undefined, writer.bindings).issues.map((i) => i.issue), ['Source changed']);
+      const checked = checkedWriter(writer, reassigned, 'default');
+      assert.equal(checked.issues, 1);
+      const output = await xml(buildWriterDocx(checked.writer, reassigned).bytes);
+      assert.ok(output.includes('@' + key) && !output.includes('Machine Learning Framework'));
+    }
+  }
+});
+
+test('sentence punctuation, internal colons and exact grouped keys remain distinct during revision and review', async () => {
+  const internal = key + ':2025';
+  const exact = key + ':';
+  const library = [first, { ...second, citekey: internal }, { ...reassigned[2], citekey: exact }];
+  const text = 'See @' + key + ':. and @' + internal + ': then [ @' + exact + ' ; @' + key + ' ].';
+  const doc = model(text);
+  pinWordReferences(doc, library);
+  const block = doc.blocks[0];
+  assert.ok(block.kind === 'paragraph');
+  setWordText(block, 'Changed @' + key + ': and @' + internal + '. Then [@' + exact + '] and ' + marker + '.');
+  pinWordReferences(doc, reassigned);
+  const plan = wordCitationPlan(doc, reassigned);
+  assert.deepEqual(plan.cited, []);
+  assert.deepEqual(plan.unresolved.map((site) => [site.text, site.owners?.[0]]), [
+    ['@' + key, first.id], ['@' + internal, second.id], ['[@' + exact + ']', reassigned[2].id], [marker, first.id],
+  ]);
+  const current = wordCitationPlan(doc, library);
+  assert.deepEqual(current.cited, library);
+  assert.match(await xml(buildQuickWordFile(doc, current, true)), /Changed \[1\]: and \[2\]\. Then \[3\] and \[1\]\./);
+  setWordText(block, 'See [@' + exact + ', p. 5] instead.');
+  pinWordReferences(doc, reassigned);
+  assert.deepEqual(wordCitationPlan(doc, reassigned).unresolved[0]?.owners, [reassigned[2].id]);
+  const located = wordCitationPlan(doc, library);
+  assert.deepEqual(located.cited, [library[2]]);
+  assert.equal(located.spans[0].cluster?.items[0].locatorValue, '5');
+});
+
+test('duplicate bare keys introduced by a bulk change require review even before a colon', () => {
+  const prior = 'Compare ' + marker + '.';
+  const next = 'After @' + key + ': compare @' + key + ': again.';
+  const doc = model(prior);
+  const block = doc.blocks[0];
+  assert.ok(block.kind === 'paragraph');
+  pinWordReferences(doc, docs);
+  setWordText(block, next);
+  pinWordReferences(doc, reassigned);
+  const plan = wordCitationPlan(doc, reassigned);
+  assert.equal(plan.unresolved.length, 2);
+  assert.deepEqual(plan.cited, []);
+  const initial = bindCitations(prior, undefined, undefined, catalog);
+  const moved = editBindings(prior, next, initial);
+  assert.deepEqual(moved?.map((b) => [b.text, b.docId]), [['@' + key, null], ['@' + key, null]]);
+});
+
 test('one linked token never unlocks an uncited neighbor or loses its PDF when quoted across blocks', () => {
   const prior = 'Before. ' + marker + ' (p. 7)';
   const initial = bindCitations(prior, undefined, undefined, catalog, true);
@@ -201,6 +274,83 @@ test('Writer matches only selected Word citations outside quotations spanning im
       assert.ok(output.includes('How to Take Smart Notes'));
       assert.doesNotMatch(output, /Stochastic Shortest Path/);
     }
+  }
+});
+
+test('plural possessives inside quoted instructions never release a Word example for matching', async () => {
+  for (const [open, close] of [['‘', '’'], ["'", "'"]]) {
+    const before = 'The editors wrote ' + open + 'The reviewers' + close + ' instructions say';
+    const after = marker + ' is an example.' + close + ' Then cite ' + other + '.';
+    const doc = model(before, after);
+    const incoming = await readDocxFile(buildQuickWordFile(doc));
+    const body = incoming.markdown;
+    assert.deepEqual(writingCitations(body).map((c) => c.key), [second.citekey]);
+    assert.equal(rewriteCitationBatch(body, rename).count, 0);
+    assert.equal(renderWritingPreview(body, catalog).toString().match(/data-rw-open=/g)?.length, 1);
+    const writer = { ...createDefaultState(docs).writer, bodyMarkdown: body, captured: incoming.captured,
+      title: '', authors: '', affiliation: '', abstractText: '', marginComments: [], trackedChanges: [], citationStyle: 'ieee' as const };
+    assert.equal(matchImportedKeys(writer, docs, body.indexOf(marker), body.indexOf(marker) + marker.length), 0);
+    assert.equal(matchImportedKeys(writer, docs, 0, body.length), 1);
+    bindWriter(writer, catalog, true);
+    assert.deepEqual(writer.bindings?.map((b) => b.docId), [second.id]);
+    pinWordReferences(doc, docs);
+    const plan = wordCitationPlan(doc, docs);
+    assert.deepEqual(plan.cited, [second]);
+    assert.equal(renameWordBatch(doc, rename), 0);
+    for (const bytes of [buildWriterDocx(writer, docs).bytes, buildQuickWordFile(doc, plan, true)]) {
+      const output = await xml(bytes);
+      assert.ok(output.includes(marker) && output.includes('How to Take Smart Notes'));
+      assert.doesNotMatch(output, /Stochastic Shortest Path/);
+    }
+    const separate = open + 'Results' + close + ' then ' + marker + ' and ' + open + 'Read ' + other + close;
+    assert.deepEqual(writingCitations(separate).map((c) => c.key), [key]);
+    const wrapped = '(' + before + ' ' + marker + ' is an example.' + close + ') then cite ' + other;
+    assert.deepEqual(writingCitations(wrapped).map((c) => c.key), [second.citekey]);
+  }
+});
+
+test('Writer keeps a possible possessive literal until the author confirms the proposed paper', async () => {
+  const intro = 'The editors wrote ‘The reviewers’ instructions say';
+  const imported = await readDocxFile(buildQuickWordFile(model(intro, marker + ' is an example. Then cite ' + other + '.')));
+  const writer = { ...createDefaultState(docs).writer, bodyMarkdown: imported.markdown, captured: imported.captured };
+  const match = (verify?: (passage: string, papers: string) => boolean) =>
+    matchImportedKeys(writer, docs, 0, imported.markdown.length, verify);
+  assert.equal(match(), 1);
+  assert.deepEqual(writingCitations(writer.bodyMarkdown, writer.captured).map((t) => t.key), [second.citekey]);
+  const prior = structuredClone(writer.captured);
+  let attempts = 0;
+  for (const allow of [false, true]) {
+    assert.equal(match((passage, papers) => {
+      attempts++;
+      assert.ok(passage.includes(intro) && passage.includes(marker));
+      assert.equal(papers, '@' + key + ' — ' + first.title);
+      return allow;
+    }), Number(allow));
+    if (!allow) assert.deepEqual(writer.captured, prior);
+  }
+  assert.equal(attempts, 2);
+  assert.deepEqual(writingCitations(writer.bodyMarkdown, writer.captured).map((t) => t.key), [key, second.citekey]);
+});
+
+test('inch marks leave citations active and an ordinary quoted number still closes its example', async () => {
+  const one = 'Participants used 12" displays ' + marker;
+  const two = 'and 24" displays ' + other + '.';
+  const example = '"See ' + marker + ' in chapter 12" then cite ' + other + '.';
+  const text = one + ' ' + two + ' ' + example;
+  assert.deepEqual(writingCitations(text).map((c) => c.key), [key, second.citekey, second.citekey]);
+  assert.equal(rewriteCitationBatch(text, rename).count, 1);
+  assert.equal(renderWritingPreview(text, catalog).toString().match(/data-rw-open=/g)?.length, 3);
+  for (const doc of [model(text), model(one, two, example)]) {
+    const incoming = await readDocxFile(buildQuickWordFile(doc));
+    const writer = { ...createDefaultState(docs).writer, bodyMarkdown: incoming.markdown, captured: incoming.captured };
+    assert.equal(matchImportedKeys(writer, docs, 0, incoming.markdown.length), 3);
+    pinWordReferences(doc, docs);
+    const plan = wordCitationPlan(doc, docs);
+    assert.deepEqual(plan.cited, docs);
+    const output = await xml(buildQuickWordFile(doc, plan, true));
+    assert.ok(output.includes('displays [1]') && output.includes('displays [2]'));
+    assert.ok(output.includes(marker + ' in chapter 12') && output.includes('then cite [2].'));
+    assert.equal(renameWordBatch(doc, rename), 1);
   }
 });
 

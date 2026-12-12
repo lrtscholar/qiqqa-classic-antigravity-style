@@ -3,7 +3,7 @@ import type { WriterState } from './office_types';
 import { importedCitationRanges } from './word_citation_plan';
 import { bindingIndex } from './writing_bindings';
 import { writingCitationGroups, writingLines, writingProtection } from './writing_citations';
-import { compactCaptures, overlaps, sliceCaptures, verifiedCaptures, type CitationBinding, type GeneratedReference, type TextRange } from './writing_ranges';
+import { compactCaptures, overlaps, sliceCaptures, verifiedCaptures, wordSpellings, type CitationBinding, type GeneratedReference, type TextRange } from './writing_ranges';
 
 /** A soft break becomes a Word block boundary. Keep examples and TeX
  * arguments literal even if their first block moves. Previously linked
@@ -64,11 +64,10 @@ function wordOrigins(text: string, captured: TextRange[], index: Map<number, Cit
   }
   // A local line may contain only part of a quoted passage or a group
   // with just one linked token. Recover only exact, previously saved pins.
-  if (index.size) for (const match of text.matchAll(/@([A-Za-z0-9_:-]+)/g)) {
-    const start = match.index!;
+  if (index.size) for (const { start, text: spelling, key } of wordSpellings(text)) {
     const b = index.get(offset + start);
-    if (grouped.has(start) || b?.text !== match[0] || overlaps(evidence, start, start + b.text.length)) continue;
-    formatted.push({ start, text: b.text, keys: [match[1]], markerOnly: true, docIds: [b.docId ?? ''],
+    if (grouped.has(start) || b?.text !== spelling || overlaps(evidence, start, start + b.text.length)) continue;
+    formatted.push({ start, text: b.text, keys: [key], markerOnly: true, docIds: [b.docId ?? ''],
       ...(b.docId && { source: { docId: b.docId, libraryId: b.libraryId, page: b.page, pdfId: b.pdfId } }) });
   }
   formatted.sort((a, b) => a.start - b.start);

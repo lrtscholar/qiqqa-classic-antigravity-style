@@ -3,7 +3,7 @@
 import type { DocRecord, WordBlockDto, WordDocumentModelDto } from './bridge';
 import { locatorValue, texCitationCalls, writingInlineParts, writingLines, writingProtection, WRITER_KEY } from './writing_citations';
 import { isChapterSource } from './source_metadata';
-import { compactCaptures, overlaps, sliceCaptures, verifiedCaptures, wordMarkerTokens, type TextRange, type WordCluster } from './writing_ranges';
+import { compactCaptures, overlaps, sliceCaptures, verifiedCaptures, wordMarkerRanges, wordMarkerTokens, type TextRange, type WordCluster } from './writing_ranges';
 
 export interface WordCitationSpan extends TextRange {
   block: number;
@@ -166,8 +166,7 @@ export function importedCitationRanges(block: WordBlockDto): TextRange[] {
   if (block.kind === 'table' || block.kind === 'quote') return [];
   // Scan spellings independently of the Markdown lexer. Removing an external
   // quotation mark, escape, code fence or URL prefix must not opt into matching.
-  const marker = /\[[ \t]*@[A-Za-z0-9_:-]+(?:[ \t]*[,;][ \t]*@[A-Za-z0-9_:-]+)*[ \t]*\]|\{@?[A-Za-z0-9_:-]+\}|@[A-Za-z0-9_:-]+/g;
-  const ranges = Array.from(block.text.matchAll(marker), (match) => ({ start: match.index!, text: match[0] }));
+  const ranges = [...wordMarkerRanges(block.text)];
   const commands = Array.from(texCitationCalls(block.text), ({ start, text }) => ({ start, text }));
   return commands.length ? compactCaptures(block.text, [...ranges, ...commands].sort((a, b) => a.start - b.start)) : ranges;
 }

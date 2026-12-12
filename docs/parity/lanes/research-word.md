@@ -1,6 +1,6 @@
 # Quick Word and source-linked writing
 
-Local branch `codex/research-native` for `codex/research-studio`. This lane covers findings 5 and 6 of the sixth writing review, the [first](judge-research-word-r1.md), [second](judge-research-word-r2.md), [third](judge-research-word-r3.md) and [fourth](judge-research-word-r4.md) Quick Word reviews, and the Quick Word paths in findings 4 and 7 of the eighth Project Writing review. The latest repairs await independent review.
+Local branch `codex/research-native` for `codex/research-studio`. This lane covers findings 5 and 6 of the sixth writing review, the [first](judge-research-word-r1.md), [second](judge-research-word-r2.md), [third](judge-research-word-r3.md), [fourth](judge-research-word-r4.md) and [fifth](judge-research-word-r5.md) Quick Word reviews, and the Quick Word paths in findings 4 and 7 of the eighth Project Writing review. The latest repairs await independent review.
 
 ## Workflow
 
@@ -13,6 +13,20 @@ Local branch `codex/research-native` for `codex/research-studio`. This lane cove
 - Choose **Cited → Edit citation** to change a locator or affix. For a repeated source, jump to the desired occurrence first. Hand-editing a generated label or its separator pauses formatted export. Select **to check** in the footer, then **Review label**. Check the saved fields against the current text before applying them, or keep the exact passage as literal text.
 - If a key now identifies another paper, review the source titles. Restore the saved source under its current unique key or explicitly accept the current key owner. If the original match was ambiguous, making the key unique still requires review. Choose **Use current key owner** or **Keep as literal text**. Text inside quotation marks or captured ranges stays literal. Removing quotation marks from a previously cited passage rechecks the saved paper.
 - **Annotation Report → Export to Word** writes a separate DOCX of the selected text. It leaves the Quick Word draft unchanged. The export includes requested comments, abstracts, visible box text, ink counts, highlights and BibTeX. Use Print / Save PDF for snapshots.
+
+## Fifth Word review repairs
+
+| Finding | Repair and verification path |
+| --- | --- |
+| 1 | **Done.** `writing_ranges.ts`, `writing_citations.ts`, `word_citation_plan.ts` and `word_transfer.ts` agree on punctuation when a citation moves. In `See @key: a study`, the colon remains prose. The keys in `@key:2025`, `[@key:]` and `[@key:, p. 5]` keep their colons. Revising a paragraph, temporarily quoting it or undoing and redoing the revision retains the saved or unresolved source. If the key changes hands, formatted export still requires review. |
+| 2 | **Done.** A plural possessive within a single quotation can precede the closing mark by several paragraphs. Writer, Project Writing and Quick Word keep the enclosed example out of matching, renames and references. When a possible possessive is the only closing mark, **Match selected Word citations** in Writer shows the passage and proposed paper for a citation in the following sentence. Choose **Cancel** to leave that marker literal. The prompt is in `office_writer.ts` and matching is in `office_docx.ts`. |
+| 3 | **Done.** A straight double quote following a digit can close an existing quotation. It cannot open one. Citations following both 12" and 24" measurements reach the bibliography, and a quoted example ending in a chapter number stays literal. |
+
+## Fifth review checks
+
+- Node 22.24.0 passed all 174 tests serially across the four Word suites, nine `research_writing*` suites and `qiqqa_incite_state.test.ts`. The new regressions in `word_integrity.test.ts` and `word_roundtrip.test.ts` cover source IDs, undo and redo, review, blocked exports, selected Word matches and DOCX XML.
+- An in-memory probe passed 1,728 revision cases for saved and unresolved owners across bare, grouped, placeholder, locator and emphasized spellings. It checked Quick Word and the shared Writer and Project binding path for supported markers.
+- `e2e/word_integrity.spec.ts` adds five browser cases for these findings, including confirmation and cancellation. Browser verification and the production build are coordinated separately. This repair used synthetic data and did not access the OS clipboard, run native software or modify Rust. Quote detection is a punctuation heuristic. The manuscript text remains editable when an author needs to clarify a boundary.
 
 ## Fourth Word review repairs
 

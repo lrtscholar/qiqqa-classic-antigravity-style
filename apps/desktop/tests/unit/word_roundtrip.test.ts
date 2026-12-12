@@ -198,6 +198,42 @@ test('select-all replacement releases all of a source capture including a shared
   assert.deepEqual(block.captured, original);
 });
 
+test('a colon after a revised bare key preserves saved and unresolved owners through undo and redo', () => {
+  const replacement = { ...papers[1], citekey: 'Ann' };
+  const swapped = [{ ...papers[0], citekey: 'NewKey' }, replacement];
+  for (const known of [false, true]) {
+    const original = 'Compare ' + marker + '.';
+    const quoted = '“' + original + '”';
+    const next = 'See @Ann: a replication study.';
+    const doc = importedWordDraft(model(''), model(original), false, true);
+    const block = doc.blocks[0];
+    assert.ok(block.kind === 'paragraph');
+    pinWordReferences(doc, known ? papers : [...papers, replacement]);
+    const change = edited(block);
+    if (known) change(0, original.length, quoted, 'insertText');
+    for (const [text, type] of [[next, 'insertText'], [known ? quoted : original, 'historyUndo'], [next, 'historyRedo']]) {
+      change(0, block.text.length, text, type);
+      pinWordReferences(doc, swapped);
+      const plan = wordCitationPlan(doc, swapped);
+      assert.deepEqual(block.formatted?.map((r) => r.docIds), [[known ? 'a' : '']]);
+      assert.deepEqual(plan.cited, []);
+      if (text === quoted) {
+        assert.deepEqual(plan.issues, []);
+        continue;
+      }
+      assert.deepEqual(plan.issues, ['Ann']);
+      assert.throws(() => buildQuickWordFile(doc, plan, true));
+      if (text === next) {
+        const site = plan.unresolved[0];
+        assert.equal(site.text, '@Ann');
+        const fixed = reviewedWord(doc, site, swapped, known ? 'original' : 'current', true)!;
+        assert.equal((fixed.blocks[0] as { text: string }).text, known ? next.replace('Ann', 'NewKey') : next);
+        assert.deepEqual(wordCitationPlan(fixed, swapped).cited, [swapped[known ? 0 : 1]]);
+      }
+    }
+  }
+});
+
 test('moving delimiters and splitting a quoted group preserves the ID of each surviving token', () => {
   const doc = model('[@Ann; @Ben]');
   const block = doc.blocks[0];
