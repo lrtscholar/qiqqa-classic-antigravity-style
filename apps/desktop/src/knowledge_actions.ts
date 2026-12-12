@@ -64,7 +64,9 @@ function updateLiteratureNote(doc: DocRecord, highlights: LiteratureHighlight[] 
   const targetTitle = `LitNote — @${citekey}: ${shortTitle}`;
   const nowIso = new Date().toISOString();
 
-  const existing = state.obsidian.notes.find((note) => matchesLiteratureNote(note, doc, opts.libraryId));
+  const matches = state.obsidian.notes.filter((note) => matchesLiteratureNote(note, doc, opts.libraryId));
+  if (matches.length > 1) return null;
+  const existing = matches[0];
   if (!existing && opts.existingOnly) return null;
   if (!opts.silent && !state.obsidian.notes.length) state.obsidian.workspaceMode = 'split';
 

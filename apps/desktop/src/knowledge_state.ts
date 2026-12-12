@@ -52,6 +52,8 @@ export function readSuiteState(): PersistedKnowledgeSuitesState | null {
     const parsed = JSON.parse(raw) as Partial<PersistedKnowledgeSuitesState>;
     if (!readableCollections(parsed)) throw new Error('Invalid knowledge data.');
     const merged: PersistedKnowledgeSuitesState = {
+      // Preserve fields written by other versions. Normalize the fields this reader owns below.
+      ...parsed,
       version: 1,
       activeSubSuite:
         parsed.activeSubSuite === 'notion' || parsed.activeSubSuite === 'anki'
