@@ -5,6 +5,7 @@ import { html, type SafeHtml } from './html_util';
 import { readZip, xmlText } from './ooxml_zip';
 import { packageWordDocument } from './word_package';
 import type { WordCitationPlan } from './word_citation_plan';
+import { plainWordLabel, wordFormattingReview } from './word_citations';
 
 const MAIN = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
 const STRICT = 'http://purl.oclc.org/ooxml/wordprocessingml/main';
@@ -20,17 +21,16 @@ export function plainReferences(docs: DocRecord[], numeric: boolean) {
 function renderedBlocks(model: WordDocumentModelDto, plan: WordCitationPlan, numeric: boolean) {
   if (plan.issues.length) throw new Error('Check missing or changed citations first.');
   const blocks = structuredClone(model.blocks);
-  const labels = new Map(plan.cited.map((doc) => [doc.id,
-    `${doc.authors_display?.split(/[,;]/)[0].trim() || doc.citekey}, ${doc.year ?? 'n.d.'}`]));
+  const warning = wordFormattingReview(plan, numeric);
+  if (warning) throw new Error(warning);
+  const papers = new Map(plan.cited.map((doc) => [doc.id, doc]));
   // Substitutions run backwards so the exact UTF-16 positions remain valid.
   for (const span of [...plan.spans].reverse()) {
     const block = blocks[span.block];
     if (!block || block.kind === 'table' || block.kind === 'quote' || !block.text.startsWith(span.text, span.start)) {
       throw new Error('The document changed. Check the citations before saving.');
     }
-    const label = span.keepLabel || (numeric
-      ? `[${span.docIds.map((id) => plan.order.get(id)).join(', ')}]`
-      : `(${span.docIds.map((id) => labels.get(id)).join('; ')})`);
+    const label = plainWordLabel(span, span.docIds.map((id) => papers.get(id)!), plan, numeric);
     block.text = block.text.slice(0, span.start) + label + block.text.slice(span.start + span.text.length);
   }
   if (plan.cited.length) {
@@ -41,19 +41,20 @@ function renderedBlocks(model: WordDocumentModelDto, plan: WordCitationPlan, num
 }
 
 function paragraph(text: string, paragraphStyle = 'Normal', bold = false, italic = false) {
-  const lines = xmlText(text).split(/\r\n?|\n/);
+  const lines = xmlText(text).split(/(\r\n?|\n|\t)/);
   return html`<w:p><w:pPr><w:pStyle w:val="${paragraphStyle}"/></w:pPr><w:r>
     <w:rPr>${bold && html`<w:b/>`}${italic && html`<w:i/>`}</w:rPr>
-    ${lines.map((line, i) => html`${i > 0 && html`<w:br/>`}<w:t xml:space="preserve">${line}</w:t>`)}
+    ${lines.map((line, i) => i % 2 === 0 ? html`<w:t xml:space="preserve">${line}</w:t>`
+      : line === '\t' ? html`<w:tab/>` : html`<w:br/>`)}
   </w:r></w:p>`;
 }
 
 function blockXml(block: WordBlockDto): SafeHtml {
   switch (block.kind) {
     case 'paragraph': return paragraph(block.text, 'Normal', block.bold, block.italic);
-    case 'heading': return paragraph(block.text, `Heading${Math.min(3, Math.max(1, block.level))}`);
+    case 'heading': return paragraph(block.text, `Heading${Math.min(9, Math.max(1, block.level))}`);
     case 'quote': return paragraph(block.text, 'Quote');
-    case 'bullet': return paragraph('• ' + block.text, 'ListBullet');
+    case 'bullet': return paragraph('• ' + block.text, 'FolioListBullet');
     case 'table': {
       const columns = block.rows.reduce((max, row) => Math.max(max, row.length), 1);
       const edges = html`<w:top w:val="single" w:sz="4" w:color="888888"/><w:bottom w:val="single" w:sz="4" w:color="888888"/>
@@ -92,9 +93,10 @@ function blockFromParagraph(node: Element, ns: string, text: string, style: stri
   const level = /^heading\s*([1-9])$/i.exec(style);
   if (level) return { kind: 'heading', level: Number(level[1]), text };
   if (/quote/i.test(style)) return { kind: 'quote', text };
-  if (/listbullet/i.test(style) || mainElements(node, ns, 'numPr').length) {
+  if (/^FolioListBullet$/i.test(style)) {
     return { kind: 'bullet', text: text.replace(/^• /, '') };
   }
+  if (/^list/i.test(style) || mainElements(node, ns, 'numPr').length) return { kind: 'bullet', text };
   const runs = mainElements(node, ns, 'r').filter((run) => mainElements(run, ns, 't').length);
   const enabled = (prop: string) => !!runs.length && runs.every((run) => {
     const value = mainElements(run, ns, prop)[0];
@@ -113,32 +115,45 @@ export async function readQuickWordFile(file: File): Promise<WordDocumentModelDt
   const source = new TextDecoder('utf-8', { fatal: true }).decode(raw);
   if (/<!DOCTYPE|<!ENTITY/i.test(source)) throw new Error('Unsupported XML declarations in this file.');
   const xml = new DOMParser().parseFromString(source, 'application/xml');
+  // Chromium can retain the Word root and insert a parsererror in a partial
+  // subtree. Never preview that fragment as a replacement for the draft.
+  if (xml.getElementsByTagNameNS('*', 'parsererror').length || xml.doctype) {
+    throw new Error('The document XML is damaged. No text was imported.');
+  }
   const root = xml.documentElement;
   const ns = root.namespaceURI;
-  const body = (ns === MAIN || ns === STRICT) && root.localName === 'document' && mainElements(root, ns, 'body')[0];
-  if (!body || !ns) throw new Error('The document text is unreadable.');
+  const bodies = Array.from(root.children).filter((node) => node.namespaceURI === ns && node.localName === 'body');
+  if ((ns !== MAIN && ns !== STRICT) || root.localName !== 'document' || bodies.length !== 1) {
+    throw new Error('The document text is unreadable.');
+  }
+  const body = bodies[0];
+  if (root.getElementsByTagName('*').length > 250_000) throw new Error('The document has too many XML elements.');
   const blocks: WordBlockDto[] = [];
+  let supported = false;
   let cells = 0;
   let title: string | undefined;
   for (const item of Array.from(body.children)) {
     if (item.namespaceURI !== ns) continue;
-    if (blocks.length >= 5000) throw new Error('This document exceeds the 5,000 block browser editor limit.');
     if (item.localName === 'p') {
       const text = readParagraph(item, ns);
+      supported ||= !!text || !!item.getElementsByTagNameNS(ns, 't').length;
       const style = mainElements(item, ns, 'pStyle')[0]?.getAttributeNS(ns, 'val') || '';
       if (title === undefined && !blocks.length && style.toLowerCase() === 'title') title = text;
       else blocks.push(blockFromParagraph(item, ns, text, style));
     } else if (item.localName === 'tbl') {
+      cells += item.getElementsByTagNameNS(ns, 'tc').length;
+      if (cells > 10000) throw new Error('This document has more than 10,000 table cells.');
       const rows = Array.from(item.children).filter((row) => row.namespaceURI === ns && row.localName === 'tr')
         .map((row) => Array.from(row.children).filter((c) => c.namespaceURI === ns && c.localName === 'tc')
           .map((c) => mainElements(c, ns, 'p').map((p) => readParagraph(p, ns)).join('\n')))
         .filter((row) => row.length > 0);
-      cells += rows.reduce((sum, row) => sum + row.length, 0);
-      if (cells > 10000) throw new Error('This document has more than 10,000 table cells.');
-      if (rows.length) blocks.push({ kind: 'table', rows });
+      if (rows.length) {
+        blocks.push({ kind: 'table', rows });
+        supported = true;
+      }
     }
+    if (blocks.length > 5000) throw new Error('This document exceeds the 5,000 block browser editor limit.');
   }
-  if (!blocks.length && !title) throw new Error('No supported paragraphs or tables were found.');
-  if (!blocks.length) blocks.push({ kind: 'paragraph', text: '' });
-  return { title: title ?? file.name.replace(/\.docx$/i, ''), blocks };
+  if (!supported) throw new Error('No supported paragraphs or tables were found.');
+  return { title: title ?? '', blocks };
 }

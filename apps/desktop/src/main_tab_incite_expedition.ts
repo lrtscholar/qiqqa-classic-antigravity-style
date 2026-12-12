@@ -3,7 +3,7 @@
 import { saveWordDocToStorage, setToast, state } from './app_state';
 import { isTauriRuntime } from './bridge';
 import { reformatWordReferences } from './word_citations';
-import { wordCitationPlan, wordWithList, wordWithoutList } from './word_citation_plan';
+import { pinWordReferences, wordCitationPlan, wordWithList, wordWithoutList } from './word_citation_plan';
 import { precedingCitations, renderWordReferences } from './office_word_pane';
 import { literalMask } from './writing_ranges';
 import { openBrowserCatalog } from './browser_library';
@@ -53,10 +53,12 @@ export function renderQiqqaInCiteTab(container: HTMLElement) {
       const { activeLibraryId, docs, wordDoc, cslStyle } = state;
       const before = JSON.stringify(wordDoc);
       const model = structuredClone(wordDoc);
+      model.numeric = cslStyle === 'ieee' || cslStyle === 'nature';
       if (!wordWithoutList(model)) {
         setToast('The existing list has manual edits. Move your changes to a separate section before refreshing it.');
         return;
       }
+      pinWordReferences(model, docs);
       reformatWordReferences(model, docs, cslStyle, true);
       const plan = wordCitationPlan(model, docs);
       const lines = await renderWordReferences(activeLibraryId, plan, cslStyle === 'ieee' || cslStyle === 'nature', setToast);
@@ -73,6 +75,8 @@ export function renderQiqqaInCiteTab(container: HTMLElement) {
     },
     onReformatManuscript: async () => {
       const copy = structuredClone(state.wordDoc);
+      copy.numeric = state.cslStyle === 'ieee' || state.cslStyle === 'nature';
+      pinWordReferences(copy, state.docs);
       const count = reformatWordReferences(copy, state.docs, state.cslStyle);
       if (!count) return setToast('No changes. Use {CiteKey} placeholders or insert citations with InCite to reformat them.');
       if (!await saveWordDocToStorage(copy)) return;

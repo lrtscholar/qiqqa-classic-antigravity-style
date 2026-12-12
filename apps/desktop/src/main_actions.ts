@@ -34,9 +34,9 @@ import { persistCanvasToVault } from './main_notes_views';
 import { newId } from './new_id';
 import { withSuite } from './suite_loader';
 import { insertTextIntoWordModelAtCursor, keepWordCursor, WORD_POSITION_ERROR } from './office_panes';
-import { wordSourceIndex } from './word_citation_plan';
+import { pinWordReferences, wordSourceIndex } from './word_citation_plan';
 import { WRITER_KEY } from './writing_citations';
-import { reformatWordReferences } from './word_citations';
+import { refreshWordLabels } from './office_word_pane';
 import type { DockLocation } from './qiqqa_dock_layout';
 import { queryCrossrefCandidates } from './qiqqa_incite_sniffer_config';
 import type { ScholarlySniffCandidate } from './qiqqa_incite_sniffer_config';
@@ -504,7 +504,9 @@ export function openSnifferForDoc(doc?: DocRecord, initialQuery?: string) {
   shell.openToolMdiTab('sniffer', 'BibTeX Sniffer', 'sniffer');
 }
 
-export async function insertCitationIntoManuscriptAndWord(formatted: string, citekeys: string[], keepLabel = false) {
+export async function insertCitationIntoManuscriptAndWord(
+  formatted: string, citekeys: string[], keepLabel: boolean | import('./writing_ranges').WordCluster = false,
+) {
   const index = wordSourceIndex(state.docs);
   const sources = citekeys.map((key) => WRITER_KEY.test(key) ? index.get(key.toLowerCase()) : null);
   if (!sources.length || sources.some((doc) => !doc)) {
@@ -513,12 +515,14 @@ export async function insertCitationIntoManuscriptAndWord(formatted: string, cit
   }
   const inlineCitationText = `${formatted} ${citekeys.map((k) => `[@${k}]`).join(' ')}`;
   const copy = structuredClone(state.wordDoc);
+  copy.numeric = state.cslStyle === 'ieee' || state.cslStyle === 'nature';
   keepWordCursor(state.wordDoc, copy);
   if (!insertTextIntoWordModelAtCursor(copy, inlineCitationText, citekeys, sources.map((doc) => doc!.id), keepLabel)) {
     setToast(WORD_POSITION_ERROR);
     return;
   }
-  reformatWordReferences(copy, state.docs, state.cslStyle, true);
+  pinWordReferences(copy, index);
+  refreshWordLabels(copy, state.docs, copy.numeric);
   if (!await saveWordDocToStorage(copy)) return;
   keepWordCursor(copy, state.wordDoc);
   // Do not update the manuscript or mark sources as cited until Word commits.

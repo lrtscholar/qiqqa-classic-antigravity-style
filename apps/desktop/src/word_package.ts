@@ -27,6 +27,7 @@ ${pStyle('Heading3', 'heading 3', html`<w:pPr><w:keepNext/><w:outlineLvl w:val="
 ${pStyle('Quote', 'Quote', html`<w:pPr><w:ind w:left="720" w:right="720"/></w:pPr><w:rPr><w:i/></w:rPr>`)}
 ${pStyle('Equation', 'Equation', html`<w:pPr><w:jc w:val="center"/></w:pPr>`)}
 ${pStyle('ListBullet', 'List Bullet', html`<w:pPr><w:ind w:left="720" w:hanging="360"/></w:pPr>`)}
+${pStyle('FolioListBullet', 'Folio List Bullet', html`<w:pPr><w:ind w:left="720" w:hanging="360"/></w:pPr>`)}
 ${pStyle('Bibliography', 'Bibliography', html`<w:pPr><w:ind w:left="720" w:hanging="720"/></w:pPr>`)}
 ${pStyle('CommentText', 'annotation text', html`<w:pPr><w:spacing w:line="240" w:lineRule="auto"/></w:pPr><w:rPr><w:sz w:val="20"/></w:rPr>`)}
 <w:style w:type="character" w:styleId="CommentReference"><w:name w:val="annotation reference"/><w:rPr><w:sz w:val="16"/></w:rPr></w:style>

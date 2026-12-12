@@ -11,8 +11,16 @@ export interface TextRange {
 export interface GeneratedReference extends TextRange {
   keys: string[];
   docIds?: string[];
+  /** Original author syntax. Pin its identity without converting it into a generated label. */
+  markerOnly?: boolean;
+  /** Options supplied by InCite, independent of numbering and style. */
+  cluster?: WordCluster;
   /** The author supplied pages, affixes, or a narrative form to keep during export. */
   keepLabel?: boolean;
+}
+export interface WordCluster {
+  narrative: boolean;
+  items: { locatorType: string; locatorValue: string; prefix: string; suffix: string; suppressAuthor: boolean }[];
 }
 export interface WritingOrigins {
   captured?: TextRange[];
@@ -23,7 +31,10 @@ export interface Replacement { start: number; end: number; replacement: string }
 // The Clipboard Stack's picker inserts into a live text field. Pass the same
 // source ranges as the explicit destination buttons through that input event.
 export interface SourceTransfer { edit: Replacement; captured: TextRange[] }
-const transfers = new WeakMap<Event, SourceTransfer>();
+const transfers = new WeakMap<Event, SourceTransfer & { formatted?: GeneratedReference[] }>();
+export function registerWordPaste(event: Event, transfer: SourceTransfer, formatted: GeneratedReference[]) {
+  transfers.set(event, { ...transfer, formatted });
+}
 export function clipInputEvent(edit: Replacement, captured: TextRange[]) {
   const event = new Event('input', { bubbles: true });
   transfers.set(event, { edit, captured });
@@ -238,16 +249,91 @@ export function quotedText(body: string): TextRange[] {
     (m) => ({ start: m.index!, text: m[0] }));
 }
 
+type WordSnapshot = WritingOrigins & { text: string; selection?: { start: number; end: number } };
+type WordRename = { from: string; to: string; docId?: string };
+const wordHistory = new WeakMap<EventTarget, { past: WordSnapshot[]; future: WordSnapshot[] }>();
+const managedHistory = new WeakSet<Field>();
+
+/** setRangeText clears Chromium's native undo stack. Only take over for
+ * fields where the editor rewrote a generated label or inserted a clip.
+ * Restorations follow the same input/save path as a browser undo. */
+export function useWordHistory(field: Field) {
+  if (managedHistory.has(field)) return;
+  managedHistory.add(field);
+  const restore = (event: Event, redo: boolean) => {
+    event.preventDefault();
+    const version = wordHistory.get(field)?.[redo ? 'future' : 'past'][0];
+    if (!version) return;
+    selections.set(field, { start: field.selectionStart ?? 0, end: field.selectionEnd ?? 0, prior: field.value });
+    field.value = version.text;
+    if (version.selection) field.setSelectionRange(version.selection.start, version.selection.end);
+    field.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: redo ? 'historyRedo' : 'historyUndo' }));
+  };
+  field.addEventListener('keydown', (event) => {
+    const key = event as KeyboardEvent;
+    if (key.isComposing || key.altKey || !(key.metaKey || key.ctrlKey)) return;
+    const name = key.key.toLowerCase();
+    if (name === 'z' || name === 'y') restore(event, name === 'y' || key.shiftKey);
+  });
+  field.addEventListener('beforeinput', (event) => {
+    const type = (event as InputEvent).inputType;
+    if (event.cancelable && (type === 'historyUndo' || type === 'historyRedo')) restore(event, type === 'historyRedo');
+  });
+}
+
+/** Browser undo can combine keystrokes. Walk only the requested direction and
+ * restore the closest matching version, including the exact source ids and
+ * InCite options. New input discards the redo branch. */
+function wordUndo(event: Event, block: WordSnapshot, next: string) {
+  const field = event.target;
+  if (!field) return;
+  const versions = wordHistory.get(field) ?? { past: [], future: [] };
+  const at = selections.get(field);
+  const prior: WordSnapshot = { text: block.text, captured: block.captured, formatted: block.formatted };
+  if (at?.prior === block.text) prior.selection = { start: at.start, end: at.end };
+  const type = (event as InputEvent).inputType;
+  const redo = type === 'historyRedo';
+  if (redo || type === 'historyUndo') {
+    const from = redo ? versions.future : versions.past;
+    const to = redo ? versions.past : versions.future;
+    const at = from.findIndex((item) => item.text === next);
+    if (at >= 0) {
+      to.unshift(...from.splice(0, at).reverse(), prior);
+      return from.shift();
+    }
+  }
+  if (block.text !== next || transfers.has(event)) {
+    versions.future.length = 0;
+    versions.past.unshift(prior);
+    versions.past.splice(Math.max(2, Math.min(80, Math.floor(2_000_000 / Math.max(1, block.text.length)))));
+    wordHistory.set(field, versions);
+  }
+}
+
 export function setWordText(
   block: WritingOrigins & { text: string }, next: string, edits: Replacement[] = textEdit(block.text, next),
-  rename?: { from: string; to: string }, event?: Event,
+  rename?: WordRename | readonly WordRename[], event?: Event,
 ) {
   const prior = block.text;
   const transfer = transferAt(event, prior, next);
-  if (transfer) edits = [transfer.edit];
-  if (event) block.captured = editCaptures(prior, next, block.captured, event);
-  else if (block.captured) block.captured = moveCaptures(prior, next, block.captured, edits);
+  if (event) {
+    const selected = inputReplacement(prior, next, event);
+    if (selected) edits = [selected];
+    const restored = wordUndo(event, block, next);
+    if (event.target) selections.delete(event.target);
+    if (restored) {
+      block.text = restored.text;
+      block.captured = restored.captured;
+      block.formatted = restored.formatted;
+      return;
+    }
+  }
+  if (transfer) {
+    if (event?.target && !(event as InputEvent).inputType && 'setRangeText' in event.target) useWordHistory(event.target as Field);
+    block.captured = editCaptures(prior, next, block.captured, event, transfer);
+  } else if (block.captured) block.captured = moveCaptures(prior, next, block.captured, edits);
   if (block.formatted) {
+    const renames: readonly WordRename[] = !rename ? [] : 'from' in rename ? [rename] : rename;
     const moved: GeneratedReference[] = [];
     if (Array.isArray(block.formatted)) for (const ref of block.formatted) {
       if (!Number.isSafeInteger(ref?.start) || ref.start < 0 || !ref.text || !Array.isArray(ref.keys) ||
@@ -262,10 +348,19 @@ export function setWordText(
         else { valid = false; break; }
       }
       if (!valid) continue;
-      const keys = rename ? ref.keys.map((key) => key.toLowerCase() === rename.from.toLowerCase() ? rename.to : key) : ref.keys;
+      const keys = rename ? ref.keys.map((key, index) => renames.find((r) =>
+        key.toLowerCase() === r.from.toLowerCase() && (!r.docId || !ref.docIds || r.docId === ref.docIds[index]))?.to ?? key) : ref.keys;
       moved.push({ ...ref, start, text: next.slice(start, start + length), keys });
     }
     block.formatted = moved;
+  }
+  if (transfer?.formatted?.length) {
+    const { start, replacement } = transfer.edit;
+    for (const item of transfer.formatted) {
+      if (item.start < 0 || !replacement.startsWith(item.text, item.start)) continue;
+      (block.formatted ??= []).push({ ...item, start: start + item.start });
+    }
+    block.formatted?.sort((a, b) => a.start - b.start);
   }
   block.text = next;
 }

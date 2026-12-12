@@ -12,14 +12,18 @@ import {
 import { setHtml } from './html_util';
 import { plainReferences, buildQuickWordFile, readQuickWordFile } from './word_browser';
 import { previewWordImport } from './word_import';
+import { watchWordClipboard } from './word_clipboard';
 import { triggerBinaryDownload } from './office_download';
 import { canStartOutline, outlineBlocks } from './word_outlines';
 import { wordWorkspace } from './word_workspace';
 import { mountSources, type WordSourceState } from './word_sources';
 import { WRITER_KEY } from './writing_citations';
-import { quotedText, setWordText, verifiedCaptures } from './writing_ranges';
-import { canFormatWordReference, insideWordReference, wordCitationPlan, wordReferenceWarning, wordWithoutList, wordSourceIndex, type WordCitationPlan } from './word_citation_plan';
-import { reformatWordReferences } from './word_citations';
+import { quotedText, setWordText, useWordHistory, verifiedCaptures, watchWritingInput, type WordCluster } from './writing_ranges';
+import {
+  canFormatWordReference, insideWordReference, pinWordReferences, wordCitationPlan, wordMarkerCopy, wordReferenceWarning,
+  wordWithoutList, wordSourceIndex, type WordCitationPlan,
+} from './word_citation_plan';
+import { reformatWordReferences, wordFormattingReview } from './word_citations';
 
 export interface WordPaneContext {
   libraryId: string;
@@ -80,12 +84,40 @@ export function precedingCitations(model: WordDocumentModelDto, docs: DocRecord[
 
 export const WORD_POSITION_ERROR = 'Place the cursor in your own paragraph, heading or list item, outside quotations, tables and existing citations.';
 
+/** A label change may shift a saved InCite caret as well as the visible one.
+ * Leave all unaffected fields alone so their browser history stays intact. */
+export function refreshWordLabels(model: WordDocumentModelDto, docs: DocRecord[], numeric: boolean, host?: HTMLElement) {
+  const caret = wordCursor(model);
+  reformatWordReferences(model, docs, numeric ? 'ieee' : 'apa', true, (index, changes) => {
+    const field = host?.querySelector<HTMLTextAreaElement>(`[data-wblock="${index}"]`);
+    const block = model.blocks[index];
+    if (field && block.kind !== 'table') {
+      useWordHistory(field);
+      for (const change of [...changes].reverse()) {
+        field.setRangeText(change.replacement, change.start, change.end, 'preserve');
+      }
+    }
+    if (index !== caret.blockIdx) return;
+    const shifted = (value: number | null) => {
+      if (value === null) return value;
+      let offset = value;
+      for (const change of changes) {
+        if (change.start >= value) break;
+        offset += change.replacement.length - (Math.min(change.end, value) - change.start);
+      }
+      return offset;
+    };
+    caret.selectionStart = shifted(caret.selectionStart);
+    caret.selectionEnd = shifted(caret.selectionEnd);
+  });
+}
+
 export function insertTextIntoWordModelAtCursor(
   docModel: WordDocumentModelDto,
   snippet: string,
   generatedKeys?: string[],
   docIds?: string[],
-  keepLabel = false,
+  keepLabel: boolean | WordCluster = false,
 ): boolean {
   const caret = wordCursor(docModel);
   const idx = Math.max(0, Math.min(caret.blockIdx, docModel.blocks.length));
@@ -108,7 +140,8 @@ export function insertTextIntoWordModelAtCursor(
   const draft = structuredClone(block);
   setWordText(draft, left + insertion + right, [{ start: at, end: at, replacement: insertion }]);
   if (generatedKeys?.length) {
-    const ref = { start, text: snippet, keys: [...generatedKeys], docIds, ...(keepLabel && { keepLabel }) };
+    const ref = { start, text: snippet, keys: [...generatedKeys], docIds, ...(keepLabel && { keepLabel: true }),
+      ...(typeof keepLabel === 'object' && { cluster: structuredClone(keepLabel) }) };
     (draft.formatted ??= []).push(ref);
     if (!canFormatWordReference(draft, start, snippet)) return false;
   }
@@ -137,7 +170,8 @@ export function mountWordEditorPane(host: HTMLElement, ctx: WordPaneContext) {
   let updatePanel: (() => void) | undefined;
   let pristineOutline: string | undefined;
   let formatCslOnSave = true;
-  let numericStyle = !!ctx.numeric;
+  let markerCopy = true;
+  let numericStyle = ctx.docModel.numeric ?? !!ctx.numeric;
   let cslPreviewLines: string[] = [];
   let previewVersion = 0;
   const stale = () => !host.isConnected || ctx.isCurrent?.() === false;
@@ -147,8 +181,10 @@ export function mountWordEditorPane(host: HTMLElement, ctx: WordPaneContext) {
     host.querySelector('.word-csl-bib-box')?.remove();
   };
 
-  const notifyEdit = () => {
+  const notifyEdit = (syncFields = false) => {
     resetPreview();
+    pinWordReferences(ctx.docModel, catalog);
+    refreshWordLabels(ctx.docModel, ctx.docs, numericStyle, syncFields ? host : undefined);
     const outline = host.querySelector<HTMLElement>('[data-ww-starters]');
     if (outline) outline.hidden = !canStartOutline(ctx.docModel.blocks);
     if (pristineOutline && JSON.stringify(ctx.docModel.blocks) !== pristineOutline) {
@@ -165,6 +201,7 @@ export function mountWordEditorPane(host: HTMLElement, ctx: WordPaneContext) {
     if (pending !== undefined) clearTimeout(pending);
     setHtml(host, wordWorkspace(model, {
       canUndoOutline: !!pristineOutline,
+      markerCopy,
       format: formatCslOnSave, numeric: numericStyle, desktop: isTauriRuntime(), preview: cslPreviewLines, canUndo: !!removed.length,
     }));
     const root = host.querySelector<HTMLElement>('.office-pane-shell')!;
@@ -286,24 +323,28 @@ export function mountWordEditorPane(host: HTMLElement, ctx: WordPaneContext) {
         ctx.onToast(WORD_POSITION_ERROR);
         return;
       }
-      reformatWordReferences(model, ctx.docs, numericStyle ? 'ieee' : 'apa', true);
       activeBlockIdx = lastWordCursorState.blockIdx;
-      const caret = lastWordCursorState.selectionStart ?? undefined;
       view.tab = 'cited';
       view.page = 0;
       notifyEdit();
       render();
-      focusBlock(activeBlockIdx, caret);
+      focusBlock(activeBlockIdx, lastWordCursorState.selectionStart ?? undefined);
       ctx.onToast(`Inserted [@${key}].`);
     }
 
     host.querySelector<HTMLInputElement>('[data-wact="toggle-csl"]')?.addEventListener('change', (e) => {
       formatCslOnSave = (e.target as HTMLInputElement).checked;
+      root.querySelector<HTMLElement>('[data-ww-markers]')!.hidden = formatCslOnSave;
+      ++previewVersion;
+    });
+    host.querySelector<HTMLInputElement>('[data-wact="toggle-markers"]')?.addEventListener('change', (e) => {
+      markerCopy = (e.target as HTMLInputElement).checked;
       ++previewVersion;
     });
     host.querySelector<HTMLInputElement>('[data-wact="toggle-num"]')?.addEventListener('change', (e) => {
       numericStyle = (e.target as HTMLInputElement).checked;
-      resetPreview();
+      model.numeric = numericStyle;
+      notifyEdit(true);
     });
 
     host.querySelector('[data-wact="csl-preview"]')?.addEventListener('click', async () => {
@@ -356,6 +397,9 @@ export function mountWordEditorPane(host: HTMLElement, ctx: WordPaneContext) {
       const next = await previewWordImport(ctx.docModel, incoming);
       if (!next) return;
       if (changed()) return ctx.onToast('The draft changed. Open the file again to review it.');
+      next.numeric = numericStyle;
+      pinWordReferences(next, catalog);
+      refreshWordLabels(next, ctx.docs, numericStyle);
       const loaded = ctx.onReplace ? await ctx.onReplace(next) : next;
       if (!loaded) return ctx.onToast('Could not save the new draft. Review local storage and reopen Quick Word.');
       if (!host.isConnected) return;
@@ -382,10 +426,12 @@ export function mountWordEditorPane(host: HTMLElement, ctx: WordPaneContext) {
       if (stale()) return ctx.onToast('Quick Word changed. Reopen it before exporting.');
       const draft = formatCslOnSave ? wordWithoutList(ctx.docModel) : ctx.docModel;
       if (!draft) return ctx.onToast('The generated list was edited. Turn off Format Citations to keep those changes.');
-      const document = structuredClone(draft);
-      if (formatCslOnSave && numericStyle) reformatWordReferences(document, ctx.docs, 'ieee', true);
+      const document = !formatCslOnSave && markerCopy ? wordMarkerCopy(draft) : structuredClone(draft);
+      if (formatCslOnSave) reformatWordReferences(document, ctx.docs, numericStyle ? 'ieee' : 'apa', true);
       const plan = formatCslOnSave ? wordCitationPlan(document, ctx.docs) : undefined;
       if (plan?.issues.length) return ctx.onToast(wordReferenceWarning(plan.issues));
+      const warning = plan && wordFormattingReview(plan, numericStyle);
+      if (warning) return ctx.onToast(warning);
       if (draft !== ctx.docModel && !plan?.spans.length) {
         return ctx.onToast('The paper has no active citations. Turn off Format Citations to keep the existing list.');
       }
@@ -429,7 +475,11 @@ export function mountWordEditorPane(host: HTMLElement, ctx: WordPaneContext) {
       // HTML strips an initial newline in textarea content. Restore the exact
       // text so selections and citation ranges still use the model's offsets.
       const initial = ctx.docModel.blocks[idx];
-      if (initial && initial.kind !== 'table') el.value = initial.text;
+      if (initial && initial.kind !== 'table') {
+        el.value = initial.text;
+        watchWordClipboard(el, initial.kind === 'quote' || initial.generatedList ? undefined : initial, ctx.libraryId, ctx.onToast);
+      }
+      watchWritingInput(el);
       const syncCaret = () => {
         activeBlockIdx = idx;
         lastWordCursorState.blockIdx = idx;
@@ -449,16 +499,19 @@ export function mountWordEditorPane(host: HTMLElement, ctx: WordPaneContext) {
         const blk = ctx.docModel.blocks[idx];
         if (blk && blk.kind !== 'table') {
           setWordText(blk, el.value, undefined, undefined, event);
-          notifyEdit();
+          notifyEdit(true);
         }
       });
     });
 
     // Wire editable table cells & track table cell cursor
-    host.querySelectorAll<HTMLInputElement>('[data-wtbl-block]').forEach((el) => {
+    host.querySelectorAll<HTMLTextAreaElement>('[data-wtbl-block]').forEach((el) => {
       const bIdx = Number(el.dataset.wtblBlock);
       const rIdx = Number(el.dataset.wtblRow);
       const cIdx = Number(el.dataset.wtblCol);
+      const initial = model.blocks[bIdx];
+      if (initial?.kind === 'table') el.value = initial.rows[rIdx][cIdx];
+      watchWordClipboard(el, undefined, ctx.libraryId, ctx.onToast);
       const syncTblCaret = () => {
         activeBlockIdx = bIdx;
         lastWordCursorState.blockIdx = bIdx;
@@ -548,7 +601,7 @@ export function mountWordEditorPane(host: HTMLElement, ctx: WordPaneContext) {
           blk.rows.push(Array(cols).fill(''));
           notifyEdit();
           render();
-          host.querySelector<HTMLInputElement>(`[data-wtbl-block="${idx}"][data-wtbl-row="${blk.rows.length - 1}"]`)?.focus();
+          host.querySelector<HTMLTextAreaElement>(`[data-wtbl-block="${idx}"][data-wtbl-row="${blk.rows.length - 1}"]`)?.focus();
         }
       });
     });
@@ -560,7 +613,7 @@ export function mountWordEditorPane(host: HTMLElement, ctx: WordPaneContext) {
           blk.rows.forEach((r, ri) => r.push(ri === 0 ? `Column ${r.length + 1}` : ''));
           notifyEdit();
           render();
-          host.querySelector<HTMLInputElement>(`[data-wtbl-block="${idx}"][data-wtbl-col="${(blk.rows[0]?.length ?? 0) - 1}"]`)?.focus();
+          host.querySelector<HTMLTextAreaElement>(`[data-wtbl-block="${idx}"][data-wtbl-col="${(blk.rows[0]?.length ?? 0) - 1}"]`)?.focus();
         }
       });
     });
@@ -577,6 +630,11 @@ export async function renderWordReferences(
 ): Promise<string[] | undefined> {
   if (plan.issues.length) {
     toast(wordReferenceWarning(plan.issues));
+    return;
+  }
+  const warning = wordFormattingReview(plan, numeric);
+  if (warning) {
+    toast(warning);
     return;
   }
   if (!plan.cited.length) {

@@ -25,8 +25,8 @@ function renderBlock(block: WordBlockDto, index: number, total: number) {
       <div class="ww-table">
         <table class="word-edit-table" aria-label="Table in block ${number}"><tbody>
           ${block.rows.map((row, ri) => html`<tr>${row.map((text, ci) => html`<td>
-            <input aria-label="Table block ${number}, row ${ri + 1}, column ${ci + 1}" class="word-tbl-input"
-              data-wtbl-block="${index}" data-wtbl-row="${ri}" data-wtbl-col="${ci}" value="${text}" />
+            <textarea aria-label="Table block ${number}, row ${ri + 1}, column ${ci + 1}" class="word-tbl-input" rows="2"
+              data-wtbl-block="${index}" data-wtbl-row="${ri}" data-wtbl-col="${ci}">${text}</textarea>
           </td>`)}</tr>`)}
         </tbody></table>
         <div class="ww-cells">
@@ -53,6 +53,7 @@ function renderBlock(block: WordBlockDto, index: number, total: number) {
 
 export interface WordAppearance {
   format: boolean;
+  markerCopy: boolean;
   numeric: boolean;
   canUndo: boolean;
   canUndoOutline: boolean;
@@ -106,6 +107,8 @@ export function wordWorkspace(model: WordDocumentModelDto, style: WordAppearance
       <span data-ww-count></span>
       <div class="ww-flags" role="group" aria-label="DOCX export settings">
         <label><input type="checkbox" data-wact="toggle-csl" ${style.format && html`checked`} /> ${style.desktop ? 'Format citations on save' : 'Use plain citations on save'}</label>
+        <label data-ww-markers ${style.format && html`hidden`}><input type="checkbox" data-wact="toggle-markers" ${style.markerCopy && html`checked`} />
+          Markers only (omit generated labels, locators and unchanged list)</label>
         <label><input type="checkbox" data-wact="toggle-num" ${style.numeric && html`checked`} /> Numeric</label>
       </div>
     </footer>

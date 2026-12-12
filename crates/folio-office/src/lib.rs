@@ -9,7 +9,7 @@
 //!   1.0.2 formatter.
 
 use std::collections::BTreeMap;
-use std::io::{Cursor, Read, Write};
+use std::io::{Cursor, Write};
 
 use ironcalc::base::Model;
 use ironcalc::export::save_xlsx_to_writer;
@@ -336,160 +336,55 @@ pub struct WordDocumentModel {
     pub blocks: Vec<WordBlock>,
 }
 
-/// Parses a Microsoft Word `.docx` binary archive into an editable [`WordDocumentModel`].
-pub fn import_docx_bytes(bytes: &[u8], fallback_title: &str) -> Result<WordDocumentModel> {
-    let mut archive = zip::ZipArchive::new(Cursor::new(bytes))?;
-    let mut xml = String::new();
-    archive
-        .by_name("word/document.xml")
-        .map_err(|_| OfficeError::InvalidDocx("missing word/document.xml".into()))?
-        .read_to_string(&mut xml)?;
+mod docx_import;
+pub use docx_import::{import_docx_bytes, import_docx_file};
 
-    let doc = roxmltree::Document::parse(&xml)?;
-    let Some(body) = doc.descendants().find(|n| n.has_tag_name("body")) else {
-        return Err(OfficeError::InvalidDocx("missing w:body element".into()));
-    };
-
-    let mut blocks = Vec::new();
-    let mut title = fallback_title.to_string();
-
-    for child in body.children().filter(|n| n.is_element()) {
-        match child.tag_name().name() {
-            "p" => {
-                let mut text = String::new();
-                let mut bold = false;
-                let mut italic = false;
-                let mut style_val = String::new();
-                let mut has_numpr = false;
-
-                for desc in child.descendants() {
-                    if desc.has_tag_name("pStyle")
-                        && let Some(val) = desc
-                            .attributes()
-                            .find(|a| a.name() == "val")
-                            .map(|a| a.value())
-                    {
-                        style_val = val.to_ascii_lowercase();
-                    } else if desc.has_tag_name("numPr") {
-                        has_numpr = true;
-                    } else if desc.has_tag_name("b") {
-                        bold = true;
-                    } else if desc.has_tag_name("i") {
-                        italic = true;
-                    } else if desc.has_tag_name("t")
-                        && let Some(t) = desc.text()
-                    {
-                        text.push_str(t);
-                    } else if desc.has_tag_name("tab") {
-                        text.push('\t');
-                    } else if desc.has_tag_name("br") {
-                        text.push('\n');
-                    }
-                }
-
-                let trimmed = text.trim();
-                if trimmed.is_empty() {
-                    continue;
-                }
-
-                if style_val.contains("heading1") || style_val == "title" {
-                    if title == fallback_title {
-                        title = trimmed.to_string();
-                    }
-                    blocks.push(WordBlock::Heading {
-                        level: 1,
-                        text: trimmed.to_string(),
-                    });
-                } else if style_val.contains("heading2") || style_val == "subtitle" {
-                    blocks.push(WordBlock::Heading {
-                        level: 2,
-                        text: trimmed.to_string(),
-                    });
-                } else if style_val.contains("heading3") {
-                    blocks.push(WordBlock::Heading {
-                        level: 3,
-                        text: trimmed.to_string(),
-                    });
-                } else if style_val.contains("quote") || style_val.contains("intensequote") {
-                    blocks.push(WordBlock::Quote {
-                        text: trimmed.to_string(),
-                    });
-                } else if has_numpr || style_val.contains("list") {
-                    blocks.push(WordBlock::Bullet {
-                        text: trimmed.to_string(),
-                    });
-                } else {
-                    blocks.push(WordBlock::Paragraph {
-                        text: trimmed.to_string(),
-                        bold,
-                        italic,
-                    });
-                }
+/// Native Word processors render tabs and line breaks as elements, not
+/// whitespace inside a text run. Preserve every other character verbatim.
+fn word_text(text: &str) -> Result<String> {
+    let mut out = String::from(r#"<w:t xml:space="preserve">"#);
+    let normalized = text.replace("\r\n", "\n");
+    for ch in normalized.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '\n' | '\r' => out.push_str(r#"</w:t><w:br/><w:t xml:space="preserve">"#),
+            '\t' => out.push_str(r#"</w:t><w:tab/><w:t xml:space="preserve">"#),
+            '\0'..='\u{1f}' | '\u{fffe}' | '\u{ffff}' => {
+                return Err(OfficeError::InvalidDocx(
+                    "the document contains an unsupported control character".into(),
+                ));
             }
-            "tbl" => {
-                let mut rows = Vec::new();
-                for tr in child.children().filter(|n| n.has_tag_name("tr")) {
-                    let mut row = Vec::new();
-                    for tc in tr.children().filter(|n| n.has_tag_name("tc")) {
-                        let cell_text: String = tc
-                            .descendants()
-                            .filter(|n| n.has_tag_name("t"))
-                            .filter_map(|n| n.text())
-                            .collect::<Vec<_>>()
-                            .join(" ");
-                        row.push(cell_text.trim().to_string());
-                    }
-                    if !row.is_empty() {
-                        rows.push(row);
-                    }
-                }
-                if !rows.is_empty() {
-                    blocks.push(WordBlock::Table { rows });
-                }
-            }
-            _ => {}
+            _ => out.push(ch),
         }
     }
-
-    if blocks.is_empty() {
-        blocks.push(WordBlock::Heading {
-            level: 1,
-            text: title.clone(),
-        });
-        blocks.push(WordBlock::Paragraph {
-            text: String::new(),
-            bold: false,
-            italic: false,
-        });
-    }
-
-    Ok(WordDocumentModel { title, blocks })
-}
-
-fn xml_escape(s: &str) -> String {
-    s.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
-        .replace('\'', "&apos;")
+    out.push_str("</w:t>");
+    Ok(out)
 }
 
 /// Serializes a [`WordDocumentModel`] into a valid Microsoft Word `.docx` OOXML archive.
 pub fn export_docx_bytes(doc: &WordDocumentModel) -> Result<Vec<u8>> {
     let mut body_xml = String::new();
+    if !doc.title.is_empty() {
+        body_xml.push_str(&format!(
+            r#"<w:p><w:pPr><w:pStyle w:val="Title"/></w:pPr><w:r>{}</w:r></w:p>"#,
+            word_text(&doc.title)?
+        ));
+    }
 
     for block in &doc.blocks {
         match block {
             WordBlock::Heading { level, text } => {
-                let lvl = (*level).clamp(1, 3);
+                let lvl = (*level).clamp(1, 9);
                 let sz = match lvl {
                     1 => 34,
                     2 => 26,
                     _ => 22,
                 };
                 body_xml.push_str(&format!(
-                    r#"<w:p><w:pPr><w:pStyle w:val="Heading{lvl}"/><w:spacing w:before="200" w:after="100"/></w:pPr><w:r><w:rPr><w:b/><w:sz w:val="{sz}"/></w:rPr><w:t xml:space="preserve">{}</w:t></w:r></w:p>"#,
-                    xml_escape(text)
+                    r#"<w:p><w:pPr><w:pStyle w:val="Heading{lvl}"/><w:spacing w:before="200" w:after="100"/></w:pPr><w:r><w:rPr><w:b/><w:sz w:val="{sz}"/></w:rPr>{}</w:r></w:p>"#,
+                    word_text(text)?
                 ));
             }
             WordBlock::Paragraph { text, bold, italic } => {
@@ -506,20 +401,20 @@ pub fn export_docx_bytes(doc: &WordDocumentModel) -> Result<Vec<u8>> {
                     format!("<w:rPr>{rpr}</w:rPr>")
                 };
                 body_xml.push_str(&format!(
-                    r#"<w:p><w:pPr><w:spacing w:after="120"/></w:pPr><w:r>{rpr_xml}<w:t xml:space="preserve">{}</w:t></w:r></w:p>"#,
-                    xml_escape(text)
+                    r#"<w:p><w:pPr><w:spacing w:after="120"/></w:pPr><w:r>{rpr_xml}{}</w:r></w:p>"#,
+                    word_text(text)?
                 ));
             }
             WordBlock::Bullet { text } => {
                 body_xml.push_str(&format!(
-                    r#"<w:p><w:pPr><w:pStyle w:val="ListParagraph"/><w:ind w:left="420"/></w:pPr><w:r><w:t xml:space="preserve">• {}</w:t></w:r></w:p>"#,
-                    xml_escape(text)
+                    r#"<w:p><w:pPr><w:pStyle w:val="FolioListBullet"/><w:ind w:left="420"/></w:pPr><w:r><w:t xml:space="preserve">• </w:t>{}</w:r></w:p>"#,
+                    word_text(text)?
                 ));
             }
             WordBlock::Quote { text } => {
                 body_xml.push_str(&format!(
-                    r#"<w:p><w:pPr><w:pStyle w:val="Quote"/><w:ind w:left="540" w:right="360"/></w:pPr><w:r><w:rPr><w:i/></w:rPr><w:t xml:space="preserve">{}</w:t></w:r></w:p>"#,
-                    xml_escape(text)
+                    r#"<w:p><w:pPr><w:pStyle w:val="Quote"/><w:ind w:left="540" w:right="360"/></w:pPr><w:r><w:rPr><w:i/></w:rPr>{}</w:r></w:p>"#,
+                    word_text(text)?
                 ));
             }
             WordBlock::Table { rows } => {
@@ -535,8 +430,8 @@ pub fn export_docx_bytes(doc: &WordDocumentModel) -> Result<Vec<u8>> {
                             ""
                         };
                         body_xml.push_str(&format!(
-                            r#"<w:tc><w:p><w:r>{rpr}<w:t xml:space="preserve">{}</w:t></w:r></w:p></w:tc>"#,
-                            xml_escape(cell)
+                            r#"<w:tc><w:p><w:r>{rpr}{}</w:r></w:p></w:tc>"#,
+                            word_text(cell)?
                         ));
                     }
                     body_xml.push_str("</w:tr>");
@@ -573,10 +468,11 @@ pub fn export_docx_bytes(doc: &WordDocumentModel) -> Result<Vec<u8>> {
 
     let styles_xml = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:style w:type="paragraph" w:styleId="Title"><w:name w:val="Title"/><w:rPr><w:b/><w:sz w:val="36"/></w:rPr></w:style>
   <w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:rPr><w:b/><w:sz w:val="34"/></w:rPr></w:style>
   <w:style w:type="paragraph" w:styleId="Heading2"><w:name w:val="heading 2"/><w:rPr><w:b/><w:sz w:val="26"/></w:rPr></w:style>
   <w:style w:type="paragraph" w:styleId="Heading3"><w:name w:val="heading 3"/><w:rPr><w:b/><w:sz w:val="22"/></w:rPr></w:style>
-  <w:style w:type="paragraph" w:styleId="ListParagraph"><w:name w:val="List Paragraph"/></w:style>
+  <w:style w:type="paragraph" w:styleId="FolioListBullet"><w:name w:val="List Paragraph"/></w:style>
   <w:style w:type="paragraph" w:styleId="Quote"><w:name w:val="Quote"/><w:rPr><w:i/></w:rPr></w:style>
 </w:styles>"#;
 
@@ -804,7 +700,7 @@ mod tests {
             blocks: vec![
                 WordBlock::Heading {
                     level: 1,
-                    text: "Systematic Review Synthesis".into(),
+                    text: "Distinct heading".into(),
                 },
                 WordBlock::Paragraph {
                     text:
@@ -832,7 +728,7 @@ mod tests {
         assert!(bytes.len() > 600 && &bytes[..2] == b"PK");
 
         let parsed = import_docx_bytes(&bytes, "Fallback").unwrap();
-        assert_eq!(parsed.title, "Systematic Review Synthesis");
+        assert_eq!(parsed, doc);
         assert_eq!(parsed.blocks.len(), 5);
         assert!(matches!(
             &parsed.blocks[0],

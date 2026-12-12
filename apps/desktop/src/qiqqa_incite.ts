@@ -37,7 +37,7 @@ export interface QiqqaInCiteCtx {
   onRerender: () => void;
   onChangeCslStyle: (style: 'apa' | 'ieee' | 'chicago' | 'nature') => void;
   onSwitchLibrary: (libraryId: string) => void;
-  onInsertCitationIntoWord: (formattedCitation: string, citekeys: string[], keepLabel?: boolean) => void;
+  onInsertCitationIntoWord: (formattedCitation: string, citekeys: string[], options?: ReturnType<typeof keepClusterLabel>) => void;
   onAppendBibliographyToWord: () => void;
   onReformatManuscript: () => void;
   onFormatExternalDocx: () => void;

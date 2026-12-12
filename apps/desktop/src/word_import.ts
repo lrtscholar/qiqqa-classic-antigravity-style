@@ -4,6 +4,22 @@ import { openStudioModal } from './ui_modal';
 import { importedCitationRanges } from './word_citation_plan';
 import { loadResearchLayout } from './research_project';
 
+export function importedWordDraft(
+  current: WordDocumentModelDto, incoming: WordDocumentModelDto, append: boolean, match: boolean,
+) {
+  const loaded = structuredClone(incoming);
+  if (append && loaded.title) loaded.blocks.unshift({ kind: 'heading', level: 1, text: loaded.title });
+  if (!match) for (const block of loaded.blocks) {
+    const captured = importedCitationRanges(block);
+    if (captured.length) block.captured = captured;
+  }
+  if (!append) return loaded;
+  const blocks = structuredClone(current.blocks);
+  const at = blocks.findIndex((b) => b.generatedList);
+  blocks.splice(at === -1 ? blocks.length : at, 0, ...loaded.blocks);
+  return { ...current, blocks };
+}
+
 export function previewWordImport(current: WordDocumentModelDto, incoming: WordDocumentModelDto) {
   if (document.getElementById('ww-open')) return Promise.resolve(undefined);
   const { accent, typeSize } = loadResearchLayout();
@@ -18,8 +34,8 @@ export function previewWordImport(current: WordDocumentModelDto, incoming: WordD
         body.dataset.typeSize = typeSize;
         const first = incoming.blocks.find((b) => b.kind !== 'table' && b.text.trim());
         const count = incoming.blocks.length;
-        const markers = incoming.blocks.map(importedCitationRanges);
-        const hasMarkers = markers.some((spans) => spans.length);
+        const heading: WordBlockDto = { kind: 'heading', level: 1, text: incoming.title };
+        const hasMarkers = [heading, ...incoming.blocks].some((block) => importedCitationRanges(block).length);
         setHtml(body, html`
           <span class="rs-kicker">${count} ${count === 1 ? 'block' : 'blocks'}</span>
           <h2>${incoming.title || 'Untitled document'}</h2>
@@ -33,19 +49,7 @@ export function previewWordImport(current: WordDocumentModelDto, incoming: WordD
             <button class="rs-button is-primary" data-ww-append>Append to draft</button>
           </div>`);
         const open = (append: boolean) => {
-          const loaded = structuredClone(incoming);
-          if (hasMarkers && !body.querySelector<HTMLInputElement>('[data-ww-resolve]')?.checked) {
-            loaded.blocks.forEach((block, i) => {
-              if (markers[i].length) block.captured = markers[i];
-            });
-          }
-          if (append) {
-            const heading: WordBlockDto[] = loaded.title ? [{ kind: 'heading', level: 1, text: loaded.title }] : [];
-            const at = current.blocks.findIndex((b) => b.generatedList);
-            const blocks = [...current.blocks];
-            blocks.splice(at === -1 ? blocks.length : at, 0, ...heading, ...loaded.blocks);
-            choice = { ...current, blocks };
-          } else choice = loaded;
+          choice = importedWordDraft(current, incoming, append, !!body.querySelector<HTMLInputElement>('[data-ww-resolve]')?.checked);
           modal.close();
         };
         body.querySelector('[data-ww-cancel]')!.addEventListener('click', modal.close);

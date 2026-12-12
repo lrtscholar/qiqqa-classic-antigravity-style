@@ -358,6 +358,8 @@ export type WordBlockDto = import('./writing_ranges').WritingOrigins & {
 export interface WordDocumentModelDto {
   title: string;
   blocks: WordBlockDto[];
+  /** The draft's last explicit choice in Quick Word or InCite. */
+  numeric?: boolean;
 }
 
 export interface InkNoteHitDto {

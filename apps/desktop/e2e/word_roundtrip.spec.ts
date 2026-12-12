@@ -1,0 +1,271 @@
+import { readFile } from 'node:fs/promises';
+import type { Page } from '@playwright/test';
+import { buildZip, readZip } from '../src/ooxml_zip';
+import { audit, boot, clickToolbarButton, expect, expectAccessible, runPaletteAction, test } from './fixtures';
+
+const storage = 'folio_word_doc_v8:default';
+const part = 'word/document.xml';
+const marker = '[@ye2022stochastic]';
+const paper = '[@ahrens2022smart]';
+const xml = (body: string) => Buffer.from(buildZip([{ name: part, data:
+  '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>' +
+    body + '</w:body></w:document>' }]));
+const paragraph = (text: string) => '<w:p><w:r><w:t>' + text + '</w:t></w:r></w:p>';
+const draft = (page: Page) => page.evaluate((key) => JSON.parse(localStorage.getItem(key)!), storage);
+const field = (page: Page, i = 0) => page.locator('[data-wblock="' + i + '"]').first();
+
+async function open(page: Page, buffer: Buffer) {
+  const picker = page.waitForEvent('filechooser');
+  await page.locator('[data-wact=open-docx]').first().click();
+  await (await picker).setFiles({ name: 'Manuscript.docx', buffer,
+    mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' });
+}
+async function download(page: Page) {
+  const download = page.waitForEvent('download');
+  await page.locator('[data-wact=save-docx]').first().click();
+  const buffer = await readFile(await (await download).path());
+  const source = new TextDecoder().decode((await readZip(buffer)).get(part));
+  return { buffer, source };
+}
+async function start(page: Page) {
+  await boot(page);
+  await runPaletteAction(page, 'Open Built-In Word');
+  await expect(field(page)).toBeVisible();
+}
+async function incite(page: Page, text: string, withLocator = false) {
+  await start(page);
+  await field(page).fill(text);
+  await expect.poll(async () => (await draft(page))?.blocks[0]?.text).toBe(text);
+  await runPaletteAction(page, 'Open Qiqqa InCite Citation Manager');
+  await clickToolbarButton(page, '#inc-style-menu');
+  await page.getByText('IEEE Transactions ([1] Numeric)', { exact: true }).last().click();
+  if (withLocator) {
+    await page.locator('[data-inc-edit-cluster="doc-fsrs"]').first().click();
+    await page.locator('#clus-loc-val').fill('7');
+    await page.locator('#clus-apply-btn').click();
+  } else await page.locator('[data-inc-quick-cite="doc-fsrs"]').first().click();
+  await expect.poll(async () => (await draft(page)).blocks[0].text).toContain(marker);
+  await runPaletteAction(page, 'Open Built-In Word');
+  await expect(field(page)).toHaveValue(text + (withLocator ? ' [1, page 7] ' : ' [1] ') + marker);
+}
+async function insertSource(page: Page, search: string) {
+  await page.locator('[data-ww-cite]').first().click();
+  await page.locator('[data-ww-query]').first().fill(search);
+  await page.locator('[data-ww-insert]').first().click();
+}
+async function select(page: Page, start: number, end: number) {
+  await field(page).focus();
+  await field(page).evaluate((el, [a, b]) => (el as HTMLTextAreaElement).setSelectionRange(a, b), [start, end]);
+}
+
+test('deleting either identical marker keeps the origin of its surviving sibling through undo and redo', async ({ page, pageErrors }) => {
+  await start(page);
+  await open(page, xml(paragraph(marker)));
+  await page.locator('[data-ww-replace]').click();
+  await expect(field(page)).toHaveValue(marker);
+  await field(page).press('Control+Home');
+  await insertSource(page, 'ye2022stochastic');
+  const both = marker + ' ' + marker;
+  await expect(field(page)).toHaveValue(both);
+  await select(page, 0, marker.length + 1);
+  await field(page).press('Backspace');
+  await expect(field(page)).toHaveValue(marker);
+  await expect.poll(async () => (await draft(page)).blocks[0].captured).toEqual([{ start: 0, text: marker }]);
+  await expect(page.locator('[data-ww-count]')).toContainText('0 sources');
+  await field(page).press('Control+z');
+  await expect(field(page)).toHaveValue(both);
+  await field(page).press('Control+y');
+  await expect(field(page)).toHaveValue(marker);
+  expect((await download(page)).source).toContain(marker);
+  await field(page).press('Control+z');
+  await select(page, marker.length, both.length);
+  await field(page).press('Delete');
+  await expect(field(page)).toHaveValue(marker);
+  await expect.poll(async () => (await draft(page)).blocks[0].formatted[0]?.docIds).toEqual(['doc-fsrs']);
+  await expect(page.locator('[data-ww-count]')).toContainText('1 source');
+  expect((await download(page)).source).not.toContain(marker);
+  expect(pageErrors).toEqual([]);
+});
+
+test('InCite identifiers and custom locator survive deleting the entire paragraph and browser undo', async ({ page, pageErrors }) => {
+  await incite(page, 'Text.', true);
+  const original = (await draft(page)).blocks[0];
+  for (let i = 0; i < 2; i++) {
+    if (i === 0) {
+      await field(page).press('Control+a');
+      await field(page).press('Backspace');
+    } else await field(page).press('Control+y');
+    await expect(field(page)).toHaveValue('');
+    await field(page).press('Control+z');
+    await expect(field(page)).toHaveValue(original.text);
+    await expect.poll(async () => (await draft(page)).blocks[0]).toEqual(original);
+  }
+  const { source } = await download(page);
+  expect(source).toContain('Text. [1, page 7]</w:t>');
+  expect(source).not.toContain(marker);
+  expect(pageErrors).toEqual([]);
+});
+
+test('unmatched headings and examples stay literal after removing quotes or a code delimiter', async ({ page, pageErrors }) => {
+  await start(page);
+  const heading = 'Outside ' + marker;
+  await open(page, xml('<w:p><w:pPr><w:pStyle w:val="Title"/></w:pPr><w:r><w:t>' + heading + '</w:t></w:r></w:p>' +
+    paragraph('“' + marker + '”') + paragraph('&#96;' + paper + '&#96;')));
+  await expect(page.locator('[data-ww-resolve]')).not.toBeChecked();
+  await page.locator('[data-ww-append]').click();
+  for (const index of [2, 3]) {
+    await field(page, index).press('Control+Home');
+    await field(page, index).press('Delete');
+  }
+  await expect(page.locator('[data-ww-count]')).toContainText('0 sources');
+  await page.locator('[data-wact=toggle-num]').check();
+  const { source } = await download(page);
+  expect(source).toContain(heading);
+  expect(source.split(marker)).toHaveLength(3);
+  expect(source).toContain(paper);
+  expect(source).not.toContain('References');
+  expect(pageErrors).toEqual([]);
+});
+
+test('partial XML and unsupported-only imports cannot offer a replacement', async ({ page, pageErrors }) => {
+  await start(page);
+  await field(page).fill('Keep this paragraph');
+  await open(page, xml(paragraph('before') + '<w:p></w:r>' + paragraph('after')));
+  await expect(page.locator('#status-toast')).toContainText('XML is damaged');
+  await expect(page.locator('#ww-open')).toHaveCount(0);
+  await open(page, xml('<w:p><w:r><w:drawing/></w:r></w:p>'));
+  await expect(page.locator('#status-toast')).toContainText('No supported paragraphs');
+  await expect(page.locator('#ww-open')).toHaveCount(0);
+  await expect(field(page)).toHaveValue('Keep this paragraph');
+  expect((await draft(page)).blocks[0].text).toBe('Keep this paragraph');
+  expect(pageErrors).toEqual([]);
+});
+
+test('table editing preserves runs, paragraph breaks, blank titles, whitespace and literal bullet characters', async ({ page, pageErrors }) => {
+  await start(page);
+  await open(page, xml('<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>A heading</w:t></w:r></w:p>' +
+    '<w:p/><w:p><w:pPr><w:pStyle w:val="ListBullet"/></w:pPr><w:r><w:t>• Literal</w:t></w:r></w:p>' +
+    '<w:tbl><w:tr><w:tc><w:p><w:r><w:t>1</w:t></w:r><w:r><w:t>2</w:t></w:r></w:p>' + paragraph('34') +
+    '</w:tc><w:tc><w:p><w:r><w:br/><w:t>  x</w:t><w:tab/><w:t>y  </w:t><w:cr/></w:r></w:p></w:tc></w:tr></w:tbl>'));
+  await page.locator('[data-ww-replace]').click();
+  const cell = page.getByRole('textbox', { name: 'Table block 4, row 1, column 1' });
+  await expect(cell).toHaveValue('12\n34');
+  await cell.press('Control+End');
+  await cell.press('x');
+  await expect(cell).toHaveValue('12\n34x');
+  const { source, buffer } = await download(page);
+  expect(source).toContain('12</w:t><w:br/><w:t xml:space="preserve">34x');
+  expect(source).not.toContain('Manuscript');
+  await open(page, buffer);
+  await page.locator('[data-ww-replace]').click();
+  await expect(page.locator('[data-wact=doc-title]')).toBeFocused();
+  await expect(page.locator('[data-wact=doc-title]')).toHaveValue('');
+  await expect(field(page, 1)).toHaveValue('');
+  await expect(field(page, 2)).toHaveValue('• Literal');
+  await expect(cell).toHaveValue('12\n34x');
+  await expect(page.locator('[data-wtbl-col="1"]')).toHaveValue('\n  x\ty  \n');
+  expectAccessible(await audit(page), 'Multiline Word cells');
+  expect(pageErrors).toEqual([]);
+});
+
+test('editable exchange removes only verified labels, leaves authored numbers and offers an exact text copy', async ({ page, pageErrors }) => {
+  await incite(page, 'Rating [1].');
+  await page.locator('[data-wact=toggle-csl]').uncheck();
+  const markers = page.locator('[data-wact=toggle-markers]');
+  await expect(markers).toBeChecked();
+  expectAccessible(await audit(page), 'Editable marker export');
+  const { source, buffer } = await download(page);
+  expect(source).toContain('Rating [1]. ' + marker);
+  await markers.uncheck();
+  expect((await download(page)).source).toContain('Rating [1]. [1] ' + marker);
+  await open(page, buffer);
+  await page.locator('[data-ww-resolve]').check();
+  await page.locator('[data-ww-replace]').click();
+  await expect(field(page)).toHaveValue('Rating [1]. ' + marker);
+  await page.locator('[data-wact=toggle-csl]').check();
+  await page.locator('[data-wact=toggle-num]').check();
+  expect((await download(page)).source).toContain('Rating [1]. [1]</w:t>');
+  expect(pageErrors).toEqual([]);
+});
+
+test('moving a block renumbers visible InCite labels, and author–year export keeps the locator without old numbers', async ({ page, pageErrors }) => {
+  await incite(page, 'First.', true);
+  await page.locator('[data-wact=add-p]').click();
+  await field(page, 1).fill('Next. ' + paper);
+  await page.locator('[data-wmove="1:-1"]').click();
+  await expect(field(page, 1)).toHaveValue('First. [2, page 7] ' + marker);
+  await page.locator('[data-wact=csl-preview]').click();
+  await expect(page.locator('.word-csl-bib-entry').first()).toContainText('[1]');
+  await expect(page.locator('.word-csl-bib-entry').last()).toContainText('[2]');
+  await page.locator('[data-wact=toggle-num]').uncheck();
+  await expect(field(page, 1)).toHaveValue(/First\. \(.*2022, p\. 7\) \[@ye/);
+  const { source } = await download(page);
+  expect(source).toMatch(/First\. \(.*2022, p\. 7\)<\/w:t>/);
+  expect(source).not.toMatch(/\[[12][,\]]/);
+  await page.reload();
+  await expect(page.locator('#sp-btn-research').first()).toBeAttached();
+  await runPaletteAction(page, 'Open Built-In Word');
+  await expect(page.locator('[data-wact=toggle-num]')).not.toBeChecked();
+  await expect(field(page, 1)).toHaveValue(/2022, p\. 7/);
+  expect(pageErrors).toEqual([]);
+});
+
+test('native copy, cut and paste preserve complete generated labels, locators and literal examples', async ({ page, pageErrors }) => {
+  await incite(page, 'Text.', true);
+  const text = 'Text. [1, page 7] ' + marker;
+  await field(page).press('Control+a');
+  await field(page).press('Control+c');
+  await page.locator('[data-wact=add-p]').click();
+  await field(page, 1).press('Control+v');
+  await expect(field(page, 1)).toHaveValue(text);
+  await expect.poll(async () => (await draft(page)).blocks[1]?.formatted?.[0]?.cluster?.items[0].locatorValue).toBe('7');
+  await field(page, 1).press('Control+a');
+  await field(page, 1).press('Control+x');
+  await expect(field(page, 1)).toHaveValue('');
+  await field(page, 1).press('Control+v');
+  await expect(field(page, 1)).toHaveValue(text);
+  expect((await download(page)).source.split('Text. [1, page 7]</w:t>')).toHaveLength(3);
+  await open(page, xml(paragraph(marker)));
+  await page.locator('[data-ww-replace]').click();
+  await expect(field(page)).toHaveValue(marker);
+  await field(page).press('Control+a');
+  await field(page).press('Control+c');
+  await page.locator('[data-wact=add-p]').click();
+  await field(page, 1).press('Control+v');
+  await expect(field(page, 1)).toHaveValue(marker);
+  await expect.poll(async () => (await draft(page)).blocks[1]?.captured).toEqual([{ start: 0, text: marker }]);
+  expect((await download(page)).source.split(marker)).toHaveLength(3);
+  expect(pageErrors).toEqual([]);
+});
+
+test('typing an earlier source in the same paragraph and undoing keeps the later label attached', async ({ page, pageErrors }) => {
+  await incite(page, 'Text.', true);
+  await field(page).press('Control+Home');
+  await page.keyboard.insertText(paper + ' ');
+  await expect(field(page)).toHaveValue(paper + ' Text. [2, page 7] ' + marker);
+  await field(page).press('Control+z');
+  await expect(field(page)).toHaveValue('Text. [1, page 7] ' + marker);
+  await field(page).press('Control+y');
+  await expect(field(page)).toHaveValue(paper + ' Text. [2, page 7] ' + marker);
+  const { source } = await download(page);
+  expect(source).toContain('[1] Text. [2, page 7]</w:t>');
+  expect(pageErrors).toEqual([]);
+});
+
+test('two InCite blocks switch numbers immediately and agree with the reordered reference preview', async ({ page, pageErrors }) => {
+  await incite(page, 'First.');
+  await page.locator('[data-wact=add-p]').click();
+  await field(page, 1).fill('Second.');
+  await expect.poll(async () => (await draft(page)).blocks[1]?.text).toBe('Second.');
+  await runPaletteAction(page, 'Open Qiqqa InCite Citation Manager');
+  await page.locator('[data-inc-quick-cite="doc-epub-book"]').first().click();
+  await expect.poll(async () => (await draft(page)).blocks[1].text).toBe('Second. [2] ' + paper);
+  await runPaletteAction(page, 'Open Built-In Word');
+  await page.locator('[data-wmove="1:-1"]').click();
+  await expect(field(page)).toHaveValue('Second. [1] ' + paper);
+  await expect(field(page, 1)).toHaveValue('First. [2] ' + marker);
+  await page.locator('[data-wact=csl-preview]').click();
+  await expect(page.locator('.word-csl-bib-entry').first()).toHaveText(/^\[1\].*How to Take Smart Notes/);
+  await expect(page.locator('.word-csl-bib-entry').last()).toHaveText(/^\[2\].*Stochastic Shortest Path/);
+  expect(pageErrors).toEqual([]);
+});
