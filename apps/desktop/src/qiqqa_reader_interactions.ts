@@ -9,9 +9,9 @@ import { paintPageHighlightsInPlace } from './qiqqa_reader_highlights';
 import { QIQQA_HIGHLIGHT_COLOURS, openPopupMenuAt } from './qiqqa_widgets';
 import type { DocExtraUserMeta, NormalizedPageRect } from './qiqqa_widgets';
 import { setSynthesisCellValue } from './research_power_tools';
-import { copyTextReporting } from './copy_text';
+import { annotationDeepLink, unionRect } from './reader_annot_core';
 import { emitReaderClip } from './reader_clip_events';
-import { copyClipWithCitation, makeReaderClip } from './reader_copy';
+import { captureReaderCopy, copyClipWithCitation, copyReaderText, makeReaderClip } from './reader_copy';
 import type { PdfMarkupStyle } from './qiqqa_doc_extra';
 import { openTranslateDialog } from './reader_translate';
 
@@ -199,8 +199,9 @@ export function wireStageLevelInteractions(
         }
         extra.highlights = extra.highlights ?? [];
         if (isEpub) {
+          const sourceId = newId('hl');
           extra.highlights.push({
-            id: newId('hl'),
+            id: sourceId,
             page: rs.epubChapterIdx + 1,
             cfi,
             rects: [],
@@ -213,15 +214,20 @@ export function wireStageLevelInteractions(
             ...styleField,
           });
           ctx.onSaveHighlight(doc, text, hex, cfi);
-          emitReaderClip(makeReaderClip(displayed, true, text, rs.epubChapterIdx + 1, 'quote', { sourceLibraryId: ctx.libraryId, highlightColor: hex }));
+          captureReaderCopy(makeReaderClip(displayed, true, text, rs.epubChapterIdx + 1, 'quote', {
+            sourceLibraryId: ctx.libraryId, highlightColor: hex,
+            provenanceUrl: annotationDeepLink(displayed.id, { sourceId, page: rs.epubChapterIdx + 1, bbox: null }, ctx.libraryId),
+          }));
           sel.removeAllRanges();
           ctx.onRerender();
           return;
         }
 
+        const first = perSheetRects.reduce((a, b) => a.pageNum <= b.pageNum ? a : b);
+        const sourceId = newId('hl');
         for (const item of perSheetRects) {
           extra.highlights.push({
-            id: newId('hl'),
+            id: item === first ? sourceId : newId('hl'),
             page: item.pageNum,
             rects: item.rects,
             color: hex,
@@ -237,10 +243,11 @@ export function wireStageLevelInteractions(
         ctx.onSaveHighlight(displayed, text, hex, cfi, perSheetRects[0].rects);
         // Highlights double as quote clips for the Clipboard Manager (same contract as Copy).
         const pages = perSheetRects.map((r) => r.pageNum);
-        const firstHlPage = pages.length ? Math.min(...pages) : firstPageNum;
+        const firstHlPage = first.pageNum;
         const lastHlPage = pages.length ? Math.max(...pages) : firstPageNum;
-        emitReaderClip(
+        captureReaderCopy(
           makeReaderClip(displayed, false, text, firstHlPage, 'quote', {
+            provenanceUrl: annotationDeepLink(displayed.id, { sourceId, page: firstHlPage, bbox: unionRect(first.rects) }, ctx.libraryId, activePdfId(displayed)),
             sourceLibraryId: ctx.libraryId,
             highlightColor: hex,
             ...(lastHlPage > firstHlPage ? { pageEnd: lastHlPage } : {}),
@@ -309,8 +316,7 @@ export function wireStageLevelInteractions(
           iconName: 'copy',
           shortcut: 'Ctrl+C',
           onClick: () => {
-            emitReaderClip(makeReaderClip(displayed, isEpub, text, clipPage, 'quote', { sourceLibraryId: ctx.libraryId }));
-            void copyTextReporting(text, 'Copied selected text', ctx.onToast);
+            copyReaderText(makeReaderClip(displayed, isEpub, text, clipPage, 'quote', { sourceLibraryId: ctx.libraryId }), text, 'Copied selected text', ctx.onToast);
           },
         },
         {
@@ -323,8 +329,8 @@ export function wireStageLevelInteractions(
           iconName: 'copy',
           shortcut: 'Ctrl+Shift+C',
           onClick: () => {
-            emitReaderClip(makeReaderClip(displayed, isEpub, text, clipPage, 'quote', { sourceLibraryId: ctx.libraryId }));
-            ctx.onToast(`Added to Clipboard Stack with p.${clipPage} provenance`);
+            const accepted = emitReaderClip(makeReaderClip(displayed, isEpub, text, clipPage, 'quote', { sourceLibraryId: ctx.libraryId }));
+            ctx.onToast(accepted ? `Added to Clipboard Stack with p.${clipPage} provenance` : 'Passage not saved to the stack. Copy the text or retry.');
           },
         },
         {

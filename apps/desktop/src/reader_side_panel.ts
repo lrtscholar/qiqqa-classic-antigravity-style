@@ -25,7 +25,7 @@ import {
 import { colourNameOf } from './reader_zotero_palette';
 import { exportAnnotatedPdf, importAnnotationsFromPdf, planImportFromPdf, printWithAnnotations } from './reader_annot_io';
 import { planCount } from './reader_annot_pdf_core';
-import { emitReaderClip, readerProvenanceUrl } from './reader_clip_events';
+import { emitReaderClip } from './reader_clip_events';
 import { jumpToPageRegion } from './reader_portals';
 import { invalidateThumbnails, renderOutlineTab, renderPagesTab } from './reader_side_pages';
 import { renderRefsTab } from './reader_side_refs';
@@ -340,7 +340,7 @@ function renderAnnotationsTab(rv: ReaderSession, panel: HTMLElement): void {
         page: a.page,
         highlightColor: a.color || undefined,
         note: [a.comment.trim(), a.tags.map((t) => `#${t}`).join(' ')].filter(Boolean).join(' '),
-        provenanceUrl: a.bbox ? annotationDeepLink(doc.id, a, ctx.libraryId, rv.source.pdfId) : readerProvenanceUrl(doc.id, a.page, rv.source.pdfId),
+        provenanceUrl: annotationDeepLink(doc.id, a, ctx.libraryId, rv.source.pdfId),
         createdAt: new Date().toISOString(),
       });
       if (!ok) break;

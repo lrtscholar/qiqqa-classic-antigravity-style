@@ -220,14 +220,14 @@ export function openCameraActionChooserDialog(
   });
   modal.querySelector('#cam-stack')?.addEventListener('click', () => {
     const isTable = snap.tableRows.length > 1 && snap.tableRows.some((r) => r.length > 1);
-    emitReaderClip(
+    const accepted = emitReaderClip(
       makeReaderClip(doc, false, isTable ? tsvText : rawText, page, isTable ? 'table' : 'image', {
         sourceLibraryId: ctx.libraryId,
         imageDataUrl: snap.imageDataUrl || undefined,
         tableRows: isTable ? snap.tableRows : undefined,
       })
     );
-    ctx.onToast(`Added the page ${page} snapshot to the Clipboard Stack`);
+    ctx.onToast(accepted ? `Added the page ${page} snapshot to the Clipboard Stack` : 'Snapshot not saved to the stack. Save the image or retry.');
   });
   modal.addEventListener('click', (e) => {
     if (e.target === modal) closeCam();

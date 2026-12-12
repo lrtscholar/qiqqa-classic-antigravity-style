@@ -28,18 +28,24 @@ function defaultClipboard(): ClipboardLike {
   return typeof navigator !== 'undefined' ? navigator.clipboard : undefined;
 }
 
-const copiedListeners = new Set<(text: string) => void>();
+// Scope suppression to the individual write. Overlapping promises must not
+// suppress another copy or let the stack record one of its own writes.
+export type CopyOrigin = 'ordinary' | 'reader-captured' | 'internal';
+type Copied = (text: string, origin: CopyOrigin) => void;
+const copiedListeners = new Set<Copied>();
 
 /**
  * Registers a listener called with the text after every successful copyText write (the
  * Clipboard Stack records in-app copies this way). Returns a remover.
  */
-export function onTextCopied(cb: (text: string) => void): () => void {
+export function onTextCopied(cb: Copied): () => void {
   copiedListeners.add(cb);
   return () => copiedListeners.delete(cb);
 }
 
-export async function copyText(text: string, clipboard: ClipboardLike = defaultClipboard()): Promise<CopyResult> {
+export async function copyText(
+  text: string, clipboard: ClipboardLike = defaultClipboard(), origin: CopyOrigin = 'ordinary',
+): Promise<CopyResult> {
   if (!clipboard || typeof clipboard.writeText !== 'function') {
     return { ok: false, error: 'this window has no clipboard access' };
   }
@@ -47,7 +53,7 @@ export async function copyText(text: string, clipboard: ClipboardLike = defaultC
     await clipboard.writeText(text);
     for (const cb of copiedListeners) {
       try {
-        cb(text);
+        cb(text, origin);
       } catch {
         // A listener failing must not turn a successful copy into a reported failure.
       }
@@ -63,9 +69,10 @@ export async function copyTextReporting(
   text: string,
   success: string,
   report: (message: string) => void,
-  clipboard: ClipboardLike = defaultClipboard()
+  clipboard: ClipboardLike = defaultClipboard(),
+  origin: CopyOrigin = 'ordinary',
 ): Promise<boolean> {
-  const res = await copyText(text, clipboard);
+  const res = await copyText(text, clipboard, origin);
   report(res.ok ? success : `Could not copy to the clipboard: ${res.error}`);
   return res.ok;
 }
@@ -98,7 +105,7 @@ export async function copyRichText(
     ]);
     for (const cb of copiedListeners) {
       try {
-        cb(text);
+        cb(text, 'ordinary');
       } catch {
         // A listener failing must not turn a successful copy into a reported failure.
       }

@@ -4,11 +4,9 @@
 // Clicking the token jumps there (Alt+Left or Backspace returns), and a preview can be pinned to
 // the paper's portal list.
 import type * as pdfjsLib from 'pdfjs-dist';
-import { copyTextReporting } from './copy_text';
 import { html, setHtml } from './html_util';
 import { newId } from './new_id';
-import { emitReaderClip } from './reader_clip_events';
-import { makeReaderClip } from './reader_copy';
+import { copyReaderText, makeReaderClip } from './reader_copy';
 import {
   buildReferenceList,
   figureSideOfCaption,
@@ -235,8 +233,7 @@ async function showPortal(rv: ReaderSession, pdfDoc: pdfjsLib.PDFDocumentProxy, 
       b.addEventListener('click', () => {
         const e = entries[Number(b.dataset.rpCopy)];
         if (!e) return;
-        emitReaderClip(makeReaderClip(displayed, isEpub, e.text, e.page, 'cite', { sourceLibraryId: rv.source.libraryId }));
-        void copyTextReporting(e.text, 'Copied reference entry', ctx.onToast);
+        copyReaderText(makeReaderClip(displayed, isEpub, e.text, e.page, 'cite', { sourceLibraryId: rv.source.libraryId }), e.text, 'Copied reference entry', ctx.onToast);
       })
     );
     pop.querySelectorAll<HTMLButtonElement>('[data-rp-open]').forEach((b) =>

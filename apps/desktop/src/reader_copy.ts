@@ -1,13 +1,15 @@
-// Copy with provenance: every copy in the PDF/EPUB reader becomes a scholarly clip (doc, citekey,
+// With automatic capture enabled, a PDF/EPUB copy becomes a scholarly clip (doc, citekey,
 // authors, year, page) on the 'folio:clip' event, and "Copy with Citation" appends an author-year
 // reference so pasted quotes stay attributable.
 import type { DocRecord } from './bridge';
 import { activePdfId } from './pdf_file_details';
 import { copyTextReporting } from './copy_text';
+import { automaticClipMode } from './clip_stack_settings';
 import {
   clipCitationLabel,
   emitReaderClip,
   readerProvenanceUrl,
+  readerCopies,
   type ReaderClip,
   type ReaderClipContentType,
 } from './reader_clip_events';
@@ -19,7 +21,7 @@ export function makeReaderClip(
   text: string,
   page: number,
   contentType: ReaderClipContentType,
-  extra: Partial<Pick<ReaderClip, 'highlightColor' | 'imageDataUrl' | 'latex' | 'tableRows' | 'pageEnd' | 'sourceLibraryId'>> = {}
+  extra: Partial<Pick<ReaderClip, 'highlightColor' | 'imageDataUrl' | 'latex' | 'tableRows' | 'pageEnd' | 'provenanceUrl' | 'sourceLibraryId'>> = {}
 ): ReaderClip {
   const sourcePdfId = isEpub ? undefined : activePdfId(doc);
   return {
@@ -44,8 +46,18 @@ export function quoteWithCitation(clip: ReaderClip): string {
 }
 
 export function copyClipWithCitation(clip: ReaderClip, onToast: (m: string) => void): void {
-  emitReaderClip({ ...clip, contentType: 'cite' });
-  void copyTextReporting(quoteWithCitation(clip), `Copied quote with citation (${clipCitationLabel(clip)})`, onToast);
+  copyReaderText({ ...clip, contentType: 'cite' }, quoteWithCitation(clip), `Copied quote with citation (${clipCitationLabel(clip)})`, onToast);
+}
+
+/** Explicit Add actions use emitReaderClip directly. Native copies, Copy with
+ * Citation and automatic highlight collection all respect the same switches. */
+export function captureReaderCopy(clip: ReaderClip): boolean {
+  return !!automaticClipMode() && emitReaderClip(clip);
+}
+
+export function copyReaderText(clip: ReaderClip, text: string, success: string, onToast: (m: string) => void): void {
+  const accepted = captureReaderCopy(clip);
+  void copyTextReporting(text, success, onToast, undefined, accepted ? 'reader-captured' : 'internal');
 }
 
 /** Page number of the sheet holding the start (or end) of `range`, or the current page. */
@@ -74,16 +86,17 @@ export function wireReaderCopyProvenance(rv: ReaderSession): void {
   for (const sel of ['#pr-stage', '#pr-stage-secondary']) {
     const stage = container.querySelector<HTMLElement>(sel);
     if (!stage) continue;
-    stage.addEventListener('copy', () => {
+    stage.addEventListener('copy', (event) => {
       const s = window.getSelection();
       if (!s || s.isCollapsed || s.rangeCount === 0) return;
       const text = s.toString().replace(/\s+/g, ' ').trim();
       if (text.length < 1) return;
       const range = s.getRangeAt(0);
+      if (!stage.contains(range.commonAncestorContainer)) return;
       const page = isEpub ? rs.epubChapterIdx + 1 : pageOfRange(range, rs.page);
       const end = isEpub ? page : pageOfRange(range, page, 'end');
-      emitReaderClip(makeReaderClip(displayed, isEpub, text, page, 'quote',
-        { sourceLibraryId: rv.ctx.libraryId, ...(end > page && { pageEnd: end }) }));
+      readerCopies.set(event, captureReaderCopy(makeReaderClip(displayed, isEpub, text, page, 'quote',
+        { sourceLibraryId: rv.ctx.libraryId, ...(end > page && { pageEnd: end }) })));
     });
   }
 }
