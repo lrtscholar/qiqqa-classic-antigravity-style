@@ -163,7 +163,10 @@ export function mountResearchStudio(container: HTMLElement, options: ResearchStu
         if (!result.ok) return false;
         // Retain the rendered version of other fields for optimistic concurrency checks.
         studio.project = { ...studio.project, ...patch, updatedAt: result.project.updatedAt };
-        if (patch.paperIds) studio.paperDocs = resolve(patch.paperIds);
+        if (patch.paperIds) {
+          studio.project.paperIds = result.project.paperIds;
+          studio.paperDocs = resolve(result.project.paperIds);
+        }
         return true;
       },
       refresh: () => render(),

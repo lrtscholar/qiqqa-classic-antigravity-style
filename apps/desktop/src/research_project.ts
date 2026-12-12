@@ -230,8 +230,18 @@ export function patchProject(libraryId: string, base: ResearchProject, patch: Pr
   const data = loadProjects();
   const lib = researchLibrary(libraryId, data);
   const current = lib.projects.find((p) => p.id === base.id);
+  // Paper membership is a set of independent choices. Apply only the
+  // additions and removals this editor made to the newest saved set.
+  if (current && patch.paperIds && uniqueIds(patch.paperIds)) {
+    const before = new Set(base.paperIds);
+    const wanted = new Set(patch.paperIds);
+    const next = new Set(current.paperIds);
+    for (const id of before) if (!wanted.has(id)) next.delete(id);
+    for (const id of wanted) if (!before.has(id)) next.add(id);
+    patch = { ...patch, paperIds: [...next] };
+  }
   const fields = Object.keys(patch) as (keyof ProjectPatch)[];
-  if (!current || current.archived || fields.some((key) =>
+  if (!current || current.archived || fields.some((key) => key !== 'paperIds' &&
     JSON.stringify(current[key]) !== JSON.stringify(base[key]) && JSON.stringify(current[key]) !== JSON.stringify(patch[key]))) {
     reportLocalStoreProblem('This project changed in another window. Reopen the project to see the saved version.');
     return { ok: false, conflict: true };
