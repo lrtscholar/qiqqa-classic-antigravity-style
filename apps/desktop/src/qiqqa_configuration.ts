@@ -7,6 +7,7 @@ import { icon } from './icons';
 import { findTheme, oppositeSchemeTheme } from './theme_gallery';
 import { bindThemeGallery, renderThemeGallery, type ThemeGalleryState } from './theme_picker';
 import { escapeHtml } from './qiqqa_widgets';
+import { describeProxyRule, plainPrefixFor, type ProxyRule } from './connector_proxies';
 import { DEFAULT_MODEL_PACK_URLS, type ModelPackRow } from './settings';
 import {
   applyAppearanceSettingsToDom,
@@ -16,6 +17,7 @@ import {
   saveAppearanceSettings,
   type ThemeId,
 } from './theme_and_layout';
+import { LIBRARY_LAYOUTS, loadZoteroLayoutPrefs, type LibraryLayoutId } from './zotero_layout_core';
 
 /** Theme Gallery search, filter and open families, kept while the configuration screen re-renders. */
 const cfgGalleryState: ThemeGalleryState = { query: '', scheme: 'all', openGroups: new Set<string>() };
@@ -74,6 +76,8 @@ export interface QiqqaConfigurationCtx {
   daemonStatus: { browserCapture: string; lanListener: string };
   /** Connector token and options; null in the browser preview, where no connector runs. */
   connector: { token: string; allowZoteroConnector: boolean } | null;
+  /** Library proxies the browser extension learned (connector_proxies.ts). */
+  learnedProxies: ProxyRule[];
 
   onRerender: () => void;
   onApplyAppearance: () => void;
@@ -95,12 +99,21 @@ export interface QiqqaConfigurationCtx {
   onCopyConnectorToken: () => void;
   onRegenerateConnectorToken: () => void;
   onSetAllowZoteroConnector: (allow: boolean) => void;
+  /** Uses learned proxy `index` as the prefix for DOI links. */
+  onUseProxyForDoi: (index: number) => void;
   onPingAnkiConnect: () => void;
   onRefreshModelPacks: () => void;
   onDownloadModelPack: (packId: string, url: string) => void;
   onUninstallModelPack: (packId: string) => void;
   onOpenAppearanceDrawer?: () => void;
+  /** Folio's library layout or the Zotero-familiar one. */
+  onSetLibraryLayout?: (id: LibraryLayoutId) => void;
   onToast: (msg: string) => void;
+  /** Mounts the Citing and writing settings (style manager, Quick Copy, auto-export). */
+  onMountCiteSettings?: (host: HTMLElement) => void;
+  /** Mounts the Files and attachments settings (file names, linked files, full-text resolvers). */
+  onMountFilesSettings?: (host: HTMLElement) => void;
+  onMountIntegrationSettings?: (host: HTMLElement) => void;
 }
 
 export function renderQiqqaConfigurationView(container: HTMLElement, ctx: QiqqaConfigurationCtx) {
@@ -158,6 +171,10 @@ export function renderQiqqaConfigurationView(container: HTMLElement, ctx: QiqqaC
               <label><input type="checkbox" id="cfg-dark" ${resolveActivePalette(appSettings).scheme === 'dark' ? 'checked' : ''} /> <strong>Dark mode</strong></label>
               <label><input type="checkbox" id="cfg-invert" ${c.smartDarkInvert ? 'checked' : ''} /> Smart dark-mode ink &amp; paper inversion</label>
             </div>
+            <fieldset class="cfg-layout" id="cfg-layout">
+              <legend>Library layout</legend>
+              ${LIBRARY_LAYOUTS.map((l) => `<label class="cfg-layout-opt"><input type="radio" name="cfg-layout" value="${l.id}" ${loadZoteroLayoutPrefs().layout === l.id ? 'checked' : ''} /> <strong>${escapeHtml(l.label)}</strong> <span class="cfg-layout-desc">${escapeHtml(l.description)}</span></label>`).join('')}
+            </fieldset>
           </div>`
         )}
 
@@ -211,6 +228,23 @@ export function renderQiqqaConfigurationView(container: HTMLElement, ctx: QiqqaC
                 <input type="checkbox" id="cfg-conn-zotero" ${ctx.connector.allowZoteroConnector ? 'checked' : ''} />
                 Also accept the Zotero Connector (it cannot send a token, so any local program that claims to be it can save)
               </label>
+              <div class="cfg-learned-proxies" role="group" aria-label="Library proxies learned by the browser extension">
+                <strong>Library proxies learned by the browser extension</strong>
+                ${
+                  ctx.learnedProxies.length
+                    ? ctx.learnedProxies
+                        .map((r, i) => {
+                          const prefix = plainPrefixFor(r);
+                          const inUse = !!prefix && c.ezProxyPrefix === prefix;
+                          const action = prefix
+                            ? `<button class="aug-small-btn" data-proxy-use="${i}" ${inUse ? 'disabled' : ''}>${inUse ? 'Used for DOI links' : 'Use for DOI links'}</button>`
+                            : '<span>(OpenAthens: not used for DOI links)</span>';
+                          return `<div>${escapeHtml(describeProxyRule(r))} ${action}</div>`;
+                        })
+                        .join('')
+                    : '<div>None yet. In the extension, open Settings and tick <em>Learn my library proxy</em>, then open an article through your library.</div>'
+                }
+              </div>
             </div>`
                 : '<div id="cfg-web-capture"></div>'
             }
@@ -285,6 +319,11 @@ export function renderQiqqaConfigurationView(container: HTMLElement, ctx: QiqqaC
           </div>`
         )}
 
+        ${section('citing', '11. Citing and writing (citation styles, Quick Copy, auto-export)', '<div id="cfg-cite-mount"></div>')}
+        ${section('integrations', '12. Search, feeds and integrations (OpenURL, local API, MCP)', '<div id="cfg-integrations-mount"></div>')}
+
+        ${section('files', '13. Files and attachments (file names, linked files, Find full text)', '<div id="cfg-files-mount"></div>')}
+
         ${section(
           'models',
           '10. Optional on-device model packs (MIT / Apache-2.0 licensed)',
@@ -314,6 +353,13 @@ export function renderQiqqaConfigurationView(container: HTMLElement, ctx: QiqqaC
       </div>
     </div>
   `;
+
+  const citeHost = container.querySelector<HTMLElement>('#cfg-cite-mount');
+  if (citeHost) ctx.onMountCiteSettings?.(citeHost);
+  const filesHost = container.querySelector<HTMLElement>('#cfg-files-mount');
+  if (filesHost) ctx.onMountFilesSettings?.(filesHost);
+  const integrationsHost = container.querySelector<HTMLElement>('#cfg-integrations-mount');
+  if (integrationsHost) ctx.onMountIntegrationSettings?.(integrationsHost);
 
   container.querySelectorAll<HTMLButtonElement>('[data-cfg-sec]').forEach((btn) =>
     btn.addEventListener('click', () => {
@@ -392,6 +438,9 @@ export function renderQiqqaConfigurationView(container: HTMLElement, ctx: QiqqaC
   container.querySelector('#cfg-test-cap')?.addEventListener('click', ctx.onTestBrowserCapture);
   const webCapture = container.querySelector('#cfg-web-capture');
   if (webCapture) renderBookmarkletHelp(webCapture, window.location.href);
+  container.querySelectorAll<HTMLButtonElement>('[data-proxy-use]').forEach((b) =>
+    b.addEventListener('click', () => ctx.onUseProxyForDoi(Number(b.dataset.proxyUse)))
+  );
   container.querySelector('#cfg-conn-copy')?.addEventListener('click', ctx.onCopyConnectorToken);
   container.querySelector('#cfg-conn-new')?.addEventListener('click', ctx.onRegenerateConnectorToken);
   container.querySelector<HTMLInputElement>('#cfg-conn-zotero')?.addEventListener('change', (e) =>
@@ -408,6 +457,11 @@ export function renderQiqqaConfigurationView(container: HTMLElement, ctx: QiqqaC
     ctx.onSyncLanPeer(addr, code);
   });
 
+  container.querySelectorAll<HTMLInputElement>('input[name="cfg-layout"]').forEach((r) =>
+    r.addEventListener('change', () => {
+      if (r.checked) ctx.onSetLibraryLayout?.(r.value === 'zotero' ? 'zotero' : 'folio');
+    })
+  );
   container.querySelector('#cfg-imp-qiqqa')?.addEventListener('click', ctx.onImportQiqqa);
   container.querySelector('#cfg-imp-zotero')?.addEventListener('click', ctx.onImportZotero);
   container.querySelector('#cfg-mig-docx')?.addEventListener('click', ctx.onMigrateQiqqaDocx);

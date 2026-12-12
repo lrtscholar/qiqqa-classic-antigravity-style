@@ -160,7 +160,8 @@ async function mountPopOutPaneWindow(params: URLSearchParams) {
     });
     if (boot) {
       libraryId = boot.active_library_id;
-      docs = boot.documents.map((d) => mapNativeDocToRecord(d.document, d.tags));
+      const completeLibrary = boot.document_count === boot.documents.length;
+      docs = boot.documents.map((d) => mapNativeDocToRecord(d.document, d.tags, completeLibrary));
       if (boot.notebooks.length > 0) notebooks = boot.notebooks;
       citationNet = await invokeDesktop<CitationNetworkDto>('get_citation_network_view', {
         libraryId,

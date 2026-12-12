@@ -71,9 +71,14 @@ export function loadSuiteState(): PersistedKnowledgeSuitesState {
 }
 
 /** Saves the suites' state; false (and the user is told) when the write failed. */
-export function saveSuiteState(state: PersistedKnowledgeSuitesState): boolean {
-  cachedSuiteState = state;
-  return saveLocalJson(STORAGE_KEY, state, 'the Obsidian, Notion and Anki data');
+export function saveSuiteState(
+  state: PersistedKnowledgeSuitesState,
+  { publishAfterSave = false } = {},
+): boolean {
+  if (!publishAfterSave) cachedSuiteState = state;
+  const saved = saveLocalJson(STORAGE_KEY, state, 'the Obsidian, Notion and Anki data');
+  if (saved && publishAfterSave) cachedSuiteState = state;
+  return saved;
 }
 // Another window (a popped-out pane) saved the suites: drop the cache so this window does not
 // write its older copy back over that change.

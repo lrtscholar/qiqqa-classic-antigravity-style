@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { buildZip, crc32, readZip } from '../../src/ooxml_zip';
 import { buildWriterDocx, docxXmlToMarkdown, readDocxFile } from '../../src/office_docx';
+import { buildWriterLatex, renderRichScholarlyMarkdown } from '../../src/office_writer_core';
 import { buildCalcXlsx, parseXlsxSheetXml, readXlsxFile, toExcelFormula } from '../../src/office_xlsx';
 import { diffSpan, recordLiveEdit, resolveLiveChange } from '../../src/office_writer_track';
 import { moveSection, moveSectionTo, parseOutline } from '../../src/office_writer_binder';
@@ -13,7 +14,7 @@ import { buildGioiaMarkdown, countEvidenceByPaper, highlightCodedTo, linkTaggedH
 import { pushFigureToSlides } from '../../src/office_figure_push';
 import { createDefaultState } from '../../src/office_state';
 import type { CalcState, MetaStudyRow, PrismaCounts, TrackedChangeItem, WriterState } from '../../src/office_types';
-import type { ScreeningDoc } from '../../src/bridge';
+import { mapNativeDocToRecord, type NativeDocumentDto, type ScreeningDoc } from '../../src/bridge';
 
 const close = (a: number, b: number, tol = 1e-6) => assert.ok(Math.abs(a - b) < tol, `${a} ≉ ${b}`);
 
@@ -61,6 +62,43 @@ test('.docx export carries headings, comments and tracked changes, and imports b
   assert.match(imp.markdown, /^# Abstract|# Introduction/m);
   assert.match(imp.markdown, /## Method/);
   assert.doesNotMatch(imp.markdown, /many/, 'deleted text is not imported');
+});
+
+test('the Writer and exported IEEE Word document number old and new keys as one source', async () => {
+  const id = '019493ab-acde-7fac-aaaa-0123456789ab';
+  const oldKey = '019493ab-acd';
+  const native: NativeDocumentDto = {
+    id, library_id: 'vault', doc_kind: 'vanilla', content_blake3: null, page_or_spine_cnt: 1,
+    title: 'Archive methods', authors_display: 'Sato, Mira', year: 2020, venue: 'Methods Review',
+    doi: null, arxiv_id: null, citekey: null, abstract_text: '', reading_stage: 'Unread', rating: 0, is_favourite: false,
+  };
+  const docs = [
+    mapNativeDocToRecord(native, [], true),
+    mapNativeDocToRecord({ ...native, id: 'another-record', title: 'Survey methods', citekey: 'second' }, [], true),
+  ];
+  const bodyMarkdown = `Former @${oldKey}, current @${id}, both [@${oldKey}; @${id}], distinct @second, and missing @gone.`;
+  const w = writer({ title: 'A mixed manuscript', abstractText: '', bodyMarkdown, citationStyle: 'ieee' });
+
+  const preview = renderRichScholarlyMarkdown(w.bodyMarkdown, 'ieee', docs, []);
+  assert.match(preview.bodyHtml, /Former \[1\], current \[1\], both \[1\], distinct \[2\], and missing \[3\]/);
+  assert.deepEqual(preview.orderedEntries.map((entry) => entry.docId), [id, 'another-record', null]);
+  assert.equal((preview.referencesHtml.match(/Archive methods/g) ?? []).length, 1);
+  assert.match(preview.referencesHtml, /\[2\].*Survey methods/);
+  assert.match(preview.referencesHtml, /Reference not found in your library: @gone/);
+
+  const files = await readZip(buildWriterDocx(w, docs).bytes);
+  const xml = new TextDecoder().decode(files.get('word/document.xml'));
+  assert.deepEqual([...xml.matchAll(/<w:t xml:space="preserve">(\[\d+\])<\/w:t>/g)].map((match) => match[1]),
+    ['[1]', '[1]', '[1]', '[2]', '[3]']);
+  assert.equal((xml.match(/Archive methods/g) ?? []).length, 1);
+  assert.match(xml, /\[2\].*Survey methods/);
+  assert.match(xml, /Reference not found in your library: @gone/);
+
+  const latex = buildWriterLatex(w, docs);
+  assert.ok(latex.includes(`\\cite{${oldKey}}`));
+  assert.ok(latex.includes(`\\cite{${id}}`));
+  assert.ok(latex.includes(`\\bibitem{${oldKey}}`));
+  assert.ok(latex.includes(`\\bibitem{${id}}`));
 });
 
 test('docx import maps Word heading and quote styles to markdown', () => {

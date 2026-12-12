@@ -13,11 +13,23 @@ const READ_OR_FALLBACK = new Set([
   'bootstrap_library_state',
   'get_citation_network_view',
   'get_connector_settings',
+  'get_library_model_state',
+  'list_trashed_documents',
+  'get_connector_proxies',
+  // Background hint for the browser extension (selected collection, "not duplicates"); without it
+  // the extension's picker starts at My library and duplicate checks match titles as before.
+  'connector_set_library_hints',
   'get_document_detail',
   'get_ink_page_transcript',
   'get_screening_queue',
   'list_notebook_page_strokes',
   'read_cas_blob_base64',
+  // Attachments: the index and list fall back to empty; the EPUB viewer and the file check
+  // show their own "could not be read" message when the result is null.
+  'get_attachment_index',
+  'list_doc_attachments',
+  'get_attachment_epub_chapters',
+  'scan_attachment_integrity',
   // Background refresh of the Publish preview; the user-triggered preview reports failures.
   'render_library_csl_preview',
   // Commands with a browser fallback that gives the same answer when the desktop call fails.

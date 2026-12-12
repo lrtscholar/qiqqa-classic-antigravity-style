@@ -12,6 +12,7 @@ import { presetNewCounter } from './journal_preset_counts';
 import { enhanceJournalStream, visitBoundary } from './journal_triage';
 import { wireJournalAlerts } from './journal_alerts_wiring';
 import { renderJournalAlertsView } from './journal_alerts_view';
+import { mountFeedsPanel } from './feeds_panel';
 
 export interface JournalWatchCallbacks {
   docs: DocRecord[];
@@ -20,6 +21,8 @@ export interface JournalWatchCallbacks {
   /** Adds several works one after another (downloads in turn) and reports one summary. */
   onAddWorksToLibrary?: (works: JournalWorkItemDto[]) => Promise<Array<{ added: boolean }>>;
   onOpenExistingDoc: (docId: string) => void;
+  /** Looks an identifier (a feed entry's DOI) up and adds only what the lookup returns. */
+  onAddByIdentifier?: (identifier: string) => Promise<{ ok: boolean; message: string }>;
   onToast: (msg: string) => void;
   onBadgeChanged?: () => void;
 }
@@ -52,6 +55,8 @@ export function renderJournalAlertsTab(container: HTMLElement, cb: JournalWatchC
     const filtered = renderJournalAlertsView({ cb, container, selectedBatchDois, st, ui });
 
     bindEvents(filtered);
+    const feedsHost = container.querySelector<HTMLElement>('#jw-feeds-host');
+    if (st.subView === 'feeds' && feedsHost) mountFeedsPanel(feedsHost, cb);
     if (st.subView === 'stream') {
       const since = visitBoundary();
       enhanceJournalStream(container, {

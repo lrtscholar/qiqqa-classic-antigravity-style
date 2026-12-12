@@ -72,6 +72,7 @@ export function renderJournalAlertsView({
             <button class="aug-small-btn ${st.subView === 'stream' ? 'primary' : ''}" data-jw-subview="stream">📄 Article Pool (${filtered.length}/${totalPool})</button>
             <button class="aug-small-btn ${st.subView === 'directory' ? 'primary' : ''}" data-jw-subview="directory">🏛 ABDC &amp; Nature/Science Directory (${FLAGSHIP_JOURNALS.length})</button>
             <button class="aug-small-btn ${st.subView === 'digest' ? 'primary' : ''}" data-jw-subview="digest">📝 Weekly Digest</button>
+            <button class="aug-small-btn ${st.subView === 'feeds' ? 'primary' : ''}" data-jw-subview="feeds">RSS and Atom feeds</button>
           </div>
         </div>
 
@@ -262,7 +263,9 @@ export function renderJournalAlertsView({
         <!-- Right Viewport -->
         <div class="is-e70369a">
           ${
-            st.subView === 'directory'
+            st.subView === 'feeds'
+              ? '<div id="jw-feeds-host" class="jw-feeds-host"></div>'
+              : st.subView === 'directory'
               ? renderDirectorySubView(st, ui.dirSearch)
               : st.subView === 'digest'
                 ? renderDigestSubView(st, filtered)

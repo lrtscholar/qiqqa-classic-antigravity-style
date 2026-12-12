@@ -552,6 +552,12 @@
 [data-toolbar-mode='standard'] .aug-toolbar-left > * {
   flex-shrink: 0;
 }
+/* A tool row always keeps room for one icon button and the icon-only "More" (34px each, plus the gap):
+   in a pane too narrow for that beside the search box, the tray wraps the search onto its own row
+   instead of cutting the tool row off. */
+.aug-toolbar-tray > .aug-toolbar-left {
+  min-width: 76px;
+}
 .aug-toolbar-left.tb-icons-only > .aug-tb-btn .aug-tb-caption {
   display: none;
 }

@@ -1,8 +1,200 @@
 //! Desktop commands for documents: bootstrap, metadata, annotations, notes, ink, audio, flashcards, watch folders, enrichment, BibTeX, Typst, read-aloud and model packs.
 
 use super::*;
+use std::collections::HashSet;
+
+/// Complete read-only bibliography input for one explicit library.
+#[derive(Debug, Serialize)]
+pub struct CitationExportSnapshot {
+    pub library_id: String,
+    pub documents: Vec<HydratedDocSummary>,
+    pub collections: Vec<folio_model::Collection>,
+    pub memberships: Vec<(String, String)>,
+}
 
 impl StudioEngine {
+    /// Reads live metadata and tags for a batch of explicit IDs in one library.
+    pub fn read_library_document_summaries(
+        &self,
+        library_id: &str,
+        doc_ids: &[&str],
+    ) -> Result<Vec<HydratedDocSummary>> {
+        if doc_ids.len() > 200 {
+            return Err(AppError::InvalidInput(
+                "Request up to 200 document IDs at a time".into(),
+            ));
+        }
+        let mut seen = HashSet::new();
+        let mut documents = Vec::new();
+        for &id in doc_ids {
+            if !seen.insert(id) {
+                continue;
+            }
+            let Some(document) = self
+                .store
+                .get_document(id)?
+                .filter(|doc| doc.library_id == library_id && doc.deleted_hlc.is_none())
+            else {
+                continue;
+            };
+            let tags = self.store.list_document_tags(id)?;
+            documents.push(HydratedDocSummary { document, tags });
+        }
+        Ok(documents)
+    }
+
+    /// Adds a manual tag to live records in one library without rewriting their metadata.
+    /// Returns the matching IDs on which the tag is now saved, including earlier successful calls.
+    pub fn tag_library_documents(
+        &mut self,
+        library_id: &str,
+        doc_ids: &[String],
+        tag: &str,
+    ) -> Result<Vec<String>> {
+        let tag = tag.trim();
+        if tag.is_empty() {
+            return Err(AppError::InvalidInput("A tag is required".into()));
+        }
+        self.store.begin()?;
+        let saved = (|| -> Result<_> {
+            let mut seen = HashSet::new();
+            let mut ids = Vec::new();
+            let mut ops = Vec::new();
+            for id in doc_ids {
+                if !seen.insert(id) {
+                    continue;
+                }
+                let live = self
+                    .store
+                    .get_document(id)?
+                    .is_some_and(|doc| doc.library_id == library_id && doc.deleted_hlc.is_none());
+                if !live {
+                    continue;
+                }
+                ids.push(id.clone());
+                if self
+                    .store
+                    .list_document_tags(id)?
+                    .iter()
+                    .any(|(name, kind, _)| name == tag && *kind == TagKind::Manual)
+                {
+                    continue;
+                }
+                self.store
+                    .add_document_tag(library_id, id, tag, TagKind::Manual, 1.0)?;
+                ops.push(OpPayload::AddTag {
+                    doc_id: id.clone(),
+                    name: tag.into(),
+                    kind: TagKind::Manual,
+                    score: 1.0,
+                });
+            }
+            let entries = self.op_entries(library_id, ops);
+            self.record_op_entries(&entries)?;
+            self.append_then_commit(&entries)?;
+            Ok(ids)
+        })();
+        if saved.is_err() && !self.store.connection().is_autocommit() {
+            self.store.rollback()?;
+        }
+        saved
+    }
+
+    /// Reads all live library metadata and tags from one SQLite read snapshot.
+    pub fn read_library_catalog(&self, library_id: &str) -> Result<Vec<HydratedDocSummary>> {
+        let transaction = self
+            .store
+            .connection()
+            .unchecked_transaction()
+            .map_err(folio_store::StoreError::from)?;
+        if !self
+            .store
+            .list_libraries()?
+            .iter()
+            .any(|lib| lib.id == library_id)
+        {
+            return Err(AppError::NotFound(format!("library {library_id}")));
+        }
+        let documents = self.store.list_library_documents(library_id)?;
+        let mut tags = self.store.list_library_document_tags(library_id)?;
+        transaction
+            .commit()
+            .map_err(folio_store::StoreError::from)?;
+        Ok(documents
+            .into_iter()
+            .map(|document| {
+                let tags = tags.remove(&document.id).unwrap_or_default();
+                HydratedDocSummary { document, tags }
+            })
+            .collect())
+    }
+
+    pub fn citation_export_snapshot(&self, library_id: &str) -> Result<CitationExportSnapshot> {
+        // All pages and collection memberships share one read snapshot, even if a
+        // background capture or sync writes to the WAL through a separate connection.
+        let transaction = self
+            .store
+            .connection()
+            .unchecked_transaction()
+            .map_err(folio_store::StoreError::from)?;
+        if !self
+            .store
+            .list_libraries()?
+            .iter()
+            .any(|lib| lib.id == library_id)
+        {
+            return Err(AppError::NotFound(format!("library {library_id}")));
+        }
+        let documents = self.read_citation_documents(library_id)?;
+        let collections = self.store.list_collections(library_id)?;
+        let memberships = self.store.list_collection_memberships(library_id)?;
+        transaction
+            .commit()
+            .map_err(folio_store::StoreError::from)?;
+        Ok(CitationExportSnapshot {
+            library_id: library_id.into(),
+            documents,
+            collections,
+            memberships,
+        })
+    }
+
+    /// Reads every live document and its tags inside the caller's read transaction.
+    fn read_citation_documents(&self, library_id: &str) -> Result<Vec<HydratedDocSummary>> {
+        let mut query = LibraryQuery {
+            library_id: library_id.into(),
+            limit: 500,
+            ..Default::default()
+        };
+        let mut documents = Vec::new();
+        loop {
+            let page = self.query_library(&query)?;
+            for row in page.rows {
+                let document = self
+                    .store
+                    .get_document(&row.id)?
+                    .ok_or_else(|| AppError::NotFound(format!("document {}", row.id)))?;
+                let tags = self.store.list_document_tags(&row.id)?;
+                documents.push(HydratedDocSummary { document, tags });
+            }
+            if documents.len() as u64 == page.total_matching {
+                break;
+            }
+            match (page.next_sort_value, page.next_id) {
+                (Some(sort), Some(id)) if Some(&id) != query.after_id.as_ref() => {
+                    query.after_sort_value = Some(sort);
+                    query.after_id = Some(id);
+                }
+                _ => {
+                    return Err(AppError::InvalidInput(
+                        "Could not read the complete library export".into(),
+                    ));
+                }
+            }
+        }
+        Ok(documents)
+    }
+
     /// Bootstraps full hydrated desktop workspace state directly from local SQLite + CAS
     /// for the specified library (or the default library if `None`).
     pub fn bootstrap_state(&mut self) -> Result<StudioBootstrapPayload> {
@@ -49,6 +241,7 @@ impl StudioEngine {
             libraries,
             active_library_id: lib.id,
             default_notebook_id: nb.id,
+            document_count: page.total_matching,
             documents,
             notes,
             canvases,
@@ -75,6 +268,36 @@ impl StudioEngine {
             .and_then(|n| n.to_str())
             .unwrap_or("document.pdf");
         self.ingest_document_bytes(library_id, fname, &bytes, tags)
+    }
+
+    /// Updates only the supplied reading fields, preserving current values when adding tags.
+    pub fn patch_document_reading_meta(
+        &mut self,
+        doc_id: &str,
+        reading_stage: Option<&str>,
+        rating: Option<u8>,
+        is_favourite: Option<bool>,
+        add_tags: &[String],
+    ) -> Result<Document> {
+        let current = self
+            .store
+            .get_document(doc_id)?
+            .filter(|doc| doc.deleted_hlc.is_none())
+            .ok_or_else(|| AppError::NotFound(format!("document {doc_id}")))?;
+        if reading_stage.is_none()
+            && rating.is_none()
+            && is_favourite.is_none()
+            && add_tags.is_empty()
+        {
+            return Ok(current);
+        }
+        self.update_document_meta(
+            doc_id,
+            reading_stage.unwrap_or(&current.reading_stage),
+            rating.unwrap_or(current.rating),
+            is_favourite.unwrap_or(current.is_favourite),
+            add_tags,
+        )
     }
 
     /// Updates user reading stage, star rating, favourite flag, and optional tags on a document.
@@ -189,6 +412,16 @@ impl StudioEngine {
         doc.abstract_text = abstract_text.to_string();
         if let Some(bib) = bibtex_raw.map(str::trim).filter(|b| !b.is_empty()) {
             doc.bibtex_raw = bib.to_string();
+        }
+        // Stored item data follows the edit, so exports, citations and other devices see the
+        // corrected title, authors, year, venue and DOI.
+        if doc
+            .csl_json
+            .get("type")
+            .and_then(|t| t.as_str())
+            .is_some_and(|t| !t.is_empty())
+        {
+            doc.csl_json = csl_item_for_doc(&doc);
         }
         doc.modified_at_ms = now_ms();
         self.store.upsert_document(&doc)?;
@@ -743,35 +976,58 @@ impl StudioEngine {
         Ok(doc)
     }
 
-    /// Exports all documents in `library_id` as a clean BibTeX/BibLaTeX bibliography string.
+    /// Exports all documents in `library_id` as BibTeX/BibLaTeX: every item type, creator role,
+    /// full date and field of the structured item data, with the flat fields winning where they
+    /// were edited since (the browser build writes the same entries).
     pub fn export_library_bibtex(&self, library_id: &str) -> Result<String> {
-        let page = self.query_library(&LibraryQuery {
-            library_id: library_id.into(),
-            limit: 100_000,
-            ..Default::default()
-        })?;
-        let mut refs = Vec::new();
-        for row in page.rows {
-            if let Ok(Some(doc)) = self.store.get_document(&row.id) {
-                refs.push(folio_citations::ScholarlyReference {
-                    citekey: doc.citekey.unwrap_or(doc.id),
-                    entry_type: "article".into(),
-                    title: doc.title,
-                    authors: doc
-                        .authors_display
-                        .split(';')
-                        .map(|s| s.trim().to_string())
-                        .filter(|s| !s.is_empty())
-                        .collect(),
-                    year: doc.year,
-                    venue: doc.venue,
-                    doi: doc.doi,
-                    arxiv_id: doc.arxiv_id,
-                    ..Default::default()
-                });
+        let items = self.library_export_items(library_id)?;
+        Ok(items
+            .iter()
+            .map(|(key, item, kw)| folio_citations::csl_to_bibtex(item, key, kw))
+            .collect::<Vec<_>>()
+            .join("\n\n"))
+    }
+
+    /// (citekey, CSL item, manual tags) for every live document of a library, in library order.
+    pub(crate) fn library_export_items(
+        &self,
+        library_id: &str,
+    ) -> Result<Vec<(String, serde_json::Value, Vec<String>)>> {
+        let transaction = self
+            .store
+            .connection()
+            .unchecked_transaction()
+            .map_err(folio_store::StoreError::from)?;
+        let documents = self.read_citation_documents(library_id)?;
+        transaction
+            .commit()
+            .map_err(folio_store::StoreError::from)?;
+        let mut out = Vec::with_capacity(documents.len());
+        let mut seen = std::collections::HashSet::new();
+        for HydratedDocSummary {
+            document: doc,
+            tags,
+        } in documents
+        {
+            let item = csl_item_for_doc(&doc);
+            let mut key = doc
+                .citekey
+                .clone()
+                .filter(|k| !k.trim().is_empty())
+                .unwrap_or_else(|| doc.id.clone());
+            // Two records with one key would make the second unreachable in a .bib file.
+            if !seen.insert(key.clone()) {
+                key = format!("{key}-{}", &doc.id[..doc.id.len().min(8)]);
+                seen.insert(key.clone());
             }
+            let keywords: Vec<String> = tags
+                .into_iter()
+                .filter(|(_, kind, _)| *kind == TagKind::Manual)
+                .map(|(n, _, _)| n)
+                .collect();
+            out.push((key, item, keywords));
         }
-        Ok(export_bibtex(&refs))
+        Ok(out)
     }
 
     /// Compiles a Typst manuscript directly in-process (pure Rust `typst` v0.15) using the
@@ -848,4 +1104,20 @@ impl StudioEngine {
             &pack,
         )?)
     }
+}
+
+/// A document's item data for export and citation: its stored CSL item brought in step with
+/// its flat fields (which win where they differ), or one built from the flat fields.
+pub(crate) fn csl_item_for_doc(doc: &Document) -> serde_json::Value {
+    folio_citations::csl_item_for_record(
+        &doc.csl_json,
+        &folio_citations::FlatRecord {
+            title: &doc.title,
+            authors_display: &doc.authors_display,
+            year: doc.year,
+            venue: &doc.venue,
+            doi: doc.doi.as_deref(),
+            abstract_text: &doc.abstract_text,
+        },
+    )
 }

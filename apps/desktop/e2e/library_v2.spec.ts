@@ -158,7 +158,7 @@ test('keyboard: J/K move, Space Quick Look, Ctrl+E batch edit, Del asks before d
   await expect(del).toBeVisible();
   await expect(del.locator('#del-cancel')).toBeFocused();
   await del.locator('#del-ok').click();
-  await expect(page.locator('#status-toast')).toContainText('Deleted 1 paper');
+  await expect(page.locator('#status-toast')).toContainText('Moved 1 paper to the trash');
   await expect(page.locator('#lc-listview')).not.toContainText('A Primer on Decision Making');
   expect(pageErrors).toEqual([]);
 });

@@ -158,6 +158,21 @@ test('EndNote XML: style wrappers, entities, ref-type and DOI', () => {
   assert.equal(recs[1].entryType, 'book');
 });
 
+test('quoted parentheses in a parenthesized BibTeX entry keep all fields and later entries', () => {
+  const bib = [
+    '@book(k, title="A study of ) and ( in sequence", publisher="An {imprint )} name", year=2021)',
+    '@article{next, title={The next study}, year={2024}}',
+    '@comment(This comment has an unmatched " quote)',
+    '@misc(third, title={Quotes " inside a braced value}, year=2025)',
+  ].join('\n');
+  const { records } = parseBibliographyText(bib, 'sample.bib');
+  assert.deepEqual(records.map((record) => [record.title, record.publisher, record.year]), [
+    ['A study of ) and ( in sequence', 'An imprint ) name', 2021],
+    ['The next study', undefined, 2024],
+    ['Quotes " inside a braced value', undefined, 2025],
+  ]);
+});
+
 test('CSL-JSON via parseBibliographyText (single object and array)', () => {
   const one = parseBibliographyText(
     JSON.stringify({ title: 'X', author: [{ family: 'Doe', given: 'J' }], issued: { 'date-parts': [[2021]] }, page: '1-9', volume: 3 }),
@@ -224,8 +239,10 @@ test('BibTeX writer keeps balanced case-protecting braces; EndNote XML drops for
   assert.equal(balanceBraces('Set \\{x\\} and {Y}'), 'Set \\{x\\} and {Y}');
   assert.equal(balanceBraces('Lone \\} stays'), 'Lone \\} stays');
   assert.equal(balanceBraces('ends with \\'), 'ends with ');
+  // Parsed record fields are plain text (the parser already read the braces), so a brace left
+  // in one is a literal character and is escaped (fix round 2): the entry stays balanced.
   const bib = recordToBibtex({ title: 'The {DNA} of trust}', authors: [], year: 2020, venue: '', doi: '', abstract_text: '' }, 'k');
-  assert.match(bib, /title = \{The \{DNA\} of trust\},/);
+  assert.match(bib, /title = \{The \\\{DNA\\\} of trust\\\}\},/);
   const xml = recordsToEndnoteXml([{ title: 'Bad\u0001 char\u000b here', authors: [], year: null, venue: '', doi: '', abstract_text: 'tab\tand\nnewline' }]);
   assert.ok(!/[\u0001\u000b]/.test(xml));
   assert.match(xml, /Bad char here/);

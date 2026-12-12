@@ -1,11 +1,16 @@
 // Classic Qiqqa Configuration tab: wires settings, appearance, sync and maintenance actions.
 
 import { setToast, state } from './app_state';
+import { setLibraryLayout } from './main_zotero_layout';
 import { desktopStep, invokeDesktopOrThrow, isTauriRuntime } from './bridge';
 import { shell } from './app_shell';
 import { renderQiqqaConfigurationView } from './qiqqa_incite_sniffer_config';
 import { checkModelPacks, fetchModelPackDiagnostics } from './settings';
 import { copyTextReporting } from './copy_text';
+import { plainPrefixFor } from './connector_proxies';
+import { mountCiteSettings } from './main_cite';
+import { mountFilesSettings } from './files_settings_ui';
+import { mountIntegrationSettings } from './integration_settings_ui';
 
 export function renderQiqqaConfigTab(container: HTMLElement) {
   renderQiqqaConfigurationView(container, {
@@ -18,6 +23,7 @@ export function renderQiqqaConfigTab(container: HTMLElement) {
     lastSyncInfo: state.lastSyncInfo,
     daemonStatus: state.daemonStatus,
     connector: state.connectorSettings,
+    learnedProxies: state.connectorProxies,
 
     onRerender: () => shell.renderWorkspace(),
     onApplyAppearance: () => {
@@ -88,6 +94,14 @@ export function renderQiqqaConfigTab(container: HTMLElement) {
       );
       shell.renderWorkspace();
     },
+    onUseProxyForDoi: (index) => {
+      const rule = state.connectorProxies[index];
+      const prefix = rule ? plainPrefixFor(rule) : '';
+      if (!rule || !prefix) return;
+      state.qConfig.ezProxyPrefix = prefix;
+      setToast(`DOI links now open through your library proxy ${rule.proxyHost}.`);
+      shell.renderWorkspace();
+    },
     onPingAnkiConnect: () => void shell.handlePingAnkiConnect(),
     onRefreshModelPacks: async () => {
       const checked = await checkModelPacks();
@@ -130,6 +144,10 @@ export function renderQiqqaConfigTab(container: HTMLElement) {
       shell.renderWorkspace();
     },
     onOpenAppearanceDrawer: () => shell.openQuickAppearanceDrawerNow(),
+    onSetLibraryLayout: (id) => void setLibraryLayout(id),
+    onMountCiteSettings: (host) => mountCiteSettings(host),
+    onMountFilesSettings: (host) => mountFilesSettings(host),
+    onMountIntegrationSettings: (host) => mountIntegrationSettings(host, { onToast: setToast }),
     onToast: setToast,
   });
 }

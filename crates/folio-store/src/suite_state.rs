@@ -80,6 +80,18 @@ impl StudioStore {
         Ok(())
     }
 
+    /// Every hold whose key starts with `prefix`: (key, first held at ms, passes, HLC), by key.
+    pub fn list_sync_holds(&self, prefix: &str) -> Result<Vec<(String, i64, u32, String)>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT log_key, first_held_ms, passes, applied_upto FROM sync_holds
+             WHERE substr(log_key, 1, length(?1)) = ?1 ORDER BY log_key",
+        )?;
+        let rows = stmt.query_map(params![prefix], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get::<_, i64>(2)? as u32, r.get(3)?))
+        })?;
+        Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+    }
+
     pub fn clear_sync_hold(&self, log_key: &str) -> Result<()> {
         self.conn.execute(
             "DELETE FROM sync_holds WHERE log_key = ?1",

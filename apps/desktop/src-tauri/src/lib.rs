@@ -4,8 +4,12 @@
 //! pure-Rust Typst v0.15 SVG/PDF compilation, stylus cadence telemetry, multi-window
 //! Sioyek Portals (`WebviewWindowBuilder`), and zero-copy `studio-pdf://` streaming.
 
+mod cmd_attachments;
+mod cmd_cite;
+mod cmd_collections;
 mod cmd_connector;
 mod cmd_files;
+mod cmd_integrations;
 mod cmd_library;
 mod cmd_ml;
 mod cmd_notes_ink;
@@ -58,6 +62,8 @@ struct AppState {
     lan_listener_active: Arc<AtomicBool>,
     lan_pairing_code: Mutex<String>,
     connector: Arc<Mutex<folio_app::connector::ConnectorSettings>>,
+    /// Browser connector save sessions and learned library proxies.
+    connector_hub: Arc<Mutex<folio_app::connector_hub::ConnectorHub>>,
     data_dir: PathBuf,
 }
 
@@ -159,6 +165,8 @@ pub fn run() {
                 .app_data_dir()
                 .unwrap_or_else(|_| PathBuf::from("./folio-studio-data"));
             let mut engine = StudioEngine::open(&data_dir).map_err(|e| e.to_string())?;
+            // Copies of Zotero's database left by an import the app was killed during.
+            folio_import_zotero::remove_stale_import_copies();
             let default_lib = engine.ensure_default_library().map_err(|e| e.to_string())?;
             let lib_id = default_lib.id.clone();
 
@@ -166,9 +174,13 @@ pub fn run() {
                 folio_app::connector::ConnectorSettings::load_or_create(&data_dir)
                     .map_err(|e| e.to_string())?,
             ));
+            let connector_hub = Arc::new(Mutex::new(folio_app::connector_hub::ConnectorHub::new(
+                &data_dir,
+            )));
             let shared_engine = Arc::new(Mutex::new(engine));
             app.manage(AppState {
                 connector: Arc::clone(&connector_settings),
+                connector_hub: Arc::clone(&connector_hub),
                 data_dir: data_dir.clone(),
                 engine: Arc::clone(&shared_engine),
                 stylus: StylusTelemetryRing::default(),
@@ -176,12 +188,18 @@ pub fn run() {
                 lan_pairing_code: Mutex::new(String::new()),
             });
 
+            // /folio/export and /folio/cayw on the connector ask this window for their answers.
+            cmd_cite::install_cite_bridge(app.handle().clone());
+            // /api/... on the connector (off unless the user turns it on) asks this window too.
+            cmd_integrations::install_local_api_bridge(app.handle().clone(), &data_dir);
+
             // Background Daemon #1: Auto-spawn localhost Browser Capture Connector (127.0.0.1:23119)
             {
                 let eng = Arc::clone(&shared_engine);
                 let handle = app.handle().clone();
                 let capture_lib = lib_id.clone();
                 let settings = Arc::clone(&connector_settings);
+                let hub = Arc::clone(&connector_hub);
                 let _ = std::thread::Builder::new()
                     .name("folio-browser-capture".into())
                     .spawn(move || {
@@ -191,29 +209,21 @@ pub fn run() {
                                 let Ok(current) = settings.lock().map(|s| s.clone()) else {
                                     continue;
                                 };
-                                // Read and check the request first; lock the engine only to save.
-                                let res =
-                                    folio_app::connector::handle_browser_connector_stream_with(
-                                        stream,
-                                        &current,
-                                        |payload| {
-                                            let mut guard = eng.lock().map_err(|_| {
-                                                folio_app::AppError::Io(std::io::Error::other(
-                                                    "engine lock poisoned",
-                                                ))
-                                            })?;
-                                            folio_app::connector::capture_browser_items(
-                                                &mut guard,
-                                                &capture_lib,
-                                                payload,
-                                            )
-                                        },
-                                    )
-                                    .ok();
-                                if let Some(cap) = res
-                                    && cap.saved > 0
-                                {
-                                    let _ = handle.emit("folio://capture-received", cap);
+                                // The request is read and checked first; the engine is locked
+                                // only by the endpoint that needs it.
+                                let mut backend = folio_app::connector_hub::HubBackend::new(
+                                    &hub,
+                                    &eng,
+                                    &capture_lib,
+                                );
+                                let _ = folio_app::connector::serve_connector_request(
+                                    stream,
+                                    &current,
+                                    &mut backend,
+                                    folio_app::connector::CONNECTOR_REQUEST_DEADLINE,
+                                );
+                                for ev in backend.take_events() {
+                                    let _ = handle.emit(ev.name, ev.payload);
                                 }
                             }
                         }
@@ -247,6 +257,24 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             cmd_studio::save_studio_suite_snapshot,
             cmd_online::fetch_open_scholarly_text,
+            cmd_cite::read_citation_export_snapshot,
+            cmd_cite::csl_inspect_style,
+            cmd_cite::csl_inspect_locale,
+            cmd_cite::csl_fetch_source,
+            cmd_cite::render_csl_items,
+            cmd_cite::csl_store_list,
+            cmd_cite::csl_store_save,
+            cmd_cite::csl_store_remove,
+            cmd_cite::resolve_cite_request,
+            cmd_cite::cite_request_shown,
+            cmd_integrations::resolve_local_api_request,
+            cmd_integrations::get_local_api_settings,
+            cmd_integrations::set_local_api_settings,
+            cmd_integrations::regenerate_local_api_token,
+            cmd_integrations::list_feed_hosts,
+            cmd_integrations::approve_feed_host,
+            cmd_integrations::remove_feed_host,
+            cmd_integrations::fetch_feed_text,
             cmd_online::attach_open_access_pdf,
             cmd_studio::load_studio_suite_snapshot,
             cmd_studio::list_suite_backups,
@@ -255,6 +283,43 @@ pub fn run() {
             cmd_studio::bootstrap_studio_state,
             cmd_studio::bootstrap_library_state,
             cmd_studio::create_library,
+            cmd_attachments::list_doc_attachments,
+            cmd_attachments::get_attachment_index,
+            cmd_attachments::add_attachment_file,
+            cmd_attachments::add_attachment_bytes,
+            cmd_attachments::update_attachment_names,
+            cmd_attachments::set_snapshot_highlights,
+            cmd_attachments::trash_attachment,
+            cmd_attachments::restore_attachment,
+            cmd_attachments::purge_attachment,
+            cmd_attachments::relink_attachment,
+            cmd_attachments::find_moved_linked_files,
+            cmd_attachments::convert_linked_to_stored,
+            cmd_attachments::convert_stored_to_linked,
+            cmd_attachments::rename_linked_attachment_file,
+            cmd_attachments::set_attachment_primary,
+            cmd_attachments::read_attachment_base64,
+            cmd_attachments::get_attachment_epub_chapters,
+            cmd_attachments::open_attachment_externally,
+            cmd_attachments::show_attachment_file,
+            cmd_attachments::scan_attachment_integrity,
+            cmd_attachments::remove_orphan_blobs,
+            cmd_collections::get_library_model_state,
+            cmd_collections::create_collection,
+            cmd_collections::rename_collection,
+            cmd_collections::move_collection,
+            cmd_collections::trash_collection,
+            cmd_collections::restore_collection,
+            cmd_collections::purge_collection,
+            cmd_collections::set_collection_membership,
+            cmd_collections::set_item_relation,
+            cmd_collections::set_library_marks,
+            cmd_collections::library_records_present,
+            cmd_collections::list_trashed_documents,
+            cmd_collections::restore_document,
+            cmd_collections::purge_document,
+            cmd_collections::empty_trash,
+            cmd_collections::update_document_csl,
             cmd_library::attach_file_to_vanilla,
             cmd_library::soft_delete_document,
             cmd_library::merge_duplicate_into,
@@ -282,10 +347,12 @@ pub fn run() {
             cmd_studio::get_stylus_telemetry,
             cmd_ml::get_model_pack_catalog,
             cmd_library::query_library_page,
+            cmd_library::read_library_catalog,
             cmd_library::ingest_local_files,
             cmd_library::ingest_dropped_bytes,
             cmd_library::create_vanilla_reference,
             cmd_library::update_document_meta,
+            cmd_library::tag_library_documents,
             cmd_library::get_document_detail,
             cmd_library::add_document_annotation,
             cmd_notes_ink::save_note_markdown,
@@ -301,6 +368,7 @@ pub fn run() {
             cmd_library::remove_document_tags,
             cmd_publish::compile_typst_manuscript,
             cmd_files::write_base64_file,
+            cmd_files::export_annotated_pdf,
             cmd_ml::synthesize_read_aloud_audio,
             cmd_ml::download_model_pack,
             cmd_ml::uninstall_model_pack,
@@ -312,6 +380,7 @@ pub fn run() {
             cmd_publish::format_docx_file,
             cmd_library::get_pivot_matrix,
             cmd_ml::search_library_hybrid,
+            cmd_ml::search_library_fulltext,
             cmd_ml::search_grounded_qa,
             cmd_publish::render_pdf_page_svg,
             cmd_notes_ink::snap_ink_stroke,
@@ -323,12 +392,17 @@ pub fn run() {
             cmd_publish::generate_pandoc_source,
             cmd_publish::generate_latex_source,
             cmd_connector::capture_browser_json,
+            cmd_connector::connector_bind_items,
+            cmd_connector::connector_save_raw_reference,
+            cmd_connector::get_connector_proxies,
+            cmd_connector::connector_set_library_hints,
             cmd_connector::get_connector_settings,
             cmd_connector::ping_browser_connector,
             cmd_connector::regenerate_connector_token,
             cmd_connector::set_connector_allow_zotero,
             cmd_connector::import_classic_qiqqa,
             cmd_connector::import_zotero_local,
+            cmd_connector::get_zotero_import_documents,
             cmd_sync::sync_cloud_folder_ops,
             cmd_ml::diagnose_model_packs,
             cmd_srs::push_card_ankiconnect,

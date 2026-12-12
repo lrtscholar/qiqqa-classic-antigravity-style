@@ -739,153 +739,100 @@ pub struct AudioRecording {
     pub deleted_hlc: Option<String>,
 }
 
-/// Keyset cursor pagination query for 100k+ virtualized desktop tables.
+/// What an extra attachment of an item is. The item's own file (`Document::content_blake3`)
+/// is its primary attachment; these are the others (supplements, other versions, snapshots).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum SortField {
-    AddedAt,
-    Title,
-    Year,
-    Rating,
+pub enum AttachmentKind {
+    /// A file copied into the content store (synced like the primary file).
+    Stored,
+    /// A file left where it is on this computer; only its path is recorded (not synced).
+    Linked,
+    /// A self-contained HTML copy of a web page, kept in the content store.
+    Snapshot,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum SortDir {
-    Asc,
-    Desc,
-}
+impl AttachmentKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Stored => "stored",
+            Self::Linked => "linked",
+            Self::Snapshot => "snapshot",
+        }
+    }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-pub struct LibraryQuery {
-    pub library_id: EntityId,
-    pub doc_kind: Option<DocKind>,
-    pub reading_stage: Option<String>,
-    pub min_rating: Option<u8>,
-    pub tag_name: Option<String>,
-    pub sort_field: Option<SortField>,
-    pub sort_dir: Option<SortDir>,
-    pub after_sort_value: Option<String>,
-    pub after_id: Option<EntityId>,
-    pub limit: u32,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct DocumentRowSummary {
-    pub id: EntityId,
-    pub doc_kind: DocKind,
-    pub title: String,
-    pub authors_display: String,
-    pub year: Option<i32>,
-    pub venue: String,
-    pub reading_stage: String,
-    pub rating: u8,
-    pub is_favourite: bool,
-    pub page_or_spine_cnt: u32,
-    pub added_at_ms: i64,
-    pub citekey: Option<String>,
-    pub doi: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct KeysetPage {
-    pub rows: Vec<DocumentRowSummary>,
-    pub total_matching: u64,
-    pub next_sort_value: Option<String>,
-    pub next_id: Option<EntityId>,
-}
-
-/// Append-only cloud-folder-safe CRDT operation log entry.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct OpLogEntry {
-    pub hlc: HlcTimestamp,
-    pub library_id: EntityId,
-    pub payload: OpPayload,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(tag = "op", rename_all = "snake_case")]
-pub enum OpPayload {
-    UpsertDocument(Box<Document>),
-    SoftDeleteDocument {
-        doc_id: EntityId,
-    },
-    AddTag {
-        doc_id: EntityId,
-        name: String,
-        kind: TagKind,
-        score: f32,
-    },
-    /// Extension op (written to the `opsx-` log, see [`OpPayload::is_extension`]).
-    RemoveTag {
-        doc_id: EntityId,
-        name: String,
-    },
-    UpsertAnchor(Box<Anchor>),
-    UpsertAnnotation(Box<Annotation>),
-    UpsertPortal(Box<Portal>),
-    UpsertNote(Box<Note>),
-    UpsertCanvas(Box<CanvasRecord>),
-    UpsertGraphEdge(Box<GraphEdge>),
-    UpsertSrsCard(Box<SrsCard>),
-    RecordReviewLog(Box<SrsReviewLog>),
-    UpsertCitationEdge(Box<CitationEdge>),
-    RecordScreeningDecision(Box<ReviewDecision>),
-    /// Extension op: an ink notebook's record (title, template, attached document).
-    UpsertInkNotebook(Box<InkNotebook>),
-    /// Any op this build does not know (written by a newer build). Decoding it never fails, so
-    /// replay skips it instead of stopping; it is never written.
-    #[serde(other)]
-    Unknown,
-}
-
-impl OpPayload {
-    /// Ops added after v1.1. Builds up to v1.1 can't decode them, so they go to a separate
-    /// `opsx-<device>.zlog` log that those builds never read; v1.0/v1.1 peers keep syncing the
-    /// rest and simply don't see these changes.
-    pub fn is_extension(&self) -> bool {
-        matches!(
-            self,
-            Self::RemoveTag { .. } | Self::UpsertInkNotebook(_) | Self::Unknown
-        )
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "stored" => Some(Self::Stored),
+            "linked" => Some(Self::Linked),
+            "snapshot" => Some(Self::Snapshot),
+            _ => None,
+        }
     }
 }
+
+/// A highlight in a web snapshot, anchored by the quoted text and its surroundings (a W3C
+/// text-quote selector), so it can be found again whatever the layout.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SnapshotHighlight {
+    pub id: EntityId,
+    pub exact: String,
+    #[serde(default)]
+    pub prefix: String,
+    #[serde(default)]
+    pub suffix: String,
+    #[serde(default)]
+    pub color: String,
+    #[serde(default)]
+    pub comment: String,
+    pub created_at_ms: i64,
+}
+
+/// An extra attachment of a document. Last writer wins by HLC per attachment; removing one moves
+/// it to the trash (`deleted_hlc`), and [`OpPayload::PurgeAttachment`] deletes it for good.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Attachment {
+    pub id: EntityId,
+    pub library_id: EntityId,
+    pub doc_id: EntityId,
+    pub kind: AttachmentKind,
+    pub title: String,
+    /// File name shown, used when the file is opened in another app or exported, and the name
+    /// on disk for linked files (`Smith 2020 - Title.pdf`).
+    #[serde(default)]
+    pub file_name: String,
+    /// BLAKE3 key in the content store (stored files and snapshots).
+    #[serde(default)]
+    pub content_blake3: Option<String>,
+    /// Lower-case file extension (`pdf`, `epub`, `html`, `docx`...), also the content-store suffix.
+    #[serde(default)]
+    pub ext: String,
+    /// Linked files: the path, relative to the linked-attachment base directory when
+    /// `link_relative` is set, else absolute.
+    #[serde(default)]
+    pub link_path: Option<String>,
+    #[serde(default)]
+    pub link_relative: bool,
+    #[serde(default)]
+    pub mime: String,
+    #[serde(default)]
+    pub size_bytes: u64,
+    /// Where the file or snapshot came from (web address), when known.
+    #[serde(default)]
+    pub source_url: String,
+    /// Snapshot highlights (empty for other kinds).
+    #[serde(default)]
+    pub highlights: Vec<SnapshotHighlight>,
+    pub added_at_ms: i64,
+    pub modified_at_ms: i64,
+    #[serde(default)]
+    pub deleted_hlc: Option<String>,
+}
+
+mod library;
+mod ops;
+pub use library::*;
+pub use ops::*;
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn hlc_sortable_roundtrip_preserves_order() {
-        let a = HlcTimestamp::new(1_700_000_000_000, 0, "DEV_A");
-        let b = HlcTimestamp::new(1_700_000_000_000, 1, "DEV_A");
-        let c = HlcTimestamp::new(1_700_000_000_001, 0, "DEV_A");
-        assert!(a.to_sortable_string() < b.to_sortable_string());
-        assert!(b.to_sortable_string() < c.to_sortable_string());
-        assert_eq!(HlcTimestamp::parse(&b.to_sortable_string()), Some(b));
-    }
-
-    #[test]
-    fn universal_anchor_serializes_cleanly() {
-        let anchor = Anchor {
-            id: new_id(),
-            library_id: "lib1".into(),
-            target_id: "doc1".into(),
-            locator: AnchorLocator::EpubCfi {
-                cfi: "epubcfi(/6/14!/4/2/1:12,/4/2/3:45)".into(),
-                spine_idx: 6,
-            },
-            quote: Some(TextQuoteSelector {
-                exact: "active recall".into(),
-                prefix: "evidence for ".into(),
-                suffix: " in long-term".into(),
-            }),
-            created_at_ms: now_ms(),
-            deleted_hlc: None,
-        };
-        let json = serde_json::to_string(&anchor).unwrap();
-        let back: Anchor = serde_json::from_str(&json).unwrap();
-        assert_eq!(back.locator, anchor.locator);
-        assert_eq!(back.quote, anchor.quote);
-    }
-}
+mod tests;

@@ -6,6 +6,11 @@
 //! exclusively into [`StudioEngine`], preserving a strict zero-UI core boundary.
 
 pub mod connector;
+pub mod connector_cite;
+pub mod connector_hub;
+pub mod connector_snapshot;
+mod engine_attachments;
+mod engine_desktop_collections;
 mod engine_desktop_docs;
 mod engine_desktop_ink;
 mod engine_desktop_library;
@@ -15,11 +20,21 @@ mod engine_ingest_search;
 mod engine_io_sync;
 mod engine_research;
 mod engine_suites;
+pub mod local_api;
+pub use engine_attachments::{
+    AttachmentIndex, AttachmentView, DocFileStats, IntegrityItem, IntegrityReport, OrphanBlob,
+};
+pub use engine_desktop_collections::{LibraryModelState, TrashedDocument};
+pub use engine_desktop_docs::CitationExportSnapshot;
 pub use engine_suites::{SuiteBackupInfo, SuiteSnapshotSaveReport};
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod tests_attachments;
+#[cfg(test)]
 mod tests_library;
+#[cfg(test)]
+mod tests_zotero_import;
 
 use std::collections::{BTreeMap, BinaryHeap, HashMap};
 use std::fs;
@@ -34,7 +49,10 @@ use folio_graph::{CitationNetworkAnalysis, analyze_citation_network};
 use folio_import_qiqqa::{
     DocxInCiteMigrationReport, QiqqaImportReport, import_qiqqa_library, migrate_legacy_qiqqa_docx,
 };
-use folio_import_zotero::{ZoteroImportReport, import_zotero_directory};
+use folio_import_zotero::{
+    PreparedZoteroImport, ZoteroImportOptions, ZoteroImportOutcome, import_prepared,
+    prepare_zotero_import,
+};
 use folio_ingest::{IngestOutcome, ingest_bytes, scan_watch_folder};
 use folio_ink::{
     SnappedShape, compute_bbox, decode_points_zstd, encode_points_zstd, recognize_shape,
@@ -44,11 +62,11 @@ use folio_ml::{
     curated_model_catalog, diagnose_installed_packs, rerank_passages_cpu,
 };
 use folio_model::{
-    Anchor, AnchorLocator, Annotation, AnnotationKind, CanvasRecord, CitationEdge, DocKind,
-    Document, EntityId, InkNotebook, InkPoint, InkStrokeRecord, KeysetPage, Library, LibraryQuery,
-    NormRect, Note, OcrStatus, OpLogEntry, OpPayload, PaperMode, PaperTemplate, Portal, SrsCard,
-    SrsDeck, SrsReviewLog, StrokeTool, TagKind, TextQuoteSelector, WatchFolderSpec, new_device_id,
-    new_id, now_ms,
+    Anchor, AnchorLocator, Annotation, AnnotationKind, CanvasRecord, CitationEdge, Collection,
+    DocKind, Document, EntityId, InkNotebook, InkPoint, InkStrokeRecord, KeysetPage, Library,
+    LibraryQuery, NormRect, Note, OcrStatus, OpLogEntry, OpPayload, PaperMode, PaperTemplate,
+    Portal, SrsCard, SrsDeck, SrsReviewLog, StrokeTool, TagKind, TextQuoteSelector,
+    WatchFolderSpec, new_device_id, new_id, now_ms,
 };
 use folio_notes::{build_graph_edges_for_note, extract_note_semantics};
 use folio_office::{
@@ -340,16 +358,33 @@ impl StudioEngine {
         if payloads.is_empty() {
             return Ok(());
         }
+        let entries = self.op_entries(library_id, payloads);
+        self.record_op_entries(&entries)?;
         let dev_id = self.clock.device_id().to_string();
-        let entries: Vec<OpLogEntry> = payloads
+        self.ops.append_batch(&dev_id, &entries)?;
+        Ok(())
+    }
+
+    /// Gives each op its HLC (in order) without writing anything.
+    pub(crate) fn op_entries(
+        &mut self,
+        library_id: &str,
+        payloads: Vec<OpPayload>,
+    ) -> Vec<OpLogEntry> {
+        payloads
             .into_iter()
             .map(|payload| OpLogEntry {
                 hlc: self.clock.tick(),
                 library_id: library_id.to_string(),
                 payload,
             })
-            .collect();
-        for e in &entries {
+            .collect()
+    }
+
+    /// Writes what the store keeps of each op (the rows of library-model ops, and the change
+    /// clocks that later ops from other devices resolve against). The op-log is not written.
+    pub(crate) fn record_op_entries(&mut self, entries: &[OpLogEntry]) -> Result<()> {
+        for e in entries {
             match &e.payload {
                 OpPayload::AddTag {
                     doc_id,
@@ -366,10 +401,40 @@ impl StudioEngine {
                     &e.hlc.to_sortable_string(),
                     false,
                 )?,
+                // Collections, membership, relations and purges are written here, with the op's
+                // own HLC, so later ops from other devices resolve last-writer-wins against them.
+                OpPayload::UpsertCollection(_)
+                | OpPayload::SetCollectionMembership { .. }
+                | OpPayload::SetItemRelation { .. }
+                | OpPayload::PurgeDocument { .. }
+                | OpPayload::PurgeCollection { .. } => self
+                    .store
+                    .apply_library_model_op(&e.payload, &e.hlc.to_sortable_string())?,
+                OpPayload::UpsertAttachment(_) | OpPayload::PurgeAttachment { .. } => self
+                    .store
+                    .apply_attachment_op(&e.payload, &e.hlc.to_sortable_string())?,
+                OpPayload::SetLibraryMark { mark, key, present } => {
+                    self.store.apply_library_mark(
+                        &e.library_id,
+                        mark,
+                        key,
+                        *present,
+                        &e.hlc.to_sortable_string(),
+                    )?;
+                }
+                // The record's change clock decides whether a purge from another device
+                // still applies here (a restore or edit after it keeps the record).
+                OpPayload::UpsertDocument(doc) => {
+                    let hlc = e.hlc.to_sortable_string();
+                    self.store.record_document_change(&doc.id, &hlc)?;
+                    self.store.record_document_content_change(&doc.id, &hlc)?;
+                }
+                OpPayload::SoftDeleteDocument { doc_id } => self
+                    .store
+                    .record_document_change(doc_id, &e.hlc.to_sortable_string())?,
                 _ => {}
             }
         }
-        self.ops.append_batch(&dev_id, &entries)?;
         Ok(())
     }
 }
@@ -495,6 +560,7 @@ pub struct StudioBootstrapPayload {
     pub libraries: Vec<Library>,
     pub active_library_id: String,
     pub default_notebook_id: String,
+    pub document_count: u64,
     pub documents: Vec<HydratedDocSummary>,
     pub notes: Vec<Note>,
     pub canvases: Vec<CanvasRecord>,

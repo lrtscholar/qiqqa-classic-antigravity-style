@@ -6,7 +6,9 @@
 //! Settings. Websites are refused by Origin, DNS-rebinding pages by Host, and any other
 //! extension or local program that lacks the token is refused too, before its body is read.
 //! Users may opt in to accept the Zotero Connector, which cannot send the token; while that
-//! option is on, any extension that sends the Zotero header can save.
+//! option is on, any extension that sends the Zotero header can use the endpoints the Zotero
+//! Connector calls (save items, attachments, session updates, selected collection) and nothing
+//! else.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
@@ -92,13 +94,8 @@ impl ConnectorSettings {
         let json = serde_json::to_string_pretty(self)
             .map_err(|e| crate::AppError::Io(std::io::Error::other(e.to_string())))?;
         let path = data_dir.join(CONNECTOR_SETTINGS_FILE);
-        std::fs::write(&path, json)?;
-        // The token is a secret: keep it readable by this user only.
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
-        }
+        // The token is a secret: readable by this user only, from the moment the file exists.
+        crate::local_api::write_private_file(&path, json.as_bytes())?;
         Ok(())
     }
 
@@ -195,7 +192,9 @@ impl Read for DeadlineReader {
 }
 
 /// Like `handle_browser_connector_stream`, but reads and checks the request before calling
-/// `save`, so the caller only needs to lock the engine for a valid save request.
+/// `save`, so the caller only needs to lock the engine for a valid save request. Only ping and
+/// saveItems are served; the session endpoints need [`serve_connector_request`] with a full
+/// [`ConnectorBackend`] such as `connector_hub::HubBackend`.
 pub fn handle_browser_connector_stream_with<F>(
     stream: std::net::TcpStream,
     settings: &ConnectorSettings,
@@ -207,8 +206,38 @@ where
     handle_connector_with_deadline(stream, settings, save, CONNECTOR_REQUEST_DEADLINE)
 }
 
+fn empty_capture() -> CaptureResult {
+    CaptureResult {
+        saved: 0,
+        doc_ids: Vec::new(),
+        pdfs_attached: 0,
+        pdfs_refused: 0,
+    }
+}
+
+/// Backend that only saves items, through a closure (the original connector behaviour).
+struct SaveOnly<F> {
+    save: Option<F>,
+    last: Option<CaptureResult>,
+}
+
+impl<F> ConnectorBackend for SaveOnly<F>
+where
+    F: FnOnce(&serde_json::Value) -> Result<CaptureResult>,
+{
+    fn save_items(&mut self, payload: &serde_json::Value) -> Result<Reply> {
+        let Some(save) = self.save.take() else {
+            return Ok(Reply::error("409 Conflict", "ALREADY_SAVED"));
+        };
+        let res = save(payload)?;
+        let json = serde_json::to_value(&res).unwrap_or_default();
+        self.last = Some(res);
+        Ok(Reply::new("201 Created", json))
+    }
+}
+
 fn handle_connector_with_deadline<F>(
-    mut stream: std::net::TcpStream,
+    stream: std::net::TcpStream,
     settings: &ConnectorSettings,
     save: F,
     request_deadline: std::time::Duration,
@@ -216,6 +245,191 @@ fn handle_connector_with_deadline<F>(
 where
     F: FnOnce(&serde_json::Value) -> Result<CaptureResult>,
 {
+    let mut backend = SaveOnly {
+        save: Some(save),
+        last: None,
+    };
+    serve_connector_request(stream, settings, &mut backend, request_deadline)?;
+    Ok(backend.last.unwrap_or_else(empty_capture))
+}
+
+/// A JSON answer from a [`ConnectorBackend`]: an HTTP status line tail and a body.
+#[derive(Debug, Clone)]
+pub struct Reply {
+    pub status: &'static str,
+    pub json: serde_json::Value,
+}
+
+impl Reply {
+    pub fn new(status: &'static str, json: serde_json::Value) -> Self {
+        Reply { status, json }
+    }
+    pub fn ok(json: serde_json::Value) -> Self {
+        Reply::new("200 OK", json)
+    }
+    /// An error answer whose body is `{"error": code}` (Zotero-style codes where one exists).
+    pub fn error(status: &'static str, code: &str) -> Self {
+        Reply::new(status, serde_json::json!({ "error": code }))
+    }
+}
+
+/// What the connector does once a request has passed the origin, host and token checks.
+/// Every method except `save_items` defaults to "not offered here" (404).
+pub trait ConnectorBackend {
+    /// `POST /connector/saveItems`.
+    fn save_items(&mut self, payload: &serde_json::Value) -> Result<Reply>;
+    /// `POST /connector/saveAttachment`: `meta` is the parsed `X-Metadata` header, `session`
+    /// the `sessionID` query parameter, `bytes` the checked PDF body.
+    fn save_attachment(
+        &mut self,
+        _meta: &serde_json::Value,
+        _session: Option<&str>,
+        _bytes: &[u8],
+    ) -> Result<Reply> {
+        Ok(not_offered())
+    }
+    /// Reserves a Folio save session before the extension contacts the publisher.
+    fn reserve_session(&mut self, _body: &serde_json::Value) -> Result<Reply> {
+        Ok(not_offered())
+    }
+    /// `POST /connector/updateSession`.
+    fn update_session(&mut self, _body: &serde_json::Value) -> Result<Reply> {
+        Ok(not_offered())
+    }
+    /// `POST /connector/sessionProgress`.
+    fn session_progress(&mut self, _body: &serde_json::Value) -> Result<Reply> {
+        Ok(not_offered())
+    }
+    /// `POST /connector/checkExisting`.
+    fn check_existing(&mut self, _body: &serde_json::Value) -> Result<Reply> {
+        Ok(not_offered())
+    }
+    /// `GET /connector/proxies` (`set` is `None`) or `POST /connector/proxies` (replace).
+    fn proxies(&mut self, _set: Option<&serde_json::Value>) -> Result<Reply> {
+        Ok(not_offered())
+    }
+    /// `POST /connector/getSelectedCollection` (Zotero Connector compatibility).
+    fn selected_collection(&mut self) -> Result<Reply> {
+        Ok(not_offered())
+    }
+    /// `POST /connector/saveSnapshot` (see `connector_snapshot.rs`).
+    fn save_snapshot(&mut self, _body: &serde_json::Value) -> Result<Reply> {
+        Ok(not_offered())
+    }
+    /// `GET /connector/collections`: the library's collections (for the extension's target
+    /// picker) and the one selected in the app.
+    fn collections(&mut self, _session_id: Option<&str>) -> Result<Reply> {
+        Ok(not_offered())
+    }
+}
+
+fn not_offered() -> Reply {
+    Reply::error("404 Not Found", "NOT_OFFERED")
+}
+
+/// Body limits per endpoint.
+const MAX_SMALL_BODY: usize = 2 * 1024 * 1024;
+
+/// How an endpoint takes its body.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BodyKind {
+    /// JSON object, at most this many bytes.
+    Json(usize),
+    /// Raw PDF bytes.
+    Pdf,
+    /// No body (GET).
+    None,
+}
+
+fn route(method: &str, path: &str) -> Option<(&'static str, BodyKind)> {
+    let bare = path.split('?').next().unwrap_or("");
+    Some(match (method, bare) {
+        ("POST", "/connector/saveItems") => ("saveItems", BodyKind::Json(MAX_BODY)),
+        ("POST", "/connector/saveAttachment") => ("saveAttachment", BodyKind::Pdf),
+        ("POST", "/connector/updateSession") => ("updateSession", BodyKind::Json(MAX_SMALL_BODY)),
+        ("POST", "/connector/reserveSession") => ("reserveSession", BodyKind::Json(MAX_SMALL_BODY)),
+        ("POST", "/connector/sessionProgress") => {
+            ("sessionProgress", BodyKind::Json(MAX_SMALL_BODY))
+        }
+        ("POST", "/connector/checkExisting") => ("checkExisting", BodyKind::Json(MAX_SMALL_BODY)),
+        ("GET", "/connector/proxies") => ("proxiesGet", BodyKind::None),
+        ("GET", "/connector/collections") => ("collections", BodyKind::None),
+        ("POST", "/connector/proxies") => ("proxiesSet", BodyKind::Json(MAX_SMALL_BODY)),
+        ("POST", "/connector/saveSnapshot") => (
+            "saveSnapshot",
+            BodyKind::Json(crate::connector_snapshot::MAX_SNAPSHOT_BODY),
+        ),
+        ("POST", "/connector/getSelectedCollection") => {
+            ("selectedCollection", BodyKind::Json(MAX_SMALL_BODY))
+        }
+        _ => return None,
+    })
+}
+
+/// Endpoints the Zotero Connector itself calls, the only ones its opt-in skips the token on.
+/// Folio's own endpoints (proxies, collections, duplicate checks, progress, snapshots) always
+/// need the token, Zotero mode or not.
+fn zotero_endpoint(endpoint: &str) -> bool {
+    matches!(
+        endpoint,
+        "saveItems" | "saveAttachment" | "updateSession" | "selectedCollection"
+    )
+}
+
+/// Value of query parameter `name` in `path`, percent-decoding `%xx` and `+`.
+fn query_param(path: &str, name: &str) -> Option<String> {
+    let query = path.split_once('?')?.1;
+    for pair in query.split('&') {
+        let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
+        if k == name {
+            return Some(percent_decode(v));
+        }
+    }
+    None
+}
+
+fn percent_decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        match b[i] {
+            b'+' => out.push(b' '),
+            b'%' if i + 2 < b.len() => {
+                let hex = std::str::from_utf8(&b[i + 1..i + 3]).ok();
+                match hex.and_then(|h| u8::from_str_radix(h, 16).ok()) {
+                    Some(v) => {
+                        out.push(v);
+                        i += 2;
+                    }
+                    None => out.push(b'%'),
+                }
+            }
+            c => out.push(c),
+        }
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn write_reply(stream: &mut std::net::TcpStream, cors: &str, reply: &Reply) -> std::io::Result<()> {
+    let json = serde_json::to_string(&reply.json).unwrap_or_else(|_| "{}".into());
+    let resp = format!(
+        "HTTP/1.1 {}\r\n{cors}Content-Type: application/json\r\nContent-Length: {}\r\n\r\n{json}",
+        reply.status,
+        json.len()
+    );
+    stream.write_all(resp.as_bytes())
+}
+
+/// Reads one request from `stream`, checks it (origin, host, token, headers, size) and hands
+/// valid requests to `backend`. Bodies are read only after every header check has passed.
+pub fn serve_connector_request<B: ConnectorBackend + ?Sized>(
+    mut stream: std::net::TcpStream,
+    settings: &ConnectorSettings,
+    backend: &mut B,
+    request_deadline: std::time::Duration,
+) -> Result<()> {
     let timeout = Some(std::time::Duration::from_secs(5));
     stream.set_read_timeout(timeout)?;
     stream.set_write_timeout(timeout)?;
@@ -224,12 +438,6 @@ where
         deadline: std::time::Instant::now() + request_deadline,
     };
     let mut reader = BufReader::new(deadline_reader);
-    let empty = CaptureResult {
-        saved: 0,
-        doc_ids: Vec::new(),
-        pdfs_attached: 0,
-        pdfs_refused: 0,
-    };
 
     let head = match read_request_head(&mut reader)? {
         Ok(head) => head,
@@ -239,7 +447,7 @@ where
                 msg.len()
             );
             stream.write_all(resp.as_bytes())?;
-            return Ok(empty);
+            return Ok(());
         }
     };
     let RequestHead {
@@ -252,12 +460,15 @@ where
         is_zotero,
         token,
         is_json,
+        content_type,
+        metadata,
+        bearer,
     } = head;
 
     let allowed = connector_origin_allowed(origin.as_deref());
     let cors = match (&origin, allowed) {
         (Some(o), true) => format!(
-            "Access-Control-Allow-Origin: {o}\r\nVary: Origin\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type, X-Folio-Connector, X-Folio-Token, X-Zotero-Connector-API-Version\r\n"
+            "Access-Control-Allow-Origin: {o}\r\nVary: Origin\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type, X-Folio-Connector, X-Folio-Token, X-Metadata, X-Zotero-Connector-API-Version\r\n"
         ),
         _ => String::new(),
     };
@@ -271,13 +482,45 @@ where
             msg.len()
         );
         stream.write_all(resp.as_bytes())?;
-        return Ok(empty);
+        return Ok(());
     }
 
     if method == "OPTIONS" {
         let resp = format!("HTTP/1.1 204 No Content\r\n{cors}Content-Length: 0\r\n\r\n");
         stream.write_all(resp.as_bytes())?;
-        return Ok(empty);
+        return Ok(());
+    }
+
+    // Local read API (`/api/...`, off unless the user turns it on), answered on its own thread.
+    if crate::local_api::try_serve_api_route(
+        &stream,
+        &mut reader,
+        crate::local_api::ApiHead {
+            method: &method,
+            target: &path,
+            origin: origin.as_deref(),
+            token: token.as_deref().or(bearer.as_deref()),
+            content_length,
+            is_json,
+        },
+    )? {
+        return Ok(());
+    }
+
+    // Pull export and cite-as-you-write (`/folio/...`), answered on their own thread. The
+    // extension uses the connector token; scripts and editors use the local API token.
+    if crate::connector_cite::try_spawn_cite_route(
+        &stream,
+        &method,
+        &path,
+        token.as_deref(),
+        crate::connector_cite::CiteAuth {
+            connector_token: &settings.token,
+            from_extension: origin.is_some() || has_connector_header,
+        },
+        &cors,
+    )? {
+        return Ok(());
     }
 
     let token_ok = token
@@ -285,9 +528,10 @@ where
         .is_some_and(|t| tokens_match(t, &settings.token));
 
     if method == "GET" && path.starts_with("/connector/ping") {
-        // Tells the extension whether its saved token is right, without revealing the token.
+        // Tells the extension whether its saved token is right, without revealing the token,
+        // and which endpoints this version offers.
         let json = format!(
-            r#"{{"status":"ok","engine":"folio-studio","version":"{}","tokenAccepted":{}}}"#,
+            r#"{{"status":"ok","engine":"folio-studio","version":"{}","tokenAccepted":{},"capabilities":["saveItems","sessions","saveAttachment","updateSession","sessionProgress","checkExisting","proxies","saveSnapshot","collections"]}}"#,
             env!("CARGO_PKG_VERSION"),
             token_ok
         );
@@ -296,64 +540,127 @@ where
             json.len()
         );
         stream.write_all(resp.as_bytes())?;
-        return Ok(empty);
+        return Ok(());
     }
 
-    if method == "POST" && path.starts_with("/connector/saveItems") {
-        // Every check runs on the headers alone, so a caller without the token never gets
-        // its body read or buffered.
-        let refusal = if !has_connector_header || !is_json {
-            // A custom header and a JSON body cannot be sent by a plain web form (CSRF).
-            Some((
-                "400 Bad Request",
-                "Bad request: send JSON with the X-Folio-Connector header",
-            ))
-        } else if !(token_ok || (is_zotero && settings.allow_zotero_connector)) {
-            Some((
-                "401 Unauthorized",
-                "Unauthorized: paste the connector token from Folio Studio Settings into the extension",
-            ))
-        } else if content_length > MAX_BODY {
-            Some((
-                "413 Payload Too Large",
-                "Payload too large: send at most 48 MB per request",
-            ))
-        } else {
-            None
-        };
-        if let Some((status, msg)) = refusal {
-            let resp = format!(
-                "HTTP/1.1 {status}\r\n{cors}Connection: close\r\nContent-Length: {}\r\n\r\n{msg}",
-                msg.len()
-            );
-            stream.write_all(resp.as_bytes())?;
-            close_without_reset(&mut stream);
-            return Ok(empty);
-        }
-        let mut body = vec![0u8; content_length];
-        reader.read_exact(&mut body)?;
-        let Ok(payload) = serde_json::from_slice::<serde_json::Value>(&body) else {
-            let msg = "Bad request: the body is not valid JSON";
-            let resp = format!(
-                "HTTP/1.1 400 Bad Request\r\n{cors}Content-Length: {}\r\n\r\n{msg}",
-                msg.len()
-            );
-            stream.write_all(resp.as_bytes())?;
-            return Ok(empty);
-        };
-        let res = save(&payload)?;
-        let json = serde_json::to_string(&res).unwrap_or_else(|_| "{}".into());
+    let Some((endpoint, body_kind)) = route(&method, &path) else {
+        let resp = format!("HTTP/1.1 404 Not Found\r\n{cors}Content-Length: 9\r\n\r\nNot Found");
+        stream.write_all(resp.as_bytes())?;
+        return Ok(());
+    };
+
+    // Every check runs on the headers alone, so a caller without the token never gets its
+    // body read or buffered.
+    let is_pdf_type = content_type
+        .as_deref()
+        .map(|t| t.to_ascii_lowercase())
+        .is_some_and(|t| {
+            t.starts_with("application/pdf") || t.starts_with("application/octet-stream")
+        });
+    let body_type_ok = match body_kind {
+        BodyKind::Json(_) => is_json || (content_length == 0 && endpoint == "selectedCollection"),
+        BodyKind::Pdf => is_pdf_type,
+        BodyKind::None => true,
+    };
+    let limit = match body_kind {
+        BodyKind::Json(n) => n,
+        BodyKind::Pdf => MAX_CAPTURED_PDF,
+        BodyKind::None => 0,
+    };
+    let refusal = if !has_connector_header || !body_type_ok {
+        // A custom header and a JSON (or PDF) body cannot be sent by a plain web form (CSRF).
+        Some((
+            "400 Bad Request",
+            if body_kind == BodyKind::Pdf {
+                "Bad request: send the PDF bytes with the X-Folio-Connector header"
+            } else {
+                "Bad request: send JSON with the X-Folio-Connector header"
+            },
+        ))
+    } else if !(token_ok
+        || (is_zotero && settings.allow_zotero_connector && zotero_endpoint(endpoint)))
+    {
+        Some((
+            "401 Unauthorized",
+            "Unauthorized: paste the connector token from Folio Studio Settings into the extension",
+        ))
+    } else if content_length > limit {
+        Some((
+            "413 Payload Too Large",
+            if body_kind == BodyKind::Pdf {
+                "Payload too large: a PDF may be at most 36 MB"
+            } else {
+                "Payload too large: send at most 48 MB per request"
+            },
+        ))
+    } else {
+        None
+    };
+    if let Some((status, msg)) = refusal {
         let resp = format!(
-            "HTTP/1.1 201 Created\r\n{cors}Content-Type: application/json\r\nContent-Length: {}\r\n\r\n{json}",
-            json.len()
+            "HTTP/1.1 {status}\r\n{cors}Connection: close\r\nContent-Length: {}\r\n\r\n{msg}",
+            msg.len()
         );
         stream.write_all(resp.as_bytes())?;
-        return Ok(res);
+        close_without_reset(&mut stream);
+        return Ok(());
     }
+    let mut body = vec![0u8; content_length];
+    reader.read_exact(&mut body)?;
 
-    let resp = format!("HTTP/1.1 404 Not Found\r\n{cors}Content-Length: 9\r\n\r\nNot Found");
-    stream.write_all(resp.as_bytes())?;
-    Ok(empty)
+    let reply = if body_kind == BodyKind::Pdf {
+        let meta = metadata
+            .as_deref()
+            .and_then(|m| serde_json::from_str::<serde_json::Value>(m).ok())
+            .filter(|m| m.is_object());
+        match meta {
+            None => Reply::error("400 Bad Request", "METADATA_NOT_PROVIDED"),
+            Some(_) if !looks_like_pdf_head(&body) => Reply::error("400 Bad Request", "NOT_A_PDF"),
+            Some(meta) => {
+                let session = query_param(&path, "sessionID");
+                backend.save_attachment(&meta, session.as_deref(), &body)?
+            }
+        }
+    } else {
+        let payload = if body.is_empty() {
+            Some(serde_json::Value::Object(Default::default()))
+        } else {
+            serde_json::from_slice::<serde_json::Value>(&body).ok()
+        };
+        match payload {
+            None => {
+                let msg = "Bad request: the body is not valid JSON";
+                let resp = format!(
+                    "HTTP/1.1 400 Bad Request\r\n{cors}Content-Length: {}\r\n\r\n{msg}",
+                    msg.len()
+                );
+                stream.write_all(resp.as_bytes())?;
+                return Ok(());
+            }
+            Some(payload) => match endpoint {
+                "saveItems" => backend.save_items(&payload)?,
+                "updateSession" => backend.update_session(&payload)?,
+                "reserveSession" => backend.reserve_session(&payload)?,
+                "sessionProgress" => backend.session_progress(&payload)?,
+                "checkExisting" => backend.check_existing(&payload)?,
+                "proxiesGet" => backend.proxies(None)?,
+                "proxiesSet" => backend.proxies(Some(&payload))?,
+                "selectedCollection" => backend.selected_collection()?,
+                "saveSnapshot" => backend.save_snapshot(&payload)?,
+                "collections" => backend.collections(query_param(&path, "sessionID").as_deref())?,
+                _ => not_offered(),
+            },
+        }
+    };
+    write_reply(&mut stream, &cors, &reply)?;
+    Ok(())
+}
+
+/// True when the first KB of `bytes` holds the `%PDF-` signature.
+pub fn looks_like_pdf_head(bytes: &[u8]) -> bool {
+    bytes[..bytes.len().min(1024)]
+        .windows(5)
+        .any(|w| w == b"%PDF-")
 }
 
 /// Ends a refused request whose body was not read. Closing a socket with unread bytes makes
@@ -399,6 +706,11 @@ struct RequestHead {
     is_zotero: bool,
     token: Option<String>,
     is_json: bool,
+    content_type: Option<String>,
+    /// `X-Metadata` header (JSON naming the session and item of an uploaded PDF).
+    metadata: Option<String>,
+    /// `Authorization: Bearer …` value (accepted by the local API only).
+    bearer: Option<String>,
 }
 
 /// Reads one line of at most `MAX_HEADER_LINE` bytes. `Ok(None)` means the line was too long.
@@ -451,6 +763,9 @@ fn read_request_head<R: BufRead>(
         is_zotero: false,
         token: None,
         is_json: false,
+        content_type: None,
+        metadata: None,
+        bearer: None,
     };
     let mut content_length: Option<usize> = None;
     let mut ended = false;
@@ -495,7 +810,15 @@ fn read_request_head<R: BufRead>(
             }
             "x-folio-token" => head.token = Some(val.to_string()),
             "content-type" => {
-                head.is_json = val.to_ascii_lowercase().starts_with("application/json")
+                head.is_json = val.to_ascii_lowercase().starts_with("application/json");
+                head.content_type = Some(val.to_string());
+            }
+            "x-metadata" => head.metadata = Some(val.to_string()),
+            "authorization" => {
+                head.bearer = val
+                    .strip_prefix("Bearer ")
+                    .or_else(|| val.strip_prefix("bearer "))
+                    .map(|t| t.trim().to_string());
             }
             _ => {}
         }
@@ -603,9 +926,7 @@ pub fn decode_captured_pdf(b64: &str) -> Option<Vec<u8>> {
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(b64.trim())
         .ok()?;
-    let head = &bytes[..bytes.len().min(1024)];
-    let is_pdf = head.windows(5).any(|w| w == b"%PDF-");
-    (is_pdf && bytes.len() <= MAX_CAPTURED_PDF).then_some(bytes)
+    (looks_like_pdf_head(&bytes) && bytes.len() <= MAX_CAPTURED_PDF).then_some(bytes)
 }
 
 #[cfg(test)]

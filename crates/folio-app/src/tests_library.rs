@@ -68,6 +68,42 @@ fn bibtex_import_keeps_citekeys_and_exports_as_ris() {
 }
 
 #[test]
+fn bibtex_import_keeps_case_protection_and_markup_in_every_field() {
+    // Judge J2r3 #5: the stored raw BibTeX is the entry as written, and the item data keeps
+    // the container title's and abstract's markup, not only the title's.
+    let bib = "@article{k, title = {The {DNA} of \\textit{E. coli}},\n\
+               journal = {Annals of {RNA} \\emph{Studies}}, year = {2020},\n\
+               abstract = {About \\textbf{bold} claims}}";
+    let (_dir, mut engine, lib) = engine();
+    let docs = engine
+        .import_bibliography_text(&lib, "rich.bib", bib)
+        .unwrap();
+    let d = &docs[0];
+    assert!(
+        d.bibtex_raw
+            .contains("title = {The {DNA} of \\textit{E. coli}}"),
+        "{}",
+        d.bibtex_raw
+    );
+    assert!(
+        d.bibtex_raw
+            .contains("journal = {Annals of {RNA} \\emph{Studies}}"),
+        "{}",
+        d.bibtex_raw
+    );
+    assert_eq!(
+        d.csl_json["title"],
+        "The <span class=\"nocase\">DNA</span> of <i>E. coli</i>"
+    );
+    assert_eq!(
+        d.csl_json["container-title"],
+        "Annals of <span class=\"nocase\">RNA</span> <i>Studies</i>"
+    );
+    assert_eq!(d.csl_json["abstract"], "About <b>bold</b> claims");
+    assert_eq!(d.title, "The DNA of E. coli");
+}
+
+#[test]
 fn malformed_bibtex_is_reported_and_imports_nothing() {
     let (_dir, mut engine, lib) = engine();
     let res =
@@ -533,6 +569,107 @@ fn a_local_tag_add_is_not_undone_by_an_older_removal_from_another_device() {
 }
 
 #[test]
+fn tagging_and_partial_reading_updates_preserve_the_omitted_native_fields() {
+    let (_dir, mut engine, library) = engine();
+    let doc = engine
+        .create_vanilla_reference(
+            &library,
+            "Synced paper",
+            "Lee, A.",
+            Some(2024),
+            "",
+            None,
+            "",
+        )
+        .unwrap();
+    engine
+        .update_document_meta(&doc.id, "Read", 4, true, &[])
+        .unwrap();
+
+    let tagged = engine
+        .patch_document_reading_meta(&doc.id, None, None, None, &["New tag".into()])
+        .unwrap();
+    assert_eq!(tagged.reading_stage, "Read");
+    assert_eq!(tagged.rating, 4);
+    assert!(tagged.is_favourite);
+    assert!(
+        engine
+            .store()
+            .list_document_tags(&doc.id)
+            .unwrap()
+            .iter()
+            .any(|(name, _, _)| name == "New tag")
+    );
+
+    let rated = engine
+        .patch_document_reading_meta(&doc.id, None, Some(5), None, &[])
+        .unwrap();
+    assert_eq!(rated.reading_stage, "Read");
+    assert_eq!(rated.rating, 5);
+    assert!(rated.is_favourite);
+}
+
+#[test]
+fn manuscript_tags_scope_to_live_ids_and_preserve_metadata_on_retry() {
+    let (_dir, mut engine, library) = engine();
+    let other = engine.create_library("Other library", "").unwrap().id;
+    let create = |engine: &mut StudioEngine, library_id: &str, title: &str| {
+        engine
+            .create_vanilla_reference(library_id, title, "Lee, A.", Some(2024), "", None, "")
+            .unwrap()
+            .id
+    };
+    let paper = create(&mut engine, &library, "Manuscript reference");
+    let foreign = create(&mut engine, &other, "Different library");
+    let trashed = create(&mut engine, &library, "Removed reference");
+    engine.soft_delete_document(&trashed).unwrap();
+    engine
+        .update_document_meta(&paper, "Read", 4, true, &["Theory".into()])
+        .unwrap();
+    let ids = [
+        paper.clone(),
+        foreign.clone(),
+        trashed.clone(),
+        paper.clone(),
+    ];
+
+    for _ in 0..2 {
+        assert_eq!(
+            engine
+                .tag_library_documents(&library, &ids, " cited: thesis ")
+                .unwrap(),
+            std::slice::from_ref(&paper)
+        );
+    }
+    let [row] = engine
+        .read_library_document_summaries(&library, &[&paper])
+        .unwrap()
+        .try_into()
+        .unwrap();
+    let row: HydratedDocSummary = row;
+    assert_eq!(row.document.reading_stage, "Read");
+    assert_eq!(row.document.rating, 4);
+    assert!(row.document.is_favourite);
+    assert_eq!(
+        row.tags
+            .iter()
+            .filter(|(name, _, _)| name == "cited: thesis")
+            .count(),
+        1
+    );
+    assert!(row.tags.iter().any(|(name, _, _)| name == "Theory"));
+    for excluded in [foreign, trashed] {
+        assert!(
+            engine
+                .store()
+                .list_document_tags(&excluded)
+                .unwrap()
+                .is_empty()
+        );
+    }
+}
+
+#[test]
 fn a_downloaded_open_access_file_is_attached_only_when_it_is_a_pdf() {
     let (_dir, mut engine, lib) = engine();
     let doc = engine
@@ -591,4 +728,107 @@ fn a_downloaded_open_access_file_is_attached_only_when_it_is_a_pdf() {
     assert!(e.contains("deleted while the PDF downloaded"), "{e}");
     let still_gone = engine.store().get_document(&gone.id).unwrap().unwrap();
     assert!(still_gone.content_blake3.is_none());
+}
+
+#[test]
+fn document_summaries_only_include_requested_live_records_in_the_library() {
+    let (_dir, mut engine, library) = engine();
+    let other = engine.create_library("Other", "").unwrap().id;
+    let create = |engine: &mut StudioEngine, library_id: &str, title| {
+        engine
+            .create_vanilla_reference(library_id, title, "", None, "", None, "")
+            .unwrap()
+            .id
+    };
+    let paper = create(&mut engine, &library, "Open reader record");
+    let foreign = create(&mut engine, &other, "Paper in another library");
+    let trashed = create(&mut engine, &library, "Trashed record");
+    engine.soft_delete_document(&trashed).unwrap();
+    engine
+        .store()
+        .add_document_tag(&library, &paper, "Archive", TagKind::Manual, 1.0)
+        .unwrap();
+
+    let rows = engine
+        .read_library_document_summaries(&library, &[&paper, &foreign, &paper, "missing", &trashed])
+        .unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].document.id, paper);
+    assert_eq!(rows[0].tags[0].0, "Archive");
+    assert!(
+        engine
+            .read_library_document_summaries(&library, &["one"; 201])
+            .is_err()
+    );
+}
+
+#[test]
+fn library_catalog_reads_past_bootstrap_with_live_scoped_metadata_and_tags() {
+    let (_dir, mut engine, library) = engine();
+    let other = engine.create_library("Another vault", "").unwrap().id;
+    let store = engine.store();
+    let mut old = Document::new_minimal(&library, DocKind::Vanilla, "An archived study");
+    old.added_at_ms = 1;
+    old.authors_display = "Mira Sato".into();
+    old.year = Some(1982);
+    old.doi = Some("10.1234/archived".into());
+    old.csl_json = serde_json::json!({ "type": "book" });
+    store.upsert_document(&old).unwrap();
+    store
+        .add_document_tag(&library, &old.id, "archivemethod", TagKind::Manual, 1.0)
+        .unwrap();
+    store
+        .add_document_tag(&library, &old.id, "topics", TagKind::Auto, 0.5)
+        .unwrap();
+    for n in 0..500 {
+        let mut doc = Document::new_minimal(&library, DocKind::Vanilla, format!("Paper {n}"));
+        doc.added_at_ms = 2;
+        if n == 0 {
+            doc.doi.clone_from(&old.doi);
+        }
+        store.upsert_document(&doc).unwrap();
+    }
+    let foreign = Document::new_minimal(&other, DocKind::Vanilla, "Other vault's paper");
+    store.upsert_document(&foreign).unwrap();
+    let mut deleted = Document::new_minimal(&library, DocKind::Vanilla, "Trashed paper");
+    deleted.deleted_hlc = Some("deleted".into());
+    store.upsert_document(&deleted).unwrap();
+
+    let boot = engine.bootstrap_library_state(Some(&library)).unwrap();
+    assert_eq!(boot.document_count, 501);
+    assert_eq!(boot.documents.len(), 500);
+    assert!(boot.documents.iter().all(|row| row.document.id != old.id));
+
+    let rows = engine.read_library_catalog(&library).unwrap();
+    assert_eq!(rows.len(), 501);
+    assert!(
+        rows.iter()
+            .all(|row| row.document.library_id == library && row.document.deleted_hlc.is_none())
+    );
+    assert!(
+        rows.iter()
+            .zip(boot.documents)
+            .all(|(row, boot)| row.document.id == boot.document.id)
+    );
+    let archived = rows.last().unwrap();
+    assert_eq!(archived.document.id, old.id);
+    assert_eq!(archived.document.authors_display, "Mira Sato");
+    assert_eq!(archived.document.year, Some(1982));
+    assert_eq!(archived.document.csl_json["type"], "book");
+    assert_eq!(
+        archived.tags,
+        vec![
+            ("topics".into(), TagKind::Auto, 0.5),
+            ("archivemethod".into(), TagKind::Manual, 1.0)
+        ]
+    );
+    assert_eq!(
+        engine.read_library_catalog(&other).unwrap()[0].document.id,
+        foreign.id
+    );
+    assert!(engine.read_library_catalog("unknown-vault").is_err());
+    let audit = engine.find_duplicate_clusters(&library).unwrap();
+    assert_eq!(audit.len(), 1);
+    assert_eq!(audit[0].duplicate_id, old.id);
+    assert_eq!(audit[0].primary_title, "Paper 0");
 }

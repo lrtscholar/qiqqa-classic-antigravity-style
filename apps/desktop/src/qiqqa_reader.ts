@@ -28,6 +28,7 @@ import { refreshRightMetadataInPlace, wirePageNavigation, wireRulerAndMinimap } 
 import { wireOcrButton } from './qiqqa_reader_ocr';
 import { updateSearchUiInPlace, wireSearchBox } from './qiqqa_reader_search';
 import { buildReaderLeftSidebar, wireLeftSidebarLinks } from './qiqqa_reader_sidebar';
+import { mountReaderSidePanel } from './reader_side_panel';
 import { wireSubToolbarInPlace, wireToolButtons, wireZoomButtons } from './qiqqa_reader_tools';
 import type { QiqqaReaderCtx, ReaderSession } from './qiqqa_reader_types';
 import { wireReaderCopyProvenance } from './reader_copy';
@@ -203,6 +204,7 @@ export function renderQiqqaReaderView(container: HTMLElement, ctx: QiqqaReaderCt
   wireCompanionAndMiscMenu(rv);
   wireSearchBox(rv);
   wireLeftSidebarLinks(rv);
+  mountReaderSidePanel(rv);
 
   // Wire Hand Drag-to-Pan, Smooth In-Place Ctrl+Wheel Zoom, Multi-Page Text Highlighting, & EPUB Selection
   wireStageLevelInteractions(

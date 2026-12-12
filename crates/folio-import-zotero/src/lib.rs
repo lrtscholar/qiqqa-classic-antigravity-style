@@ -1,23 +1,50 @@
 //! Clean-sheet **Zotero** interoperability crate (strictly MIT/Apache-2.0 — zero AGPL code).
 //!
 //! Supports:
-//! 1. Direct read-only snapshot import from local `zotero.sqlite` (+ `storage/<KEY>/*.pdf|*.epub`
-//!    attachments, item metadata, creators, tags, collections, and Zotero annotations).
+//! 1. Lossless, repeatable import from a local Zotero data directory (`zotero.sqlite`, read from
+//!    a private copy so a running Zotero is never locked or changed, + `storage/`): every field mapped to CSL-JSON with creator roles and full dates,
+//!    citation keys, manual and automatic tags, coloured tags, nested collections, saved searches
+//!    (as smart collections where their conditions translate), child notes (HTML → Markdown),
+//!    PDF annotations, related items, the trash, and a list of the attachments not imported yet.
+//!    Re-importing matches documents by their Zotero item key and updates them in place: only
+//!    values Folio has not changed since the last import are replaced (a per-field hash of the
+//!    imported values is kept in `custom.zoteroHash`), and only real changes are logged as ops.
 //! 2. Two-way **CSL-JSON**, **BibTeX / BibLaTeX**, and **RIS** exchange compatible with
 //!    Zotero, Better BibTeX, JabRef, and browser connector payloads.
+//!
+//! The data layout (table and column names) is public knowledge of Zotero's database; no Zotero
+//! code is used.
 
-use std::collections::HashMap;
-use std::fs;
-use std::path::Path;
+pub mod annotations;
+pub mod csl_map;
+mod files;
+mod import;
+mod merge;
+pub mod note_html;
+mod primary;
+pub mod searches;
+pub mod snapshot;
+#[cfg(test)]
+mod tests;
+
+use std::path::PathBuf;
+use std::sync::Arc;
 
 use folio_citations::{
     ScholarlyReference, export_ris, parse_bibtex_entries, parse_ris, to_csl_json,
 };
-use folio_model::{DocKind, Document, TagKind, new_id, now_ms};
-use folio_store::{BlobCas, StudioStore};
-use rusqlite::{Connection, OpenFlags};
+use folio_model::{DocKind, Document, OpPayload, new_id, now_ms};
+use folio_store::StudioStore;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use thiserror::Error;
+
+pub use files::remove_stale_import_copies;
+pub use import::{
+    PreparedZoteroImport, apply_outcome_locally, import_prepared, import_zotero_directory,
+    prepare_zotero_import,
+};
+pub use searches::SkippedSearch;
 
 #[derive(Debug, Error)]
 pub enum ZoteroImportError {
@@ -31,234 +58,225 @@ pub enum ZoteroImportError {
     Json(#[from] serde_json::Error),
     #[error("io error: {0}")]
     Io(#[from] std::io::Error),
+    /// Zotero's database could not be read as it is (Zotero is running and writing to it, or
+    /// the folder holds no database). The message is for the user as it stands.
+    #[error("{0}")]
+    Unavailable(String),
 }
 
 pub type Result<T> = std::result::Result<T, ZoteroImportError>;
 
+/// How far an import has got, for a progress line.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ZoteroImportProgress {
+    /// "reading" (copying and reading Zotero's database), "files" (copying PDFs and EPUBs),
+    /// "items" (writing records), "done".
+    pub phase: String,
+    pub done: usize,
+    pub total: usize,
+}
+
+/// Called with each progress step (from the importing thread).
+pub type ZoteroProgressFn = Arc<dyn Fn(&ZoteroImportProgress) + Send + Sync>;
+
+/// Options for [`import_zotero_directory`].
+#[derive(Clone, Default)]
+pub struct ZoteroImportOptions {
+    /// Zotero's linked-attachment base directory, for linked files stored relative to it
+    /// (`attachments:` paths). Without it those files are listed but not resolved.
+    pub linked_base_dir: Option<PathBuf>,
+    /// Progress reports (optional).
+    pub progress: Option<ZoteroProgressFn>,
+    /// The user's answers to conflicts of an earlier import ("Use Zotero's version" or "Keep
+    /// Folio's"), applied by this one.
+    pub choices: Vec<ZoteroFieldChoice>,
+}
+
+/// The user's answer to one conflicting field of one item, from the import report.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ZoteroFieldChoice {
+    /// Zotero's library ID of the item.
+    pub library_id: i64,
+    /// Zotero's item key.
+    pub key: String,
+    /// The field's hash key, as in [`ConflictField::fields`].
+    pub field: String,
+    /// True: use Zotero's version. False: keep Folio's (until Zotero changes it again).
+    pub take_zotero: bool,
+}
+
+impl std::fmt::Debug for ZoteroImportOptions {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ZoteroImportOptions")
+            .field("linked_base_dir", &self.linked_base_dir)
+            .field("progress", &self.progress.is_some())
+            .field("choices", &self.choices)
+            .finish()
+    }
+}
+
+/// A Zotero value that changed since the last import while Folio's copy was edited too: Folio's
+/// copy is kept, and the import report lists it.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ImportConflict {
+    /// "item", "note" or "annotation".
+    pub kind: String,
+    pub key: String,
+    pub title: String,
+    /// The fields kept as they are in Folio, as labels (e.g. "title", "abstract", "volume").
+    pub fields: Vec<String>,
+    /// Zotero's library ID of the item (for [`ZoteroFieldChoice`]).
+    #[serde(default)]
+    pub library_id: i64,
+    /// Each kept field with its hash keys and why it was kept.
+    #[serde(default)]
+    pub details: Vec<ConflictField>,
+}
+
+/// One field of an [`ImportConflict`].
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ConflictField {
+    /// Hash keys ("title", "csl.volume", …): what a [`ZoteroFieldChoice`] names.
+    pub fields: Vec<String>,
+    /// For the report.
+    pub label: String,
+    /// "edited" (changed in Folio and in Zotero since the last import) or "no_fingerprint"
+    /// (imported before Folio kept import fingerprints, so who changed it cannot be told).
+    pub reason: String,
+}
+
+/// Something the import left out, and why.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SkippedEntry {
+    /// "item", "attachment", "note", "annotation", "collection".
+    pub kind: String,
+    pub key: String,
+    pub title: String,
+    pub reason: String,
+}
+
+/// Counts for the import report dialog.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ZoteroImportReport {
+    /// New documents.
     pub documents_imported: usize,
+    /// Documents that were already imported (matched by Zotero item key) and were updated.
+    pub documents_updated: usize,
+    /// Documents that were already imported and had nothing new.
+    #[serde(default)]
+    pub documents_unchanged: usize,
+    /// Values changed in Zotero and in Folio since the last import (Folio's copy was kept).
+    #[serde(default)]
+    pub conflicts: Vec<ImportConflict>,
     pub attachments_linked: usize,
+    /// Attachments beyond each item's primary PDF/EPUB (listed in `extra_attachments`).
+    pub extra_attachments: usize,
+    /// Linked files stored relative to Zotero's base directory that could not be resolved.
+    pub unresolved_linked_files: usize,
     pub tags_applied: usize,
-    pub collections_as_tags: usize,
+    pub automatic_tags: usize,
+    pub coloured_tags: usize,
+    pub citation_keys: usize,
+    pub collections_created: usize,
+    pub collections_updated: usize,
+    pub collection_memberships: usize,
+    pub saved_searches_imported: usize,
+    pub saved_searches_skipped: Vec<SkippedSearch>,
+    pub notes_imported: usize,
+    pub annotations_imported: usize,
+    pub annotations_skipped: usize,
+    pub relations_linked: usize,
+    pub items_trashed: usize,
+    pub skipped: Vec<SkippedEntry>,
+    /// `skipped.len()`, kept for older callers.
     pub skipped_items: usize,
 }
 
-/// Imports a local Zotero data directory (`zotero.sqlite` + optional `storage/` directory)
-/// in safe read-only mode so it never locks or mutates a running Zotero client.
-pub fn import_zotero_directory(
-    zotero_dir: impl AsRef<Path>,
-    library_id: &str,
-    store: &StudioStore,
-    cas: &BlobCas,
-) -> Result<ZoteroImportReport> {
-    let dir = zotero_dir.as_ref();
-    let db_path = if dir.is_file() {
-        dir.to_path_buf()
-    } else {
-        dir.join("zotero.sqlite")
-    };
-    let storage_dir = db_path
-        .parent()
-        .map(|p| p.join("storage"))
-        .unwrap_or_else(|| dir.join("storage"));
+/// A child note converted to Markdown. Stored by the desktop app in its notes vault.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ImportedNote {
+    /// Stable id (`zotero-note-<libraryID>-<key>`), so a re-import updates the note.
+    pub id: String,
+    /// The Folio document it belongs to (None for a standalone note).
+    pub doc_id: Option<String>,
+    pub zotero_key: String,
+    pub title: String,
+    pub markdown: String,
+    pub tags: Vec<String>,
+    pub created_at: String,
+    pub updated_at: String,
+}
 
-    let conn = Connection::open_with_flags(&db_path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-    let mut report = ZoteroImportReport::default();
+/// Ink strokes from one Zotero ink annotation.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct InkImport {
+    /// `zotero:<key>`, remembered by the reader so a re-import does not draw it twice.
+    pub key: String,
+    pub page: u32,
+    pub strokes: Vec<Value>,
+}
 
-    // 1. Load item metadata field values (title, date, DOI, publicationTitle, abstractNote, ISBN).
-    let mut fields_by_item: HashMap<i64, HashMap<String, String>> = HashMap::new();
-    {
-        let mut stmt = conn.prepare(
-            "SELECT id.itemID, f.fieldName, idv.value
-             FROM itemData id
-             JOIN fields f ON f.fieldID = id.fieldID
-             JOIN itemDataValues idv ON idv.valueID = id.valueID",
-        )?;
-        let rows = stmt.query_map([], |r| {
-            Ok((
-                r.get::<_, i64>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, String>(2)?,
-            ))
-        })?;
-        for r in rows {
-            let (item_id, name, val) = r?;
-            fields_by_item.entry(item_id).or_default().insert(name, val);
-        }
-    }
+/// One document's annotations in the reader's stored shapes (`folio_qiqqa_doc_extra_v5`).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct DocAnnotations {
+    pub doc_id: String,
+    pub highlights: Vec<Value>,
+    pub boxes: Vec<Value>,
+    pub ink: Vec<InkImport>,
+}
 
-    // 2. Load creators per item.
-    let mut creators_by_item: HashMap<i64, Vec<String>> = HashMap::new();
-    if let Ok(mut stmt) = conn.prepare(
-        "SELECT ic.itemID, c.firstName, c.lastName
-         FROM itemCreators ic
-         JOIN creators c ON c.creatorID = ic.creatorID
-         ORDER BY ic.itemID, ic.orderIndex ASC",
-    ) && let Ok(rows) = stmt.query_map([], |r| {
-        Ok((
-            r.get::<_, i64>(0)?,
-            r.get::<_, Option<String>>(1)?.unwrap_or_default(),
-            r.get::<_, Option<String>>(2)?.unwrap_or_default(),
-        ))
-    }) {
-        for r in rows.flatten() {
-            let name = if r.1.trim().is_empty() {
-                r.2.trim().to_string()
-            } else {
-                format!("{}, {}", r.2.trim(), r.1.trim())
-            };
-            if !name.is_empty() {
-                creators_by_item.entry(r.0).or_default().push(name);
-            }
-        }
-    }
+/// An attachment that is not imported yet (only each item's primary PDF/EPUB is), with where its
+/// file is, so it can be attached later.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ExtraAttachment {
+    pub doc_id: String,
+    pub item_key: String,
+    pub attachment_key: String,
+    pub title: String,
+    /// imported_file, imported_url, linked_file, linked_url, embedded_image.
+    pub link_mode: String,
+    pub content_type: String,
+    /// The path as Zotero stores it (`storage:…`, `attachments:…` or absolute).
+    pub stored_path: String,
+    /// The file's full path when it could be worked out.
+    pub resolved_path: Option<String>,
+    pub file_exists: bool,
+    pub url: String,
+}
 
-    // 3. Load tags per item.
-    let mut tags_by_item: HashMap<i64, Vec<String>> = HashMap::new();
-    if let Ok(mut stmt) = conn.prepare(
-        "SELECT it.itemID, t.name
-         FROM itemTags it
-         JOIN tags t ON t.tagID = it.tagID",
-    ) && let Ok(rows) = stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))
-    {
-        for r in rows.flatten() {
-            tags_by_item.entry(r.0).or_default().push(r.1);
-        }
-    }
+/// A coloured tag (position 1–9).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct TagColor {
+    pub name: String,
+    pub color: String,
+    pub position: usize,
+}
 
-    // 4. Load collections as hierarchical tag prefixes (`collection:<name>`).
-    let mut cols_by_item: HashMap<i64, Vec<String>> = HashMap::new();
-    if let Ok(mut stmt) = conn.prepare(
-        "SELECT ci.itemID, c.collectionName
-         FROM collectionItems ci
-         JOIN collections c ON c.collectionID = ci.collectionID",
-    ) && let Ok(rows) = stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))
-    {
-        for r in rows.flatten() {
-            cols_by_item.entry(r.0).or_default().push(r.1);
-        }
-    }
-
-    // 5. Load attachments keyed by parentItemID -> (attachment_key, path, content_type).
-    let mut attachments_by_parent: HashMap<i64, Vec<(String, String, String)>> = HashMap::new();
-    if let Ok(mut stmt) = conn.prepare(
-        "SELECT ia.parentItemID, i.key, COALESCE(ia.path, ''), COALESCE(ia.contentType, '')
-         FROM itemAttachments ia
-         JOIN items i ON i.itemID = ia.itemID
-         WHERE ia.parentItemID IS NOT NULL",
-    ) && let Ok(rows) = stmt.query_map([], |r| {
-        Ok((
-            r.get::<_, i64>(0)?,
-            r.get::<_, String>(1)?,
-            r.get::<_, String>(2)?,
-            r.get::<_, String>(3)?,
-        ))
-    }) {
-        for r in rows.flatten() {
-            attachments_by_parent
-                .entry(r.0)
-                .or_default()
-                .push((r.1, r.2, r.3));
-        }
-    }
-
-    // 6. Iterate regular (non-attachment, non-note, non-deleted) top-level items.
-    let mut stmt = conn.prepare(
-        "SELECT i.itemID, i.key, it.typeName
-         FROM items i
-         JOIN itemTypes it ON it.itemTypeID = i.itemTypeID
-         LEFT JOIN deletedItems d ON d.itemID = i.itemID
-         WHERE d.itemID IS NULL
-           AND it.typeName NOT IN ('attachment', 'note', 'annotation')",
-    )?;
-    let items: Vec<(i64, String, String)> = stmt
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
-        .collect::<std::result::Result<_, _>>()?;
-
-    for (item_id, zotero_key, type_name) in items {
-        let fields = fields_by_item.get(&item_id);
-        let title = fields
-            .and_then(|f| f.get("title"))
-            .cloned()
-            .unwrap_or_else(|| format!("Zotero Item {zotero_key}"));
-
-        let mut doc = Document::new_minimal(library_id, DocKind::Vanilla, title);
-        doc.authors_display = creators_by_item
-            .get(&item_id)
-            .map(|c| c.join("; "))
-            .unwrap_or_default();
-        if let Some(f) = fields {
-            doc.venue = f
-                .get("publicationTitle")
-                .or_else(|| f.get("proceedingsTitle"))
-                .or_else(|| f.get("publisher"))
-                .cloned()
-                .unwrap_or_default();
-            doc.doi = f.get("DOI").cloned();
-            doc.isbn = f.get("ISBN").cloned();
-            doc.abstract_text = f.get("abstractNote").cloned().unwrap_or_default();
-            if let Some(date_s) = f.get("date") {
-                doc.year = extract_year(date_s);
-            }
-        }
-        doc.csl_json = serde_json::json!({
-            "id": zotero_key,
-            "type": map_zotero_type_to_csl(&type_name),
-            "title": doc.title,
-            "DOI": doc.doi,
-        });
-
-        // Attach local PDF or EPUB file if stored under `storage/<KEY>/`.
-        if let Some(atts) = attachments_by_parent.get(&item_id) {
-            for (att_key, raw_path, content_type) in atts {
-                let rel = raw_path.strip_prefix("storage:").unwrap_or(raw_path);
-                let candidate = storage_dir.join(att_key).join(rel);
-                if candidate.is_file() {
-                    let ext = candidate
-                        .extension()
-                        .and_then(|e| e.to_str())
-                        .unwrap_or("")
-                        .to_ascii_lowercase();
-                    let kind_opt = if ext == "pdf" || content_type.contains("pdf") {
-                        Some((DocKind::Pdf, "pdf"))
-                    } else if ext == "epub" || content_type.contains("epub") {
-                        Some((DocKind::EpubReflow, "epub"))
-                    } else {
-                        None
-                    };
-                    if let Some((kind, cas_ext)) = kind_opt {
-                        let bytes = fs::read(&candidate)?;
-                        let (hash, _) = cas.put_bytes(&bytes, cas_ext)?;
-                        doc.doc_kind = kind;
-                        doc.content_blake3 = Some(hash);
-                        doc.file_size_bytes = bytes.len() as u64;
-                        report.attachments_linked += 1;
-                        break;
-                    }
-                }
-            }
-        }
-
-        store.upsert_document(&doc)?;
-        report.documents_imported += 1;
-
-        if let Some(tags) = tags_by_item.get(&item_id) {
-            for tag in tags {
-                store.add_document_tag(library_id, &doc.id, tag, TagKind::Manual, 1.0)?;
-                report.tags_applied += 1;
-            }
-        }
-        if let Some(cols) = cols_by_item.get(&item_id) {
-            for col in cols {
-                let col_tag = format!("collection:{col}");
-                store.add_document_tag(library_id, &doc.id, &col_tag, TagKind::Manual, 1.0)?;
-                report.collections_as_tags += 1;
-            }
-        }
-    }
-
-    Ok(report)
+/// Everything an import produced. The documents and tags are already in the store; the rest is
+/// applied by the caller: `ops` go through the op-log (collections, memberships, relations,
+/// documents and tags for sync), `trash_*` are moved to the trash, and the notes, annotations,
+/// coloured tags and smart collections are stored by the desktop app.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ZoteroImportOutcome {
+    pub report: ZoteroImportReport,
+    pub notes: Vec<ImportedNote>,
+    pub annotations: Vec<DocAnnotations>,
+    pub tag_colors: Vec<TagColor>,
+    /// Folio smart collections (`SmartLibraryCollection` JSON).
+    pub smart_collections: Vec<Value>,
+    pub extra_attachments: Vec<ExtraAttachment>,
+    pub linked_base_dir: Option<String>,
+    /// Where the attachments list was saved as JSON (set by the app after the import).
+    pub attachments_sidecar_path: Option<String>,
+    /// The optional automatic list could not be written; its entries remain in this outcome.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attachments_sidecar_error: Option<String>,
+    #[serde(skip)]
+    pub ops: Vec<OpPayload>,
+    #[serde(skip)]
+    pub trash_doc_ids: Vec<String>,
+    #[serde(skip)]
+    pub trash_collection_ids: Vec<String>,
 }
 
 /// Imports references from a Zotero/JabRef BibTeX, RIS, or ScholarlyReference JSON string into `StudioStore`.
@@ -326,95 +344,4 @@ pub fn export_documents_ris(docs: &[Document]) -> String {
         })
         .collect();
     export_ris(&refs)
-}
-
-fn extract_year(date_str: &str) -> Option<i32> {
-    let bytes = date_str.as_bytes();
-    for win in bytes.windows(4) {
-        if win.iter().all(|b| b.is_ascii_digit())
-            && let Ok(s) = std::str::from_utf8(win)
-            && let Ok(y) = s.parse::<i32>()
-            && (1450..=2150).contains(&y)
-        {
-            return Some(y);
-        }
-    }
-    None
-}
-
-fn map_zotero_type_to_csl(t: &str) -> &'static str {
-    match t {
-        "journalArticle" => "article-journal",
-        "conferencePaper" => "paper-conference",
-        "book" => "book",
-        "bookSection" => "chapter",
-        "thesis" => "thesis",
-        "preprint" => "article",
-        _ => "document",
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn imports_synthetic_zotero_sqlite_with_pdf_and_collections() {
-        let dir = tempfile::tempdir().unwrap();
-        let zdb = dir.path().join("zotero.sqlite");
-        let conn = Connection::open(&zdb).unwrap();
-        conn.execute_batch(
-            "CREATE TABLE itemTypes (itemTypeID INTEGER PRIMARY KEY, typeName TEXT);
-             CREATE TABLE items (itemID INTEGER PRIMARY KEY, itemTypeID INTEGER, key TEXT);
-             CREATE TABLE deletedItems (itemID INTEGER PRIMARY KEY);
-             CREATE TABLE fields (fieldID INTEGER PRIMARY KEY, fieldName TEXT);
-             CREATE TABLE itemDataValues (valueID INTEGER PRIMARY KEY, value TEXT);
-             CREATE TABLE itemData (itemID INTEGER, fieldID INTEGER, valueID INTEGER);
-             CREATE TABLE creators (creatorID INTEGER PRIMARY KEY, firstName TEXT, lastName TEXT);
-             CREATE TABLE itemCreators (itemID INTEGER, creatorID INTEGER, orderIndex INTEGER);
-             CREATE TABLE tags (tagID INTEGER PRIMARY KEY, name TEXT);
-             CREATE TABLE itemTags (itemID INTEGER, tagID INTEGER);
-             CREATE TABLE collections (collectionID INTEGER PRIMARY KEY, collectionName TEXT);
-             CREATE TABLE collectionItems (collectionID INTEGER, itemID INTEGER);
-             CREATE TABLE itemAttachments (itemID INTEGER PRIMARY KEY, parentItemID INTEGER, path TEXT, contentType TEXT);
-
-             INSERT INTO itemTypes VALUES (1, 'journalArticle'), (2, 'attachment');
-             INSERT INTO items VALUES (10, 1, 'ABCD1234'), (11, 2, 'ATTKEY99');
-             INSERT INTO fields VALUES (1, 'title'), (2, 'date'), (3, 'DOI');
-             INSERT INTO itemDataValues VALUES (1, 'Active Learning for Systematic Reviews'), (2, '2025-05-01'), (3, '10.1000/zot.1');
-             INSERT INTO itemData VALUES (10, 1, 1), (10, 2, 2), (10, 3, 3);
-             INSERT INTO creators VALUES (1, 'Rens', 'van de Schoot');
-             INSERT INTO itemCreators VALUES (10, 1, 0);
-             INSERT INTO tags VALUES (1, 'systematic-review');
-             INSERT INTO itemTags VALUES (10, 1);
-             INSERT INTO collections VALUES (1, 'Screening Papers');
-             INSERT INTO collectionItems VALUES (1, 10);
-             INSERT INTO itemAttachments VALUES (11, 10, 'storage:paper.pdf', 'application/pdf');",
-        )
-        .unwrap();
-        drop(conn);
-
-        let att_dir = dir.path().join("storage").join("ATTKEY99");
-        fs::create_dir_all(&att_dir).unwrap();
-        fs::write(att_dir.join("paper.pdf"), b"%PDF-1.7 zotero test bytes").unwrap();
-
-        let store = StudioStore::open_in_memory().unwrap();
-        let cas = BlobCas::open(dir.path().join("folio_lib")).unwrap();
-        let report = import_zotero_directory(dir.path(), "lib-z", &store, &cas).unwrap();
-        assert_eq!(report.documents_imported, 1);
-        assert_eq!(report.attachments_linked, 1);
-        assert_eq!(report.tags_applied, 1);
-        assert_eq!(report.collections_as_tags, 1);
-
-        let page = store
-            .query_documents_keyset(&folio_model::LibraryQuery {
-                library_id: "lib-z".into(),
-                limit: 10,
-                ..Default::default()
-            })
-            .unwrap();
-        assert_eq!(page.rows.len(), 1);
-        assert_eq!(page.rows[0].doc_kind, DocKind::Pdf);
-        assert_eq!(page.rows[0].year, Some(2025));
-    }
 }

@@ -2,7 +2,7 @@
 
 import { type DocRecord } from './bridge';
 import { escapeHtml } from './html_util';
-import { openPopupMenuAt, QIQQA_READING_STAGES } from './qiqqa_widgets_core';
+import { openPopupMenuAt, QIQQA_READING_STAGES, type PopupMenuEntry } from './qiqqa_widgets_core';
 
 // ============================================================================
 // MultipleDocumentsSelectedPanel (1-for-1 when 2+ docs checked in Library)
@@ -159,7 +159,8 @@ export function openLibraryCatalogContextMenu(
   x: number,
   y: number,
   doc: DocRecord,
-  act: CatalogContextActions
+  act: CatalogContextActions,
+  organise: PopupMenuEntry[] = []
 ) {
   openPopupMenuAt(x, y, [
     { kind: 'header', label: 'Open' },
@@ -184,6 +185,7 @@ export function openLibraryCatalogContextMenu(
     { kind: 'header', label: 'OCR, Recall & Edit' },
     { label: 'Reindex & Force OCR (English)', iconName: 'search', onClick: () => act.onReindexOcr(doc) },
     { label: 'Create FSRS Flashcard from paper', iconName: 'cards', onClick: () => act.onCreateFsrsCard(doc) },
-    { label: 'Delete from library', iconName: 'trash', onClick: () => act.onDelete(doc) },
+    ...(organise.length ? [{ kind: 'separator' as const }, { kind: 'header' as const, label: 'Organise' }, ...organise] : []),
+    { label: 'Move to trash', iconName: 'trash', onClick: () => act.onDelete(doc) },
   ]);
 }

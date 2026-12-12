@@ -1,20 +1,19 @@
+import { findCitationKey, type CitationKeyRecord } from './citation_keys';
+
 /** Shared logic for "link two papers as citing → cited": resolve what the user typed to a real library record. */
-export interface CitationKeyDoc {
-  id: string;
-  citekey: string;
+export interface CitationKeyDoc extends CitationKeyRecord {
   doi?: string | null;
   title: string;
 }
 
 /** Finds the library record a typed citekey or DOI names; null when the library has no such record. */
 export function resolveCitationKey<T extends CitationKeyDoc>(docs: T[], typed: string): T | null {
-  const q = typed.trim().replace(/^@/, '').replace(/^https?:\/\/(dx\.)?doi\.org\//i, '').toLowerCase();
+  const q = typed.trim().replace(/^@/, '').replace(/^https?:\/\/(dx\.)?doi\.org\//i, '');
   if (!q) return null;
-  return (
-    docs.find((d) => d.citekey.toLowerCase() === q) ??
-    docs.find((d) => (d.doi ?? '').trim().toLowerCase() === q) ??
-    null
-  );
+  const match = findCitationKey(docs, q, true);
+  if (match.doc !== null) return match.doc;
+  if ('ambiguous' in match) return null;
+  return docs.find((d) => (d.doi ?? '').trim().toLowerCase() === q.toLowerCase()) ?? null;
 }
 
 /** Checks both ends of a manual citation link and explains any problem in plain words. */

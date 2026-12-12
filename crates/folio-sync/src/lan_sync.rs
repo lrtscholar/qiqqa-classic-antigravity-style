@@ -297,6 +297,12 @@ pub fn sync_with_lan_peer(
             wanted.push((hash, ext.to_string()));
         }
     }
+    // Extra stored attachments and web snapshots travel the same way as primary files.
+    for (hash, ext) in store.attachment_blob_keys(library_id)? {
+        if !wanted.iter().any(|(h, e)| *h == hash && *e == ext) {
+            wanted.push((hash, ext));
+        }
+    }
     for (hash, ext) in &wanted {
         // Hashes come from synced records, so a peer could plant a path here; skip those.
         if !is_valid_blob_key(hash, ext) || cas.blob_path(hash, ext).is_file() {

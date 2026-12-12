@@ -8,6 +8,7 @@
 // - Right CollapsibleRegion (300px): DocumentMetadataControlsPanel (Properties | Annotations | Preview)
 //   OR MultipleDocumentsSelectedPanel when 2+ documents are checked!
 import { DOC_IDS_MIME } from './drag_mime';
+import { quickCopyDragData, warmQuickCopyDrag } from './quick_copy_drag';
 import type { DocRecord, ExpeditionThemeDto, GroundedExcerptDto, LibraryRecord } from './bridge';
 import {
   loadSmartCollections,
@@ -40,11 +41,36 @@ import { openCitekeyPatternNow, openRenamedExportNow, wireLibraryParityFeatures 
 import type { ParsedBibRecord } from './bib_formats';
 import type { MergePlan } from './library_dupes_core';
 import { html, rawHtml, setHtml } from './html_util';
+import type { LibraryScope } from './library_collections';
+import { pushConnectorHints } from './connector_hints';
+import { loadColoredTags, loadLibraryModelPrefs, toggleColoredTagPlan } from './library_model_prefs';
+import {
+  openAddToCollectionDialog,
+  renderLibraryTreeHtml,
+  scopeLabel,
+  scopePredicate,
+  wireLibraryTree,
+  type LibraryModelActions,
+} from './library_tree_ui';
+import { mountTrashView } from './library_trash_ui';
+import { mountItemPaneExtras, openRelatePicker, openTagColorDialog } from './library_item_pane';
+import { attachmentMenuItems } from './attachments_ui';
+import { openItemEditor } from './item_editor_ui';
+import { itemOf } from './csl_item';
+import { removeDocsFromCollection, getCollection } from './library_collections';
+import { advancedContext, advancedPredicate, openAdvancedSearchDialog } from './adv_search_ui';
+import { compileToQuery, describeGroup, newGroup, normalizeGroup, parseQueryToGroup } from './adv_search_core';
+import { decorateFullTextRows, mountQuickSearchStatus, quickSearchOptions, scheduleQuickSearch, wireQuickSearch } from './quick_search_ui';
+import { withFullTextDocuments } from './fulltext_search';
+import { isZoteroLayout } from './zotero_layout_core';
+import { mountZoteroItemPane, renderZoteroLibraryFrame, type ZoteroFrameOpts } from './zotero_layout_ui';
 
 export interface QiqqaLibraryCtx {
   isNovice: boolean;
   activeLibrary: LibraryRecord | undefined;
   allDocs: DocRecord[];
+  catalogLoad?: 'loading' | 'ready' | 'error' | null;
+  onRetryCatalog?: () => void;
   selectedDocId: string;
   searchQuery: string;
   filters: LibraryFilterState;
@@ -93,6 +119,10 @@ export interface QiqqaLibraryCtx {
   onOpenSynthesisMatrix?: () => void;
   onOpenDiscourseLedger?: () => void;
   onOpenBibLinter?: () => void;
+  /** Create Bibliography dialog for these papers (label describes them). */
+  onCreateBibliography?: (docs: DocRecord[], label: string) => void;
+  /** Scan a LaTeX .aux / .tex or Markdown manuscript for citekeys. */
+  onScanManuscript?: () => void;
   onOpenJournalsTab?: () => void;
   onOpenShelf3dTab?: () => void;
   onOpenCpuAiTab?: () => void;
@@ -111,21 +141,51 @@ export interface QiqqaLibraryCtx {
   onAttachFileToVanilla: (doc: DocRecord) => void;
   onAutoFindBibtex: (doc: DocRecord) => void;
   onToast: (msg: string) => void;
+  /** Opens the item at the library's OpenURL resolver (Library lookup). */
+  onLibraryLookup?: (doc: DocRecord) => void;
 
   // Right-click context menu delegation
   catalogActions: CatalogContextActions;
+  /** Collections, special views, trash, retraction check and item data (main_library_model.ts). */
+  libraryModel: LibraryModelActions;
+  /** Papers in the trash (for the collections pane count). */
+  trashCount: number;
 }
 
 export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibraryCtx) {
   const f = ctx.filters;
+  const lm = ctx.libraryModel;
+  const modelPrefs = loadLibraryModelPrefs();
+  const scope: LibraryScope = f.scope ?? { kind: 'library' };
+  if (scope.kind === 'collection' && !getCollection(scope.id)) f.scope = { kind: 'library' };
+  pushConnectorHints(f.scope?.kind === 'collection' ? f.scope.id : null, ctx.activeLibrary?.id);
+  const setScope = (next: LibraryScope) => {
+    f.scope = next;
+    f.tableWindow = null;
+    if (next.kind === 'trash') void lm.refreshTrash().then(ctx.onRerender);
+    ctx.onRerender();
+  };
   const smartCols = loadSmartCollections();
-  const rows = applyLibraryFilters(
+  const inScope = scopePredicate(f.scope, modelPrefs, lm);
+  const search = quickSearchOptions(ctx.searchQuery, ctx.activeLibrary?.id, ctx.onRerender);
+  const docs = withFullTextDocuments(ctx.allDocs, search.result);
+  if (docs !== ctx.allDocs) ctx = { ...ctx, allDocs: docs };
+  const mountSearchResults = (host: HTMLElement) => {
+    if (!search.result) return;
+    decorateFullTextRows(host, search.result.hits, ctx.onOpenDocTab);
+    mountQuickSearchStatus(host, search.result, ctx.allDocs, { rerender: ctx.onRerender, onToast: ctx.onToast });
+  };
+  let rows = applyLibraryFilters(
     ctx.allDocs,
     ctx.searchQuery,
     f,
     ctx.getExtra,
-    ctx.themes
-  );
+    ctx.themes,
+    search
+  ).filter((r) => !inScope || inScope(r.doc));
+  const advCtx = advancedContext(ctx.getExtra, lm.notesCount);
+  const advPred = advancedPredicate(f.advanced, advCtx);
+  if (advPred) rows = rows.filter(({ doc }) => advPred(doc));
   const filteredDocs = rows.map((r) => r.doc);
   const sel =
     filteredDocs.find((d) => d.id === ctx.selectedDocId) ??
@@ -137,7 +197,9 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
   const checkedDocs = ctx.allDocs.filter((d) => checkedSet.has(d.id));
 
   const activeFilterParts: string[] = [];
+  if (f.scope && f.scope.kind !== 'library' && f.scope.kind !== 'trash') activeFilterParts.push(`In ${scopeLabel(f.scope)}`);
   if (ctx.searchQuery.trim()) activeFilterParts.push(`Query "${ctx.searchQuery.trim()}"`);
+  if (advPred && f.advanced) activeFilterParts.push(`Conditions: ${describeGroup(f.advanced)}`);
   for (const [k, v] of Object.entries(f.facets)) {
     if (v.selected.length > 0) {
       activeFilterParts.push(
@@ -146,6 +208,8 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
     }
   }
 
+  const duplicateIds = lm.duplicateIds();
+  const duplicateCount = ctx.allDocs.filter((doc) => duplicateIds.has(doc.id)).length;
   const missingBibCount = ctx.allDocs.filter((d) => !d.citekey || !d.year).length;
 
   const sideTabs: { id: FilterExplorerTab; label: string }[] = [
@@ -159,21 +223,36 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
     { id: 'rating', label: 'Rating' },
     { id: 'theme', label: 'Theme' },
     { id: 'type', label: 'Type' },
-  ];
-  renderLibraryScreenFrame({ activeFilterParts, container, ctx });
-  const centerCatalogHtml = renderLibraryCatalogHtml({ activeFilterParts, checkedSet, ctx, f, missingBibCount, rows, sel, smartCols, view: loadLibraryViewPrefs() });
-
+  ].filter((t) => modelPrefs.showAutomaticTags || t.id !== 'autotags') as { id: FilterExplorerTab; label: string }[];
   let rightVisibleTabs: ('properties' | 'annotations' | 'preview')[] = [
     'properties',
     'annotations',
     'preview',
   ];
+  // The optional Zotero-familiar layout draws its own panes; the wiring below is shared.
+  const zotero = isZoteroLayout();
+  const zoteroOpts: ZoteroFrameOpts = {
+    ctx, f, rows, sel, checkedSet, setScope, lm, filteredDocs,
+    duplicateCount,
+    mountTrash: (host) => mountTrashView(host, lm, setScope),
+  };
+  if (zotero) {
+    renderZoteroLibraryFrame(container, zoteroOpts);
+    const center = container.querySelector<HTMLElement>('#lc-catalog-zone');
+    if (center && f.scope?.kind !== 'trash') mountSearchResults(center);
+  } else {
+  renderLibraryScreenFrame({ activeFilterParts, container, ctx });
+  const centerCatalogHtml = renderLibraryCatalogHtml({ activeFilterParts, checkedSet, ctx, f, missingBibCount, rows, sel, smartCols, view: loadLibraryViewPrefs() });
   const stageRoot = container.querySelector<HTMLElement>('#lc-adaptive-stage')!;
   mountAdaptiveSidebarStage(stageRoot, {
     viewKind: 'library',
     onLayoutMutated: ctx.onRerender,
     mountCenter: (centerHost) => {
-      centerHost.innerHTML = centerCatalogHtml;
+      if (f.scope?.kind === 'trash') mountTrashView(centerHost, lm, setScope);
+      else {
+        centerHost.innerHTML = centerCatalogHtml;
+        mountSearchResults(centerHost.querySelector<HTMLElement>('#lc-catalog-zone') ?? centerHost);
+      }
     },
     sidebars: [
       {
@@ -205,9 +284,22 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
               ${renderActiveFilterTabHtml(f, ctx)}
             </div>`;
           setHtml(bodyHost, html`
-            <div class="is-2eda1da side-tabbed-layout">
-              ${stripOnRight ? rawHtml(explorerHtml + stripHtml) : rawHtml(stripHtml + explorerHtml)}
+            <div class="lm-left-col">
+              <div class="lm-tree-host" id="lm-tree-host">${renderLibraryTreeHtml({ scope: f.scope, docs: ctx.allDocs, trashCount: ctx.trashCount, duplicateCount, lastRead: lm.lastRead })}</div>
+              <div class="is-2eda1da side-tabbed-layout">
+                ${stripOnRight ? rawHtml(explorerHtml + stripHtml) : rawHtml(stripHtml + explorerHtml)}
+              </div>
             </div>`);
+          wireLibraryTree(bodyHost.querySelector<HTMLElement>('#lm-tree-host')!, {
+            act: lm,
+            scope: f.scope,
+            setScope,
+            checkedDocs: () => ctx.allDocs.filter((d) => f.checkedDocIds.includes(d.id)),
+            docsInView: () => filteredDocs,
+            findDocs: (ids) => ctx.allDocs.filter((d) => ids.includes(d.id)),
+            allDocs: () => ctx.allDocs,
+            openTagColors: () => openTagColorDialog(Array.from(new Set(ctx.allDocs.flatMap((d) => d.tags))).sort(), ctx.onRerender),
+          });
         },
       },
       {
@@ -227,13 +319,14 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
             ],
             cfg
           ).map((s) => s.id as 'properties' | 'annotations' | 'preview');
-          setHtml(bodyHost, html`<div class="is-5839f64" id="lc-right-meta-host"></div>`);
+          setHtml(bodyHost, html`<div class="lm-right-col"><div id="lm-item-pane-host" class="lm-item-pane-host"></div><div class="is-5839f64" id="lc-right-meta-host"></div></div>`);
           const rightHost = bodyHost.querySelector<HTMLElement>('#lc-right-meta-host')!;
           mountRightInspector(rightHost, sel);
         },
       },
     ],
   });
+  }
 
   function mountRightInspector(rightHost: HTMLElement | null, targetDoc: DocRecord | null) {
     if (!rightHost) return;
@@ -251,6 +344,22 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
         ctx.onRerender();
       });
     } else {
+      const paneHost = rightHost.parentElement?.querySelector<HTMLElement>('#lm-item-pane-host');
+      if (paneHost) {
+        if (targetDoc) {
+          mountItemPaneExtras(paneHost, {
+            doc: targetDoc,
+            allDocs: ctx.allDocs,
+            extra: ctx.getExtra(targetDoc),
+            act: lm,
+            setScope,
+            selectDoc: (id) => {
+              ctx.onSelectDoc(id, true);
+              ctx.onRerender();
+            },
+          });
+        } else setHtml(paneHost, html``);
+      }
       renderDocumentMetadataControlsPanel(rightHost, targetDoc, f.metaPanel, {
         getExtra: ctx.getExtra,
         marginNotes: ctx.marginNotes,
@@ -278,7 +387,8 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
       el.classList.toggle('selected', el.dataset.catId === id);
     });
     ctx.onSelectDoc(id, true);
-    mountRightInspector(container.querySelector<HTMLElement>('#lc-right-meta-host'), doc);
+    if (zotero) mountZoteroItemPane(container, doc, zoteroOpts);
+    else mountRightInspector(container.querySelector<HTMLElement>('#lc-right-meta-host'), doc);
   };
 
   const openBibExchangeNow = () => {
@@ -305,11 +415,17 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
     btn.addEventListener('click', () => {
       const sc = smartCols.find((x) => x.id === btn.dataset.lcSmart);
       if (!sc) return;
+      // A saved search runs over the whole library.
+      f.scope = { kind: 'library' };
       for (const k of Object.keys(f.facets) as Exclude<FilterExplorerTab, 'sort'>[]) {
         f.facets[k].selected = [];
         f.facets[k].negate = false;
       }
       if (sc.facets) applySavedFacets(sc, f);
+      // Conditions the query language cannot express are applied as a filter.
+      const adv = normalizeGroup(sc.advanced);
+      const advancedQuery = adv ? compileToQuery(adv) : null;
+      f.advanced = adv && advancedQuery === null ? adv : undefined;
       if (sc.minYear) {
         const yrs = Array.from(
           new Set(
@@ -339,7 +455,7 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
         f.checkedDocIds = Array.from(annotIds);
         ctx.onToast(`Checked ${annotIds.size} annotated documents in library`);
       }
-      ctx.onSearchChange(sc.query || '');
+      ctx.onSearchChange(advancedQuery ?? (sc.query || ''));
       ctx.onRerender();
     })
   );
@@ -351,6 +467,7 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
       id: `sc-${Date.now()}`,
       name: `🔖 ${(q || activeFilterParts.join(' · ')).slice(0, 22)}`,
       ...captureSmartView(q, f),
+      ...(f.advanced ? { advanced: f.advanced } : {}),
     });
     saveSmartCollections(cols);
     ctx.onToast(`Saved smart collection "${q || activeFilterParts.join(' · ')}" (search and filters).`);
@@ -383,14 +500,18 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
       qInput.parentElement?.appendChild(dl);
     }
   }
-  qInput?.addEventListener('input', (e) => {
-    if ((e as InputEvent).isComposing) return;
-    const val = qInput.value;
-    const selStart = qInput.selectionStart ?? val.length;
-    const selEnd = qInput.selectionEnd ?? val.length;
+  // The list refreshes once typing rests, so a large library never slows the keyboard down.
+  const applySearch = (val: string) => {
+    const live = document.getElementById('lc-quick-search') as HTMLInputElement | null;
+    const hadFocus = document.activeElement === live;
+    const selStart = live?.selectionStart ?? val.length;
+    const selEnd = live?.selectionEnd ?? val.length;
+    const typed = live?.value ?? val;
     ctx.onSearchChange(val);
     const nextInp = document.getElementById('lc-quick-search') as HTMLInputElement | null;
-    if (nextInp && document.activeElement !== nextInp) {
+    if (nextInp && hadFocus && document.activeElement !== nextInp) {
+      // Keep what was typed while the list refreshed.
+      if (nextInp.value !== typed) nextInp.value = typed;
       nextInp.focus();
       try {
         nextInp.setSelectionRange(selStart, selEnd);
@@ -398,9 +519,16 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
         // ignore
       }
     }
+    if (nextInp && typed !== val) scheduleQuickSearch(typed, applySearch);
+  };
+  qInput?.addEventListener('input', (e) => {
+    if ((e as InputEvent).isComposing) return;
+    scheduleQuickSearch(qInput.value, applySearch);
   });
+  wireQuickSearch(container, ctx.onRerender);
   qInput?.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') {
+      if (qInput.value !== ctx.searchQuery) scheduleQuickSearch(qInput.value, applySearch, true);
       recordSearchHistory(qInput.value);
       ctx.onRunGroundedQa(qInput.value);
     } else if (e.key === 'ArrowDown' && filteredDocs.length > 0) {
@@ -414,11 +542,40 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
     if (qInput?.value) recordSearchHistory(qInput.value);
     ctx.onRunGroundedQa(qInput?.value);
   });
+  container.querySelector('#lc-adv-search')?.addEventListener('click', () => {
+    // Start from the conditions in force, else from the words in the search box.
+    const initial = f.advanced ?? parseQueryToGroup(ctx.searchQuery) ?? newGroup();
+    openAdvancedSearchDialog({
+      initial,
+      docs: ctx.allDocs,
+      ctx: advCtx,
+      smartCollections: loadSmartCollections(),
+      onSearch: (group) => {
+        const q = compileToQuery(group);
+        f.scope = { kind: 'library' };
+        f.advanced = q === null ? group : undefined;
+        ctx.onSearchChange(q ?? '');
+      },
+      onSave: (name, group, replaceId) => {
+        const q = compileToQuery(group);
+        const cols = loadSmartCollections();
+        const entry = { id: replaceId ?? `sc-${Date.now()}`, name, query: q ?? '', advanced: group };
+        const next = replaceId ? cols.map((c) => (c.id === replaceId ? entry : c)) : [...cols, entry];
+        saveSmartCollections(next);
+        f.advanced = q === null ? group : undefined;
+        ctx.onToast(`${replaceId ? 'Updated' : 'Saved'} the search "${name}". It is listed under saved searches.`);
+        ctx.onSearchChange(q ?? '');
+      },
+      onToast: ctx.onToast,
+    });
+  });
   container.querySelector('#lc-search-help')?.addEventListener('click', () =>
     openLuceneSearchHelpModal((q) => ctx.onRunGroundedQa(q))
   );
 
   const resetAll = () => {
+    f.scope = { kind: 'library' };
+    f.advanced = undefined;
     for (const k of Object.keys(f.facets) as Exclude<FilterExplorerTab, 'sort'>[]) {
       f.facets[k].selected = [];
       f.facets[k].negate = false;
@@ -499,20 +656,38 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
     // Rows drag onto a canvas board, a note or any drop target that reads DOC_IDS_MIME; a checked
     // row carries every checked document.
     rowEl.draggable = true;
+    const dragIds = () => (checkedSet.has(id) && f.checkedDocIds.length > 1 ? [...f.checkedDocIds] : [id]);
+    // Formatting runs ahead of the drag so a drop into a word processor gets the bibliography.
+    rowEl.addEventListener('pointerdown', () => warmQuickCopyDrag(dragIds()));
     rowEl.addEventListener('dragstart', (ev) => {
       if (!ev.dataTransfer) return;
       removeHoverPopup();
-      const ids = checkedSet.has(id) && f.checkedDocIds.length > 1 ? [...f.checkedDocIds] : [id];
+      const ids = dragIds();
       const keys = ids.map((x) => ctx.allDocs.find((d) => d.id === x)).filter((d) => d !== undefined).map((d) => `[[@${d.citekey || d.id}]]`);
       ev.dataTransfer.setData(DOC_IDS_MIME, JSON.stringify(ids));
       ev.dataTransfer.setData('text/plain', keys.join(' '));
+      const formatted = quickCopyDragData(ids);
+      if (formatted) ev.dataTransfer.setData('text/html', formatted.html);
       ev.dataTransfer.effectAllowed = 'copy';
     });
     rowEl.addEventListener('contextmenu', (ev) => {
       ev.preventDefault();
       removeHoverPopup();
       selectRowInPlace(id);
-      openLibraryCatalogContextMenu(ev.clientX, ev.clientY, doc, ctx.catalogActions);
+      const targets = checkedSet.has(id) && f.checkedDocIds.length > 1 ? ctx.allDocs.filter((d) => checkedSet.has(d.id)) : [doc];
+      const many = targets.length > 1 ? ` (${targets.length})` : '';
+      const inCol = f.scope?.kind === 'collection' ? getCollection(f.scope.id) : undefined;
+      openLibraryCatalogContextMenu(ev.clientX, ev.clientY, doc, ctx.catalogActions, [
+        { label: `Add to collection…${many}`, iconName: 'plus', onClick: () => openAddToCollectionDialog(targets, lm) },
+        ...(inCol
+          ? [{ label: `Remove from "${inCol.name}"${many}`, onClick: () => void removeDocsFromCollection(inCol.id, targets.map((d) => d.id)).then((n) => n !== null && ctx.onRerender()) }]
+          : []),
+        { label: `Relate to…${many}`, onClick: () => openRelatePicker(targets, ctx.allDocs, lm) },
+        { label: 'Edit item data…', onClick: () => openItemEditor(doc, itemOf(doc, ctx.getExtra(doc)), (next) => lm.saveItem(doc, next)) },
+        { label: `Check for retractions${many}`, onClick: () => void lm.checkRetractions(targets) },
+        ...attachmentMenuItems(targets),
+        ...(ctx.onLibraryLookup ? [{ label: 'Library lookup (OpenURL)', iconName: 'globe' as const, onClick: () => ctx.onLibraryLookup?.(doc) }] : []),
+      ]);
     });
 
     rowEl.addEventListener('mouseenter', (ev) => {
@@ -577,11 +752,28 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
     })
   );
 
+  if (ctx.catalogLoad === 'loading' || ctx.catalogLoad === 'error') {
+    const center = container.querySelector('#lc-catalog-zone');
+    const banner = document.createElement('div');
+    banner.className = 'q-sample-library-note';
+    setHtml(banner, ctx.catalogLoad === 'loading'
+      ? html`<span role="status">Loading the rest of the library…</span>`
+      : html`<span role="status">The full library could not be loaded. Results may be incomplete.</span>
+          <button class="aug-small-btn" type="button">Retry library load</button>`);
+    banner.querySelector('button')?.addEventListener('click', () => ctx.onRetryCatalog?.());
+    center?.prepend(banner);
+  }
+
   /** Scrolls a row into view; in a windowed table an off-window row is rendered first. */
   function revealRow(id: string) {
     const el = container.querySelector<HTMLElement>(`[data-cat-id="${CSS.escape(id)}"]`);
     if (el) {
       el.scrollIntoView({ block: 'nearest' });
+      return;
+    }
+    if (container.querySelector('.q-cat-card-page')) {
+      ctx.onRerender();
+      document.getElementById('lc-catalog-zone')?.focus({ preventScroll: true });
       return;
     }
     if (container.querySelector('table[data-lib-window]')) {
@@ -623,6 +815,15 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
     revealRow(nextDoc.id);
   }
   wireTableWindow();
+  container.querySelectorAll<HTMLButtonElement>('[data-lc-card-page]').forEach((button) => {
+    button.addEventListener('click', () => {
+      const doc = filteredDocs[Number(button.dataset.lcCardPage)];
+      if (!doc) return;
+      selectRowInPlace(doc.id);
+      ctx.onRerender();
+      document.getElementById('lc-catalog-zone')?.focus({ preventScroll: true });
+    });
+  });
   wireLibraryParityFeatures({
     container,
     ctx,
@@ -639,13 +840,23 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
 
   // Keyboard navigation in catalog: ArrowUp/ArrowDown select rows, Enter opens paper, Ctrl+A selects all
   container.querySelector<HTMLElement>('#lc-catalog-zone')?.addEventListener('keydown', (e) => {
-    const tgtTag = (e.target as HTMLElement | null)?.tagName;
-    if (tgtTag === 'INPUT' || tgtTag === 'TEXTAREA' || tgtTag === 'SELECT') return;
+    if (e.defaultPrevented || (e.target instanceof Element &&
+      e.target.closest('button, input, textarea, select, a[href], [contenteditable="true"]'))) return;
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') {
       e.preventDefault();
       f.checkedDocIds = filteredDocs.map((d) => d.id);
       ctx.onToast(`Selected all ${filteredDocs.length} documents in view`);
       ctx.onRerender();
+      return;
+    }
+    // Keys 1–9 add or remove the coloured tag at that position on the checked (or selected) papers.
+    if (!e.ctrlKey && !e.metaKey && !e.altKey && /^[1-9]$/.test(e.key)) {
+      const targets = f.checkedDocIds.length ? ctx.allDocs.filter((d) => f.checkedDocIds.includes(d.id)) : currentSelDoc ? [currentSelDoc] : [];
+      const plan = toggleColoredTagPlan(Number(e.key), loadColoredTags(), targets.map((d) => d.tags));
+      if (plan) {
+        e.preventDefault();
+        lm.setTag(targets, plan.tag, plan.add);
+      }
       return;
     }
     if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && filteredDocs.length > 0) {

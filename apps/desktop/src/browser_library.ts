@@ -9,12 +9,15 @@ import {
   browserStorageAvailable,
   loadStoredDocs,
   mergeRestoredDocs,
+  purgeStoredTrash,
   requestPersistentStorage,
+  setStoredTrashState,
   saveStoredDocs,
   idsDeletedByThisTab,
   toStoredDoc,
 } from './browser_library_store';
 import { SEED_DOCUMENTS } from './data';
+import { browserTrashDocs, setBrowserTrash, takeFromBrowserTrash } from './library_trash';
 
 const SEED_IDS = new Set(SEED_DOCUMENTS.map((d) => d.id));
 const CHECK_EVERY_MS = 5000;
@@ -44,8 +47,19 @@ function fingerprintOf(docs: DocRecord[]): string {
   return JSON.stringify(docs.map((d) => toStoredDoc(d, false)));
 }
 
+/** What this browser keeps: the user's records plus the ones in the trash (until deleted for good). */
+function persistedDocs(): DocRecord[] {
+  return [...userDocs(), ...userDocs(browserTrashDocs())];
+}
+
 function fingerprint(): string {
-  return fingerprintOf(userDocs());
+  return fingerprintOf(persistedDocs());
+}
+
+/** Splits stored records into live ones and trashed ones (the trash keeps the latter). */
+function splitTrashed(docs: DocRecord[]): DocRecord[] {
+  setBrowserTrash(docs.filter((d) => typeof d.trashed_at_ms === 'number'));
+  return docs.filter((d) => typeof d.trashed_at_ms !== 'number');
 }
 
 export async function startBrowserLibrary(): Promise<void> {
@@ -57,14 +71,14 @@ export async function startBrowserLibrary(): Promise<void> {
   }
   try {
     const { docs, skipped } = await loadStoredDocs();
-    state.docs = mergeRestoredDocs(state.docs, docs as DocRecord[]);
+    state.docs = mergeRestoredDocs(state.docs, splitTrashed(docs as DocRecord[]));
     // Only what the browser actually holds counts as saved: a file dropped while the library was
     // still loading is in state.docs but not stored, so the fingerprint must not include it.
     const storedIds = new Set(docs.map((d) => d.id));
     knownIds = storedIds;
     restored = true;
     status = 'ready';
-    lastFingerprint = fingerprintOf(userDocs().filter((d) => storedIds.has(d.id)));
+    lastFingerprint = fingerprintOf(persistedDocs().filter((d) => storedIds.has(d.id)));
     saveBrowserLibraryIfChanged();
     if (docs.length || skipped) {
       setToast(
@@ -99,7 +113,10 @@ async function refreshFromOtherTab(deleted: string[]): Promise<void> {
     const hadUnsaved = fingerprint() !== lastFingerprint;
     const gone = new Set(deleted);
     const before = state.docs.length;
-    state.docs = mergeRestoredDocs(state.docs.filter((d) => !gone.has(d.id)), docs as DocRecord[]);
+    state.docs = mergeRestoredDocs(state.docs.filter((d) => !gone.has(d.id)), splitTrashed(docs as DocRecord[])).filter((d) => typeof d.trashed_at_ms !== 'number');
+    // A record the other tab moved to the trash leaves this tab's live list too.
+    const trashed = new Set(browserTrashDocs().map((d) => d.id));
+    state.docs = state.docs.filter((d) => !trashed.has(d.id));
     for (const d of docs) knownIds.add(d.id);
     for (const id of gone) knownIds.delete(id);
     // Keep unsaved edits of this tab pending; otherwise the merged list is what the browser holds.
@@ -128,19 +145,101 @@ function notSavedReason(): string {
   return 'the saved library is still loading';
 }
 
+type BrowserTrashStateResult = { saved: true; count: number; purged: number } | Extract<BrowserSaveResult, { saved: false }>;
+
+/** Saves the requested move before changing the visible library or Trash. */
+export function setBrowserLibraryTrash(ids: readonly string[], deletedAtMs: number | null): Promise<BrowserTrashStateResult> {
+  if (saving) return saving.then(() => setBrowserLibraryTrash(ids, deletedAtMs));
+  const requested = new Set(ids);
+  const source = deletedAtMs === null ? browserTrashDocs() : state.docs;
+  const candidates = source.filter((doc) => requested.has(doc.id));
+  const stored = restored ? candidates.filter((doc) => !SEED_IDS.has(doc.id)) : [];
+  const sessionOnly = candidates.filter((doc) => !restored || SEED_IDS.has(doc.id));
+  const update = ({ changedDocs, purged }: { changedDocs: DocRecord[]; purged: string[] }): BrowserTrashStateResult => {
+    const unchanged = fingerprint() === lastFingerprint;
+    const session = sessionOnly.map(({ trashed_at_ms: prior, ...doc }) =>
+      deletedAtMs === null ? doc : { ...doc, trashed_at_ms: prior ?? deletedAtMs });
+    const updated = [...changedDocs, ...session];
+    const gone = new Set([...updated.map((doc) => doc.id), ...purged]);
+    takeFromBrowserTrash([...gone]);
+    state.docs = state.docs.filter((doc) => !gone.has(doc.id));
+    if (deletedAtMs === null) state.docs = [...updated, ...state.docs];
+    else setBrowserTrash([...updated, ...browserTrashDocs()]);
+    for (const doc of changedDocs) knownIds.add(doc.id);
+    for (const id of purged) knownIds.delete(id);
+    if (unchanged) lastFingerprint = fingerprint();
+    if (changedDocs.length) channel?.postMessage({ deleted: [] });
+    return { saved: true, count: updated.length, purged: purged.length };
+  };
+  if (!stored.length) return Promise.resolve(update({ changedDocs: [], purged: [] }));
+
+  const run = setStoredTrashState(stored, deletedAtMs).then(
+    update,
+    (err: unknown): BrowserTrashStateResult => ({
+      saved: false,
+      reason: err instanceof Error ? err.message : String(err),
+    }),
+  ).finally(() => {
+    saving = null;
+  });
+  saving = run.then(() => undefined);
+  return run;
+}
+
+type BrowserPurgeResult = { saved: true; ids: string[] } | Extract<BrowserSaveResult, { saved: false }>;
+
+/** Commits a permanent deletion of records and primary PDFs before publishing it in this tab. */
+export function purgeBrowserLibraryTrash(ids: readonly string[]): Promise<BrowserPurgeResult> {
+  if (!restored) return Promise.resolve({ saved: false, reason: notSavedReason() });
+  if (saving) return saving.then(() => purgeBrowserLibraryTrash(ids));
+
+  const requested = new Set(ids);
+  const live = new Set(state.docs.map((d) => d.id));
+  const purged = browserTrashDocs().filter((d) => requested.has(d.id) && !live.has(d.id)).map((d) => d.id);
+  if (!purged.length) return Promise.resolve({ saved: true, ids: [] });
+
+  const run = purgeStoredTrash(purged)
+    .then(
+      (): BrowserPurgeResult => {
+        const unchanged = fingerprint() === lastFingerprint;
+        takeFromBrowserTrash(purged);
+        for (const id of purged) knownIds.delete(id);
+        if (unchanged) lastFingerprint = fingerprint();
+        channel?.postMessage({ deleted: purged });
+        return { saved: true, ids: purged };
+      },
+      (err: unknown): BrowserPurgeResult => ({
+        saved: false,
+        reason: err instanceof Error ? err.message : String(err),
+      }),
+    )
+    .finally(() => {
+      saving = null;
+    });
+  saving = run.then(() => undefined);
+  return run;
+}
+
 /** Saves now and says whether it worked, so callers never claim a save that did not happen. */
 export function saveBrowserLibraryNow(): Promise<BrowserSaveResult> {
   if (!restored) return Promise.resolve({ saved: false, reason: notSavedReason() });
   // A save is running: wait for it, then save again so this caller's changes are included.
   if (saving) return saving.then(() => saveBrowserLibraryNow());
-  const docs = userDocs();
+  const docs = persistedDocs();
   const current = new Set(docs.map((d) => d.id));
   const deleted = idsDeletedByThisTab(knownIds, current);
   const snapshot = fingerprint();
   const run: Promise<BrowserSaveResult> = saveStoredDocs(docs, deleted)
-    .then(async (written): Promise<BrowserSaveResult> => {
+    .then(async ({ written, purged }): Promise<BrowserSaveResult> => {
       // Edits made while saving leave the fingerprint stale, so the next check saves them.
       const unchanged = fingerprint() === snapshot;
+      if (purged.length) {
+        const retired = new Set(purged);
+        takeFromBrowserTrash(purged);
+        state.docs = state.docs.filter((d) => !retired.has(d.id));
+        for (const id of purged) current.delete(id);
+        shell.renderApp();
+      }
       for (const id of written) {
         const d = state.docs.find((x) => x.id === id);
         if (d) d.browserStoredPdf = true;

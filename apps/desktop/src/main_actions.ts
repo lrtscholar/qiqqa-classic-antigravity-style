@@ -35,7 +35,8 @@ import { insertTextIntoWordModelAtCursor } from './office_panes';
 import type { DockLocation } from './qiqqa_dock_layout';
 import { queryCrossrefCandidates } from './qiqqa_incite_sniffer_config';
 import type { ScholarlySniffCandidate } from './qiqqa_incite_sniffer_config';
-import { formatDocBibtex } from './qiqqa_widgets';
+import { exportDocs } from './csl_items_core';
+import { describeDesktopError } from './desktop_step';
 import { describeImport, importBibliographyFiles, importParsedRecords } from './library_import';
 import { openIdentifierLookupDialog } from './identifier_lookup_ui';
 import { findBrowserDuplicateClusters } from './main_library_actions';
@@ -56,9 +57,15 @@ export async function handleCreateLibrary(defaultDesc = 'Local Portable Qiqqa Va
       description: defaultDesc,
     }, setToast);
     if (created) {
-      await shell.hydrateFromNativeDesktop(false, created.id);
-      shell.openToolMdiTab('library');
-      setToast(`Created & switched to library "${created.title}"`);
+      const switched = await shell.hydrateFromNativeDesktop(false, created.id);
+      if (switched && state.activeLibraryId === created.id) {
+        shell.openToolMdiTab('library');
+        setToast(`Created & switched to library "${created.title}"`);
+      } else {
+        if (!state.libraries.some((library) => library.id === created.id)) state.libraries.push(created);
+        setToast(`Created library "${created.title}". Select it in Home to open it.`);
+        shell.renderApp();
+      }
     }
   } else {
     const lib: LibraryRecord = {
@@ -199,15 +206,14 @@ export async function handleExportBibOrRis(format: 'bib' | 'ris') {
     if (!bytes.ok) return;
     setToast(`Exported ${format.toUpperCase()} (${bytes.value} bytes) to ${outPath}`);
   } else {
-    const text = state.docs
-      .map((d) =>
-        format === 'bib'
-          ? formatDocBibtex(d, shell.getDocExtra(d))
-          : `TY  - JOUR\nTI  - ${d.title}\nAU  - ${d.authors_display}\nPY  - ${d.year ?? ''}\nER  -`
-      )
-      .join('\n\n');
-    triggerBrowserDownload(`qiqqa-library.${format}`, new TextEncoder().encode(text), 'text/plain');
-    setToast(`Exported ${format.toUpperCase()} for ${state.docs.length} documents`);
+    try {
+      const items = state.docs.map((doc) => ({ doc, extra: shell.getDocExtra(doc) }));
+      const text = exportDocs(items, format === 'bib' ? 'bibtex' : 'ris');
+      triggerBrowserDownload(`qiqqa-library.${format}`, new TextEncoder().encode(text), 'text/plain');
+      setToast(`Exported ${format.toUpperCase()} for ${items.length} documents`);
+    } catch (error) {
+      setToast(`Could not export the ${format.toUpperCase()} file: ${describeDesktopError(error)}`);
+    }
   }
 }
 
@@ -318,34 +324,18 @@ export async function handleImportQiqqa() {
   );
 }
 
-export async function handleImportZotero() {
-  if (!isTauriRuntime()) {
-    setToast('Zotero directory importer runs natively inside Tauri Desktop');
-    return;
-  }
-  const dir = await pickNativeFolder('Select Zotero Data Directory (zotero.sqlite + storage/)');
-  if (!dir) return;
-  const rep = await desktopStep<{ items_imported: number }>(
-    'import_zotero_local',
-    { zoteroDir: dir, libraryId: state.activeLibraryId },
-    'import the Zotero library',
-    setToast
-  );
-  if (!rep.ok) return;
-  await shell.hydrateFromNativeDesktop(true);
-  shell.openToolMdiTab('library');
-  setToast(`Imported ${rep.value.items_imported} Zotero reference${rep.value.items_imported === 1 ? '' : 's'}.`);
-}
+export { handleImportZotero } from './main_zotero_import';
 
 export async function handleRunDuplicateAudit() {
   if (isTauriRuntime()) {
+    const libraryId = state.activeLibraryId;
     const clusters = await desktopStep<DuplicateClusterDto[]>(
       'find_duplicate_clusters',
-      { libraryId: state.activeLibraryId },
+      { libraryId },
       'run the duplicate check',
       setToast
     );
-    if (!clusters.ok) return;
+    if (!clusters.ok || state.activeLibraryId !== libraryId) return;
     state.duplicateClusters = clusters.value;
   } else {
     state.duplicateClusters = findBrowserDuplicateClusters();
