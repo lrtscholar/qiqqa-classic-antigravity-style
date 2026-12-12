@@ -141,6 +141,41 @@ test('a partial tag uses only a vetoing fingerprint through peer restart, deleti
   }
 });
 
+test('a draft cut cannot authorize its literal reference or advance a queue before or after native deletion', async () => {
+  const { initial, receipts } = library();
+  const { output, saved } = await first(initial);
+  const cut = selectedOutput('Unpublished draft [@ye2022stochastic]');
+  const native = reserveOutput(cut, true)!;
+  assert.equal(receipts().length, 2);
+  for (const candidate of [output.text, cut.text]) unlinked(candidate, reloadClipStack());
+  assert.equal(await advanceQueueCopy(output), undefined);
+  assert.equal(deviceQueueMatches(saved), false);
+  assert.doesNotMatch(JSON.stringify(receipts()), /Unpublished|ye2022stochastic|peer-B/);
+  assert.equal(native.confirm(), true);
+  assert.equal(await confirmQueueCopy(cut, saved.queue!.receipt), true);
+  assert.equal(receipts().length, 1);
+  const after = reloadClipStack();
+  assert.equal(after.queue?.index, 0);
+  assert.equal(after.queue?.receipt?.confirmed, false);
+  unlinked(cut.text, after);
+  assert.equal(await advanceQueueCopy(output), undefined);
+});
+
+test('a refused draft cut leaves the confirmed value and its queue permission intact', async () => {
+  const { initial, receipts, fault } = library();
+  const { output, saved } = await first(initial);
+  const previous = receipts();
+  for (const mode of ['silent', 'quota']) {
+    fault.writes = mode;
+    assert.equal(reserveOutput(selectedOutput('New draft'), true), undefined);
+    assert.deepEqual(receipts(), previous);
+    assert.equal(deviceQueueMatches(saved), true);
+    const match = new StackOutputs().match(output.text, reloadClipStack())!;
+    assert.equal(match.clips[0].sourceLibraryId, 'peer-B');
+    assert.equal(match.queue?.receipt?.revision, output.queue?.receipt?.revision);
+  }
+});
+
 test('a manual replacement with identical text cannot grant the peer queue a link or a step', async () => {
   const { initial } = library(true);
   const { output, saved } = await first(initial);
