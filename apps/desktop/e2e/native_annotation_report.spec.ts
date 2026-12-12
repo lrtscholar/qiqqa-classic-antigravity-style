@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
 import type { NativeDocDetailPayload } from '../src/bridge';
-import { details, layer, nativePdfPair, originalText, underline } from './browser_primary_fixture';
+import { details, layer, nativePdfPair, originalText, papers, underline } from './browser_primary_fixture';
 import { boot, clickToolbarButton, expect, runPaletteAction, test } from './fixtures';
 
 const longQuote = 'At the final visit, '.repeat(6) + 'the study found no significant difference at twelve months.';
@@ -148,10 +148,70 @@ test('a synced deletion disappears from all fresh exports and a restored receipt
   expect(removed.documents[0].highlights).toMatchObject([{ nativeAnnotation: { id: 'peer' } }]);
   expect(JSON.stringify(removed)).not.toContain(originalText);
   expect((await details(page, id)).highlights).toMatchObject([{ nativeAnnotation: { id: 'mark-0' } }]);
+  await papers(page);
+  await page.locator('[data-rp-section=annotations]').click();
+  await expect(page.locator('.rs-papers-passage')).toHaveText([longQuote, 'Synced peer note']);
   await page.evaluate(() => sessionStorage.removeItem('deleted-marks'));
+  await page.locator('[data-rp-section=annotations]').click();
+  await expect(page.locator('.rs-papers-passage')).toHaveText([originalText, longQuote, 'Synced peer note']);
   await generate(page, id);
   await expect(page.getByText('Highlights (2):', { exact: true })).toBeVisible();
   expect((await exported(page, 'text')).split(originalText)).toHaveLength(2);
+  expect(pageErrors).toEqual([]);
+});
+
+test('cold Papers retries a vault read and captures a verified peer comment separately from the passage', async ({ page, pageErrors }) => {
+  const { id, pdfId } = await nativePdfPair(page);
+  await boot(page);
+  await expect(page.locator('#status-toast')).toContainText('Vault hydrated');
+  await vault(page, 'normal');
+  await page.evaluate(() => sessionStorage.setItem('reject-read', 'yes'));
+  await papers(page);
+  await page.locator('[data-rp-section=annotations]').click();
+  await expect(page.locator('[data-rp-detail] [role=alert]')).toContainText('Could not verify');
+  await expect(page.locator('[data-rp-capture]')).toHaveCount(0);
+  await page.evaluate(() => sessionStorage.removeItem('reject-read'));
+  await page.getByRole('button', { name: 'Retry loading annotations' }).click();
+  await expect(page.locator('.rs-papers-passage')).toHaveText([longQuote, 'Synced peer note']);
+  await page.locator('.rs-papers-source').filter({ hasText: 'Synced peer note' }).locator('[data-rp-capture]').click();
+  const form = page.locator('#rs-editor form');
+  await expect(form.locator('[name=text]')).toHaveValue('Synced peer note');
+  await expect(form.locator('[name=page]')).toHaveValue('1');
+  await form.getByRole('button', { name: 'Save evidence' }).click();
+  await expect(form).toHaveCount(0);
+  const saved = await page.evaluate(() =>
+    JSON.parse(localStorage.getItem('folio_research_projects_v1')!).libraries[0].projects[0].evidence);
+  expect(saved).toMatchObject([{ docId: id, text: 'Synced peer note', page: 1, kind: 'Highlight comment', pdfId }]);
+  expect((await details(page, id))?.highlights ?? []).toEqual([]);
+  expect(pageErrors).toEqual([]);
+});
+
+test('Papers rechecks a vault passage on Capture and again before saving the evidence', async ({ page, pageErrors }) => {
+  await nativePdfPair(page);
+  await boot(page);
+  await expect(page.locator('#status-toast')).toContainText('Vault hydrated');
+  await vault(page, 'normal');
+  await papers(page);
+  await page.locator('[data-rp-section=annotations]').click();
+  const capture = page.locator('.rs-papers-source').filter({ hasText: longQuote }).locator('[data-rp-capture]');
+  await expect(capture).toBeVisible();
+  await page.evaluate(() => sessionStorage.setItem('peer-removed', 'yes'));
+  await capture.click();
+  await expect(page.locator('#status-toast')).toContainText('Could not verify this saved annotation');
+  await expect(page.locator('.rs-papers-empty')).toContainText('No notes or highlights');
+  const form = page.locator('#rs-editor form');
+  await expect(form).toHaveCount(0);
+  await page.evaluate(() => sessionStorage.removeItem('peer-removed'));
+  await page.locator('[data-rp-section=annotations]').click();
+  await capture.click();
+  await expect(form.locator('[name=text]')).toHaveValue(longQuote);
+  await form.locator('[name=interpretation]').fill('Keep this analysis intact.');
+  await page.evaluate(() => sessionStorage.setItem('peer-removed', 'yes'));
+  await form.getByRole('button', { name: 'Save evidence' }).click();
+  await expect(form.locator('[data-rs-error]')).toContainText('Could not verify this saved annotation');
+  await expect(form.locator('[name=interpretation]')).toHaveValue('Keep this analysis intact.');
+  expect(await page.evaluate(() =>
+    JSON.parse(localStorage.getItem('folio_research_projects_v1') || '{}').libraries?.[0]?.projects?.[0]?.evidence ?? [])).toEqual([]);
   expect(pageErrors).toEqual([]);
 });
 

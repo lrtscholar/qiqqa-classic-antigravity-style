@@ -10,6 +10,7 @@ import {
   type PaperEntry, type PaperMatch, type PaperMatrixCell, type PaperSource,
 } from './research_papers_core';
 import type { DocExtraUserMeta } from './qiqqa_doc_extra';
+import type { ReportHighlight } from './reader_annotation_changes';
 import type { SynthesisMatrixPersistedState } from './synthesis_matrix';
 
 export type PaperSection = 'overview' | 'annotations' | 'matrix';
@@ -25,7 +26,8 @@ interface PaperSheet {
 export function inspectPaper(
   match: PaperMatch,
   extra?: DocExtraUserMeta,
-  matrix?: SynthesisMatrixPersistedState
+  matrix?: SynthesisMatrixPersistedState,
+  verified?: ReportHighlight[]
 ): PaperSheet {
   const doc = match.entry.doc;
   const byColumn = new Map<string, PaperMatrixCell[]>();
@@ -37,7 +39,7 @@ export function inspectPaper(
   return {
     entry: match.entry,
     reasons: match.reasons,
-    annotations: extra ? annotationSources(doc, extra) : [],
+    annotations: extra ? annotationSources(doc, extra, verified) : [],
     matrix: byColumn,
   };
 }
@@ -49,6 +51,7 @@ interface DetailOptions {
   comparing: boolean;
   section: PaperSection;
   sourcePage: number;
+  annotationStatus?: 'loading' | 'failed';
   register: (source: PaperSource) => number;
 }
 
@@ -174,16 +177,21 @@ function sourcePager(page: number, total: number, unit: string): SafeHtml {
 }
 
 function annotations(options: DetailOptions): SafeHtml {
+  if (options.annotationStatus === 'loading') return html`<p role="status">Loading saved annotations…</p>`;
   const count = Math.max(...options.sheets.map((s) => s.annotations.length));
   const page = Math.max(0, Math.min(options.sourcePage, Math.ceil(count / SOURCES_PER_PAGE) - 1));
   const start = page * SOURCES_PER_PAGE;
   return html`
+    ${options.annotationStatus === 'failed' && html`<div role="alert">
+      Could not verify the saved annotations. Your local drafts are unchanged.
+      <button type="button" class="rs-button" data-rp-retry>Retry loading annotations</button>
+    </div>`}
     ${sourcePager(page, count, options.sheets.length > 1 ? 'annotation rows' : 'annotations')}
     <div class="rs-papers-pair">
       ${options.sheets.map((sheet) => sourceColumn(options, sheet, html`<div>
         ${sheet.annotations.length > start
           ? sheet.annotations.slice(start, start + SOURCES_PER_PAGE).map((source) => sourceCard(sheet, source, options.register))
-          : html`<p class="rs-papers-empty">${sheet.annotations.length ? 'No more annotations.' : 'No notes or highlights saved for this paper.'}</p>`}
+          : !options.annotationStatus && html`<p class="rs-papers-empty">${sheet.annotations.length ? 'No more annotations.' : 'No notes or highlights saved for this paper.'}</p>`}
       </div>`))}
     </div>`;
 }

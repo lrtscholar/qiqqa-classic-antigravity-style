@@ -83,6 +83,7 @@ export interface ResearchStudioOptions {
   libraryTitle: string;
   docs: DocRecord[];
   getExtra: (doc: DocRecord) => DocExtraUserMeta;
+  readAnnotations?: (doc: DocRecord) => Promise<import('./reader_annotation_changes').ReportHighlight[] | undefined>;
   section: ResearchSection;
   initialDocId?: string;
   incomingPapers?: string[];
