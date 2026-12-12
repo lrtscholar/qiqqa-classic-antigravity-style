@@ -24,7 +24,6 @@ import {
   renameLinkedFile,
   restoreAttachment,
   setAttachmentPrimaryDesktop,
-  setAttachmentPrimaryInBrowser,
   showAttachmentFile,
   trashAttachment,
   type AttachmentRecord,
@@ -101,6 +100,7 @@ async function addFiles(doc: DocRecord, linked: boolean): Promise<void> {
       if (doc.doc_kind === 'vanilla' && /\.pdf$/i.test(f.name) && n === 0) {
         doc.doc_kind = 'pdf';
         doc.localPdfBytes = bytes;
+        doc.browserPdfName = f.name;
         doc.browserStoredPdf = false;
         if (await h.persistDoc(doc)) {
           nameNewPrimaryFile(doc);
@@ -126,7 +126,7 @@ async function openAttachment(doc: DocRecord, a: AttachmentRecord): Promise<void
   }
   const bytes = await readAttachmentBytes(a);
   if (!bytes.ok) return host().toast(`Could not read the file: ${bytes.error}`);
-  triggerBrowserDownload(a.file_name || `${a.title}.${a.ext}`, bytes.value, a.mime || 'application/octet-stream');
+  triggerBrowserDownload(a.browserPrimaryName || a.file_name || `${a.title}.${a.ext}`, bytes.value, a.mime || 'application/octet-stream');
 }
 
 function openRenameDialog(doc: DocRecord, a: AttachmentRecord | null): void {
@@ -134,7 +134,7 @@ function openRenameDialog(doc: DocRecord, a: AttachmentRecord | null): void {
   const ex = h.getExtra(doc);
   const ext = a ? a.ext : doc.doc_kind.startsWith('epub') ? 'epub' : 'pdf';
   let title = a ? a.title : '';
-  let fileName = a ? a.file_name : primaryFileNameOf(doc, ex);
+  let fileName = a ? a.browserPrimaryName || a.file_name : primaryFileNameOf(doc, ex);
   let error = '';
   const linked = a?.kind === 'linked';
   openStudioModal({
@@ -203,18 +203,29 @@ async function toLinked(a: AttachmentRecord): Promise<void> {
   await afterChange();
 }
 
-async function setPrimary(doc: DocRecord, a: AttachmentRecord): Promise<void> {
+async function setPrimary(doc: DocRecord, a: AttachmentRecord, previousHash: DocRecord['content_blake3']): Promise<void> {
   const h = host();
-  const prev = primaryFileNameOf(doc, h.getExtra(doc)).replace(/\.(pdf|epub)$/i, '');
+  const name = primaryFileNameOf(doc, h.getExtra(doc));
+  const prev = name.replace(/\.(pdf|epub)$/i, '');
   if (isTauriRuntime()) {
-    const r = await setAttachmentPrimaryDesktop(a, doc.doc_kind === 'vanilla' ? '' : `Previous: ${prev}`, h.toast);
+    if (doc.content_blake3 !== previousHash || !a.content_blake3 ||
+        a.library_id !== h.libraryId() || a.doc_id !== doc.id || !h.docs().includes(doc)) {
+      return h.toast('The paper changed. Reopen its attachments before trying again.');
+    }
+    const r = await setAttachmentPrimaryDesktop(a, doc.doc_kind === 'vanilla' ? '' : `Previous: ${prev}`, h.toast, previousHash);
     if (!r.ok) return;
+    if (doc.content_blake3 !== previousHash || r.value?.content_blake3 !== a.content_blake3 ||
+        !h.adoptDesktopPrimary?.(doc, r.value)) {
+      await afterChange();
+      return h.toast('The primary file changed. Review the updated attachments before continuing.');
+    }
   } else {
-    const r = await setAttachmentPrimaryInBrowser(doc, a, `Previous: ${prev}`, h.toast, () => h.persistDoc(doc));
+    if (!h.promotePdf) return h.toast('The browser library is not ready.');
+    const r = await h.promotePdf(doc, a, name);
     if (!r.ok) return h.toast(`Could not make it the primary file: ${r.error}`);
   }
-  const ex = h.getExtra(doc);
-  ex.primaryFileName = a.file_name || undefined;
+  const ex = h.getExtra(h.docs().find((row) => row.id === doc.id) ?? doc);
+  ex.primaryFileName = a.browserPrimaryName || a.file_name || undefined;
   h.saveExtras();
   h.toast(`"${a.title}" is now the primary file; the previous one is kept as an attachment.`);
   await afterChange();
@@ -266,7 +277,8 @@ export function mountAttachmentsSection(el: HTMLElement, doc: DocRecord): void {
           : ''}
         ${live.map((v) => {
           const a = v.attachment;
-          return html`<li class="att-row ${v.exists ? '' : 'is-missing'}"><div class="att-head"><span class="att-title" title="${a.file_name}">${a.title}</span></div>
+          return html`<li class="att-row ${v.exists ? '' : 'is-missing'}"><div class="att-head"><span class="att-title" title="${a.browserPrimaryName || a.file_name}">${a.title}</span></div>
+            ${a.browserPrimaryName && a.browserPrimaryName !== a.file_name && html`<span class="att-meta">${a.browserPrimaryName}</span>`}
             <span class="att-meta">${kindLabel(a)}${a.size_bytes ? ` · ${formatBytes(a.size_bytes)}` : ''}${a.file_name && a.file_name !== a.title ? ` · ${a.file_name}` : ''}${a.kind === 'snapshot' && a.highlights.length ? ` · ${a.highlights.length} highlight${a.highlights.length === 1 ? '' : 's'}` : ''}</span>
             ${v.exists ? '' : html`<span class="att-warn" role="alert">${a.kind === 'linked' ? `File not found${v.path ? ` at ${v.path}` : ' (set the linked attachment base directory in Settings → Files and attachments)'}. Use Locate… to find it.` : 'The file is not on this computer yet (it may still be syncing).'}</span>`}
             ${rowActions(v)}</li>`;
@@ -319,7 +331,8 @@ export function mountAttachmentsSection(el: HTMLElement, doc: DocRecord): void {
     });
     on('[data-att-locate]', (a) => locate(a));
     on('[data-att-rename]', (a) => openRenameDialog(doc, a));
-    on('[data-att-primary]', (a) => setPrimary(doc, a));
+    const displayedHash = doc.content_blake3;
+    on('[data-att-primary]', (a) => setPrimary(doc, a, displayedHash));
     on('[data-att-tostored]', async (a) => {
       const r = await convertLinkedToStored(a, h.toast);
       if (r.ok) h.toast(`"${a.title}" is now stored in Folio (the file on disk was left where it is).`);

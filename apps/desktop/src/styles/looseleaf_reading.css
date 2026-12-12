@@ -1,0 +1,196 @@
+/* Papers, previews and reading controls. Never paint inside the PDF, EPUB,
+   screenshot, ink canvas, selection, or another user's annotation swatch. */
+[data-ll-style="1"] :is(.pdf-reading-stage, .dm-preview-scroll-grid, .att-viewer-pages) {
+  background-color: var(--ll-desk);
+  background-image: var(--ll-linen);
+}
+[data-ll-style="1"] :is(.pdf-page-sheet, .att-viewer-page) {
+  border-color: var(--ll-strong-rule);
+  border-radius: var(--ll-corner);
+  box-shadow: var(--ll-shadow-paper);
+}
+[data-ll-style="1"] :is(.pdf-reading-stage, .att-viewer-pages):focus-visible {
+  /* The legacy split reader sets outline:none on the stage. */
+  box-shadow: inset 0 0 0 2px var(--ll-link);
+}
+[data-ll-style="1"] :is(.dm-preview-toolbar, .att-viewer-bar, .reader-secondary-bar,
+    .reader-tts-bar, .epub-typo-bar) {
+  background-color: var(--ll-paper);
+  background-image: var(--ll-paper-grain);
+  color: var(--ll-text);
+  border-color: var(--ll-rule);
+}
+[data-ll-style="1"] :is(.dm-preview-page-card, .rsp-thumb, .reader-portal-pop) {
+  background-color: var(--ll-slip);
+  background-image: var(--ll-paper-grain);
+  border: 1px solid var(--ll-rule);
+  border-radius: var(--ll-corner);
+  box-shadow: var(--ll-shadow-slip);
+  color: var(--ll-text);
+}
+[data-ll-style="1"] :is(.dm-preview-page-card:hover, .rsp-thumb:hover) {
+  border-color: var(--ll-control);
+  background-color: var(--ll-hover-wash);
+}
+[data-ll-style="1"] :is(.dm-preview-page-card.active, .rsp-thumb[aria-current="page"]) {
+  outline: 2px solid var(--ll-link);
+  outline-offset: -2px;
+  background-color: var(--ll-pad);
+}
+[data-ll-style="1"] :is(.dm-preview-card-footer, .reader-portal-pop .rp-head) {
+  background: var(--ll-pad);
+  color: var(--ll-text);
+  border-color: var(--ll-rule-red);
+}
+[data-ll-style="1"] .reader-portal-pop { box-shadow: var(--ll-shadow-lift); }
+[data-ll-style="1"] .reader-portal-pop .rp-entry { border-color: var(--ll-rule); }
+[data-ll-style="1"] :is(.reader-portal-pop, .reader-tts-bar) .rp-muted { color: var(--ll-muted); }
+[data-ll-style="1"] :is(.pr-zoom-group, .pr-seg-group, .pr-fit-group, .pr-fit-width-group) {
+  border-color: var(--ll-strong-rule);
+  background-color: var(--ll-slip);
+  border-radius: var(--ll-radius-hand);
+}
+[data-ll-style="1"] .pr-seg-group .aug-small-btn.primary {
+  color: var(--ll-highlight-ink);
+  background: var(--ll-highlight);
+  box-shadow: inset 0 -2px var(--ll-link);
+  border-color: var(--ll-control);
+}
+[data-ll-style="1"] .q-pdf-minimap-gutter {
+  background: var(--ll-pad);
+  border-color: var(--ll-rule);
+}
+
+/* Annotation tabs, page index, outline and references. The colored spine
+   belongs to each annotation. Only tint the other edges. */
+[data-ll-style="1"] .rsp-host {
+  color: var(--ll-text);
+  border-color: var(--ll-rule);
+}
+[data-ll-style="1"] .rsp-tabs { row-gap: 4px; }
+[data-ll-style="1"] :is(.rsp-tab, .rsp-chip) {
+  font-family: var(--ui-font-sans);
+  color: var(--ll-text);
+  background: var(--ll-slip);
+  border: 1px solid var(--ll-strong-rule);
+  border-radius: var(--ll-radius-hand);
+}
+[data-ll-style="1"] :is(.rsp-tab, .rsp-chip, .rsp-ol-go):hover {
+  color: var(--ll-text);
+  background: var(--ll-hover-wash);
+  border-color: var(--ll-control);
+}
+[data-ll-style="1"] :is(.rsp-tab[aria-selected="true"], .rsp-tab[aria-pressed="true"], .rsp-chip[aria-pressed="true"]) {
+  background: var(--ll-highlight);
+  color: var(--ll-highlight-ink);
+  border-color: var(--ll-control);
+  box-shadow: inset 0 -2px var(--ll-link);
+  outline: 0;
+}
+[data-ll-style="1"] :is(.rsp-tab, .rsp-chip, .rsp-thumb, .rsp-ol-go, .rsp-card-main):focus-visible {
+  outline: 2px solid var(--ll-link);
+  outline-offset: -2px;
+}
+[data-ll-style="1"] .rsp-facets {
+  border-color: var(--ll-rule);
+  background: var(--ll-paper);
+  border-radius: var(--ll-corner);
+}
+[data-ll-style="1"] :is(.rsp-muted, .rsp-note, .rsp-card-head, .rsp-ref-meta, .rsp-ol-page) { color: var(--ll-muted); }
+[data-ll-style="1"] .rsp-list { padding: 3px; gap: 7px; }
+[data-ll-style="1"] .rsp-card {
+  background-color: var(--ll-slip);
+  background-image: var(--ll-paper-grain);
+  border-block-color: var(--ll-rule);
+  border-right-color: var(--ll-rule);
+  border-radius: var(--ll-corner);
+  box-shadow: var(--ll-shadow-slip);
+}
+[data-ll-style="1"] .rsp-card.is-selected { outline-color: var(--ll-link); background-color: var(--ll-pad); }
+[data-ll-style="1"] .rsp-card-text { font-size: max(12px, calc(12.5px * var(--q-fs))); line-height: 1.4; }
+[data-ll-style="1"] .rsp-ref { border-color: var(--ll-rule); }
+[data-ll-style="1"] :is(.att-row, .att-form, .att-tpl-preview, .cite-section) {
+  border-color: var(--ll-rule);
+  border-radius: var(--ll-corner);
+}
+[data-ll-style="1"] .att-row.is-primary { border-left-color: var(--ll-link); }
+[data-ll-style="1"] .att-row.is-missing { border-left-color: var(--q-danger-text); }
+
+/* Citation previews retain the typography of the chosen style. */
+[data-ll-style="1"] :is(.cite-preview, .cite-picker-list, .cite-scroll, .att-table-wrap) {
+  background-color: var(--ll-slip);
+  border-color: var(--ll-strong-rule);
+  border-radius: var(--ll-corner);
+  box-shadow: var(--ll-shadow-ink);
+}
+[data-ll-style="1"] :is(.cite-chip, .cite-badge) {
+  color: var(--ll-link);
+  background: var(--ll-pad);
+  border-color: var(--ll-rule);
+  border-radius: var(--ll-radius-hand);
+}
+[data-ll-style="1"] :is(.cite-table, .att-table, .studio-table) :is(th, td) { border-color: var(--ll-rule); }
+[data-ll-style="1"] :is(.cite-table, .att-table, .studio-table) th {
+  color: var(--ll-text);
+  background: var(--ll-pad);
+  border-bottom-color: var(--ll-rule-red);
+}
+
+/* Scholarly Clipboard Stack. Keep drop targets and the source colors clear. */
+[data-ll-style="1"] .cs-pane {
+  background-color: var(--ll-paper);
+  background-image: var(--ll-paper-grain);
+  color: var(--ll-text);
+}
+[data-ll-style="1"] .cs-title {
+  color: var(--ll-text);
+  font-size: max(15px, calc(18px * var(--q-fs)));
+  background: linear-gradient(179deg, transparent 63%, var(--ll-highlight) 64% 90%, transparent 91%);
+}
+[data-ll-style="1"] :is(.cs-head, .cs-picker-top) {
+  padding-bottom: 7px;
+  border-bottom: 1px solid var(--ll-rule-red);
+}
+[data-ll-style="1"] :is(.cs-card, .cs-paste, .cs-queue, .cs-preview) {
+  background-color: var(--ll-slip);
+  background-image: var(--ll-paper-grain);
+  color: var(--ll-text);
+  border: 1px solid var(--ll-rule);
+  border-radius: var(--ll-corner);
+  box-shadow: var(--ll-shadow-slip);
+}
+[data-ll-style="1"] .cs-queue {
+  background-color: var(--ll-pad);
+  border-left: 3px solid var(--ll-link);
+}
+[data-ll-style="1"] .cs-list { gap: 8px; }
+[data-ll-style="1"] .cs-card.in-collection:not(.is-selected) { border-left: 3px solid var(--ll-control); }
+[data-ll-style="1"] .cs-card.is-selected {
+  border-color: var(--ll-link);
+  box-shadow: inset 4px 0 var(--ll-link), var(--ll-shadow-slip);
+  background-color: var(--ll-pad);
+}
+[data-ll-style="1"] :is(.cs-card, .cs-icon-btn):focus-visible {
+  outline: 2px solid var(--ll-link);
+  outline-offset: -2px;
+}
+[data-ll-style="1"] :is(.cs-badge, .cs-tag, .cs-icon-btn) {
+  background: var(--ll-slip);
+  color: var(--ll-text);
+  border-color: var(--ll-strong-rule);
+  border-radius: var(--ll-radius-hand);
+}
+[data-ll-style="1"] .cs-icon-btn:hover { color: var(--ll-link); background: var(--ll-hover-wash); }
+[data-ll-style="1"] .cs-icon-btn[aria-pressed="true"] { background: var(--ll-highlight); color: var(--ll-highlight-ink); }
+[data-ll-style="1"] .cs-preview-text {
+  background: var(--ll-photo);
+  color: var(--ll-text);
+  border: 1px solid var(--ll-strong-rule);
+  border-radius: var(--ll-corner);
+}
+[data-ll-style="1"] :is(.cs-empty, .cs-picker-foot) {
+  background-color: var(--ll-pad);
+  background-image: var(--ll-lines), var(--ll-paper-grain);
+  background-size: var(--ll-line-size), auto;
+  border-color: var(--ll-strong-rule);
+}

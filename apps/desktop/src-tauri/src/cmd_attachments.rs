@@ -3,7 +3,7 @@
 //! integrity scan. Every change is synced through the op-log (linked files' paths only).
 
 use super::*;
-use folio_app::{AttachmentIndex, AttachmentView, IntegrityReport};
+use folio_app::{AttachmentIndex, AttachmentView, IntegrityReport, PrimarySelection};
 use folio_model::{Attachment, SnapshotHighlight};
 use std::path::Path;
 use tauri_plugin_opener::OpenerExt;
@@ -210,10 +210,15 @@ pub(crate) fn set_attachment_primary(
     state: State<'_, AppState>,
     attachment_id: String,
     previous_name: Option<String>,
+    expected: PrimarySelection,
 ) -> Result<Document, String> {
     let mut engine = state.engine.lock().map_err(|e| e.to_string())?;
     engine
-        .set_attachment_primary(&attachment_id, previous_name.as_deref())
+        .set_attachment_primary_if_current(
+            &attachment_id,
+            previous_name.as_deref(),
+            Some(&expected),
+        )
         .map_err(|e| e.to_string())
 }
 

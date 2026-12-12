@@ -4,7 +4,8 @@
 
 import type { AttachmentRecord } from './attachments_core';
 
-const DB_NAME = 'folio-studio-browser-attachments';
+import { catalogKey } from './browser_catalog';
+const DB_NAME = catalogKey('folio-studio-browser-attachments');
 const META = 'meta';
 const FILES = 'files';
 
@@ -59,21 +60,97 @@ export async function loadBrowserAttachments(): Promise<AttachmentRecord[]> {
   return all.filter(isRecord);
 }
 
-/** Writes a record, and its file bytes when given. */
-export async function putBrowserAttachment(rec: AttachmentRecord, bytes?: Uint8Array): Promise<void> {
+const changed = () => new Error('Another window changed the attachment. Reload before trying again.');
+const matches = (current: unknown, expected: AttachmentRecord) => JSON.stringify(current) === JSON.stringify(expected);
+
+/** Compare the record the user actually saw before renaming, moving or removing
+ * it. A stale inspector must never recreate a promoted attachment without bytes. */
+export async function putBrowserAttachment(rec: AttachmentRecord, bytes?: Uint8Array, expected?: AttachmentRecord): Promise<void> {
   const db = await openDb();
   const tx = db.transaction([META, FILES], 'readwrite');
-  tx.objectStore(META).put(rec);
-  if (bytes) tx.objectStore(FILES).put(bytes.slice(), rec.id);
-  await done(tx);
+  const records = tx.objectStore(META);
+  const current = records.get(rec.id);
+  let failure: unknown;
+  current.onsuccess = () => {
+    try {
+      if (expected ? !matches(current.result, expected) : current.result !== undefined) throw changed();
+      records.put(rec);
+      if (bytes) tx.objectStore(FILES).put(bytes.slice(), rec.id);
+    } catch (error) {
+      failure = error;
+      tx.abort();
+    }
+  };
+  try { await done(tx); } catch (error) { throw failure ?? error; }
 }
 
-export async function deleteBrowserAttachment(id: string): Promise<void> {
+export interface StoredAttachment {
+  record: AttachmentRecord;
+  bytes: Uint8Array;
+}
+
+function checkFile(value: unknown, expected: AttachmentRecord, bytes?: Uint8Array): Uint8Array {
+  const data = value instanceof ArrayBuffer ? new Uint8Array(value) : value;
+  if (!(data instanceof Uint8Array) || !data.length || data.length !== expected.size_bytes) {
+    throw new Error('The saved attachment is missing or incomplete.');
+  }
+  if (bytes && (data.length !== bytes.length || !data.every((b, i) => b === bytes[i]))) throw changed();
+  return data;
+}
+
+/** This transaction commits the old primary as a separate file BEFORE the
+ * catalog can replace it. The supplement stays intact through both writes. */
+export async function preparePrimarySwap(source: AttachmentRecord, keep?: StoredAttachment): Promise<Uint8Array> {
   const db = await openDb();
   const tx = db.transaction([META, FILES], 'readwrite');
-  tx.objectStore(META).delete(id);
-  tx.objectStore(FILES).delete(id);
-  await done(tx);
+  const meta = tx.objectStore(META);
+  const files = tx.objectStore(FILES);
+  const current = meta.get(source.id);
+  const file = files.get(source.id);
+  let bytes: Uint8Array;
+  let failure: unknown;
+  file.onsuccess = () => {
+    try {
+      if (!matches(current.result, source)) throw changed();
+      bytes = checkFile(file.result, source);
+      if (keep) {
+        meta.add(keep.record);
+        files.add(keep.bytes, keep.record.id);
+      }
+    } catch (error) {
+      failure = error;
+      tx.abort();
+    }
+  };
+  try { await done(tx); } catch (error) { throw failure ?? error; }
+  return bytes!;
+}
+
+/** The final removal of a promoted supplement checks both copies. A competing
+ * edit, missing file or failed transaction leaves the supplement intact. */
+export async function deleteBrowserAttachment(expected: AttachmentRecord, bytes?: Uint8Array, keep?: StoredAttachment): Promise<void> {
+  const db = await openDb();
+  const tx = db.transaction([META, FILES], 'readwrite');
+  const meta = tx.objectStore(META);
+  const files = tx.objectStore(FILES);
+  const old = keep && meta.get(keep.record.id);
+  const archived = keep && files.get(keep.record.id);
+  const source = bytes && files.get(expected.id);
+  const current = meta.get(expected.id);
+  let failure: unknown;
+  current.onsuccess = () => {
+    try {
+      if (!matches(current.result, expected) || (keep && !matches(old?.result, keep.record))) throw changed();
+      if (keep) checkFile(archived?.result, keep.record, keep.bytes);
+      if (bytes) checkFile(source?.result, expected, bytes);
+      meta.delete(expected.id);
+      files.delete(expected.id);
+    } catch (error) {
+      failure = error;
+      tx.abort();
+    }
+  };
+  try { await done(tx); } catch (error) { throw failure ?? error; }
 }
 
 export async function loadBrowserAttachmentBytes(id: string): Promise<Uint8Array | null> {

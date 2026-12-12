@@ -7,7 +7,7 @@ import type { QiqqaLibraryCtx } from './qiqqa_library';
 import type { LibraryFilterState } from './qiqqa_library_filters';
 import { loadSmartCollections } from './library_pro';
 import { openLibraryViewMenu, wireCatalogDragAndDrop, wireLibraryTableHeader } from './library_interactions';
-import { openBatchEditDialog, openDeleteDocsDialog, openKeyPatternDialog, openQuickLook } from './library_batch_ui';
+import { applyBatchEdit, openBatchEditDialog, openDeleteDocsDialog, openKeyPatternDialog, openQuickLook } from './library_batch_ui';
 import { openSmartCollectionsManager, smartCollectionTag } from './library_smart_ui';
 import { openDuplicateMergeDialog } from './library_dupes_ui';
 
@@ -16,14 +16,14 @@ export function wireLibraryParityFeatures(opts: {
   ctx: QiqqaLibraryCtx;
   f: LibraryFilterState;
   filteredDocs: DocRecord[];
-  checkedDocs: DocRecord[];
+  checkedDocs: () => DocRecord[];
   currentSel: () => DocRecord | null;
   selectRow: (id: string) => void;
   moveSelection: (delta: number) => void;
 }) {
   const { container, ctx, f, filteredDocs } = opts;
   const targetDocs = () => {
-    const checked = ctx.allDocs.filter((d) => f.checkedDocIds.includes(d.id));
+    const checked = opts.checkedDocs();
     const sel = opts.currentSel();
     return checked.length > 0 ? checked : sel ? [sel] : [];
   };
@@ -58,7 +58,8 @@ export function wireLibraryParityFeatures(opts: {
   };
   wireCatalogDragAndDrop(container, {
     docsForDrag: (rowId) => {
-      if (f.checkedDocIds.includes(rowId)) return ctx.allDocs.filter((d) => f.checkedDocIds.includes(d.id));
+      const checked = opts.checkedDocs();
+      if (checked.some((d) => d.id === rowId)) return checked;
       const d = ctx.allDocs.find((x) => x.id === rowId);
       return d ? [d] : [];
     },
@@ -75,12 +76,28 @@ export function wireLibraryParityFeatures(opts: {
     tagForSmartCollection: (id) => smartCollectionTag(loadSmartCollections().find((c) => c.id === id)),
   });
 
+  // Studio dialogs outlive the pane that opened them. Never decide which
+  // layout's selection to use based on the state *after* confirmation.
+  const catalog = container.querySelector<HTMLElement>('#lc-catalog-zone');
+  const stillSelected = (opened: LibraryFilterState['treeSelection'], docs: DocRecord[]) => {
+    const current = opened ? docs.find((d) => d.id === opened.current) : docs[0];
+    if (catalog?.isConnected && f.treeSelection === opened && current && ctx.resolveDocument(current.id) === current) {
+      const now = targetDocs();
+      if (now.length === docs.length && now.every((d, i) => d === docs[i])) return true;
+    }
+    ctx.onToast('The selected papers changed. Review them and try again.');
+    return false;
+  };
+
   const openBatchEdit = () => {
+    const opened = f.treeSelection;
     const docs = targetDocs();
     if (!docs.length) return;
     openBatchEditDialog({
       docs,
-      onApply: (changes) => {
+      onApply: (spec) => {
+        if (!stillSelected(opened, docs)) return;
+        const changes = docs.map((doc) => ({ doc, ...applyBatchEdit(doc, spec) })).filter((c) => c.changed);
         for (const c of changes) {
           ctx.onMutateDoc(c.doc, c.added);
           if (c.removed.length) ctx.onRemoveTags(c.doc, c.removed);
@@ -91,18 +108,21 @@ export function wireLibraryParityFeatures(opts: {
     });
   };
   const openDelete = () => {
+    const opened = f.treeSelection;
     const docs = targetDocs();
     if (!docs.length) return;
     openDeleteDocsDialog({
       docs,
       onConfirm: () => {
-        f.checkedDocIds = f.checkedDocIds.filter((id) => !docs.some((d) => d.id === id));
+        if (!stillSelected(opened, docs)) return;
+        if (!opened) f.checkedDocIds = f.checkedDocIds.filter((id) => !docs.some((d) => d.id === id));
         ctx.onDeleteDocs(docs);
       },
     });
   };
   const openMerge = () => {
-    const docs = ctx.allDocs.filter((d) => f.checkedDocIds.includes(d.id));
+    const opened = f.treeSelection;
+    const docs = opts.checkedDocs();
     if (docs.length < 2) {
       ctx.onToast('Check two or more copies of the same paper to merge them.');
       return;
@@ -111,15 +131,16 @@ export function wireLibraryParityFeatures(opts: {
       docs,
       getExtra: ctx.getExtra,
       onMerge: (plan, others) => {
-        f.checkedDocIds = [];
+        if (!stillSelected(opened, docs)) return;
+        if (!opened) f.checkedDocIds = [];
         ctx.onApplyMerge(plan, others);
       },
     });
   };
-  container.querySelector('#lc-batch-edit')?.addEventListener('click', openBatchEdit);
+  container.querySelector('#lc-batch-edit-button')?.addEventListener('click', openBatchEdit);
   container.querySelector('#lc-merge-checked')?.addEventListener('click', openMerge);
 
-  container.querySelector<HTMLElement>('#lc-catalog-zone')?.addEventListener('keydown', (e) => {
+  catalog?.addEventListener('keydown', (e) => {
     const tgt = e.target as HTMLElement | null;
     if (tgt && (tgt.tagName === 'INPUT' || tgt.tagName === 'TEXTAREA' || tgt.tagName === 'SELECT' || tgt.isContentEditable)) return;
     // Space and Delete on a focused button or link belong to that control, not the list.
@@ -144,9 +165,12 @@ export function wireLibraryParityFeatures(opts: {
       openMerge();
     } else if (mod && !e.shiftKey && e.key.toLowerCase() === 'l') {
       e.preventDefault();
-      ctx.onLookupIdentifier(opts.currentSel());
+      const doc = opts.currentSel();
+      if (f.treeSelection && !doc) return ctx.onToast('Select one item for identifier lookup.');
+      ctx.onLookupIdentifier(doc);
     }
   });
+  return openDelete;
 }
 
 /** Citekey pattern dialog for the visible/checked papers (keys stay unique across the library). */

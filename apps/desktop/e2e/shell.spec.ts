@@ -62,6 +62,35 @@ test.describe('Classic Qiqqa shell', () => {
     await expect(page.locator('.tb-more-panel:not([hidden])')).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(page.locator('.tb-more-panel:not([hidden])')).toHaveCount(0);
+    await expect(more).toBeFocused();
+    const reflow = () => page.evaluate(() => new Promise<void>((done) => {
+      window.dispatchEvent(new Event('resize'));
+      requestAnimationFrame(() => requestAnimationFrame(() => done()));
+    }));
+    await reflow();
+    await expect(more).toBeFocused();
+    await more.press('Enter');
+    const open = page.locator('.tb-more-panel:not([hidden])');
+    await expect(open).toHaveCount(1);
+    await reflow();
+    await expect(open.locator('button').first()).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(more).toBeFocused();
+    // With all but the first overflowed button hidden by a custom
+    // layout, the remaining button takes the place of More on the bar.
+    const promoted = await more.evaluateHandle((el) => {
+      const panel = el.parentElement!.querySelector('.tb-more-panel')!;
+      const bar = el.closest('.aug-toolbar-left')!;
+      const first = panel.querySelector<HTMLButtonElement>('button:not(:disabled)')!;
+      for (const item of bar.querySelectorAll<HTMLElement>(':scope > :not(.tb-more-wrap), .tb-more-panel > *')) {
+        if (!item.contains(first)) item.style.display = 'none';
+      }
+      return first;
+    });
+    await reflow();
+    expect(await promoted.evaluate((el) =>
+      el.isConnected && !el.closest('.tb-more-panel') && document.activeElement === el)).toBe(true);
+    await promoted.dispose();
     expect(pageErrors).toEqual([]);
   });
 

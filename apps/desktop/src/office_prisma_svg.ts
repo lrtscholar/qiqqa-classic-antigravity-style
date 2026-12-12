@@ -68,10 +68,13 @@ export function buildPrisma2020Svg(p: PrismaCounts): string {
     shownReasons++;
   }
   if (shownReasons < p.exclusionReasons.length) wrapped.push(`+ ${p.exclusionReasons.length - shownReasons} more reason(s) in the table`);
+  // System UI fonts can occupy 18 units at 13px. Keep each line, the box and
+  // the lower joining arrow in sync even with all eleven wrapped lines.
+  const reasonLeading = 19;
   const reasonLines = wrapped
-    .map((l, idx) => `<text x="488" y="${388 + idx * 15}" font-size="13" fill="#1e293b" xml:space="preserve">${escapeXml(l)}</text>`)
+    .map((l, idx) => `<text x="488" y="${388 + idx * reasonLeading}" font-size="13" fill="#1e293b" xml:space="preserve">${escapeXml(l)}</text>`)
     .join('');
-  const reasonBoxH = Math.max(114, 48 + wrapped.length * 15);
+  const reasonBoxH = Math.max(114, 48 + wrapped.length * reasonLeading);
   // The other-methods arrow joins the included box from below, clear of the exclusion-reasons box.
   const joinY = Math.max(562, 346 + reasonBoxH + 16);
   const h = joinY + 14;

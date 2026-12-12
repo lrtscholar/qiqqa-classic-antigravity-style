@@ -1,12 +1,14 @@
 // Anki-style study studio: FSRS-6 reviews, card creation (cloze and occlusion), browser, stats and AnkiConnect sync.
 import type { SrsCardItem } from './bridge';
-import { computeFsrs6PreviewAllRatings } from './fsrs6_core';
+import { html } from './html_util';
+import { icon } from './icons';
 import type { FsrsRating } from './fsrs6_core';
 import { computeAnkiStreakDays, isCardDueToday } from './knowledge_actions';
-import { saveSuiteState } from './knowledge_state';
-import type { AnkiCardExtraMeta, KnowledgeSuiteCtx, PersistedKnowledgeSuitesState } from './knowledge_types';
+import { loadSuiteState } from './knowledge_state';
+import type { KnowledgeSuiteCtx, PersistedKnowledgeSuitesState } from './knowledge_types';
+import { checkRatingHistory, rateStudyCard, undoRating } from './knowledge_anki_rating';
 import { ankiUi } from './knowledge_anki_ui_state';
-import { escapeHtml, todayIsoDate } from './knowledge_util';
+import { escapeHtml } from './knowledge_util';
 import { renderAnkiCenterHtml } from './knowledge_anki_center';
 import { wireAnkiStudyControls } from './knowledge_anki_study';
 import { wireAnkiCardCreators } from './knowledge_anki_creator';
@@ -20,6 +22,7 @@ export function renderAnkiSubSuite(
   rerender: () => void
 ): void {
   const anki = state.anki;
+  checkRatingHistory(state);
   const allDecks = getAllDeckPaths(anki);
   const allCounts = computeDeckCounts(anki, 'ALL');
   const leechCards = anki.cards.filter((c) => (c.lapses ?? 0) >= 4);
@@ -42,90 +45,41 @@ export function renderAnkiSubSuite(
   const isRevealed =
     currentStudyCard !== null && ankiUi.studyAnswerRevealedCardId === currentStudyCard.id;
 
-  const applyRatingToCurrentCard = (rating: FsrsRating) => {
-    if (!currentStudyCard) return;
-    const existingMeta: AnkiCardExtraMeta = anki.cardMeta[currentStudyCard.id] ?? {
-      tags: [],
-      flag: 'none',
-      suspended: false,
-      buriedUntilDay: null,
-      createdAtMs: Date.now(),
-    };
-    const today = todayIsoDate();
-
-    // Push Undo Snapshot (with the cram queue, so undo puts the card back in the session)
-    ankiUi.ankiUndoStack.push({
-      cramQueueIds: anki.cramActive ? [...anki.cramQueueIds] : undefined,
-      cardSnapshot: { ...currentStudyCard },
-      metaSnapshot: {
-        ...existingMeta,
-        tags: [...existingMeta.tags],
-      },
-      dayIso: today,
-      prevDayCount: anki.reviewHistoryByDay[today] ?? 0,
-    });
-
-    const previews = computeFsrs6PreviewAllRatings(
-      currentStudyCard,
-      existingMeta,
-      anki.desiredRetention
-    );
-    const chosen = previews[rating];
-
-    currentStudyCard.stability = chosen.nextStability;
-    currentStudyCard.difficulty = chosen.nextDifficulty;
-    currentStudyCard.reps = (currentStudyCard.reps ?? 0) + 1;
-    currentStudyCard.lapses = chosen.nextLapses;
-    currentStudyCard.state = chosen.nextState;
-    currentStudyCard.due_at_ms = chosen.nextDueMs;
-
-    existingMeta.lastReviewMs = Date.now();
-    anki.cardMeta[currentStudyCard.id] = existingMeta;
-    anki.reviewHistoryByDay[today] = (anki.reviewHistoryByDay[today] ?? 0) + 1;
-
-    if (anki.cramActive) {
-      if (rating === 1) {
-        // Re-append missed card to end of cram session
-        anki.cramQueueIds = [...anki.cramQueueIds.slice(1), currentStudyCard.id];
-      } else {
-        anki.cramQueueIds = anki.cramQueueIds.slice(1);
-        if (anki.cramQueueIds.length === 0) {
-          anki.cramActive = false;
-          ctx.onToast('Completed Custom Cram / Exam Session.');
-        }
-      }
+  let ratingPending = false;
+  const applyRatingToCurrentCard = async (rating: FsrsRating) => {
+    if (!currentStudyCard || ratingPending) return;
+    ratingPending = true;
+    const result = await rateStudyCard(state, currentStudyCard.id, rating);
+    ratingPending = false;
+    if (typeof result === 'string') {
+      ctx.onToast(result === 'changed' ? 'Study data changed. Check the latest card before rating it.'
+        : 'Could not save the rating. Check storage and retry.');
+      return rerender();
     }
-
+    if (result.completed) ctx.onToast('Completed Custom Cram / Exam Session.');
     ankiUi.studyAnswerRevealedCardId = null;
     delete ankiUi.typedAnswers[currentStudyCard.id];
-    saveSuiteState(state);
-    ctx.onMutateSrsCards?.([...anki.cards]);
-    if (chosen.nextLapses >= 4 && rating === 1) {
-      ctx.onToast(`🩸 Leech Alert: card reached ${chosen.nextLapses} lapses! Consider rewriting as simpler Cloze.`);
+    ctx.onMutateSrsCards?.([...loadSuiteState().anki.cards]);
+    if (result.lapses >= 4 && rating === 1) {
+      ctx.onToast(`🩸 Leech Alert: card reached ${result.lapses} lapses! Consider rewriting as simpler Cloze.`);
     }
     rerender();
   };
 
-  const undoLastAnkiRating = () => {
-    const snap = ankiUi.ankiUndoStack.pop();
-    if (!snap) {
-      ctx.onToast('Nothing to undo.');
-      return;
+  const undoLastAnkiRating = async () => {
+    if (ratingPending) return;
+    ratingPending = true;
+    const status = await undoRating();
+    ratingPending = false;
+    if (status === 'empty') return ctx.onToast('Nothing to undo.');
+    if (status === 'saved') {
+      ankiUi.studyAnswerRevealedCardId = null;
+      ctx.onMutateSrsCards?.([...loadSuiteState().anki.cards]);
+      ctx.onToast('Undid last FSRS-6 review rating.');
+    } else {
+      ctx.onToast(status === 'changed' ? 'This rating is out of date. Your saved study data is unchanged.'
+        : 'Could not undo the rating. Check storage and retry.');
     }
-    const idx = anki.cards.findIndex((c) => c.id === snap.cardSnapshot.id);
-    if (idx >= 0) {
-      anki.cards[idx] = snap.cardSnapshot;
-      anki.cardMeta[snap.cardSnapshot.id] = snap.metaSnapshot;
-    }
-    anki.reviewHistoryByDay[snap.dayIso] = snap.prevDayCount;
-    if (snap.cramQueueIds) {
-      anki.cramQueueIds = snap.cramQueueIds;
-      anki.cramActive = true;
-    }
-    ankiUi.studyAnswerRevealedCardId = null;
-    saveSuiteState(state);
-    ctx.onMutateSrsCards?.([...anki.cards]);
-    ctx.onToast('Undid last FSRS-6 review rating.');
     rerender();
   };
   const mainSubHtml = renderAnkiCenterHtml({ activeQueue, allDecks, anki, ctx, currentStudyCard, isRevealed, leechCards, state });
@@ -139,19 +93,20 @@ export function renderAnkiSubSuite(
     <!-- Left Hierarchical Deck Explorer & FSRS Controls -->
     <aside class="is-23724e1 fks-sidebar">
       <div class="fks-section-title">
-        <span>🗂️ Deck Hierarchy</span>
+        <span>Decks</span>
         <button class="fks-btn fks-btn-xs fks-btn-primary" id="ank-new-subdeck">+ Subdeck</button>
       </div>
 
       <!-- All Decks Root -->
-      <div class="fks-note-item ${anki.selectedDeck === 'ALL' ? 'is-active' : ''}" data-ank-select-deck="ALL">
-        <span>📚 All Decks</span>
+      ${html`<button type="button" class="fks-note-item ${anki.selectedDeck === 'ALL' ? 'is-active' : ''}"
+          data-ank-select-deck="ALL" aria-pressed="${String(anki.selectedDeck === 'ALL')}">
+        <span>${icon('cards', 14)} All decks</span>
         <span class="is-1ecdca2">
           <span class="fks-deck-count fks-deck-new" title="New cards">N ${allCounts.newCnt}</span>
           <span class="fks-deck-count fks-deck-learn" title="Cards in learning">L ${allCounts.learnCnt}</span>
           <span class="fks-deck-count fks-deck-due" title="Cards due">D ${allCounts.dueCnt}</span>
         </span>
-      </div>
+      </button>`}
 
       <div class="is-1f53cf1">
         ${allDecks
@@ -159,14 +114,15 @@ export function renderAnkiSubSuite(
             const depth = deckPath.split('::').length - 1;
             const shortName = deckPath.split('::').pop() || deckPath;
             const c = computeDeckCounts(anki, deckPath);
-            return `<div class="fks-note-item ${anki.selectedDeck === deckPath ? 'is-active' : ''}" data-ank-select-deck="${escapeHtml(deckPath)}" style="padding-left:${8 + depth * 14}px;">
-              <span class="is-fb7680b">${depth > 0 ? '↳ ' : '📁 '}${escapeHtml(shortName)}</span>
+            return html`<button type="button" class="fks-note-item ${anki.selectedDeck === deckPath ? 'is-active' : ''}"
+                data-ank-select-deck="${deckPath}" aria-pressed="${String(anki.selectedDeck === deckPath)}" style="padding-left:${8 + Math.min(depth, 6) * 14}px;">
+              <span class="is-fb7680b" title="${deckPath}">${depth > 0 ? '↳' : icon('folder', 14)} ${shortName}</span>
               <span class="is-1ecdca2">
                 <span class="fks-deck-count fks-deck-new" title="New cards">N ${c.newCnt}</span>
                 <span class="fks-deck-count fks-deck-learn" title="Cards in learning">L ${c.learnCnt}</span>
                 <span class="fks-deck-count fks-deck-due" title="Cards due">D ${c.dueCnt}</span>
               </span>
-            </div>`;
+            </button>`;
           })
           .join('')}
       </div>
@@ -174,7 +130,7 @@ export function renderAnkiSubSuite(
       <!-- Desired Retention Slider (75% .. 97%) -->
       <div class="is-06abdaa">
         <div class="is-491c4b6">
-          <span>🎯 Desired Retention</span>
+          <span>Desired retention</span>
           <span class="is-2c71f71">${Math.round(anki.desiredRetention * 100)}%</span>
         </div>
         <input type="range" id="ank-retention-slider" aria-label="Desired retention (percent)" min="75" max="97" step="1" value="${Math.round(anki.desiredRetention * 100)}" class="is-ad929ba" />
@@ -187,7 +143,7 @@ export function renderAnkiSubSuite(
 
       <!-- Custom Cram / Filtered Exam Mode -->
       <div class="is-dea3fd5">
-        <div class="fks-section-title"><span>🔥 Custom Cram / Exam Mode</span></div>
+        <div class="fks-section-title"><span>Cram session</span></div>
         <select class="is-ca07412 fks-select" id="ank-cram-tag">
           <option value="">Any Tag</option>
           ${allAnkiTags.map((t) => `<option value="${escapeHtml(t)}" ${t === anki.cramTag ? 'selected' : ''}>#${escapeHtml(t)}</option>`).join('')}
@@ -198,7 +154,7 @@ export function renderAnkiSubSuite(
         ${
           anki.cramActive
             ? `<button class="fks-btn fks-btn-xs" id="ank-stop-cram">⏹ Exit Cram Session</button>`
-            : `<button class="fks-btn fks-btn-xs fks-btn-primary" id="ank-start-cram">▶ Start Cram Regardless of Due</button>`
+            : html`<button class="fks-btn fks-btn-xs fks-btn-primary" id="ank-start-cram" title="Study cards regardless of due date">${icon('play', 14)} Start cram session</button>`
         }
       </div>
     </aside>
@@ -206,16 +162,19 @@ export function renderAnkiSubSuite(
     <!-- Main Anki Workspace -->
     <section class="fks-main">
       <div class="fks-subbar">
-        <div class="is-a720e0b">
-          <button class="fks-btn fks-btn-xs ${anki.subView === 'study' ? 'fks-btn-primary' : ''}" data-ank-view="study">🧠 FSRS-6 Study (${activeQueue.length})</button>
-          <button class="fks-btn fks-btn-xs ${anki.subView === 'create' ? 'fks-btn-primary' : ''}" data-ank-view="create">✚ Create &amp; Occlusion (4)</button>
-          <button class="fks-btn fks-btn-xs ${anki.subView === 'browse' ? 'fks-btn-primary' : ''}" data-ank-view="browse">🔎 Browser &amp; Leeches</button>
-          <button class="fks-btn fks-btn-xs ${anki.subView === 'stats' ? 'fks-btn-primary' : ''}" data-ank-view="stats">📈 Heatmap &amp; Forecast</button>
-          <button class="fks-btn fks-btn-xs ${anki.subView === 'sync' ? 'fks-btn-primary' : ''}" data-ank-view="sync">🔌 Export &amp; AnkiConnect</button>
+        <div class="fks-view-options" role="group" aria-label="Study view">
+          ${([
+            ['study', 'cards', `Study (${activeQueue.length})`],
+            ['create', 'plus', 'Create cards'],
+            ['browse', 'search', 'Browse'],
+            ['stats', 'chart', 'Heatmap & forecast'],
+            ['sync', 'sync', 'Export & AnkiConnect'],
+          ] as const).map(([view, glyph, label]) => html`<button class="fks-btn fks-btn-xs ${anki.subView === view ? 'fks-btn-primary' : ''}"
+            data-ank-view="${view}" aria-pressed="${String(anki.subView === view)}">${icon(glyph, 14)} ${label}</button>`).join('')}
         </div>
         <div class="is-25b5288">
-          <span class="fks-badge fks-badge-ok">🔥 Streak: ${computeAnkiStreakDays(anki.reviewHistoryByDay)}d</span>
-          ${leechCards.length > 0 ? `<span class="fks-badge fks-badge-danger">🩸 ${leechCards.length} Leech${leechCards.length > 1 ? 'es' : ''}</span>` : ''}
+          <span class="fks-badge fks-badge-ok">Streak ${computeAnkiStreakDays(anki.reviewHistoryByDay)}d</span>
+          ${leechCards.length > 0 ? `<span class="fks-badge fks-badge-danger">${leechCards.length} Leech${leechCards.length > 1 ? 'es' : ''}</span>` : ''}
         </div>
       </div>
       ${mainSubHtml}

@@ -9,6 +9,7 @@ import { html, setHtml } from './html_util';
 import { loadLocalJson, saveLocalJson } from './local_store';
 import type { DocRecord } from './bridge';
 import { emitReaderClip, readerProvenanceUrl } from './reader_clip_events';
+import { activePdfId } from './pdf_file_details';
 import { ensureReaderSideStyles } from './reader_side_styles';
 import { openStudioModal } from './ui_modal';
 
@@ -56,6 +57,7 @@ export function localModelProblem(conn: { enabled: boolean; chatModel: string; e
 }
 
 export function openTranslateDialog(text: string, doc: DocRecord, page: number, onToast: (m: string) => void, onOpenSettings?: () => void): void {
+  const sourcePdfId = activePdfId(doc);
   ensureReaderSideStyles();
   const source = text.replace(/\s+/g, ' ').trim().slice(0, 6000);
   const prefs = loadReaderPrefs();
@@ -144,12 +146,13 @@ export function openTranslateDialog(text: string, doc: DocRecord, page: number, 
           contentType: 'text',
           origin: 'Reader',
           sourceDocId: doc.id,
+          sourcePdfId,
           citekey: doc.citekey,
           authors: doc.authors_display,
           year: doc.year ?? null,
           page,
           note: `${prefs.translateTo} translation (local model) of: ${source.slice(0, 300)}`,
-          provenanceUrl: readerProvenanceUrl(doc.id, page),
+          provenanceUrl: readerProvenanceUrl(doc.id, page, sourcePdfId),
           createdAt: new Date().toISOString(),
         });
         onToast(ok ? 'Added the translation to the Clipboard Stack.' : 'The Clipboard Stack did not take the translation; use Copy translation instead.');

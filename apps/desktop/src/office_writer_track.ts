@@ -2,6 +2,10 @@
 // typing records insertions, deleting records deletions, deleting your own pending insertion
 // just shrinks it, and Reject puts deleted text back where it was.
 import type { TrackedChangeItem } from './office_types';
+import { anchorChange, changeRange, markUnplaced, rebaseTrackedChanges } from './writing_changes';
+import { writingCitations } from './writing_citations';
+import { bindDraftCitations, matchesBinding, type citationScope } from './writing_bindings';
+import { type CitationBinding, compactCaptures, moveCaptures, replaceWriterBody, sliceCaptures, verifiedCaptures, type Replacement, type TextRange } from './writing_ranges';
 
 const CONTEXT = 40;
 
@@ -27,7 +31,7 @@ export function diffSpan(prev: string, next: string): { at: number; removed: str
 }
 
 function livePending(changes: TrackedChangeItem[]): TrackedChangeItem[] {
-  return changes.filter((c) => c.live && c.status === 'pending' && typeof c.offset === 'number');
+  return changes.filter((c) => c.live && !c.unplaced && c.status === 'pending' && typeof c.offset === 'number');
 }
 
 /**
@@ -40,15 +44,26 @@ export function recordLiveEdit(
   next: string,
   author: string,
   now: string,
-  newId: () => string
+  newId: () => string,
+  captured?: TextRange[],
+  precise?: Replacement,
+  bindings?: CitationBinding[],
 ): number {
-  const span = diffSpan(prev, next);
+  if (prev === next) return 0;
+  const span = precise
+    ? { at: precise.start, removed: prev.slice(precise.start, precise.end), added: precise.replacement }
+    : diffSpan(prev, next);
   if (!span) return 0;
   let { at, removed, added } = span;
+  for (const c of livePending(changes)) {
+    const range = changeRange(c, prev);
+    if (!range) markUnplaced(c);
+    else c.offset = range.start;
+  }
   const live = livePending(changes);
   // A pure insertion or deletion next to identical characters ("a" + "a") could sit at several
   // places; prefer the one that continues the author's current run, as a caret would.
-  if ((added === '') !== (removed === '')) {
+  if (!precise && (added === '') !== (removed === '')) {
     let t = added || removed;
     let a = at;
     const own = live.filter((c) => c.author === author);
@@ -82,7 +97,7 @@ export function recordLiveEdit(
         touched++;
       }
     }
-    const outside = Array.from(removed).filter((_, i) => !covered[i]).join('');
+    const outside = removed.split('').filter((_, i) => !covered[i]).join('');
     // A deletion that ends where this one starts was made with Backspace; one at the same
     // place was made with Delete. Both runs merge into one change, like Word.
     const ownDeletes = live.filter((c) => c.kind === 'delete' && c.author === author);
@@ -95,9 +110,46 @@ export function recordLiveEdit(
       else if (o > at) c.offset = at;
     }
     if (outside.length > 0) {
+      const spans = sliceCaptures(verifiedCaptures(prev, captured), at, at + R);
+      const shrink: Replacement[] = [];
+      for (let i = 0; (spans.length || bindings?.length) && i < R; i++) {
+        if (!covered[i]) continue;
+        const start = i;
+        while (i + 1 < R && covered[i + 1]) i++;
+        shrink.push({ start, end: i + 1, replacement: '' });
+      }
+      const deleted = moveCaptures(removed, outside, spans, shrink) ?? [];
+      // Keep even a partially cut token: successive Backspace/Delete events
+      // may finish removing it. Its original start can precede this splice.
+      const removedBindings: CitationBinding[] = [];
+      let cut = 0, removedCount = 0;
+      for (const b of bindings ?? []) {
+        if (b.start >= at + R) break;
+        const relative = b.start - at;
+        if (relative + b.text.length <= 0 || !prev.startsWith(b.text, b.start)) continue;
+        while (cut < shrink.length && shrink[cut].end <= relative) {
+          removedCount += shrink[cut].end - shrink[cut].start;
+          cut++;
+        }
+        if (cut < shrink.length && shrink[cut].start < relative + b.text.length) continue;
+        removedBindings.push({ ...b, start: relative - removedCount });
+      }
       const run = backRun ?? fwdRun;
       if (run) {
+        const previous = verifiedCaptures(run.text, run.removedCaptures);
+        const shifted = (spans: TextRange[], by: number) => spans.map((r) => ({ ...r, start: r.start + by }));
+        if (deleted.length || previous.length) run.removedCaptures = run === backRun
+          ? [...deleted, ...shifted(previous, outside.length)] : [...previous, ...shifted(deleted, run.text.length)];
+        const combined = [
+          ...(run.removedBindings ?? []).map((b) => ({ ...b, start: b.start + (run === backRun ? outside.length : 0) })),
+          ...removedBindings.map((b) => ({ ...b, start: b.start + (run === backRun ? 0 : run.text.length) })),
+        ];
+        if (combined.length) {
+          const seen = new Set<number>();
+          run.removedBindings = combined.filter((b) => !seen.has(b.start) && seen.add(b.start)).sort((a, b) => a.start - b.start);
+        }
         run.text = run === backRun ? outside + run.text : run.text + outside;
+        if (run.removedCaptures) run.removedCaptures = compactCaptures(run.text, run.removedCaptures);
         run.beforeContext = lineBefore(next, at);
         run.afterContext = lineAfter(next, at);
       } else {
@@ -105,6 +157,8 @@ export function recordLiveEdit(
           id: newId(),
           kind: 'delete',
           text: outside,
+          ...(deleted.length && { removedCaptures: deleted }),
+          ...(removedBindings.length && { removedBindings }),
           beforeContext: lineBefore(next, at),
           afterContext: lineAfter(next, at),
           author,
@@ -151,33 +205,84 @@ export function recordLiveEdit(
     }
     touched++;
   }
+  for (const c of livePending(changes)) anchorChange(c, next, c.offset!);
+  rebaseTrackedChanges(changes.filter((c) => !c.live), prev, next,
+    [{ start: at, end: at + removed.length, replacement: added }]);
   return touched;
 }
 
-/**
- * Applies Accept or Reject to one live change and returns the new text. Rejecting an insertion
- * removes it; rejecting a deletion restores it; accepting either keeps the current text.
- */
+/** A non-tracked edit still moves earlier pending changes. */
+export function followUntrackedEdit(changes: TrackedChangeItem[], previous: string, next: string, precise?: Replacement): void {
+  if (precise) return rebaseTrackedChanges(changes, previous, next, [precise]);
+  const edit = diffSpan(previous, next);
+  if (edit) rebaseTrackedChanges(changes, previous, next, [
+    { start: edit.at, end: edit.at + edit.removed.length, replacement: edit.added },
+  ]);
+}
+
+/** Resolve a live or explicitly marked change. A stale range remains pending
+ * until the author can decide on it without changing unrelated text. */
 export function resolveLiveChange(changes: TrackedChangeItem[], tc: TrackedChangeItem, decision: 'accept' | 'reject', body: string): string {
-  tc.status = decision === 'accept' ? 'accepted' : 'rejected';
-  if (decision === 'accept') return body;
-  const others = livePending(changes).filter((c) => c !== tc);
-  if (tc.kind === 'insert') {
-    let o = tc.offset ?? -1;
-    if (!(o >= 0 && body.slice(o, o + tc.text.length) === tc.text)) o = body.indexOf(tc.text);
-    if (o < 0) return body;
-    const L = tc.text.length;
-    for (const c of others) if (c.offset! >= o + L) c.offset = c.offset! - L;
-    else if (c.offset! > o) c.offset = o;
-    return body.slice(0, o) + body.slice(o + L);
+  if (tc.status !== 'pending') return body;
+  const remove = tc.kind === 'insert' ? decision === 'reject' : !tc.live && decision === 'accept';
+  const restore = tc.live && tc.kind === 'delete' && decision === 'reject';
+  const status = decision === 'accept' ? 'accepted' : 'rejected';
+  if (!remove && !restore) {
+    // Legacy snapshot deletions may refer to absent text. Do not append them
+    // to the end or insert them at a guessed position.
+    if (!tc.live && tc.kind === 'delete' && !changeRange(tc, body)) return body;
+    tc.status = status;
+    return body;
   }
-  let o = tc.offset ?? -1;
-  const ctx = `${tc.beforeContext}${tc.afterContext ?? ''}`;
-  if (!(o >= 0 && o <= body.length && body.slice(Math.max(0, o - tc.beforeContext.length), o) === tc.beforeContext)) {
-    const found = ctx ? body.indexOf(ctx) : -1;
-    o = found >= 0 ? found + tc.beforeContext.length : Math.min(Math.max(0, o), body.length);
+  const range = changeRange(tc, body);
+  if (!range) {
+    if (!tc.live && tc.kind === 'delete' && tc.offset === undefined && !tc.unplaced && !body.includes(tc.text)) tc.status = status;
+    else markUnplaced(tc);
+    return body;
   }
-  const L = tc.text.length;
-  for (const c of others) if (c.offset! >= o) c.offset = c.offset! + L;
-  return body.slice(0, o) + tc.text + body.slice(o);
+  tc.status = status;
+  const replacement = restore ? tc.text : '';
+  const next = body.slice(0, range.start) + replacement + body.slice(range.end);
+  rebaseTrackedChanges(changes, body, next, [{ ...range, replacement }]);
+  return next;
+}
+
+/** A rejection restores exactly the provenance removed at the same position.
+ * Use that position even if the manuscript contains the same text elsewhere. */
+export function resolveWriterChange(
+  writer: { bodyMarkdown: string; captured?: TextRange[]; bindings?: CitationBinding[]; trackedChanges: TrackedChangeItem[] },
+  tc: TrackedChangeItem, decision: 'accept' | 'reject', scope?: ReturnType<typeof citationScope>,
+) {
+  const range = changeRange(tc, writer.bodyMarkdown);
+  const restore = tc.live && tc.kind === 'delete' && decision === 'reject';
+  if (restore && range && scope) {
+    const candidate = writer.bodyMarkdown.slice(0, range.start) + tc.text + writer.bodyMarkdown.slice(range.end);
+    // A stale or retired identity needs review. Leave the change pending
+    // instead of inserting another paper's key or altering the quoted text.
+    const removed = new Map((tc.removedBindings ?? []).map((b) => [b.start, b]));
+    for (const b of removed.values()) {
+      const key = b.text.slice(1);
+      const at = range.start + b.start;
+      if (at < 0 || !candidate.startsWith(b.text, at) ||
+          b.docId && !matchesBinding(b, key, scope.resolve(key), scope.libraryId)) return;
+    }
+    // Legacy changes with no identity cannot authorize a new citation. A
+    // quoted example or inline code is still safe to restore verbatim.
+    const proposed = { bodyMarkdown: writer.bodyMarkdown, captured: writer.captured };
+    replaceWriterBody(proposed, candidate, undefined, {
+      edit: { ...range, replacement: tc.text }, captured: verifiedCaptures(tc.text, tc.removedCaptures),
+    });
+    for (const c of writingCitations(candidate, proposed.captured)) {
+      if (!c.supported || c.start >= range.start + tc.text.length || c.end <= range.start) continue;
+      if (removed.get(c.start - range.start)?.text !== '@' + c.key) return;
+    }
+  }
+  const next = resolveLiveChange(writer.trackedChanges, tc, decision, writer.bodyMarkdown);
+  if (!range || next === writer.bodyMarkdown) return;
+  replaceWriterBody(writer, next, undefined, {
+    edit: { ...range, replacement: restore ? tc.text : '' },
+    captured: restore ? verifiedCaptures(tc.text, tc.removedCaptures) : [],
+    bindings: restore ? tc.removedBindings : undefined,
+  });
+  if (scope) writer.bindings = bindDraftCitations(next, writer.captured, writer.bindings, scope);
 }

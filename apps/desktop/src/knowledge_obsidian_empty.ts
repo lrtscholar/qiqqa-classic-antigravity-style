@@ -2,10 +2,10 @@
 // the ways to begin (blank note, template, today's log, literature note from a paper, import).
 import { createOrUpdateLiteratureNoteForDoc } from './knowledge_actions';
 import { buildObsidianNoteFromTemplate } from './knowledge_markdown';
-import { pickAndImportMarkdown } from './knowledge_obsidian_wiring';
-import { saveSuiteState } from './knowledge_state';
-import type { KnowledgeSuiteCtx, PersistedKnowledgeSuitesState, VaultNote } from './knowledge_types';
+import { pickAndImportMarkdown, selectVaultView } from './knowledge_obsidian_wiring';
+import type { KnowledgeSuiteCtx, VaultNote } from './knowledge_types';
 import { html, setHtml } from './html_util';
+import { icon } from './icons';
 import { newId } from './new_id';
 
 export function blankVaultNote(title: string, folder: string): VaultNote {
@@ -24,11 +24,9 @@ export function blankVaultNote(title: string, folder: string): VaultNote {
 
 export function renderObsidianEmptyVault(
   host: HTMLElement,
-  state: PersistedKnowledgeSuitesState,
   ctx: KnowledgeSuiteCtx,
   rerender: () => void
 ): void {
-  const obs = state.obsidian;
   setHtml(
     host,
     html`<section class="fks-main fks-empty-vault" aria-labelledby="obs-empty-title">
@@ -56,43 +54,41 @@ export function renderObsidianEmptyVault(
               ${ctx.docs.map((d) => html`<option value="${d.id}">${d.citekey ? `@${d.citekey} — ` : ''}${d.title.slice(0, 60)}</option>`)}
             </select>
           </label>`}
-          <button class="fks-btn" id="obs-empty-import">⬆ Import Markdown or vault bundle</button>
+          <button class="fks-btn" id="obs-empty-import">${icon('import', 14)} Import Markdown or vault bundle</button>
         </div>
         <div class="fks-empty-actions">
-          <button class="fks-btn fks-btn-xs" data-obs-mode="canvas">🎨 Open canvas</button>
-          <button class="fks-btn fks-btn-xs" data-obs-mode="graph">🕸️ Open graph</button>
+          <button class="fks-btn fks-btn-xs" data-obs-mode="canvas">${icon('palette', 14)} Open canvas</button>
+          <button class="fks-btn fks-btn-xs" data-obs-mode="graph">${icon('brainstorm', 14)} Open graph</button>
         </div>
       </div>
     </section>`
   );
 
   const open = (note: VaultNote) => {
-    obs.notes.unshift(note);
-    obs.activeNoteId = note.id;
-    obs.workspaceMode = 'split';
-    saveSuiteState(state);
-    rerender();
+    void selectVaultView(ctx, rerender, { add: [note], mode: 'split' });
   };
   host.querySelector('#obs-empty-new')?.addEventListener('click', () => open(blankVaultNote('Untitled', '20 Permanent Zettels')));
   host.querySelector<HTMLSelectElement>('#obs-empty-template')?.addEventListener('change', (ev) => {
     const kind = (ev.target as HTMLSelectElement).value as 'zettel' | 'lit' | 'moc' | 'protocol' | 'daily' | '';
     if (kind) open(buildObsidianNoteFromTemplate(kind, ctx.docs));
   });
-  host.querySelector<HTMLSelectElement>('#obs-empty-lit')?.addEventListener('change', (ev) => {
+  host.querySelector<HTMLSelectElement>('#obs-empty-lit')?.addEventListener('change', async (ev) => {
     const doc = ctx.docs.find((d) => d.id === (ev.target as HTMLSelectElement).value);
     if (!doc) return;
-    createOrUpdateLiteratureNoteForDoc(doc, ctx.getDocHighlights?.(doc.id) ?? []);
-    obs.workspaceMode = 'split';
-    rerender();
+    const saved = await createOrUpdateLiteratureNoteForDoc(doc, ctx.getDocHighlights?.(doc.id) ?? [], {
+      libraryId: ctx.libraryId, isCurrent: ctx.isCurrent,
+    });
+    if (!saved) {
+      (ev.target as HTMLSelectElement).value = '';
+      ctx.onToast('Could not save the literature note. Choose the paper again to retry.');
+    }
   });
   host.querySelector('#obs-empty-import')?.addEventListener('click', () =>
-    pickAndImportMarkdown({ ctx, obs, rerender, state })
+    pickAndImportMarkdown(ctx, rerender)
   );
   host.querySelectorAll<HTMLElement>('[data-obs-mode]').forEach((btn) =>
     btn.addEventListener('click', () => {
-      obs.workspaceMode = btn.dataset.obsMode as 'canvas' | 'graph';
-      saveSuiteState(state);
-      rerender();
+      void selectVaultView(ctx, rerender, { mode: btn.dataset.obsMode as 'canvas' | 'graph' });
     })
   );
 }

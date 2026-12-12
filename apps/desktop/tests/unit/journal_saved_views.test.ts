@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { applyView, captureView, describeView, newViewPreset, sanitizeSavedAlerts, sanitizeView } from '../../src/journal_saved_views';
 import type { JournalAlertsPersistedState } from '../../src/journal_catalog';
+import { journalSyncIssns } from '../../src/journal_pool_sync';
 
 function state(over: Partial<JournalAlertsPersistedState> = {}): JournalAlertsPersistedState {
   return {
@@ -26,6 +27,28 @@ function state(over: Partial<JournalAlertsPersistedState> = {}): JournalAlertsPe
     ...over,
   } as JournalAlertsPersistedState;
 }
+
+test('manual sync preserves a watched venue or list through save and reopen, without sending any topics', () => {
+  for (const ids of [['0363-7425'], ['0363-7425', '0304-405X']]) {
+    const preset = { id: 'watch', label: 'Journals', kind: 'journal' as const, issns: ids, createdAtMs: 0 };
+    const watched = state({
+      savedAlerts: [preset], activeAlertId: 'watch', activeFieldId: 'saved_alerts',
+      selectedJournalIssn: '0001-4273', searchQuery: 'private text',
+    });
+    assert.deepEqual(journalSyncIssns(watched), ids);
+    const view = captureView(watched);
+    const reopened = state();
+    applyView(reopened, view, []);
+    assert.deepEqual(journalSyncIssns(reopened), ids);
+    assert.deepEqual(journalSyncIssns(state({ withinIssns: ids })), ids);
+  }
+  assert.deepEqual(journalSyncIssns(state({ withinIssns: ['0304-405x', '0304-405X'] })), ['0304-405X']);
+  assert.deepEqual(journalSyncIssns(state({ selectedJournalIssn: '0363-7425', activeFieldId: 'abdc_mgmt' })), ['0363-7425']);
+  assert.ok(journalSyncIssns(state({ activeFieldId: 'abdc_mgmt' }))!.includes('0363-7425'));
+  assert.equal(journalSyncIssns(state({ searchQuery: 'private words' })), undefined);
+  assert.throws(() => journalSyncIssns(state({ withinIssns: ['0363-7425', 'invalid&query=private'] })), /invalid ISSN/);
+  assert.throws(() => journalSyncIssns(state({ withinIssns: Array.from({ length: 51 }, (_, i) => '0000-' + (1000 + i)) })), /up to 50/);
+});
 
 test('a saved view captures and restores every filter', () => {
   const st = state({

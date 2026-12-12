@@ -67,6 +67,8 @@ export interface StartPageCtx {
   onSyncLibraries: () => void;
   onEditLibrary: (lib: LibraryRecord) => void;
   onDeleteLibrary: (lib: LibraryRecord) => void;
+  hiddenLibraries?: string[];
+  onRestoreLibraries?: () => void;
   onImportQiqqa: () => void;
   onImportZotero: () => void;
   onAddFiles: () => void;
@@ -78,7 +80,7 @@ export interface StartPageCtx {
   onOpenWebBrowser: () => void;
   onOpenConfig: () => void;
   onOpenBackgroundActivities: () => void;
-  onConvertDocxToPdf: () => void;
+  onOpenPublisher: () => void;
   onBackupRestore: () => void;
   onOpenAbout: () => void;
   onOpenManualTab?: () => void;
@@ -93,6 +95,7 @@ export interface StartPageCtx {
   onOpenSplitWorkspace: () => void;
   onOpenJournalsTab?: () => void;
   onOpenSynthesisMatrix?: () => void;
+  onOpenResearchStudio?: () => void;
   onOpenDiscourseLedger?: () => void;
   onOpenBibLinter?: () => void;
   onOpenAppearanceDrawer?: () => void;
@@ -129,7 +132,7 @@ export function renderQiqqaStartPage(container: HTMLElement, ctx: StartPageCtx) 
   const smartQueue = computeSmartReadingQueue(ctx.docs, activeTodoCitekeys).slice(0, 6);
 
   container.innerHTML = `
-    <div style="display:flex;flex-direction:column;width:100%;height:100%;min-height:0;overflow:hidden;">
+    <div class="q-home-page">
       <!-- StartPageControl.xaml: Top AugmentedToolBarTray + v1.0.0 Indispensable Research Suites -->
       <div class="aug-toolbar-tray">
         <div class="aug-toolbar-left">
@@ -139,6 +142,12 @@ export function renderQiqqaStartPage(container: HTMLElement, ctx: StartPageCtx) 
             caption: 'Libraries',
             tooltip: 'Access, create, sync, or bundle your libraries.',
             hasDropdown: true,
+          })}
+          ${renderToolbarButtonHtml({
+            id: 'sp-btn-research',
+            iconName: 'expedition',
+            caption: 'Research Studio',
+            tooltip: 'Research Studio — projects, papers, charts, evidence, ideas, writing and focus.',
           })}
           ${renderToolbarButtonHtml({
             id: 'sp-btn-shelf3d',
@@ -223,21 +232,21 @@ export function renderQiqqaStartPage(container: HTMLElement, ctx: StartPageCtx) 
 
         <div class="aug-toolbar-right">
           <button class="aug-small-btn primary" id="sp-btn-feature-atlas" title="Browse &amp; 1-click launch all 300+ research features" style="padding:3px 8px;">
-            🧭 Feature guide
+            ${icon('expedition', 14)} Feature guide
           </button>
           <button class="aug-small-btn" id="sp-btn-quick-note" title="Open Global Quick-Capture Scratchpad (Alt+N)" style="padding:3px 8px;">
-            ⚡ Scratchpad
+            ${icon('notes', 14)} Scratchpad
           </button>
           <button class="aug-small-btn" id="sp-btn-customize-hub" title="Show/hide, resize, or reorder Home Hub Dashboard Cards" style="padding:3px 8px;">
-            ⚙ Customize Home
+            ${icon('settings', 14)} Customize Home
           </button>
           <div class="aug-search-border">
             ${icon('search', 14)}
             <input
               id="sp-global-search"
               class="aug-search-input"
-              placeholder="Search all libraries" title="Search all libraries (Ctrl+K)"
-              title="Enter your search query and press ENTER, or press Ctrl+K for Command Finder!"
+              placeholder="Search this library" aria-label="Search this library"
+              title="Press Enter to search this library. Ctrl+K opens the command finder."
             />
             <button aria-label="Show Search Syntax &amp; Grounded Q&amp;A Help" class="aug-small-btn" id="sp-search-help" title="Show Search Syntax &amp; Grounded Q&amp;A Help" style="padding:1px 5px;">?</button>
           </div>
@@ -245,7 +254,7 @@ export function renderQiqqaStartPage(container: HTMLElement, ctx: StartPageCtx) 
       </div>
 
       <!-- Adaptive Reshapable / Movable Stage Root -->
-      <div id="sp-adaptive-stage" style="flex:1;min-height:0;"></div>
+      <div id="sp-adaptive-stage"></div>
     </div>
   `;
 
@@ -290,39 +299,39 @@ export function renderQiqqaStartPage(container: HTMLElement, ctx: StartPageCtx) 
                 .join('')}
             </div>`;
           const contentHtml = `
-            <div class="side-tab-body" style="padding:10px;overflow-y:auto;">
+            <div class="side-tab-body q-home-side" style="padding:10px;overflow-y:auto;">
               ${
                 s.rightSideTab === 'webcasts'
                   ? `
-                <div style="font-weight:700;font-size:12.5px;margin-bottom:8px;color:var(--q-link);">Quick-Start &amp; Power Shortcuts</div>
-                <div style="display:flex;flex-direction:column;gap:7px;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));line-height:1.45;">
+                <div style="font-weight:700;font-size:12.5px;margin-bottom:8px;color:var(--q-link);">Quick start</div>
+                <div class="q-home-tips" style="display:flex;flex-direction:column;gap:7px;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));line-height:1.45;">
                   <div style="padding:7px;border:1px solid var(--q-verydark);background:var(--q-verylight);border-radius:4px;">
                     <strong>1. Find any tool or paper (<code>Ctrl+K</code>)</strong><br/>
-                    Press <code>Ctrl+K</code> anywhere or click <strong>🧭 Feature guide</strong> to launch any tool, 24 Looseleaf palettes, or <code>@paper</code>!
+                    Open <strong>Feature guide</strong> to browse tools, or type <code>@</code> in Command Finder to look for a paper.
                   </div>
                   <div style="padding:7px;border:1px solid var(--q-verydark);background:var(--q-verylight);border-radius:4px;">
-                    <strong>2. Quick-Capture Scratchpad (<code>Alt+N</code>)</strong><br/>
-                    Press <code>Alt+N</code> from any PDF or database to jot fleeting thoughts and send them to the built-in notes vault.
+                    <strong>2. Capture a thought (<code>Alt+N</code>)</strong><br/>
+                    Save a thought in Scratchpad while you read, then send it to Notes.
                   </div>
                   <div style="padding:7px;border:1px solid var(--q-verydark);background:var(--q-verylight);border-radius:4px;">
-                    <strong>3. 3D Shelf, CPU Semantic AI &amp; Splits</strong><br/>
-                    Browse papers in 3D Cover-Flow, run local CPU semantic search, or split PDFs with Writer Pro!
+                    <strong>3. Read and write together</strong><br/>
+                    Open a paper in a split pane to keep it beside your draft.
                   </div>
-                  <button class="aug-small-btn primary" id="sp-quick-add" style="width:100%;margin-top:2px;">+ Add PDF / EPUB Files Now</button>
-                  <button class="aug-small-btn" id="sp-quick-atlas" style="width:100%;">🧭 Browse the feature guide</button>
-                  <button class="aug-small-btn" id="sp-quick-cmd" style="width:100%;">⌘K Open Command Finder</button>
+                  <button class="aug-small-btn primary" id="sp-quick-add" style="width:100%;margin-top:2px;">${icon('plus', 14)} Add PDF or EPUB files</button>
+                  <button class="aug-small-btn" id="sp-quick-atlas" style="width:100%;">${icon('expedition', 14)} Browse the feature guide</button>
+                  <button class="aug-small-btn" id="sp-quick-cmd" style="width:100%;">${icon('command', 14)} Open Command Finder</button>
                 </div>`
                   : `
-                <div style="font-weight:700;font-size:12.5px;margin-bottom:6px;color:var(--q-link);">v1.0.0 Super-Suite Workbenches</div>
-                <div style="font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--q-muted);margin-bottom:8px;">Click any module to open as a dockable/splittable tab:</div>
-                <div style="display:flex;flex-direction:column;gap:5px;">
-                  <button class="aug-small-btn primary" id="sp-ext-shelf3d" style="justify-content:flex-start;">📚 3D Paper Shelf &amp; Citation Galaxy</button>
-                  <button class="aug-small-btn" id="sp-ext-cpu-ai" style="justify-content:flex-start;">🧠 Local CPU Semantic AI &amp; Copilot</button>
-                  <button class="aug-small-btn" id="sp-ext-obsidian" style="justify-content:flex-start;">💎 Obsidian Vault, Dataview &amp; Canvas</button>
-                  <button class="aug-small-btn" id="sp-ext-notion" style="justify-content:flex-start;">🗂 Notion Relational Research Databases</button>
-                  <button class="aug-small-btn" id="sp-ext-anki" style="justify-content:flex-start;">🃏 Anki &amp; FSRS-6 Studio</button>
-                  <button class="aug-small-btn" id="sp-ext-writer-pro" style="justify-content:flex-start;">🖋 LibreOffice Writer / Calc / Slides</button>
-                  <button class="aug-small-btn" id="sp-ext-prisma" style="justify-content:flex-start;">📊 PRISMA 2020, Meta-Analysis &amp; StatCheck</button>
+                <div style="font-weight:700;font-size:12.5px;margin-bottom:6px;color:var(--q-link);">Studio tools</div>
+                <div style="font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--q-muted);margin-bottom:8px;">Open a tool in its own tab or use it side by side.</div>
+                <div class="q-home-launchers" style="display:flex;flex-direction:column;gap:5px;">
+                  <button class="aug-small-btn primary" id="sp-ext-shelf3d" style="justify-content:flex-start;">${icon('book', 14)} 3D Paper Shelf &amp; Citation Galaxy</button>
+                  <button class="aug-small-btn" id="sp-ext-cpu-ai" style="justify-content:flex-start;">${icon('sparkles', 14)} Local CPU Semantic AI &amp; Copilot</button>
+                  <button class="aug-small-btn" id="sp-ext-obsidian" style="justify-content:flex-start;">${icon('notes', 14)} Obsidian Vault, Dataview &amp; Canvas</button>
+                  <button class="aug-small-btn" id="sp-ext-notion" style="justify-content:flex-start;">${icon('matrix', 14)} Notion Relational Research Databases</button>
+                  <button class="aug-small-btn" id="sp-ext-anki" style="justify-content:flex-start;">${icon('cards', 14)} Anki &amp; FSRS-6 Studio</button>
+                  <button class="aug-small-btn" id="sp-ext-writer-pro" style="justify-content:flex-start;">${icon('word', 14)} LibreOffice Writer / Calc / Slides</button>
+                  <button class="aug-small-btn" id="sp-ext-prisma" style="justify-content:flex-start;">${icon('review', 14)} PRISMA 2020, Meta-Analysis &amp; StatCheck</button>
                   <button class="aug-small-btn" id="sp-ext-journals" style="justify-content:flex-start;">${icon('journal', 14)} ABDC A*/A + Nature/Sci Pool (${journalState.localPool.length})</button>
                   <button class="aug-small-btn" id="sp-ext-matrix" style="justify-content:flex-start;">${icon('matrix', 14)} Literature Synthesis Matrix</button>
                   <button class="aug-small-btn" id="sp-ext-discourse" style="justify-content:flex-start;">${icon('discourse', 14)} Discourse QCE &amp; CiTO Ledger</button>
@@ -378,6 +387,11 @@ export function renderQiqqaStartPage(container: HTMLElement, ctx: StartPageCtx) 
         onClick: () => ctx.onOpenLibraryTab(ctx.activeLibraryId),
       },
       { label: 'Sync Libraries', iconName: 'sync', onClick: ctx.onSyncLibraries },
+      ...(ctx.hiddenLibraries?.length ? [{
+        label: `Show hidden libraries (${ctx.hiddenLibraries.length})`,
+        iconName: 'library' as const,
+        onClick: () => ctx.onRestoreLibraries?.(),
+      }] : []),
       {
         label: 'Create/Join Intranet Library',
         iconName: 'folder',
@@ -407,6 +421,7 @@ export function renderQiqqaStartPage(container: HTMLElement, ctx: StartPageCtx) 
     ]);
   });
 
+  container.querySelector('#sp-btn-research')?.addEventListener('click', () => ctx.onOpenResearchStudio?.());
   container.querySelector('#sp-btn-shelf3d')?.addEventListener('click', () => ctx.onOpenShelf3dTab?.('shelf3d'));
   container.querySelector('#sp-btn-cpu-ai')?.addEventListener('click', () => ctx.onOpenCpuAiTab?.());
 
@@ -415,49 +430,49 @@ export function renderQiqqaStartPage(container: HTMLElement, ctx: StartPageCtx) 
     openPopupBelowButton(btnSuites, [
       { kind: 'header', label: 'Open-Source Knowledge, Recall & Office Suites' },
       {
-        label: '💎 Obsidian Vault, Zettelkasten, Dataview & JSONCanvas',
+        label: 'Obsidian Vault, Zettelkasten, Dataview & JSONCanvas',
         iconName: 'notes',
         onClick: () => ctx.onOpenKnowledgeSuiteTab?.('obsidian'),
       },
       {
-        label: '🗂 Notion Relational Research Databases (Table / Kanban / Gantt / Calendar)',
+        label: 'Notion Relational Research Databases (Table / Kanban / Gantt / Calendar)',
         iconName: 'matrix',
         onClick: () => ctx.onOpenKnowledgeSuiteTab?.('notion'),
       },
       {
-        label: `🃏 Anki & FSRS-6 Mastery Studio (Cloze + Image Occlusion)`,
+        label: `Anki & FSRS-6 Mastery Studio (Cloze + Image Occlusion)`,
         iconName: 'cards',
         onClick: () => ctx.onOpenKnowledgeSuiteTab?.('anki'),
       },
       { kind: 'separator' },
       {
-        label: '🖋 LibreOffice Academic Writer Pro (Track Changes + Journal Templates + .odt/.docx)',
+        label: 'LibreOffice Academic Writer Pro (Track Changes + Journal Templates + .odt/.docx)',
         iconName: 'word',
         onClick: () => ctx.onOpenOfficeStatsTab?.('writer'),
       },
       {
-        label: '📈 LibreOffice Calc Statistical Sheet (OLS Regression + Pivot + Heatmaps)',
+        label: 'LibreOffice Calc Statistical Sheet (OLS Regression + Pivot + Heatmaps)',
         iconName: 'sheet',
         onClick: () => ctx.onOpenOfficeStatsTab?.('calc'),
       },
       {
-        label: '📽 Academic Slide Deck & Conference Poster Builder',
+        label: 'Academic Slide Deck & Conference Poster Builder',
         iconName: 'report',
         onClick: () => ctx.onOpenOfficeStatsTab?.('slides'),
       },
       {
-        label: '📊 PRISMA 2020 Flow, Random-Effects Forest/Funnel Meta-Analysis & StatCheck',
+        label: 'PRISMA 2020 Flow, Random-Effects Forest/Funnel Meta-Analysis & StatCheck',
         iconName: 'review',
         onClick: () => ctx.onOpenOfficeStatsTab?.('prisma_stats'),
       },
       { kind: 'separator' },
       {
-        label: '📚 3D Paper Shelf, Topographic Islands & Litmaps/VOSviewer Citation Galaxy',
+        label: '3D Paper Shelf, Topographic Islands & Litmaps/VOSviewer Citation Galaxy',
         iconName: 'book',
         onClick: () => ctx.onOpenShelf3dTab?.('citation_galaxy'),
       },
       {
-        label: '🧠 Local CPU Semantic Search & Copilot',
+        label: 'Local CPU Semantic Search & Copilot',
         iconName: 'sparkles',
         onClick: () => ctx.onOpenCpuAiTab?.(),
       },
@@ -478,7 +493,7 @@ export function renderQiqqaStartPage(container: HTMLElement, ctx: StartPageCtx) 
     openPopupBelowButton(btnTools, [
       { kind: 'header', label: 'Feature guide' },
       {
-        label: '🧭 Feature guide and launcher',
+        label: 'Feature guide and launcher',
         iconName: 'sparkles',
         onClick: () => ctx.onOpenFeatureAtlas?.(),
       },
@@ -489,18 +504,18 @@ export function renderQiqqaStartPage(container: HTMLElement, ctx: StartPageCtx) 
         onClick: () => ctx.onOpenCommandPalette?.(),
       },
       {
-        label: '⚡ Global Quick-Capture Research Scratchpad',
+        label: 'Global Quick-Capture Research Scratchpad',
         iconName: 'notes',
         shortcut: 'Alt+N',
         onClick: () => ctx.onOpenQuickCapture?.(),
       },
       {
-        label: '📚 3D Paper Shelf & Litmaps/VOSviewer Citation Mapping Galaxy',
+        label: '3D Paper Shelf & Litmaps/VOSviewer Citation Mapping Galaxy',
         iconName: 'book',
         onClick: () => ctx.onOpenShelf3dTab?.('shelf3d'),
       },
       {
-        label: '🧠 Local CPU Semantic Search & Research Copilot',
+        label: 'Local CPU Semantic Search & Research Copilot',
         iconName: 'sparkles',
         onClick: () => ctx.onOpenCpuAiTab?.(),
       },
@@ -539,9 +554,9 @@ export function renderQiqqaStartPage(container: HTMLElement, ctx: StartPageCtx) 
       { label: 'Multi-Pane Split Workspace (2×2)', iconName: 'split', onClick: ctx.onOpenSplitWorkspace },
       { kind: 'separator' },
       {
-        label: 'Convert DOC and DOCX files to PDF',
+        label: 'Write and publish · Typst, PDF and DOCX',
         iconName: 'pdf',
-        onClick: ctx.onConvertDocxToPdf,
+        onClick: ctx.onOpenPublisher,
       },
       {
         label: s.ocrPaused ? 'Resume OCR (currently paused)' : 'Pause/resume OCR',
@@ -573,7 +588,7 @@ export function renderQiqqaStartPage(container: HTMLElement, ctx: StartPageCtx) 
   btnHelp?.addEventListener('click', () => {
     openPopupBelowButton(btnHelp, [
       {
-        label: '🧭 Feature guide',
+        label: 'Feature guide',
         iconName: 'sparkles',
         onClick: () => ctx.onOpenFeatureAtlas?.(),
       },
@@ -606,7 +621,7 @@ export function renderQiqqaStartPage(container: HTMLElement, ctx: StartPageCtx) 
 
   const sInput = container.querySelector<HTMLInputElement>('#sp-global-search');
   sInput?.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' && sInput.value.trim()) {
+    if (e.key === 'Enter' && !e.isComposing && sInput.value.trim()) {
       ctx.onCrossLibrarySearch(sInput.value.trim());
     }
   });

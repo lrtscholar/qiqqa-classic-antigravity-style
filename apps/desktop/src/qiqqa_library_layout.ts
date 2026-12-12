@@ -171,7 +171,7 @@ export function renderLibraryCatalogHtml({
   f: LibraryFilterState;
   missingBibCount: number;
   rows: { doc: DocRecord; score: number; origIdx: number; }[];
-  sel: DocRecord;
+  sel: DocRecord | null;
   smartCols: SmartLibraryCollection[];
 }): string {
   const show = Object.fromEntries(view.columns.map((c) => [c, true])) as Partial<Record<LibraryViewPrefs['columns'][number], boolean>>;
@@ -189,8 +189,8 @@ export function renderLibraryCatalogHtml({
   const centerCatalogHtml = `
         <div class="is-de91287" id="lc-catalog-zone" tabindex="0">
           <!-- Smart Dynamic Collections & Quick Batch Tools Bar -->
-          <div class="is-5977652">
-            <span class="is-577ab81">Smart Views:</span>
+          <div class="is-5977652 q-smart-tools">
+            <span class="is-577ab81">Smart views</span>
             ${smartCols
               .map(
                 (sc) =>
@@ -202,14 +202,14 @@ export function renderLibraryCatalogHtml({
                 ? `<button class="is-9ca3403 aug-small-btn primary" id="lc-save-smart">+ Save "${escapeHtml(ctx.searchQuery.trim().slice(0, 18))}"</button>`
                 : ''
             }
-            <button class="aug-small-btn" id="lc-smart-manage" title="Rename, update, reorder or delete smart collections" aria-label="Manage smart collections" style="padding:1px 7px;font-size:max(11px, calc(10.5px * var(--q-fs, 1)));">✎ Manage</button>
+            <button class="aug-small-btn" id="lc-smart-manage" title="Rename, update, reorder or delete smart collections" aria-label="Manage smart collections" style="padding:1px 7px;font-size:max(11px, calc(10.5px * var(--q-fs, 1)));">${icon('ink', 13)} Manage</button>
             <div style="margin-left:auto;display:inline-flex;gap:4px;flex-wrap:wrap;">
-              ${checkedSet.size > 0 ? `<button class="aug-small-btn primary" id="lc-batch-edit" title="Edit the checked papers together (Ctrl+E)" style="padding:1px 7px;font-size:max(11px, calc(10.5px * var(--q-fs, 1)));">✎ Edit ${checkedSet.size} checked</button>` : ''}
-              ${checkedSet.size > 1 ? `<button class="aug-small-btn" id="lc-merge-checked" title="Merge the checked copies of one paper (Ctrl+Shift+M)" style="padding:1px 7px;font-size:max(11px, calc(10.5px * var(--q-fs, 1)));">⧉ Merge ${checkedSet.size}</button>` : ''}
-              <button class="aug-small-btn" id="lc-lookup-id" title="Add or update a reference from a DOI, ISBN, PubMed ID or arXiv ID" style="padding:1px 7px;font-size:max(11px, calc(10.5px * var(--q-fs, 1)));">🔎 Look up ID</button>
-              <button class="aug-small-btn" id="lc-view-menu" aria-haspopup="dialog" title="Cards or table, row density and columns" style="padding:1px 7px;font-size:max(11px, calc(10.5px * var(--q-fs, 1)));">▦ View ▾</button>
-              <button class="aug-small-btn" id="lc-batch-citekeys" title="Standardize BibTeX citekey patterns across visible/checked papers" style="padding:1px 7px;font-size:max(11px, calc(10.5px * var(--q-fs, 1)));">🔑 Format Citekeys</button>
-              <button class="aug-small-btn" id="lc-bib-exchange" title="Paste BibTeX/RIS/CSL-JSON or export Static HTML Portfolio" style="padding:1px 7px;font-size:max(11px, calc(10.5px * var(--q-fs, 1)));">⇄ Import / HTML Portfolio</button>
+              ${checkedSet.size > 0 ? `<button class="aug-small-btn primary" id="lc-batch-edit-button" title="Edit the checked papers together (Ctrl+E)" style="padding:1px 7px;font-size:max(11px, calc(10.5px * var(--q-fs, 1)));">${icon('ink', 13)} Edit ${checkedSet.size} checked</button>` : ''}
+              ${checkedSet.size > 1 ? `<button class="aug-small-btn" id="lc-merge-checked" title="Merge the checked copies of one paper (Ctrl+Shift+M)" style="padding:1px 7px;font-size:max(11px, calc(10.5px * var(--q-fs, 1)));">${icon('duplicate', 13)} Merge ${checkedSet.size}</button>` : ''}
+              <button class="aug-small-btn" id="lc-lookup-id" title="Add or update a reference from a DOI, ISBN, PubMed ID or arXiv ID" style="padding:1px 7px;font-size:max(11px, calc(10.5px * var(--q-fs, 1)));">${icon('search', 13)} Look up ID</button>
+              <button class="aug-small-btn" id="lc-view-menu" aria-haspopup="dialog" title="Cards or table, row density and columns" style="padding:1px 7px;font-size:max(11px, calc(10.5px * var(--q-fs, 1)));">${icon('matrix', 13)} View ▾</button>
+              <button class="aug-small-btn" id="lc-batch-citekeys" title="Standardize BibTeX citekey patterns across visible/checked papers" style="padding:1px 7px;font-size:max(11px, calc(10.5px * var(--q-fs, 1)));">${icon('citations', 13)} Format Citekeys</button>
+              <button class="aug-small-btn" id="lc-bib-exchange" title="Paste BibTeX/RIS/CSL-JSON or export Static HTML Portfolio" style="padding:1px 7px;font-size:max(11px, calc(10.5px * var(--q-fs, 1)));">${icon('swap_h', 13)} Import / HTML Portfolio</button>
             </div>
           </div>
 
@@ -241,14 +241,17 @@ export function renderLibraryCatalogHtml({
           ${
             ctx.groundedDrawerOpen
               ? `
-            <div class="is-ca9a786">
+            <div class="is-ca9a786" role="region" aria-label="Ask results">
               <div class="is-50c1f5a">
                 <strong>Grounded Extractive Passages for "${escapeHtml(ctx.searchQuery)}"</strong>
                 <button class="aug-small-btn" id="lc-close-qa">Close</button>
               </div>
               ${
                 ctx.groundedExcerpts.length === 0
-                  ? `<div class="is-81b933e">No matching indexed passages yet.</div>`
+                  ? html`<div class="is-81b933e" role="status">${ctx.catalogLoad === 'loading'
+                    ? 'Checking the rest of this library…'
+                    : ctx.catalogLoad === 'error' ? 'Some records are unavailable. Retry the library load.'
+                      : 'No matching passages found.'}</div>`
                   : ctx.groundedExcerpts
                       .map((ex) => {
                         const dt =
@@ -257,7 +260,7 @@ export function renderLibraryCatalogHtml({
                           ex.doc_id;
                         return `<div class="is-c328852">
                           <div>"${escapeHtml(ex.sentence)}" <span class="is-81b933e">— <strong>${escapeHtml(dt)}</strong> (${escapeHtml(ex.location)})</span></div>
-                          <button class="aug-small-btn" data-qa-open="${escapeHtml(ex.doc_id)}">Open</button>
+                          <button class="aug-small-btn" data-qa-open="${escapeHtml(ex.doc_id)}" data-qa-page="${escapeHtml(/^page:([1-9]\d*)$/.exec(ex.location)?.[1] ?? '')}">Open</button>
                         </div>`;
                       })
                       .join('')
@@ -269,7 +272,7 @@ export function renderLibraryCatalogHtml({
           ${cardPager}
           <!-- LibraryCatalogControl ListView -->
           <div class="q-catalog-listview q-density-${view.density}" id="lc-listview">
-            ${view.mode === 'table' ? renderLibraryTableHtml({ rows, view, selectedId: sel?.id ?? null, checked: checkedSet, sortField: f.sortField, sortAsc: f.sortAsc, getExtra: ctx.getExtra, window: tableWindow(rows.length, rows.findIndex((r) => r.doc.id === sel?.id), f.tableWindow?.total === rows.length ? f.tableWindow.start : null) }) : rawHtml('')}
+            ${view.mode === 'table' ? renderLibraryTableHtml({ rows, view, touchMode: ctx.touchMode, selectedId: sel?.id ?? null, checked: checkedSet, sortField: f.sortField, sortAsc: f.sortAsc, getExtra: ctx.getExtra, window: tableWindow(rows.length, rows.findIndex((r) => r.doc.id === sel?.id), f.tableWindow?.total === rows.length ? f.tableWindow.start : null) }) : rawHtml('')}
             ${view.mode === 'table' ? '' : cardRows
               .map(({ doc: d, score, origIdx }) => {
                 const isSel = sel?.id === d.id;
@@ -288,6 +291,7 @@ export function renderLibraryCatalogHtml({
                     <div
                       class="q-cat-item ${isSel ? 'selected' : ''}"
                       data-cat-id="${escapeHtml(d.id)}"
+                      ${isSel ? 'aria-current="true"' : ''}
                       draggable="true"
                       style="${extra.colour ? `border-left:4px solid ${escapeHtml(extra.colour)};` : ''}"
                     >
@@ -315,7 +319,7 @@ export function renderLibraryCatalogHtml({
                         }
                         <div class="q-cat-line3">
                           <div class="q-cat-left-meta">
-                            <label class="q-chk-hit"><input type="checkbox" data-cat-chk="${escapeHtml(d.id)}" ${isChecked ? 'checked' : ''} title="Select for batch operations (Ctrl+A selects all)" /></label>
+                            <label class="q-chk-hit"><input type="checkbox" aria-label="Select ${escapeHtml(d.title)}" data-cat-chk="${escapeHtml(d.id)}" ${isChecked ? 'checked' : ''} title="Select for batch operations (Ctrl+A selects all)" /></label>
                             ${show.tags ? `<span class="q-cat-tags" title="Tags: ${escapeHtml([...d.tags, ...d.auto_tags.slice(0, 2).map((a) => `✦${a}`)].join('; '))}">${escapeHtml([...d.tags, ...d.auto_tags.slice(0, 2).map((a) => `✦${a}`)].join('; '))}</span>` : ''}
                           </div>
                           <div class="q-cat-right-meta">

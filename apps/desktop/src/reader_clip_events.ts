@@ -10,6 +10,8 @@ export interface ReaderClip {
   /** Which reader surface captured the clip. */
   origin: 'Reader' | 'EPUB';
   sourceDocId: string;
+  sourceLibraryId?: string;
+  sourcePdfId?: string;
   citekey: string;
   authors: string;
   year: number | null;
@@ -29,14 +31,31 @@ export interface ReaderClip {
 
 export const READER_CLIP_EVENT = 'folio:clip';
 
+// A native copy bubbles from the reader to the shell. Carry only the event's
+// disposition to that listener, never stage the same passage twice.
+export const readerCopies = new WeakMap<ClipboardEvent, boolean>();
+
 /** folio://doc/<id>?page=N link, matching research_bus_core's provenance format. */
-export function readerProvenanceUrl(docId: string, page: number): string {
+export function readerProvenanceUrl(docId: string, page: number, pdfId?: string): string {
   const p = Math.max(1, Math.floor(page) || 1);
-  return `folio://doc/${encodeURIComponent(docId)}?page=${p}`;
+  return `folio://doc/${encodeURIComponent(docId)}?page=${p}${pdfId ? '&pdf=' + encodeURIComponent(pdfId) : ''}`;
+}
+
+/** Notes live across libraries. A document ID alone cannot identify their source.
+ * Encode parentheses as well, so a Markdown parser cannot truncate the link. */
+export function noteSourceUrl(docId: string, page?: number, libraryId?: string, pdfId?: string): string {
+  const query = new URLSearchParams();
+  if (page) query.set('page', String(Math.max(1, Math.floor(page))));
+  if (libraryId) query.set('library', libraryId);
+  if (page && pdfId) query.set('pdf', pdfId);
+  const id = encodeURIComponent(docId).replaceAll('(', '%28').replaceAll(')', '%29');
+  return `folio://doc/${id}${query.size ? '?' + query.toString() : ''}`;
 }
 
 /** Short author-year label such as "Ye et al., 2022" for a clip. */
-export function clipCitationLabel(clip: Pick<ReaderClip, 'authors' | 'year' | 'page'>): string {
+export function clipCitationLabel(
+  clip: Pick<ReaderClip, 'authors' | 'year' | 'page' | 'pageEnd'> & { origin?: ReaderClip['origin'] },
+): string {
   const names = clip.authors
     .split(/;|\band\b|&/)
     .map((s) => s.trim())
@@ -50,7 +69,10 @@ export function clipCitationLabel(clip: Pick<ReaderClip, 'authors' | 'year' | 'p
         : names.length === 2
           ? `${surname(names[0])} & ${surname(names[1])}`
           : `${surname(names[0])} et al.`;
-  return `${who}, ${clip.year ?? 'n.d.'}, p. ${clip.page}`;
+  const { page, pageEnd } = clip;
+  const range = pageEnd !== undefined && Number.isSafeInteger(pageEnd) && pageEnd > page;
+  const unit = clip.origin === 'EPUB' ? 'ch.' : range ? 'pp.' : 'p.';
+  return `${who}, ${clip.year ?? 'n.d.'}, ${unit} ${range ? `${page}–${pageEnd}` : page}`;
 }
 
 /** Dispatches a clip. Returns true when a listener (e.g. the Clipboard Manager) took it via preventDefault(). */

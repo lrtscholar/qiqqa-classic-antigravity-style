@@ -83,6 +83,7 @@ fn studio_engine_end_to_end_research_loop() {
             &lib.id,
             &outcome.doc_id,
             AnchorLocator::PdfRect {
+                content_blake3: None,
                 page: 1,
                 rect: folio_model::NormRect::new(0.1, 0.2, 0.5, 0.05),
                 region_type: "highlight".into(),
@@ -471,7 +472,7 @@ fn wave5_office_ink_search_refs_and_citations_end_to_end() {
     let mut engine = StudioEngine::open(dir.path()).unwrap();
     let lib = engine.ensure_default_library().unwrap();
 
-    let _doc = engine
+    let cited = engine
         .create_vanilla_reference(
             &lib.id,
             "FSRS Memory Stability Model",
@@ -506,7 +507,10 @@ fn wave5_office_ink_search_refs_and_citations_end_to_end() {
                 text: "Draft Synthesis".into(),
             },
             WordBlock::Paragraph {
-                text: "Spaced repetition improves retention [@ye2022fsrs].".into(),
+                text: format!(
+                    "Spaced repetition improves retention [@{}].",
+                    cited.citekey.as_deref().unwrap()
+                ),
                 bold: false,
                 italic: false,
             },
@@ -518,7 +522,10 @@ fn wave5_office_ink_search_refs_and_citations_end_to_end() {
         .unwrap();
     assert!(n_docx > 600);
     let imported_docx = engine.import_word_docx_file(&docx_path).unwrap();
-    assert!(!imported_docx.blocks.is_empty());
+    assert!(imported_docx.blocks.len() > word_doc.blocks.len());
+    assert!(
+        matches!(&imported_docx.blocks[1], WordBlock::Paragraph { text, .. } if text.contains("2022") && !text.contains("[@"))
+    );
 
     // 3. Searchable Stylus Ink page transcript + retrieval
     let nb = engine
@@ -566,6 +573,51 @@ fn two_suites() -> std::collections::BTreeMap<String, String> {
         r#"{"writer":{"title":"Draft"}}"#.to_string(),
     );
     entries
+}
+
+#[test]
+fn pre_restore_copy_keeps_local_data_ahead_of_sqlite_without_publishing_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut engine = StudioEngine::open(dir.path()).unwrap();
+    engine
+        .save_studio_suite_snapshot(two_suites(), true)
+        .unwrap();
+    let original = engine.load_studio_suite_snapshot().unwrap().entries;
+    let key = "folio_clip_stack_v1";
+    let local = std::collections::BTreeMap::from([(
+        key.to_owned(),
+        r#"{"clips":[{"text":"Still in the autosave interval"}]}"#.to_owned(),
+    )]);
+    engine.back_up_before_restore(local.clone()).unwrap();
+    assert_eq!(
+        engine.load_studio_suite_snapshot().unwrap().entries,
+        original
+    );
+    drop(engine);
+
+    let engine = StudioEngine::open(dir.path()).unwrap();
+    let list = engine.list_suite_backups().unwrap();
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0].kind, "before-restore");
+    assert_eq!(list[0].keys, [key]);
+    let saved = engine.read_suite_backup(&list[0].file_name).unwrap();
+    assert_eq!(saved.entries, local);
+}
+
+#[test]
+fn pre_restore_failure_leaves_the_vault_untouched() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut engine = StudioEngine::open(dir.path()).unwrap();
+    let blocked = engine.suite_prune_backup_dir();
+    std::fs::write(blocked, "unwritable backup directory").unwrap();
+    assert!(engine.back_up_before_restore(two_suites()).is_err());
+    assert!(
+        engine
+            .load_studio_suite_snapshot()
+            .unwrap()
+            .entries
+            .is_empty()
+    );
 }
 
 #[test]

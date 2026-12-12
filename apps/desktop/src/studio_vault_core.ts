@@ -7,12 +7,57 @@
 // the desktop shell mirrors into the vault's SQLite + `studio-suites.json`, and that users can
 // export/restore as a single file.
 
+import { readableDocExtra } from './doc_extra_store';
+import { asRecord } from './local_store';
+import { stableHash } from './import_merge_core';
+import { FOCUS_PREFERENCES_KEY, FOCUS_RUN_KEY, FOCUS_SESSIONS_KEY, FOCUS_TIMER_LOCK, focusTimerRevision } from './focus_revision';
+import { homeKnowledgeRevision, KNOWLEDGE_KEY } from './knowledge_store_lock';
+import { recordRevision, withRestoreRevisions, type RestoreRevision } from './local_revision_lock';
+import { textRevision } from './auto_export_core';
+import { restorePdfDetails, stripPdfPasswords } from './pdf_file_details';
+
 export const STUDIO_BUNDLE_FORMAT = 'folio-studio-suites';
+export { OFFICE_DRAFT_FORMAT } from './office_store_lock';
 export const STUDIO_BUNDLE_VERSION = 1;
 export const SUITE_KEY_PREFIX = 'folio_';
+export const LEGACY_OFFICE_KEY = 'folio_office_stats_lab_v1';
+export const LEGACY_WORD_KEY = 'folio_word_doc_v8';
+export const BASE_MATRIX_KEY = 'folio_synthesis_matrix_v7';
+
+/** Keep the original browser default. Named browser libraries and native
+ * UUID libraries each have their own file, including the first native one. */
+export function matrixLibraryKey(libraryId: string): string {
+  return libraryId === 'default' ? BASE_MATRIX_KEY : ownedOfficeKey(BASE_MATRIX_KEY, libraryId);
+}
+
+/** Always qualify the default library too. The unsuffixed Office file predates
+ * ownership and may only be copied after the user chooses its destination. */
+export function officeLibraryKey(libraryId: string): string {
+  return ownedOfficeKey(LEGACY_OFFICE_KEY, libraryId);
+}
+
+export function wordLibraryKey(libraryId: string): string {
+  return ownedOfficeKey(LEGACY_WORD_KEY, libraryId);
+}
+
+function ownedOfficeKey(base: string, libraryId: string): string {
+  const key = `${base}:${libraryId}`;
+  if (!libraryId || libraryId.includes('__unreadable_') || !isSyncableSuiteKey(key)) {
+    throw new Error('Cannot identify this library for Office. Reopen the library before saving.');
+  }
+  return key;
+}
 
 /** Keys that are machine-local caches and must never travel between devices. */
 const DEVICE_LOCAL_KEYS = new Set<string>([
+  // A running clock has a single device owner. Completed daily totals travel with the vault.
+  'folio_focus_run_v1',
+  // A Knowledge restore must not overwrite this device's own recovery copy.
+  'folio_knowledge_before_restore_v1',
+  // A local destination preference is meaningful only for this device's current draft.
+  'folio_focus_scratchpad_board_v1',
+  // This is a directory of IndexedDB catalogs available only on this device.
+  'folio_browser_catalogs_v1',
   'folio_palette_mru_v7',
   'folio_studio_vault_meta_v1',
   'folio_pending_bundle_mount_v1',
@@ -78,6 +123,12 @@ export const SUITE_REGISTRY: SuiteRegistryEntry[] = [
   { key: 'folio_home_hub_v10', label: 'Home (F1) hub: card layout, to-dos & Notion board sync, quotes, focus sprints', group: 'Workspace & UI' },
   { key: 'folio_home_hub_v7', label: 'Home (F1) hub from builds before v1.0 (read once to upgrade)', group: 'Workspace & UI' },
   { key: 'folio_focus_productivity_v10', label: 'Focus log: 365-day activity, sprint goal & Distraction Parking Lot', group: 'Workspace & UI' },
+  { key: 'folio_focus_sessions_v1', label: 'Focus session history and earlier settings', group: 'Workspace & UI' },
+  { key: 'folio_focus_preferences_v1', label: 'Focus timer and audio preferences', group: 'Workspace & UI' },
+  { key: 'folio_focus_goal_v1', label: 'Focus sprint goal', group: 'Workspace & UI' },
+  { key: 'folio_focus_scratchpad_v1', label: 'Quick research scratchpad', group: 'Workspace & UI' },
+  { key: 'folio_research_projects_v1', label: 'Research Studio projects, evidence, drafts and practice', group: 'Knowledge Suites' },
+  { key: 'folio_research_layout_v1', label: 'Research Studio layout and colors', group: 'Workspace & UI' },
   { key: 'folio_qiqqa_config_v1', label: 'Configuration (Shift+F1) settings', group: 'Workspace & UI' },
   { key: 'folio_appearance_v7', label: 'Theme, paper & typography', group: 'Workspace & UI' },
   { key: 'folio_looseleaf_default_v090', label: 'Looseleaf default-theme setting', group: 'Workspace & UI' },
@@ -109,12 +160,44 @@ export interface KeyValueStore {
   removeItem(key: string): void;
 }
 
-export function isSyncableSuiteKey(key: string): boolean {
-  return key.startsWith(SUITE_KEY_PREFIX) && !DEVICE_LOCAL_KEYS.has(key) && /^[A-Za-z0-9_.:-]{1,96}$/.test(key);
+// Pre-upgrade pools and the Home card can hold a transient journal search.
+// Strip only this top-level UI field. Saved views and keyword watches travel.
+const JOURNAL_TEXT = new Map([
+  ['folio_journal_alerts_v10', 'searchQuery'], ['folio_journal_alerts_v7', 'searchQuery'],
+  ['folio_home_hub_v10', 'homeJournalQuery'], ['folio_home_hub_v7', 'homeJournalQuery'],
+]);
+
+function withoutJournalText(entries: Entries, restoring = false): Entries {
+  const result = { ...entries };
+  for (const [key, field] of JOURNAL_TEXT) {
+    const raw = result[key];
+    if (!raw || (!raw.includes(field) && !raw.includes('\\u'))) continue;
+    try {
+      const data = asRecord(JSON.parse(raw));
+      if (!data) throw new Error('Invalid suite payload');
+      if (Object.hasOwn(data, field)) {
+        delete data[field];
+        result[key] = JSON.stringify(data);
+      }
+    } catch {
+      // An unreadable incoming record must never act as a deletion on restore.
+      if (restoring) throw new Error('Cannot read the saved journal filters. Check the backup and try again.');
+      // Never export an uninspectable search. The original remains on this device.
+      delete result[key];
+    }
+  }
+  return result;
 }
 
-/** Captures every syncable `folio_*` payload from a Storage-like object (sorted for stable digests). */
-export function collectSuiteEntries(store: KeyValueStore): Record<string, string> {
+export function isSyncableSuiteKey(key: string): boolean {
+  // Unreadable journal and Home copies can also hold private search text.
+  const source = key.split('__unreadable_', 1)[0];
+  if (source !== key && JOURNAL_TEXT.has(source)) return false;
+  return key.startsWith(SUITE_KEY_PREFIX) && !DEVICE_LOCAL_KEYS.has(source) && /^[A-Za-z0-9_.:-]{1,96}$/.test(key);
+}
+
+/** Only local restore and rollback may use the original unredacted bytes. */
+export function rawSuiteEntries(store: KeyValueStore): Entries {
   const keys: string[] = [];
   for (let i = 0; i < store.length; i++) {
     const k = store.key(i);
@@ -129,11 +212,229 @@ export function collectSuiteEntries(store: KeyValueStore): Record<string, string
   return out;
 }
 
+/** Public snapshots for sync and export. */
+export function collectSuiteEntries(store: KeyValueStore): Entries {
+  return withoutJournalText(rawSuiteEntries(store));
+}
+
 export function canonicalEntriesJson(entries: Record<string, string>): string {
   const sorted = Object.keys(entries)
     .sort()
     .map((k) => [k, entries[k]]);
   return JSON.stringify(sorted);
+}
+
+const DETAILS_KEY = 'folio_qiqqa_doc_extra_v5';
+const scopedKeys = [DETAILS_KEY, 'folio_library_collections_v1', 'folio_smart_collections_v10'];
+const ownedKey = (key: string, base: string) => key === base || key.startsWith(base + ':');
+type Entries = Record<string, string>;
+
+/** Match the same ownership and revision rules as ordinary writers. A removed
+ * file also needs a receipt or an older window could recreate it on the next edit. */
+export function restoredRevisions(before: Entries, after: Entries, activeTimer: string | null = null): RestoreRevision[] {
+  const changes: RestoreRevision[] = [];
+  const home = 'folio_home_hub_v10';
+  if (before[home] !== after[home] || before[KNOWLEDGE_KEY] !== after[KNOWLEDGE_KEY]) {
+    const read = (entries: Entries) => homeKnowledgeRevision(entries[home] ?? null, entries[KNOWLEDGE_KEY] ?? null);
+    changes.push({ name: 'folio-home-knowledge-writes', before: read(before), after: read(after), hash: true });
+  }
+  if (before[FOCUS_SESSIONS_KEY] !== after[FOCUS_SESSIONS_KEY]
+    || before[FOCUS_PREFERENCES_KEY] !== after[FOCUS_PREFERENCES_KEY]) {
+    const timer = (values: Entries) => focusTimerRevision(
+      activeTimer, values[FOCUS_SESSIONS_KEY] ?? null, values[FOCUS_PREFERENCES_KEY] ?? null,
+    );
+    changes.push({ name: FOCUS_TIMER_LOCK, before: timer(before), after: timer(after) });
+  }
+  const focus = new Map([
+    ['folio_focus_productivity_v10', 'folio-focus-activity'],
+    ['folio_focus_goal_v1', 'folio-focus-sprintIntention'],
+    ['folio_focus_scratchpad_v1', 'folio-focus-quickScratchpad'],
+  ]);
+  for (const key of new Set([...Object.keys(before), ...Object.keys(after)])) {
+    if (before[key] === after[key] || !isSyncableSuiteKey(key) || key.includes('__unreadable_')) continue;
+    const previous = before[key] ?? null;
+    const next = after[key] ?? null;
+    const textLock = focus.get(key);
+    if (textLock) {
+      changes.push({ name: textLock, before: textRevision(previous), after: textRevision(next) });
+    } else if (key === 'folio_workbook_v8') {
+      changes.push({ name: 'folio-workbook', before: stableHash(previous), after: stableHash(next) });
+    } else if (key === 'folio_discourse_qce_v7') {
+      changes.push({ name: 'folio-discourse-ledger', before: stableHash(previous), after: stableHash(next) });
+    } else if (key === 'folio_clip_stack_v1') {
+      changes.push({ name: 'folio-clip-stack', before: stableHash(previous), after: stableHash(next) });
+    } else if (key === 'folio_journal_alerts_v10') {
+      changes.push({ name: 'folio-journal-pool', before: recordRevision(previous), after: recordRevision(next), hash: true });
+    } else if (ownedKey(key, DETAILS_KEY)) {
+      changes.push({
+        name: 'folio-document-details' + key.slice(DETAILS_KEY.length),
+        before: stableHash(previous), after: stableHash(next),
+      });
+    } else if (key === 'folio_research_projects_v1' || [LEGACY_OFFICE_KEY, LEGACY_WORD_KEY, BASE_MATRIX_KEY].some((base) => ownedKey(key, base))) {
+      const name = key === 'folio_research_projects_v1' ? 'folio-research-projects' : 'folio-writing-' + key;
+      changes.push({ name, before: recordRevision(previous), after: recordRevision(next), hash: true });
+    }
+  }
+  return changes;
+}
+
+/** A backup may be older than a privacy choice. Prepare the exact bytes
+ * before taking receipts, writing storage or notifying peers. In particular,
+ * replacing a stack with no stack would otherwise turn on default capture.
+ * A restore may turn a switch off but never enables it on this device. */
+export function respectCaptureOptOut(
+  before: Record<string, string>, incoming: Record<string, string>,
+): Record<string, string> | undefined {
+  const key = 'folio_clip_stack_v1';
+  if (before[key] === incoming[key]) return incoming;
+  function options(raw: string | undefined) {
+    if (raw === undefined) return { version: 1, clips: [], captureAll: true, collectionMode: false };
+    try {
+      const record: Record<string, unknown> = JSON.parse(raw);
+      if (!record || !Array.isArray(record.clips)
+        || (record.captureAll !== undefined && typeof record.captureAll !== 'boolean')
+        || (record.collectionMode !== undefined && typeof record.collectionMode !== 'boolean')) return undefined;
+      return record;
+    } catch {
+      // Leave malformed stacks untouched. Parsing must not reset a privacy preference.
+      return undefined;
+    }
+  }
+  const previous = options(before[key]);
+  const next = options(incoming[key]);
+  if (!next) return;
+  const captureAll = !!previous && previous.captureAll !== false && next.captureAll !== false;
+  const collectionMode = previous?.collectionMode === true && next.collectionMode === true;
+  if (captureAll === (next.captureAll !== false) && collectionMode === (next.collectionMode === true)) return incoming;
+  return { ...incoming, [key]: JSON.stringify({ ...next, captureAll, collectionMode }) };
+}
+
+export function sameSuiteEntries(left: Entries, right: Entries): boolean {
+  return Object.keys(left).length === Object.keys(right).length && Object.keys(left).every((key) => left[key] === right[key]);
+}
+
+/** Both a full backup and a desktop suite recovery must participate in the
+ * existing writers. The caller chooses the point in its catalog transaction
+ * at which to apply the snapshot, then confirms any required desktop save. */
+export async function commitSuiteRestore<T>(
+  store: KeyValueStore, before: Entries, entries: Entries, commit: (write: () => void, target: Entries) => Promise<T>,
+): Promise<{ ok: true; value: T } | { ok: false; message: string }> {
+  let rollback: (() => boolean) | undefined;
+  let undone = true;
+  let written = false;
+  try {
+    const localBefore = rawSuiteEntries(store);
+    if (!sameSuiteEntries(before, withoutJournalText(localBefore))) throw new Error('Saved work changed while preparing the restore.');
+    const target = respectCaptureOptOut(before, entries);
+    if (!target) throw new Error('Cannot read the clipboard in this backup. Nothing was restored.');
+    entries = withoutJournalText(target, true);
+    // Restoring an unrelated suite must not overwrite an unchanged local search.
+    for (const key of JOURNAL_TEXT.keys()) {
+      if (localBefore[key] !== undefined && before[key] === entries[key]) entries[key] = localBefore[key];
+    }
+    // A dry-run store has no other windows and must never publish real receipts.
+    const revisions = store instanceof MemoryKeyValueStore ? [] : restoredRevisions(localBefore, entries, store.getItem(FOCUS_RUN_KEY));
+    const value = await withRestoreRevisions(revisions, async (check) => {
+      const write = () => {
+        check();
+        if (!sameSuiteEntries(localBefore, rawSuiteEntries(store))) {
+          throw new Error('Saved work changed while preparing the restore. Review the latest work and try again.');
+        }
+        const applied = applyBundleToStore(store, { entries }, 'replace');
+        if (applied.error) {
+          undone = !applied.rollbackIncomplete;
+          throw new Error(applied.error);
+        }
+        written = true;
+        rollback = () => restoreSuiteEntries(store, localBefore, entries);
+        if (!sameSuiteEntries(entries, rawSuiteEntries(store))) {
+          throw new Error('The browser could not verify the restored values.');
+        }
+      };
+      try {
+        const result = await commit(write, entries);
+        check();
+        if (!rollback) throw new Error('The restore stopped before saving any suites.');
+        return result;
+      } catch (error) {
+        // Undo while writers are still excluded, before aborting the staged receipts.
+        if (rollback) undone = rollback();
+        rollback = undefined;
+        throw error;
+      }
+    });
+    return { ok: true, value };
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    if (rollback) undone = rollback();
+    const status = written && undone ? 'Restore undone.' : 'Restore stopped.';
+    const result = undone ? 'Current suites are unchanged.' : 'Some suites could not be put back. Export a backup now and restart the app.';
+    return { ok: false, message: `${status} ${reason} ${result}` };
+  }
+}
+
+function backupDetails(text?: string): Record<string, Record<string, unknown>> {
+  const rows = text === undefined ? {} : asRecord(JSON.parse(text));
+  if (!rows || !Object.values(rows).every(readableDocExtra)) throw new Error('Unreadable document details. Check the backup and try again.');
+  return rows as Record<string, Record<string, unknown>>;
+}
+
+/** A private backup retains complete annotations, ink, OCR and custom fields.
+ * A saved PDF password belongs to the device, even in an older imported file. */
+export function privateBackupEntries(entries: Entries): Entries {
+  const result = withoutJournalText(entries);
+  for (const [key, raw] of Object.entries(entries)) {
+    if (key.startsWith('folio_journal_query_v1') ||
+        (key.includes('__unreadable_') && JOURNAL_TEXT.has(key.split('__unreadable_', 1)[0]))) {
+      delete result[key];
+      continue;
+    }
+    if (!ownedKey(key.split('__unreadable_', 1)[0], DETAILS_KEY)) continue;
+    if (key.includes('__unreadable_')) {
+      // A damaged document copy cannot be inspected for passwords.
+      delete result[key];
+      continue;
+    }
+    const rows = backupDetails(raw);
+    for (const extra of Object.values(rows)) stripPdfPasswords(extra);
+    result[key] = JSON.stringify(rows);
+  }
+  return result;
+}
+
+export interface BackupScope {
+  /** The native vault uses one details table shared by its libraries. */
+  native: boolean;
+  libraryId: string;
+  ids: ReadonlySet<string>;
+  fallback: Record<string, unknown>;
+  /** Unbound archives can only add portable references to a fresh catalog. */
+  isolated: boolean;
+}
+
+/** Ordinary suite files are restored in full. A library snapshot has authority
+ * only over the records it actually contains in the selected catalog. */
+export function libraryRestoreEntries(before: Entries, incoming: Entries, scope: BackupScope): Entries {
+  const keyFor = (base: string) => scope.native || scope.libraryId === 'default' ? base : base + ':' + scope.libraryId;
+  const result = scope.isolated ? { ...before } : { ...incoming };
+  for (const key of new Set([...Object.keys(before), ...Object.keys(result)])) {
+    const base = scopedKeys.find((prefix) => ownedKey(key.split('__unreadable_', 1)[0], prefix));
+    if (!base || (base !== DETAILS_KEY && key === keyFor(base))) continue;
+    if (Object.hasOwn(before, key)) result[key] = before[key];
+    else delete result[key];
+  }
+  const key = keyFor(DETAILS_KEY);
+  const existing = backupDetails(before[key]);
+  const source = backupDetails(scope.isolated ? undefined : incoming[key]);
+  for (const id of scope.ids) {
+    if (Object.hasOwn(Object.prototype, id)) throw new Error('The backup contains an invalid paper identifier.');
+    const extra = source[id] ?? scope.fallback[id];
+    if (extra === undefined) continue;
+    if (!readableDocExtra(extra)) throw new Error('The backup contains invalid paper annotations.');
+    existing[id] = restorePdfDetails(existing[id], asRecord(extra)!);
+  }
+  if (Object.keys(existing).length) result[key] = JSON.stringify(existing);
+  return result;
 }
 
 export async function sha256Hex(text: string): Promise<string> {
@@ -148,14 +449,15 @@ export async function buildStudioBundle(
   entries: Record<string, string>,
   meta: { deviceId?: string; hlc?: string; nowMs?: number } = {}
 ): Promise<StudioSuitesBundle> {
+  const syncable = withoutJournalText(Object.fromEntries(Object.entries(entries).filter(([key]) => isSyncableSuiteKey(key))));
   return {
     format: STUDIO_BUNDLE_FORMAT,
     version: STUDIO_BUNDLE_VERSION,
     device_id: meta.deviceId ?? 'browser',
     hlc: meta.hlc ?? '',
     saved_at_ms: meta.nowMs ?? Date.now(),
-    entries,
-    sha256: await sha256Hex(canonicalEntriesJson(entries)),
+    entries: syncable,
+    sha256: await sha256Hex(canonicalEntriesJson(syncable)),
   };
 }
 
@@ -173,7 +475,7 @@ export async function validateStudioBundle(raw: unknown): Promise<BundleValidati
   if (typeof b.version !== 'number' || b.version > STUDIO_BUNDLE_VERSION) {
     errors.push(`Unsupported bundle version ${String(b.version)}`);
   }
-  if (!b.entries || typeof b.entries !== 'object') {
+  if (!b.entries || typeof b.entries !== 'object' || Array.isArray(b.entries)) {
     errors.push('Missing entries');
   } else {
     for (const [k, v] of Object.entries(b.entries)) {
@@ -210,7 +512,8 @@ export function applyBundleToStore(
   bundle: Pick<StudioSuitesBundle, 'entries'>,
   mode: 'merge' | 'replace'
 ): ApplyBundleResult {
-  const before = collectSuiteEntries(store);
+  const before = rawSuiteEntries(store);
+  const applied = { ...before };
   let written = 0;
   let removed = 0;
   try {
@@ -218,6 +521,8 @@ export function applyBundleToStore(
       for (const k of Object.keys(before)) {
         if (!(k in bundle.entries)) {
           store.removeItem(k);
+          delete applied[k];
+          if (store.getItem(k) !== null) throw new Error('A suite could not be removed.');
           removed++;
         }
       }
@@ -226,33 +531,43 @@ export function applyBundleToStore(
       if (!isSyncableSuiteKey(k)) continue;
       if (store.getItem(k) !== v) {
         store.setItem(k, v);
+        applied[k] = v;
+        if (store.getItem(k) !== v) throw new Error('A restored suite could not be verified.');
         written++;
       }
     }
     return { written, removed };
   } catch (err) {
     const error = err instanceof Error && err.name === 'QuotaExceededError' ? 'the storage area is full' : String((err as Error)?.message ?? err);
-    return { written: 0, removed: 0, error, rollbackIncomplete: !restoreSuiteEntries(store, before) };
+    return { written: 0, removed: 0, error, rollbackIncomplete: !restoreSuiteEntries(store, before, applied) };
   }
 }
 
 /**
- * Puts the syncable entries of `store` back to exactly `snapshot` (removing keys added since).
- * Returns false if any write or remove failed.
+ * Restore only values this operation wrote if an expected state is supplied.
+ * A later edit from another window always wins over a delayed rollback.
  */
-export function restoreSuiteEntries(store: KeyValueStore, snapshot: Record<string, string>): boolean {
+export function restoreSuiteEntries(store: KeyValueStore, snapshot: Entries, applied?: Entries): boolean {
   let ok = true;
-  for (const k of Object.keys(collectSuiteEntries(store))) {
+  for (const k of Object.keys(applied ?? collectSuiteEntries(store))) {
     if (k in snapshot) continue;
     try {
+      if (applied && store.getItem(k) !== applied[k]) continue;
       store.removeItem(k);
+      if (store.getItem(k) !== null) ok = false;
     } catch {
       ok = false;
     }
   }
   for (const [k, v] of Object.entries(snapshot)) {
+    if (!isSyncableSuiteKey(k)) continue;
     try {
-      if (store.getItem(k) !== v) store.setItem(k, v);
+      const current = store.getItem(k);
+      if (applied && current !== (applied[k] ?? null)) continue;
+      if (current !== v) {
+        store.setItem(k, v);
+        if (store.getItem(k) !== v) ok = false;
+      }
     } catch {
       ok = false;
     }
@@ -270,10 +585,11 @@ export interface SuiteInventoryRow {
 export function summarizeSuiteEntries(entries: Record<string, string>): SuiteInventoryRow[] {
   return Object.entries(entries)
     .map(([key, value]) => {
-      const reg = SUITE_REGISTRY.find((r) => r.key === key);
+      const base = [LEGACY_OFFICE_KEY, LEGACY_WORD_KEY, BASE_MATRIX_KEY].find((prefix) => key.startsWith(prefix + ':'));
+      const reg = SUITE_REGISTRY.find((r) => r.key === (base ?? key));
       return {
         key,
-        label: reg?.label ?? key,
+        label: base ? `${reg?.label} · ${key.slice(base.length + 1)}` : reg?.label ?? key,
         group: reg?.group ?? ('Other' as const),
         bytes: new TextEncoder().encode(value).length,
       };

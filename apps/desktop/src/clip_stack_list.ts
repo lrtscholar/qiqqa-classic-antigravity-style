@@ -12,20 +12,62 @@ import {
 } from './clip_stack_core';
 import { html, safeUrl, setHtml, type SafeHtml } from './html_util';
 
+/** A draggable card owns a handle gesture. A selection inside the card
+ * (including a Text target) or its editor is never a whole-card gesture. */
+export function dragCard(target: EventTarget | null): HTMLElement | null {
+  if (!(target instanceof Element) || !target.matches('.cs-card, .cs-grip')) return null;
+  return target.closest<HTMLElement>('.cs-card[draggable="true"]');
+}
+
+/** A drop identifies an insertion point, never a replacement selection.
+ * Legacy DOM ranges can position rich text but cannot address an input's
+ * value. Append when the webview cannot resolve a point in this editor. */
+export function clipDropCaret(editor: HTMLElement, { clientX: x, clientY: y }: Pick<DragEvent, 'clientX' | 'clientY'>) {
+  const doc = editor.ownerDocument;
+  const control = editor.matches('input, textarea');
+  const limit = (node: Node) => control ? (editor as HTMLInputElement | HTMLTextAreaElement).value.length
+    : node.nodeType === 3 ? node.textContent!.length : node.childNodes.length;
+  try {
+    const point = doc.caretPositionFromPoint?.(x, y);
+    const range = !point && !control ? doc.caretRangeFromPoint?.(x, y) : null;
+    const node = point?.offsetNode ?? range?.startContainer;
+    const offset = point?.offset ?? range?.startOffset;
+    if (node && (control ? node === editor : editor.contains(node)) && offset !== undefined &&
+        Number.isSafeInteger(offset) && offset >= 0 && offset <= limit(node)) return { node, offset, fallback: false };
+  } catch { /* Some webviews expose the caret API but reject the lookup. */ }
+  return { node: editor, offset: limit(editor), fallback: true };
+}
+
+/** A webview can refuse a custom type while accepting plain text. Never
+ * start a whole-card drag if the passage would travel without its source. */
+export function setClipDragData(
+  data: Pick<DataTransfer, 'types' | 'setData' | 'clearData'>, clips: Clip[], format: PasteFormatId, separator: string,
+): boolean {
+  try {
+    data.setData(CLIP_DRAG_MIME, JSON.stringify(clips));
+    if (data.types.includes(CLIP_DRAG_MIME)) {
+      data.setData('text/plain', formatClips(clips, format, separator));
+      if (data.types.includes(CLIP_DRAG_MIME) && data.types.includes('text/plain')) return true;
+    }
+  } catch { /* The caller cancels the gesture on either write failure. */ }
+  try { data.clearData(); } catch { /* A read-only transfer can still be canceled. */ }
+  return false;
+}
+
 /** What the clipboard views need from the app shell (built in main_clip_stack.ts). */
 export interface ClipStackCtx {
   onToast(message: string): void;
   /** Opens the source paper at the clip's page. */
-  onJump(docId: string, page: number | null): void;
+  onJump(clip: Clip): void;
   /** Writes text to the system clipboard; resolves true only if the clipboard accepted it. */
-  copy(text: string, success: string): Promise<boolean>;
+  copy(output: import('./clip_stack_output').StackOutput, success: string): Promise<boolean>;
   /** Inserts at the caret of the last text field used outside the clipboard views. */
-  insertAtCursor(text: string): boolean;
+  insertAtCursor(text: string, captured?: import('./writing_ranges').TextRange[], clips?: Clip[]): boolean | 'blocked';
   /** A short name for that field ("Notes editor"), or null when there is none. */
   cursorLabel(): string | null;
   /** Calls `cb` whenever the remembered caret field changes or is forgotten. Returns an unsubscribe. */
   onCursorChange?(cb: () => void): () => void;
-  hasDoc(docId: string): boolean;
+  canJump(clip: Clip): boolean;
   /** Paste-all destinations beyond the system clipboard and the caret. */
   targets: ClipTarget[];
 }
@@ -96,7 +138,7 @@ export interface ClipListOptions {
 function cardHtml(c: Clip, i: number, o: ClipListOptions): SafeHtml {
   const sel = o.selected.has(c.id);
   const inCollection = o.collectionIds.has(c.id);
-  const canJump = Boolean(c.sourceDocId && o.ctx.hasDoc(c.sourceDocId));
+  const canJump = o.ctx.canJump(c);
   const editing = o.editingId === c.id && !o.compact;
   const swatch = c.highlightColor && /^#[0-9a-f]{3,8}$/i.test(c.highlightColor) ? c.highlightColor : '';
   return html`<li class="cs-card${sel ? ' is-selected' : ''}${inCollection ? ' in-collection' : ''}${c.pinned ? ' is-pinned' : ''}"
@@ -128,7 +170,7 @@ function cardHtml(c: Clip, i: number, o: ClipListOptions): SafeHtml {
           <label class="cs-sr" for="cs-edit-text-${c.id}">Clip text</label>
           <textarea id="cs-edit-text-${c.id}" class="cs-edit-text" rows="5">${c.text}</textarea>
           <div class="cs-edit-row">
-            <label>Note <input class="cs-edit-note" value="${c.note}" placeholder="Why this matters" /></label>
+            <label>Note <textarea class="cs-edit-note" rows="3" placeholder="Why this matters">${c.note}</textarea></label>
             <label>Tags <input class="cs-edit-tags" value="${c.tags.join(', ')}" placeholder="method, limitation" /></label>
           </div>
           <div class="cs-edit-row">
@@ -207,7 +249,7 @@ export function renderClipList(o: ClipListOptions): (id: string) => void {
         toggle(id, (e as MouseEvent).shiftKey);
         return;
       case 'jump':
-        if (clip.sourceDocId) o.ctx.onJump(clip.sourceDocId, clip.page);
+        o.ctx.onJump(clip);
         return;
       case 'copy':
         o.onCopyOne(clip);
@@ -226,7 +268,7 @@ export function renderClipList(o: ClipListOptions): (id: string) => void {
         return;
       case 'save': {
         const text = card.querySelector<HTMLTextAreaElement>('.cs-edit-text')?.value ?? clip.text;
-        const note = card.querySelector<HTMLInputElement>('.cs-edit-note')?.value ?? '';
+        const note = card.querySelector<HTMLTextAreaElement>('.cs-edit-note')?.value ?? '';
         const tags = (card.querySelector<HTMLInputElement>('.cs-edit-tags')?.value ?? '').split(',');
         o.onSaveEdit?.(id, { text, note, tags });
         return;
@@ -322,9 +364,9 @@ export function renderClipList(o: ClipListOptions): (id: string) => void {
         return;
       case 'o':
       case 'g':
-        if (e.ctrlKey || e.metaKey || !clip.sourceDocId || !o.ctx.hasDoc(clip.sourceDocId)) return;
+        if (e.ctrlKey || e.metaKey || !o.ctx.canJump(clip)) return;
         e.preventDefault();
-        o.ctx.onJump(clip.sourceDocId, clip.page);
+        o.ctx.onJump(clip);
         return;
       case 'e':
       case 'F2':
@@ -343,14 +385,19 @@ export function renderClipList(o: ClipListOptions): (id: string) => void {
   if (!o.compact && o.onMove) {
     let dragIds: string[] = [];
     o.host.ondragstart = (e) => {
-      const card = (e.target as HTMLElement).closest<HTMLElement>('.cs-card');
+      if (e.defaultPrevented) return;
+      const card = dragCard(e.target);
       const id = card?.dataset.clipId;
       if (!id || !e.dataTransfer) return;
       dragIds = o.selected.has(id) ? order.filter((x) => o.selected.has(x)) : [id];
       const clips = dragIds.map((x) => byId.get(x)).filter((c): c is Clip => Boolean(c));
       e.dataTransfer.effectAllowed = 'copyMove';
-      e.dataTransfer.setData(CLIP_DRAG_MIME, JSON.stringify(clips));
-      e.dataTransfer.setData('text/plain', formatClips(clips, o.dragFormat, o.separator));
+      if (!setClipDragData(e.dataTransfer, clips, o.dragFormat, o.separator)) {
+        e.preventDefault();
+        dragIds = [];
+        o.ctx.onToast('Could not verify the drag. Use Copy in Clipboard Stack.');
+        return;
+      }
       card.classList.add('is-dragging');
     };
     o.host.ondragend = () => {
@@ -359,7 +406,7 @@ export function renderClipList(o: ClipListOptions): (id: string) => void {
     };
     o.host.ondragover = (e) => {
       if (dragIds.length === 0) return;
-      const card = (e.target as HTMLElement).closest<HTMLElement>('.cs-card');
+      const card = e.target instanceof Element ? e.target.closest<HTMLElement>('.cs-card') : null;
       if (!card) return;
       e.preventDefault();
       if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
@@ -370,7 +417,7 @@ export function renderClipList(o: ClipListOptions): (id: string) => void {
     };
     o.host.ondrop = (e) => {
       if (dragIds.length === 0) return;
-      const card = (e.target as HTMLElement).closest<HTMLElement>('.cs-card');
+      const card = e.target instanceof Element ? e.target.closest<HTMLElement>('.cs-card') : null;
       if (!card) return;
       e.preventDefault();
       const targetId = card.dataset.clipId ?? '';

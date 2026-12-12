@@ -201,6 +201,7 @@ export function scanLibraryBibtexIssues(
 export function openBibtexLinterModal(opts: {
   docs: DocRecord[];
   getExtra: (d: DocRecord) => DocExtraUserMeta;
+  isCurrent: () => boolean;
   onMutateAll: () => void;
   onOpenSniffer: (doc: DocRecord) => void;
   onToast: (msg: string) => void;
@@ -223,6 +224,12 @@ export function openBibtexLinterModal(opts: {
   };
   window.addEventListener('keydown', onEsc, true);
 
+  const checkCatalog = () => {
+    if (opts.isCurrent()) return true;
+    closeModal();
+    opts.onToast('The library changed. Reopen the bibliography linter to review current records.');
+    return false;
+  };
   let caseMode: TitleCaseMode = 'none';
   const renderModal = () => {
     const abbreviations = parseAbbreviationList(loadJournalAbbrevText()).entries;
@@ -286,11 +293,13 @@ export function openBibtexLinterModal(opts: {
 
     wrap.querySelector('#blm-close')?.addEventListener('click', closeModal);
     wrap.querySelector<HTMLSelectElement>('#blm-case')?.addEventListener('change', (e) => {
+      if (!checkCatalog()) return;
       caseMode = (e.target as HTMLSelectElement).value as TitleCaseMode;
       renderModal();
       wrap.querySelector<HTMLSelectElement>('#blm-case')?.focus();
     });
     wrap.querySelector('#blm-fix-all')?.addEventListener('click', () => {
+      if (!checkCatalog()) return;
       for (const f of fixable) f.applyFix?.();
       opts.onMutateAll();
       opts.onToast(`Applied ${fixable.length} deterministic BibTeX fixup(s)`);
@@ -298,6 +307,7 @@ export function openBibtexLinterModal(opts: {
     });
     wrap.querySelectorAll<HTMLButtonElement>('[data-blm-fix]').forEach((b) =>
       b.addEventListener('click', () => {
+        if (!b.isConnected || !checkCatalog()) return;
         const f = findings[Number(b.dataset.blmFix)];
         f?.applyFix?.();
         opts.onMutateAll();
@@ -306,6 +316,7 @@ export function openBibtexLinterModal(opts: {
     );
     wrap.querySelectorAll<HTMLButtonElement>('[data-blm-sniff]').forEach((b) =>
       b.addEventListener('click', () => {
+        if (!b.isConnected) return;
         const doc = opts.docs.find((d) => d.id === b.dataset.blmSniff);
         closeModal();
         if (doc) opts.onOpenSniffer(doc);

@@ -1,12 +1,19 @@
+import { catalogThemes } from './qiqqa_expedition_core';
 // Classic Qiqqa Reader tab: wires the PDF/EPUB reader to annotations, flashcards, read-aloud and pop-outs.
 
 import { escapeHtml, getSelectedDoc, setToast, state } from './app_state';
-import { invokeDesktopOrThrow, invokeDesktopReporting, isTauriRuntime } from './bridge';
+import { desktopStep, invokeDesktopOrThrow, invokeDesktopReporting, isTauriRuntime } from './bridge';
+import { pinBrowserPortal } from './browser_library';
+import { newId } from './new_id';
 import { recordResearchActivityPulse } from './home_library_reader_pro';
 import { shell } from './app_shell';
+import { openResearchStudio } from './main_research';
+import { changeReaderAnnotations } from './main_reader_annotations';
+import { activePdfId, pdfRevision } from './pdf_file_details';
 import type { DockTab } from './qiqqa_dock_layout';
-import { openAnnotationReportOptionsModal, openSpeedReadModal } from './qiqqa_incite_sniffer_config';
+import { openSpeedReadModal } from './qiqqa_incite_sniffer_config';
 import { createDefaultPdfReaderTabState, renderQiqqaReaderView } from './qiqqa_reader';
+import { startReaderWebLookup } from './qiqqa_web_browser';
 import { withSuite } from './suite_loader';
 import { lookupIdentifier } from './identifier_lookup_ui';
 import { describeImport, importParsedRecords } from './library_import';
@@ -21,31 +28,103 @@ export function renderQiqqaReaderTab(container: HTMLElement, tab: DockTab) {
   if (!state.readerStateByTab[tab.id]) {
     state.readerStateByTab[tab.id] = createDefaultPdfReaderTabState(state.qConfig.isNovice);
     state.readerStateByTab[tab.id].page = state.pdfPageByDoc[doc.id] || 1;
+    if (doc.doc_kind.startsWith('epub')) state.readerStateByTab[tab.id].epubChapterIdx = state.readerStateByTab[tab.id].page - 1;
   }
   const rs = state.readerStateByTab[tab.id];
+  if (isTauriRuntime() && state.usingNativeVaultDocs && doc.doc_kind.startsWith('epub') && !doc.epubChapters?.length) {
+    // Wait for the actual spine before resolving a jump from Evidence.
+    setHtml(container, html`<p role="status">Loading chapters for ${doc.title}…</p>`);
+    const status = container.firstElementChild;
+    const showFailure = () => {
+      if (!status?.isConnected || doc.epubChapters?.length) return;
+      setHtml(container, html`<p role="alert">Could not load chapters for ${doc.title}.</p>
+        <button class="aug-small-btn" data-retry-epub>Retry loading EPUB</button>`);
+      container.querySelector('[data-retry-epub]')!.addEventListener('click', () => shell.renderWorkspace());
+    };
+    void shell.loadNativeDocumentDetail(doc.id).then(showFailure, showFailure);
+    return;
+  }
 
+  const displayed = { ...doc };
+  const libraryId = state.activeLibraryId;
+  // Scope delayed source jumps to this reader, even in a multi-pane layout.
+  container.dataset.readerDocumentId = doc.id;
+  container.dataset.readerLibraryId = libraryId;
+  container.dataset.readerFileId = activePdfId(doc) ?? '';
   renderQiqqaReaderView(container, {
+    libraryId: state.activeLibraryId,
     doc,
     allDocs: state.docs,
     rState: rs,
-    themes: state.liveExpedition?.themes,
+    themes: catalogThemes(state.liveExpedition, state.docs),
     citationNet: state.liveCitationNet,
     marginNotes: state.marginNotes,
     ttsPlaying: state.ttsPlaying,
     getExtra: shell.getDocExtra,
 
     onRerender: () => {
-      state.pdfPageByDoc[doc.id] = rs.page;
+      state.pdfPageByDoc[doc.id] = doc.doc_kind.startsWith('epub') ? rs.epubChapterIdx + 1 : rs.page;
       shell.renderWorkspace();
     },
     onMutateDoc: (d, addTags) => void shell.persistDocMutation(d, addTags),
-    onSaveHighlight: (d, quote, colorHex, loc) => shell.saveHighlightAndNote(d, quote, colorHex, loc),
+    onPinPortal: async (sourcePage, page, label, caption) => {
+      const pdfId = activePdfId(displayed);
+      const revision = pdfRevision(libraryId, displayed);
+      const current = () => state.activeLibraryId === libraryId && state.docs.includes(doc)
+        && revision === pdfRevision(libraryId, doc);
+      if (!revision || !pdfId || !current()) {
+        setToast('Reopen the saved PDF before pinning a portal.');
+        return false;
+      }
+      const prior = doc.portals.findIndex((p) => p.pdfId === pdfId && p.label === label && p.page === page);
+      if (prior !== -1) {
+        rs.activePortalIdx = prior;
+        setToast(`${label} is already pinned on page ${page}.`);
+        return false;
+      }
+      const target = { label, caption, sourcePage, page, target: `Page ${page}`, pdfId };
+      if (isTauriRuntime()) {
+        const step = await desktopStep<{ id: string; library_id: string }>('pin_document_portal', {
+          libraryId, docId: displayed.id, sourcePage, targetPage: page, label, caption, expectedBlake3: displayed.content_blake3,
+        }, 'pin the portal', setToast);
+        if (!step.ok) return false;
+        if (!step.value?.id || step.value.library_id !== libraryId || !current()) {
+          setToast('Could not confirm the portal on this PDF. Reopen the paper to check its saved portals.');
+          return false;
+        }
+        doc.portals = [...doc.portals.filter((p) => p.id !== step.value.id), { ...target, id: step.value.id }];
+      } else {
+        const result = await pinBrowserPortal(doc, revision, { ...target, id: newId('portal') });
+        if (!result.saved) {
+          setToast(`Could not pin the portal. ${result.reason}`);
+          return false;
+        }
+      }
+      rs.activePortalIdx = doc.portals.length - 1;
+      return true;
+    },
+    onChangeAnnotations: (change) => changeReaderAnnotations(libraryId, displayed, change),
+    onSaveHighlight: (d, marks) => {
+      const current = state.docs.find((row) => row.id === d.id);
+      if (!current || libraryId !== state.activeLibraryId || current.content_blake3 !== displayed.content_blake3 ||
+          pdfRevision(libraryId, current) !== pdfRevision(libraryId, displayed)) {
+        setToast('The file changed. Reopen the paper before highlighting.');
+        return;
+      }
+      void shell.saveHighlightAndNote(displayed, marks).catch((error) =>
+        setToast(`Could not save the highlight. ${String(error)}`));
+    },
     onCreateFlashcard: (d, front, back) => void shell.createFlashcardFromExcerpt(d, front, back),
-    onClipToNote: (d, passage, loc) => {
-      shell.appendQuickCaptureToVaultLazy(`> [!evidence] Excerpt from [[@${d.citekey}]] (${loc})\n> "${passage}"`, 'fleeting_note');
-      recordResearchActivityPulse(1);
-      setToast(`Clipped the excerpt with a [[@${d.citekey}]] link into a new note in 00 Inbox / Fleeting.`);
+    onResearchStudio: (d, selection) => openResearchStudio(selection ? 'evidence' : 'papers', {
+      initialDocId: d.id,
+      initialSource: selection ? { ...selection, docId: d.id, kind: 'Direct quote', pdfId: activePdfId(d) } : undefined,
+    }),
+    onClipToNote: async (d, passage, loc) => {
+      if (!await shell.appendQuickCaptureToVaultLazy(`> [!evidence] Excerpt from [[@${d.citekey}]] (${loc})\n> "${passage}"`, 'fleeting_note')) return false;
+      const credited = await recordResearchActivityPulse(1);
+      setToast(`Clipped the excerpt with a [[@${d.citekey}]] link into a new note in 00 Inbox / Fleeting.${credited ? '' : ' Activity could not be recorded.'}`);
       shell.openToolMdiTab('notes', undefined, 'notes', 'top-right');
+      return true;
     },
     onOpenSpeedRead: (txt, title) => openSpeedReadModal(txt, title),
     onToggleReadAloud: (d, fullTxt) => void shell.toggleKokoroReadAloud(d, fullTxt),
@@ -64,11 +143,10 @@ export function renderQiqqaReaderTab(container: HTMLElement, tab: DockTab) {
         sb.innerHTML = `OCR/Text: <strong>${escapeHtml(shell.computeOcrStatusSummary())}</strong>`;
       }
     },
-    onOpenSniffer: (d, initialQuery) => shell.openSnifferForDoc(d, initialQuery),
+    onOpenSniffer: (d, initialQuery) => shell.openSnifferForDoc({ doc: d, libraryId, initialQuery }),
     onAutoFindBibtex: (d) => void shell.handleEnrichDoi(d),
     onOpenWebSearch: (query, engine) => {
-      state.webState.searchQuery = query;
-      if (engine) state.webState.activeTabId = engine;
+      startReaderWebLookup(state.webState, query, engine);
       shell.openToolMdiTab('web', 'Web Browser', 'globe');
     },
     onSearchLibrary: (query) => {
@@ -78,23 +156,13 @@ export function renderQiqqaReaderTab(container: HTMLElement, tab: DockTab) {
     onOpenParentLibrary: () => shell.openToolMdiTab('library'),
     onOpenExpedition: (d) => {
       state.expeditionState.selectedDocId = d.id;
-      void shell.refreshExpeditionFromRust(state.expeditionState.numThemes);
       shell.openToolMdiTab('expedition', 'Expedition', 'expedition');
     },
     onOpenBrainstorm: (d) => {
       shell.dropDocsIntoBrainstorm([d]);
       shell.openToolMdiTab('canvas', 'Brainstorm', 'brainstorm');
     },
-    onOpenAnnotationReport: (d) =>
-      openAnnotationReportOptionsModal(
-        [d],
-        (filtered, cfg) => {
-          state.annReportDocs = filtered;
-          state.annReportCfg = cfg;
-          shell.openToolMdiTab('annreport', 'Annotation Report', 'report');
-        },
-        shell.getDocExtra
-      ),
+    onOpenAnnotationReport: (d) => void shell.handleGenerateAnnotationReport([d]),
     onCloneDocTab: (d) => shell.cloneDocTab(d.id, 'top-right'),
     onOpenSameDocRefsSplit: (d) => void shell.handleOpenDocRefsSplit(d.id),
     onSplitWithTool: (target) => {
@@ -111,7 +179,12 @@ export function renderQiqqaReaderTab(container: HTMLElement, tab: DockTab) {
         setToast(`Opened side-by-side split with ${target.toUpperCase()}.`);
       }
     },
-    onPopOutFloating: (d, page) => void shell.popOutDocFloating(d, page),
+    onPopOutFloating: (d, page) => {
+      if (state.activeLibraryId !== libraryId || pdfRevision(libraryId, displayed) !== pdfRevision(libraryId, d)) {
+        return setToast('This paper changed. Reopen it before opening a new window.');
+      }
+      void shell.popOutDocFloating(d, page);
+    },
     onPopOutPortal: (d, page) => void shell.popOutPortalWindow(d, page),
     onOpenOtherDoc: (docId) => shell.openDocInReader(docId),
     onLinkTwoDocs: (fromId, toId) => {
@@ -136,17 +209,22 @@ export function renderQiqqaReaderTab(container: HTMLElement, tab: DockTab) {
     onSendTableToExcel: (d, lines) =>
       shell.sendMatrixToIronCalcTab(`Table Snapshot (@${d.citekey})`, lines),
     onSendToObsidianLitNote: (d) => {
+      const libraryId = state.activeLibraryId;
       const hls = (shell.getDocExtra(d).highlights ?? []).map((h) => ({
         page: h.page,
         text: h.text,
         semanticLabel: h.semanticLabel,
         comment: h.comment,
       }));
-      void withSuite('knowledge', (k) => {
-        const created = k.createOrUpdateLiteratureNoteForDoc(d, hls);
+      void withSuite('knowledge', async (k) => {
+        const isCurrent = () => state.activeLibraryId === libraryId && state.docs.includes(d);
+        if (!isCurrent()) return;
+        const created = await k.createOrUpdateLiteratureNoteForDoc(d, hls, { libraryId, isCurrent });
+        if (!isCurrent()) return;
+        if (!created) return setToast('Could not save the literature note. Try again from the Reader.');
         recordResearchActivityPulse(2);
         shell.openKnowledgeSuiteNow('obsidian', 'top-right');
-        setToast(`Synced "${created.title}" into Obsidian Vault (${hls.length} highlights).`);
+        setToast(created.needsReview ? 'Your note was preserved. Review the proposed source update in Notes.' : `Synced "${created.title}" into Obsidian Vault (${hls.length} highlights).`);
       });
     },
     onGenerateAnkiFromHighlights: (d) => {
@@ -156,15 +234,16 @@ export function renderQiqqaReaderTab(container: HTMLElement, tab: DockTab) {
         semanticLabel: h.semanticLabel,
         comment: h.comment,
       }));
-      void withSuite('knowledge', (k) => {
-        const newCards = k.autoGenerateAnkiDeckFromDocHighlights(d, hls);
-        recordResearchActivityPulse(2);
+      void withSuite('knowledge', async (k) => {
+        const newCards = await k.autoGenerateAnkiDeckFromDocHighlights(d, hls);
+        if (!newCards) return setToast('Could not save the generated cards. Check storage and retry.');
+        if (newCards.length) recordResearchActivityPulse(2);
         shell.openKnowledgeSuiteNow('anki', 'top-right');
         setToast(`Created ${newCards.length} flashcard${newCards.length === 1 ? '' : 's'} from @${d.citekey}.`);
       });
     },
-    onCreateNoteFromMarkdown: (d, md) => {
-      shell.appendQuickCaptureToVaultLazy(md, 'fleeting_note');
+    onCreateNoteFromMarkdown: async (d, md) => {
+      if (!await shell.appendQuickCaptureToVaultLazy(md, 'fleeting_note')) return;
       recordResearchActivityPulse(1);
       setToast(`Added the annotations with [[@${d.citekey}]] links to a new note in 00 Inbox / Fleeting.`);
       shell.openToolMdiTab('notes', undefined, 'notes', 'top-right');

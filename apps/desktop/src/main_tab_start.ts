@@ -2,15 +2,19 @@
 
 import { setToast, state } from './app_state';
 import { isTauriRuntime } from './bridge';
+import { browserDirectory, catalogLibraries, changeBrowserDirectory } from './browser_catalog';
+import { openBrowserCatalog } from './browser_library';
 import { shell } from './app_shell';
 import { refreshReviewTabFromRust } from './main_study_views';
 import { renderQiqqaStartPage } from './qiqqa_start';
+import { openResearchStudio, renderResearchHome } from './main_research';
 import { mountSuite, withSuite } from './suite_loader';
 import { openStudioModal } from './ui_modal';
 import { countOwnCards, countOwnWords } from './home_counts';
 import { html, setHtml } from './html_util';
 
 export function renderQiqqaStartTab(container: HTMLElement) {
+  if (renderResearchHome(container)) return;
   const unscreened = state.screeningPool.filter((x) => x.decision === 0).length;
   const wordCount = countOwnWords(state.vaultWordCount, state.manuscriptBody);
   renderQiqqaStartPage(container, {
@@ -41,23 +45,17 @@ export function renderQiqqaStartTab(container: HTMLElement) {
       shell.renderApp();
     },
     onCrossLibrarySearch: (q) => {
-      state.crossSearchQuery = q;
-      state.searchQuery = q;
-      shell.openToolMdiTab('crosssearch', `Search: ${q.slice(0, 22)}`, 'search');
-      void shell.runGroundedSearchQa(true);
+      shell.openToolMdiTab('crosssearch');
+      void shell.runGroundedSearchQa(true, q);
     },
     onRunGroundedQa: (q) => {
-      state.crossSearchQuery = q;
-      state.searchQuery = q;
-      shell.openToolMdiTab('crosssearch', `Q&A: ${q.slice(0, 22)}`, 'sparkles');
-      void shell.runGroundedSearchQa(true);
+      shell.openToolMdiTab('crosssearch');
+      void shell.runGroundedSearchQa(true, q);
     },
     onOpenLibraryTab: async (libId) => {
       if (isTauriRuntime()) {
         if (!await shell.hydrateFromNativeDesktop(false, libId) || state.activeLibraryId !== libId) return;
-      } else {
-        state.activeLibraryId = libId;
-      }
+      } else return openBrowserCatalog(libId);
       shell.openToolMdiTab('library');
     },
     onCreateLocalLibrary: () => void shell.handleCreateLibrary(),
@@ -66,25 +64,43 @@ export function renderQiqqaStartTab(container: HTMLElement) {
     onEditLibrary: (lib) => {
       const next = window.prompt('Rename Library:', lib.title);
       if (next?.trim()) {
+        if (!isTauriRuntime() && !changeBrowserDirectory((dir) => {
+          const item = dir.libraries.find((l) => l.id === lib.id);
+          if (!item) return false;
+          item.title = next.trim();
+          return true;
+        })) return;
         lib.title = next.trim();
         shell.renderApp();
       }
     },
+    hiddenLibraries: isTauriRuntime() ? [] : browserDirectory().hidden,
+    onRestoreLibraries: () => {
+      if (!changeBrowserDirectory((dir) => {
+        dir.hidden = [];
+        return true;
+      })) return;
+      state.libraries = catalogLibraries();
+      shell.renderApp();
+    },
     onDeleteLibrary: (lib) => {
-      if (state.libraries.length <= 1) {
-        setToast('Cannot delete the last remaining library');
+      if (state.libraries.length <= 1 || lib.id === state.activeLibraryId || (!isTauriRuntime() && lib.id === 'default')) {
+        setToast('Keep the active and default libraries visible. Open another library first.');
         return;
       }
+      if (!isTauriRuntime() && !changeBrowserDirectory((dir) => {
+        dir.hidden = [...new Set([...dir.hidden, lib.id])];
+        return true;
+      })) return;
       state.libraries = state.libraries.filter((x) => x.id !== lib.id);
-      state.activeLibraryId = state.libraries[0].id;
       shell.renderApp();
+      setToast(isTauriRuntime() ? 'Hidden until the next library refresh.' : 'Library hidden. Restore it from the Libraries menu.');
     },
     onImportQiqqa: () => void shell.handleImportQiqqa(),
     onImportZotero: () => void shell.handleImportZotero(),
     onAddFiles: () => void shell.handleAddFiles(),
     onOpenInCite: () => shell.openToolMdiTab('incite', 'Qiqqa InCite', 'quote'),
     onOpenExpedition: () => {
-      void shell.refreshExpeditionFromRust(state.expeditionState.numThemes);
       shell.openToolMdiTab('expedition', 'Expedition', 'expedition');
     },
     onOpenBrainstorm: () => shell.openToolMdiTab('canvas', 'Brainstorm', 'brainstorm'),
@@ -95,7 +111,7 @@ export function renderQiqqaStartTab(container: HTMLElement) {
         `Background Daemons: OCR ${state.qConfig.ocrPaused ? 'Paused' : 'Active'} · Watch Folders (${state.watchFolders.length}) · ${state.daemonStatus.browserCapture}`
       );
     },
-    onConvertDocxToPdf: () => shell.openToolMdiTab('publish', 'Typst & DOCX Publisher', 'pdf'),
+    onOpenPublisher: () => shell.openToolMdiTab('publish', 'Typst & DOCX Publisher', 'pdf'),
     onBackupRestore: () => shell.openUnifiedVaultNow(),
     onOpenManualTab: () => shell.openToolMdiTab('manual', 'The Qiqqa Manual', 'book'),
     onOpenAbout: () => {
@@ -130,6 +146,7 @@ export function renderQiqqaStartTab(container: HTMLElement) {
     onOpenSplitWorkspace: () => shell.openToolMdiTab('workspace'),
     onOpenJournalsTab: () => shell.openToolMdiTab('journals', 'ABDC & Nature/Science Pool', 'journal'),
     onOpenSynthesisMatrix: () => shell.openToolMdiTab('matrix', 'Synthesis Matrix', 'matrix'),
+    onOpenResearchStudio: () => openResearchStudio(),
     onOpenDiscourseLedger: () => shell.openToolMdiTab('discourse', 'Discourse QCE Ledger', 'discourse'),
     onOpenBibLinter: () => shell.openBibtexLinterNow(),
     onOpenAppearanceDrawer: () => shell.openQuickAppearanceDrawerNow(),
@@ -143,11 +160,15 @@ export function renderQiqqaStartTab(container: HTMLElement) {
     onMountHome3dShelf: (hostEl) =>
       mountSuite(hostEl, 'shelf3d', (m) => m.renderHome3dCoverFlowStrip(hostEl, shell.buildShelf3dCtx())),
     onAddJournalWorkToLibrary: (work) => void shell.importCrossrefJournalWork(work),
-    onAppendQuoteToNotes: (quoteText, author) => {
-      void withSuite('knowledge', (k) => {
-        const title = k.appendToActiveVaultNote(`> “${quoteText}”\n> — **${author}**`, 'Quotes');
-        setToast(`Added the quote by ${author} to the note "${title}".`);
-      });
+    onAppendQuoteToNotes: async (quoteText, author) => {
+      try {
+        const title = await withSuite('knowledge', (k) => k.appendToActiveVaultNote(`> “${quoteText}”\n> — **${author}**`, 'Quotes'));
+        setToast(title === null
+          ? 'Quote not saved. Check storage and retry Clip to Note.'
+          : `Added the quote by ${author} to the note "${title}".`);
+      } catch (error) {
+        setToast(`Could not confirm the quote. Check Notes before retrying. ${String(error)}`);
+      }
     },
     onOpenDocTab: (docId) => shell.openDocInReader(docId),
     onOpenDocSplitRight: (docId) => shell.openDocInReader(docId, undefined, 'top-right'),

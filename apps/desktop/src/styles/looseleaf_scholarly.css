@@ -1,0 +1,285 @@
+/* Match the shared shell controls in Classic as well as on the paper desk.
+   The provider index and search paper scroll independently beside a reader. */
+.scholarly-web {
+  container: scholarly / inline-size;
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+  min-width: 0;
+  box-sizing: border-box;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  font-size: max(13px, calc(13px * var(--q-fs, 1)));
+  line-height: 1.5;
+  background: var(--q-verylight);
+  color: var(--q-text);
+}
+.sw-desk {
+  display: grid;
+  grid-template-columns: clamp(215px, 21%, 290px) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  height: 100%;
+  box-sizing: border-box;
+  gap: 8px;
+  padding: 8px;
+}
+.sw-index, .sw-paper {
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  scroll-padding: 12px;
+  padding: clamp(14px, 2.6cqi, 36px);
+  background: var(--q-surface);
+  border: 1px solid var(--q-veryverydark);
+}
+.sw-index { padding: 16px 12px; }
+.scholarly-web :is(h2, h3, h4, p) { margin: 0; color: inherit; }
+.scholarly-web h2 { line-height: 1.3; font-size: 1.6em; }
+.sw-index h2, .sw-paper h3 { font-size: 1.18em; }
+.sw-index h2, .sw-header, .sw-results h3 {
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--q-verydark);
+}
+.sw-index p, .sw-slip p, .sw-results > p { margin-top: 8px; }
+.sw-tabs { margin-top: 12px; display: grid; gap: 3px; }
+.sw-tabs button, .sw-choices label, .sw-destination h3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.sw-tabs button, .sw-choices label {
+  min-height: 34px;
+  min-width: 0;
+  padding: 5px 8px;
+  color: inherit;
+  background: transparent;
+  border: 1px solid transparent;
+  font: inherit;
+  text-align: start;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.sw-tabs button:hover, .sw-choices label:hover {
+  color: var(--q-text);
+  background: var(--q-light);
+  border-color: var(--q-link);
+}
+.sw-tabs button[aria-selected="true"] {
+  color: var(--q-text);
+  background-color: var(--q-light);
+  font-weight: 700;
+  box-shadow: inset 3px 0 var(--q-link);
+}
+.sw-tabs button[data-web-tab="prefs"] { margin-top: 10px; border-top-color: var(--q-verydark); }
+.sw-tabs svg, .sw-destination svg { color: var(--q-link); }
+.scholarly-web svg { flex-shrink: 0; }
+.scholarly-web :is(input, button):focus-visible { outline: 2px solid var(--q-link); outline-offset: 2px; }
+.scholarly-web .aug-small-btn {
+  max-width: 100%;
+  min-height: 32px;
+  font-size: .96em;
+  line-height: 1.4;
+  padding: 5px 10px;
+  gap: 6px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.scholarly-web button:disabled { cursor: default; }
+.sw-header, .sw-actions, .sw-row, .sw-destination, .sw-address-label, .sw-records li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.sw-header { padding-bottom: 12px; }
+.sw-actions { justify-content: start; }
+.sw-search, .sw-slip, .sw-results { margin-top: clamp(14px, 2cqi, 26px); }
+.sw-label { display: block; font-weight: 700; }
+.sw-row { align-items: stretch; margin-top: 5px; }
+.scholarly-web input:is([type="search"], [type="url"]) {
+  flex: 1 1 14em;
+  min-width: 0;
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 36px;
+  font: inherit;
+  padding: 6px 10px;
+  border: 1px solid var(--q-veryverydark);
+  border-radius: 4px;
+}
+.sw-row .aug-small-btn { flex: 0 1 14em; }
+.sw-slip {
+  padding: clamp(12px, 1.5cqi, 22px);
+  background: var(--q-verylight);
+  border: 1px solid var(--q-verydark);
+}
+.sw-slip p:empty { display: none; }
+.sw-slip > .sw-label, .sw-address-label { margin-top: 10px; min-height: 26px; }
+.sw-slip #web-target-host, .sw-citation { font-size: .95em; color: var(--q-muted); }
+.sw-slip #web-reset {
+  background: transparent;
+  color: var(--q-link);
+  border: 0;
+  padding: 2px 4px;
+  min-height: 26px;
+  font: inherit;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.sw-slip #web-reset:hover { text-decoration-thickness: 2px; }
+.sw-slip fieldset { min-width: 0; margin: 12px 0 0; border: 0; padding: 0; }
+.sw-slip legend { font-weight: 700; padding: 0; }
+.sw-choices {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 17em), 1fr));
+  margin-top: 5px;
+}
+.sw-choices input { margin: 0; flex-shrink: 0; }
+.sw-paper .sw-warning { color: var(--q-danger-text); }
+.sw-records { margin: 0; padding: 0; list-style: none; }
+.sw-records li { padding-block: 14px; border-bottom: 1px solid var(--q-verydark); }
+.sw-records li > div { flex: 1 1 26em; min-width: 0; }
+.sw-records h4 { font-size: 1.08em; }
+.sw-records p { margin-top: .25em; }
+
+[data-ll-style="1"] .scholarly-web {
+  color: var(--ll-text);
+  background-color: var(--ll-desk);
+  background-image: var(--ll-linen);
+}
+[data-ll-style="1"] .sw-desk {
+  gap: var(--ll-gutter);
+  padding: var(--ll-gutter);
+}
+[data-ll-style="1"] :is(.sw-index, .sw-paper, .sw-slip) {
+  border-color: var(--ll-rule);
+  border-radius: var(--ll-corner);
+  box-shadow: var(--ll-shadow-slip);
+  background-color: var(--ll-slip);
+  background-image: var(--ll-paper-grain);
+}
+[data-ll-style="1"] .sw-paper {
+  background-color: var(--ll-paper);
+  box-shadow: var(--ll-shadow-paper);
+}
+[data-ll-style="1"] .sw-index {
+  background-color: var(--ll-pad);
+  background-image: var(--ll-lines), var(--ll-paper-grain);
+  background-size: var(--ll-line-size), auto;
+  padding: calc(6px + var(--ll-gutter)) var(--ll-gutter);
+}
+[data-ll-style="1"] :is(.sw-index h2, .sw-header, .sw-results h3) { border-bottom-color: var(--ll-rule-red); }
+[data-ll-style="1"] .sw-header h2 {
+  background: linear-gradient(178deg, transparent 63%, var(--ll-highlight) 64% 86%, transparent 87%);
+}
+[data-ll-style="1"] :is(.sw-tabs svg, .sw-destination svg, .sw-slip #web-reset) { color: var(--ll-link); }
+[data-ll-style="1"] :is(.sw-slip #web-target-host, .sw-records .sw-citation) { color: var(--ll-muted); }
+[data-ll-style="1"] :is(.sw-tabs button, .sw-choices label) { border-radius: var(--ll-radius-hand); }
+[data-ll-style="1"] :is(.sw-tabs button, .sw-choices label):hover {
+  background: var(--ll-hover-wash);
+  color: var(--ll-text);
+  border-color: var(--ll-control);
+}
+[data-ll-style="1"] .sw-tabs button[aria-selected="true"] {
+  background: var(--ll-swipe);
+  color: var(--ll-highlight-ink);
+  box-shadow: inset 3px 0 var(--ll-link);
+}
+[data-ll-style="1"] .sw-tabs button[data-web-tab="prefs"] { border-top-color: var(--ll-rule-red); }
+[data-ll-style="1"] .sw-records li { border-bottom-color: var(--ll-rule); }
+[data-ll-style="1"] .sw-paper .sw-warning { color: var(--ll-warning); }
+[data-ll-style="1"] .scholarly-web .sw-paper input:is([type="search"], [type="url"]) {
+  color: var(--ll-text);
+  background: var(--ll-photo);
+  border: var(--ll-pen-w) solid var(--ll-control);
+  border-radius: var(--ll-radius-hand);
+}
+[data-ll-style="1"] .scholarly-web input::placeholder { color: var(--ll-muted); opacity: 1; }
+[data-ll-style="1"] .scholarly-web :is(input, button):focus-visible { outline-color: var(--ll-link); }
+[data-ll-style="1"] .scholarly-web .aug-small-btn:disabled {
+  background: var(--ll-paper-shade);
+  color: var(--ll-muted);
+  border-color: var(--ll-control);
+  box-shadow: none;
+  opacity: 1;
+}
+
+@container scholarly (min-width: 721px) {
+  [data-ll-style="1"]:not([data-density="compact"]) .sw-desk { padding-top: 20px; }
+  [data-ll-style="1"]:not([data-density="compact"]) .sw-desk::before,
+  [data-ll-style="1"]:not([data-density="compact"]) .sw-desk::after {
+    content: "";
+    pointer-events: none;
+    z-index: 1;
+    justify-self: center;
+    align-self: start;
+    grid-area: 1 / 1;
+    width: 42px;
+    height: 29px;
+    margin-top: -15px;
+    background: var(--ll-binder) center / contain no-repeat;
+  }
+  [data-ll-style="1"]:not([data-density="compact"]) .sw-desk::after {
+    grid-area: 1 / 2;
+    background-image: var(--ll-tape);
+    width: 92px;
+    height: 24px;
+    margin-top: -11px;
+    transform: rotate(-2deg);
+  }
+  .sw-index { grid-area: 1 / 1; }
+  .sw-paper { grid-area: 1 / 2; }
+}
+@container scholarly (max-width: 720px) {
+  .sw-desk { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(80px, 28%) minmax(180px, 1fr); }
+  .sw-index, .sw-paper { padding: 12px; }
+  .sw-tabs { margin-top: 6px; }
+  .sw-index h2 { font-size: 1.08em; padding-bottom: 4px; }
+  .sw-index p { margin-top: 4px; }
+  .sw-index h2, .sw-index p { line-height: 1.35; }
+}
+@container scholarly (max-width: 470px) {
+  .sw-row .aug-small-btn { flex-basis: 100%; }
+  .sw-paper h2 { font-size: 1.35em; }
+  .sw-row input { flex-basis: 100%; }
+}
+[data-touch="true"] .scholarly-web :is(.aug-small-btn, .sw-tabs button, .sw-choices label, #web-reset) { min-height: 44px; }
+@media (forced-colors: active) {
+  .sw-tabs button[aria-selected="true"] { outline: 2px solid Highlight; outline-offset: -2px; }
+}
+/* Only the explicit Print results action isolates the page. A temporary
+   sibling of the dock can paginate independently of its fixed-height panes. */
+#sw-print-root { display: none; }
+@media print {
+  /* Keep custom addresses and proxy settings off ordinary window printouts too. */
+  .sw-index, .sw-slip, .sw-actions, .sw-search, .sw-records button { display: none; }
+  .scholarly-web, .sw-desk, .sw-paper { display: block; height: auto; overflow: visible; padding: 0; }
+  .sw-records li { break-inside: avoid; }
+  html.sw-printing,
+  html.sw-printing body,
+  html.sw-printing #sw-print-root {
+    display: block;
+    width: auto;
+    height: auto;
+    max-height: none;
+    overflow: visible;
+    padding: 0;
+    margin: 0;
+    color-scheme: light;
+    color: #000;
+    background: #fff;
+  }
+  html.sw-printing body > :not(#sw-print-root) { display: none !important; }
+  #sw-print-root {
+    font: 11pt/1.45 system-ui, sans-serif;
+    overflow-wrap: anywhere;
+  }
+  #sw-print-root h1 { margin: 0; font-size: 16pt; }
+  #sw-print-root h2 { margin: 0; font-size: 12pt; }
+  #sw-print-root p { margin: .2em 0; color: inherit; font-size: inherit; }
+  #sw-print-root ol { padding-inline-start: 1.8em; }
+  #sw-print-root li { break-inside: avoid; margin-block: 1em; }
+}

@@ -3,6 +3,7 @@
 
 import { setToast, state } from './app_state';
 import { shell } from './app_shell';
+import { resolvePaper } from './main_paper_selection';
 import type { DocRecord } from './bridge';
 import { userDocs } from './browser_library';
 import { openReferenceLookupDialog } from './metadata_lookup_ui';
@@ -85,12 +86,15 @@ export async function applyLookedUpFields(doc: DocRecord, changes: FieldChange[]
 
 /** Opens the review dialog for one record (the Properties panel's Find button). */
 export function openReferenceLookup(doc: DocRecord, initialManual?: string): void {
+  const source = { doc, libraryId: state.activeLibraryId };
+  if (!resolvePaper(source)) return setToast('That paper is no longer available. Select it again.');
   openReferenceLookupDialog({
     initialManual,
     docTitle: doc.title,
     current: currentDetails(doc),
     buildInput: () => inputFor(doc),
     onApply: (changes, merged) => {
+      if (!resolvePaper(source)) return setToast('The paper changed. Reopen the lookup before applying changes.');
       void applyLookedUpFields(doc, changes, merged).then((saved) => {
         shell.renderApp();
         if (!saved) return; // the failure toast stays up

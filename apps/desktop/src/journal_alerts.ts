@@ -1,78 +1,135 @@
-// v1.0.0 Pre-Downloaded ABDC (A* & A) + Nature & Science Local Article Pool & Crossref Batch Sync
-// Downloads latest papers from ABDC A*, ABDC A, Nature, and Science journals into a persistent
-// local article pool (`st.localPool`), so EVERY filter (Rank Tier, Field, Venue, Keyword/Boolean,
-// Year, Citations, Starred, Unread, Author Watchlist) selects instantaneously (< 1ms, 0 network calls)
-// among already-downloaded articles & references!
-
+// A mounted Journal Radar pane. Search and pagination only update the results region.
 import type { DocRecord } from './bridge';
-import { type JournalWorkItemDto, RESEARCH_FIELDS } from './journal_catalog';
-import { journalStateForEditing } from './journal_pool_state';
+import { type JournalAlertsPersistedState, type JournalWorkItemDto, RESEARCH_FIELDS } from './journal_catalog';
+import { journalStateForEditing, onJournalUpdate } from './journal_pool_state';
+import { filterDownloadedPoolSync } from './journal_pool_filter';
 import { warmPoolIndex } from './journal_pool_index';
 import { presetNewCounter } from './journal_preset_counts';
-import { enhanceJournalStream, visitBoundary } from './journal_triage';
+import {
+  captureJournalFocus, focusArticle, type JournalFocus, PAGE_SIZE, restoreJournalFocus, survivingIndex,
+  visitBoundary, wireJournalTriage,
+} from './journal_triage';
 import { wireJournalAlerts } from './journal_alerts_wiring';
 import { renderJournalAlertsView } from './journal_alerts_view';
+import { updateJournalResults } from './journal_results';
 import { mountFeedsPanel } from './feeds_panel';
 
 export interface JournalWatchCallbacks {
   docs: DocRecord[];
   ezProxyPrefix?: string;
-  onAddWorkToLibrary: (work: JournalWorkItemDto) => void;
-  /** Adds several works one after another (downloads in turn) and reports one summary. */
+  onAddWorkToLibrary: (work: JournalWorkItemDto) => Promise<boolean>;
   onAddWorksToLibrary?: (works: JournalWorkItemDto[]) => Promise<Array<{ added: boolean }>>;
   onOpenExistingDoc: (docId: string) => void;
-  /** Looks an identifier (a feed entry's DOI) up and adds only what the lookup returns. */
   onAddByIdentifier?: (identifier: string) => Promise<{ ok: boolean; message: string }>;
   onToast: (msg: string) => void;
   onBadgeChanged?: () => void;
 }
 
-/**
- * Renders the full dockable `'journals'` ABDC (A* & A) + Nature & Science Pre-Downloaded Local Pool!
- * Filtering is 100% synchronous and instantaneous (< 1ms, 0 network calls) over `st.localPool`.
- */
-/** Mutable UI state for one Journal Alerts render: sync in progress and unsaved input drafts. */
-export interface JournalAlertsUiState {
+export interface JournalPanel {
+  root: HTMLElement;
+  cb: JournalWatchCallbacks;
+  st: JournalAlertsPersistedState;
   syncingNow: boolean;
   draftAlertInput: string;
   draftAuthorWatch: string;
   dirSearch: string;
+  selected: Set<string>;
+  filtered: JournalWorkItemDto[];
+  page: number;
+  rows: JournalWorkItemDto[];
+  rowOffset: number;
+  refresh: () => void;
+  search: () => void;
+  showPage: (page: number, focus?: number) => void;
+}
+
+const fieldIds = RESEARCH_FIELDS.map((f) => f.id);
+
+function filterSignature(st: JournalAlertsPersistedState): string {
+  return JSON.stringify([st.activeFieldId === 'saved_alerts' ? st.activeAlertId : '', st.activeFieldId,
+    st.selectedJournalIssn, st.rankFilter, st.statusFilter, st.sortBy, st.yearMinFilter,
+    st.minCitationsFilter, st.subView, st.searchQuery, st.withinQuery, st.withinIssns]);
 }
 
 export function renderJournalAlertsTab(container: HTMLElement, cb: JournalWatchCallbacks) {
-  // An editable copy that shares the saved pool array, so the index warmed at start-up applies.
-  const st = journalStateForEditing();
-  warmPoolIndex(st.localPool);
-  const selectedBatchDois = new Set<string>();
-  // Per-render UI state shared by the markup and the event wiring.
-  const ui: JournalAlertsUiState = { syncingNow: false, draftAlertInput: '', draftAuthorWatch: '', dirSearch: '' };
+  const root = document.createElement('div');
+  root.className = 'jw-radar';
+  container.replaceChildren(root);
 
-  const fieldIds = RESEARCH_FIELDS.map((f) => f.id);
-  // "New" counts per saved preset, by each preset's own definition (see journal_preset_counts.ts).
   const countPresets = presetNewCounter(fieldIds);
-  const presetNewCounts = (since: number): Record<string, number> => countPresets(st, cb.docs, since);
-  const renderInstant = () => {
-    const filtered = renderJournalAlertsView({ cb, container, selectedBatchDois, st, ui });
+  const panel: JournalPanel = {
+    root, cb, st: journalStateForEditing(), syncingNow: false, draftAlertInput: '', draftAuthorWatch: '',
+    dirSearch: '', selected: new Set(), filtered: [], page: 0, rows: [], rowOffset: 0,
+    refresh: () => draw(),
+    search: () => {
+      panel.page = 0;
+      lastFilters = filterSignature(panel.st);
+      panel.filtered = filterDownloadedPoolSync(panel.st, cb.docs);
+      updateJournalResults(panel, false);
+    },
+    showPage: (page, focus) => {
+      panel.page = Math.max(0, Math.min(page, Math.ceil(panel.filtered.length / PAGE_SIZE) - 1));
+      updateJournalResults(panel, false);
+      if (focus != null) focusArticle(root, focus);
+    },
+  };
 
-    bindEvents(filtered);
-    const feedsHost = container.querySelector<HTMLElement>('#jw-feeds-host');
-    if (st.subView === 'feeds' && feedsHost) mountFeedsPanel(feedsHost, cb);
-    if (st.subView === 'stream') {
-      const since = visitBoundary();
-      enhanceJournalStream(container, {
-        items: st.localPool,
-        st,
-        watchlistNew: presetNewCounts(since),
-      });
+  let lastFilters = '';
+  function draw(bookmark = captureJournalFocus(root)) {
+    const { st } = panel;
+    warmPoolIndex(st.localPool);
+    const filters = filterSignature(st);
+    const reset = filters !== lastFilters;
+    lastFilters = filters;
+    panel.filtered = filterDownloadedPoolSync(st, cb.docs);
+    const index = survivingIndex(bookmark, panel.filtered);
+    if (index >= 0) panel.page = Math.floor(index / PAGE_SIZE);
+    else if (reset) panel.page = 0;
+    panel.page = Math.max(0, Math.min(panel.page, Math.ceil(panel.filtered.length / PAGE_SIZE) - 1));
+
+    if (panel.selected.size) {
+      const present = new Set(st.localPool.map((it) => it.doi));
+      for (const doi of panel.selected) if (!present.has(doi)) panel.selected.delete(doi);
     }
-  };
+    const counts = st.subView === 'stream' ? countPresets(st, cb.docs, visitBoundary()) : {};
+    renderJournalAlertsView(panel, counts);
+    if (st.subView === 'stream') updateJournalResults(panel, true);
+    const feedsHost = root.querySelector<HTMLElement>('#jw-feeds-host');
+    if (st.subView === 'feeds' && feedsHost) mountFeedsPanel(feedsHost, cb);
+    restoreJournalFocus(root, bookmark, index, reset);
+  }
 
-  const bindEvents = (filtered: JournalWorkItemDto[]) => {
-    wireJournalAlerts({ cb, container, filtered, renderInstant, selectedBatchDois, st, ui });
-  };
-
-  // Render from the saved pool. The network is used only when the user presses Sync.
-  renderInstant();
+  const unsubscribe = onJournalUpdate((kind) => {
+    if (!root.isConnected) return unmount();
+    const latest = journalStateForEditing();
+    if (kind === 'query') {
+      // Don't steal a local caret. When a peer narrows the list around a
+      // focused article, use the same handoff as a star, hide or bulk edit.
+      const search = root.querySelector<HTMLInputElement>('#jw-instant-search');
+      if (!search || search === document.activeElement || latest.searchQuery === panel.st.searchQuery) return;
+    }
+    panel.st = latest;
+    draw();
+  });
+  function unmount() {
+    unsubscribe();
+    lifetime.disconnect();
+  }
+  // Release the mounted pane, its library and filtered results on dock or shell replacement.
+  // Observe only direct children of the ancestors, never the frequently changing card subtree.
+  const lifetime = new MutationObserver(() => { if (!root.isConnected) unmount(); });
+  for (let parent: HTMLElement | null = container; parent; parent = parent.parentElement) {
+    lifetime.observe(parent, { childList: true });
+  }
+  root.addEventListener('jw-restore-focus', (e) => draw((e as CustomEvent<JournalFocus>).detail));
+  wireJournalTriage(root, (index) => {
+    if (index < 0 || index >= panel.filtered.length) return;
+    const page = Math.floor(index / PAGE_SIZE);
+    if (page === panel.page) focusArticle(root, index);
+    else panel.showPage(page, index);
+  });
+  wireJournalAlerts(panel);
+  draw();
 }
 
 export * from './journal_catalog';

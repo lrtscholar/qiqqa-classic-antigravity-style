@@ -74,12 +74,17 @@ export type IconName =
   | 'command'
   | 'swap_h'
   | 'todo'
+  | 'calendar'
   | 'timer'
   | 'journal'
   | 'matrix'
   | 'discourse'
   | 'lint'
   | 'ruler'
+  | 'paperclip'
+  | 'warning'
+  | 'info'
+  | 'related'
   | 'shuffle';
 
 const PATHS: Record<IconName, string> = {
@@ -185,6 +190,7 @@ const PATHS: Record<IconName, string> = {
     '<path d="M18 3a3 3 0 0 0-3 3v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3V6a3 3 0 1 0-3 3h12a3 3 0 0 0 0-6Z"/>',
   swap_h: '<path d="M7 16l-4-4 4-4M3 12h18M17 8l4 4-4 4"/>',
   todo: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9l2 2 4-4M7 15h10"/>',
+  calendar: '<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4M17 3v4M3 10h18M7 15h2M12 15h5"/>',
   timer: '<circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2.5M9 2h6M12 2v3"/>',
   journal:
     '<path d="M4 4h14a2 2 0 0 1 2 2v13a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V4Z"/><path d="M8 4v17M11 8h6M11 12h6M11 16h4"/>',
@@ -194,6 +200,10 @@ const PATHS: Record<IconName, string> = {
     '<path d="M21 15a2 2 0 0 1-2 2H8l-5 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><path d="M8 9h8M8 13h5"/>',
   lint: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M9 12l2 2 4-4"/>',
   ruler: '<rect x="2" y="8" width="20" height="8" rx="1.5"/><path d="M6 8v3M10 8v5M14 8v3M18 8v5"/>',
+  paperclip: '<path d="m20 11-8.5 8.5a5.5 5.5 0 0 1-7.8-7.8l8.8-8.8a3.8 3.8 0 0 1 5.4 5.4l-8.8 8.8a2 2 0 0 1-2.8-2.8L14 6.6"/>',
+  warning: '<path d="M10.5 4a1.7 1.7 0 0 1 3 0l8.2 14.5a1.7 1.7 0 0 1-1.5 2.5H3.8a1.7 1.7 0 0 1-1.5-2.5Z"/><path d="M12 9v4m0 4h.01"/>',
+  info: '<circle cx="12" cy="12" r="9.5"/><path d="M12 7h.01M10.5 11H12v6m-1.5 0h3"/>',
+  related: '<path d="m8.5 10.5-4 4a3.6 3.6 0 0 0 5.1 5.1l4-4m-3.2-7.2 4-4a3.6 3.6 0 0 1 5.1 5.1l-4 4M9 15l6-6"/>',
   shuffle:
     '<path d="M16 3h5v5M4 20L21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/>',
 };

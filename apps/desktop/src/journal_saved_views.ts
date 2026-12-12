@@ -1,23 +1,25 @@
 // Saved journal-pool views (pure, unit-tested): a preset that stores the whole filter state (field or journal,
 // search, rank, status, year, citations and sort) and restores it in one click.
+import { newId } from './new_id';
 import type { JournalAlertsPersistedState, SavedJournalAlert, SavedPoolView } from './journal_catalog';
 
-const RANKS = ['ALL', 'ABDC A*', 'ABDC A', 'Nature/Science'] as const;
+const RANKS = ['ALL', 'ABDC A*', 'ABDC A', 'Nature/Science', 'Unranked'] as const;
 const STATUSES = ['all', 'unread', 'starred', 'in_library', 'watched_authors'] as const;
 const SORTS = ['published', 'is-referenced-by-count', 'rank', 'relevance'] as const;
 
-/**
- * The current filter state as a saved view. With a journal or keyword preset open, its keyword and
- * (when it names one journal) its journal are kept; a preset of several journals cannot be expressed
- * as one view, so the view then covers every journal and its label says so.
- */
+/** A saved view can outlive the preset it was based on. Keep all its terms and venues. */
 export function captureView(st: JournalAlertsPersistedState): SavedPoolView {
   const fromPreset = st.activeFieldId === 'saved_alerts';
-  const al = fromPreset ? st.savedAlerts.find((a) => a.id === st.activeAlertId) ?? st.savedAlerts[0] : undefined;
+  const al = presetInUse(st);
+  const typed = st.searchQuery.trim();
+  const scope = fromPreset ? al?.query?.trim() : st.withinQuery;
+  const venues = fromPreset ? al?.issns : st.withinIssns;
   return {
     fieldId: fromPreset ? 'ALL_FIELDS' : st.activeFieldId,
     issn: fromPreset ? (al?.issns.length === 1 ? al.issns[0] : '') : st.selectedJournalIssn,
-    query: st.searchQuery.trim() || (fromPreset ? al?.query?.trim() ?? '' : ''),
+    query: typed || (fromPreset ? scope ?? '' : ''),
+    ...(scope && (typed || !fromPreset) ? { withinQuery: scope } : {}),
+    ...(venues?.length && (!fromPreset || venues.length > 1) ? { withinIssns: [...venues] } : {}),
     rankFilter: st.rankFilter,
     statusFilter: st.statusFilter,
     yearMinFilter: st.yearMinFilter,
@@ -44,6 +46,8 @@ export function presetInUse(st: JournalAlertsPersistedState): SavedJournalAlert 
 /** The one preset marked open: the preset in use, or else the first saved view matching the filters. */
 export function openPresetId(st: JournalAlertsPersistedState, knownFieldIds: readonly string[]): string | null {
   if (st.activeFieldId === 'saved_alerts') return presetInUse(st)?.id ?? null;
+  const chosen = st.savedAlerts.find((al) => al.id === st.activeAlertId);
+  if (chosen && viewIsOpen(st, chosen, knownFieldIds)) return chosen.id;
   return st.savedAlerts.find((al) => viewIsOpen(st, al, knownFieldIds))?.id ?? null;
 }
 
@@ -52,10 +56,18 @@ export function openPresetId(st: JournalAlertsPersistedState, knownFieldIds: rea
  * earlier is cleared: it would otherwise narrow the list (and the pool sync) where nobody can see it.
  */
 export function openFilterPreset(st: JournalAlertsPersistedState, id: string): void {
+  clearPresetScope(st);
+  st.searchQuery = '';
   st.activeFieldId = 'saved_alerts';
   st.activeAlertId = id;
   st.selectedJournalIssn = '';
   st.subView = 'stream';
+}
+
+export function clearPresetScope(st: JournalAlertsPersistedState): void {
+  st.activeAlertId = '';
+  st.withinQuery = undefined;
+  st.withinIssns = undefined;
 }
 
 /**
@@ -70,12 +82,17 @@ export function removePreset(st: JournalAlertsPersistedState, id: string): void 
   if (inUse && inUse.id !== id && stillOpen) return;
   const next = st.savedAlerts.find((a) => a.kind !== 'view');
   if (next) openFilterPreset(st, next.id);
-  else st.activeFieldId = 'ALL_FIELDS';
+  else {
+    clearPresetScope(st);
+    st.activeFieldId = 'ALL_FIELDS';
+  }
 }
 
 /** A short label naming what the view filters on. */
 export function describeView(v: SavedPoolView, fieldLabel: (id: string) => string): string {
   const parts: string[] = [];
+  if (v.withinQuery) parts.push(`within “${v.withinQuery}”`);
+  if (v.withinIssns?.length) parts.push(`ISSNs ${v.withinIssns.join(', ')}`);
   if (v.query) parts.push(`“${v.query}”`);
   if (v.issn) parts.push(`ISSN ${v.issn}`);
   else if (v.fieldId !== 'ALL_FIELDS') parts.push(fieldLabel(v.fieldId));
@@ -88,7 +105,7 @@ export function describeView(v: SavedPoolView, fieldLabel: (id: string) => strin
 }
 
 export function newViewPreset(st: JournalAlertsPersistedState, label: string, nowMs: number): SavedJournalAlert {
-  return { id: `al-${nowMs}`, label, kind: 'view', issns: [], view: captureView(st), createdAtMs: nowMs };
+  return { id: newId('al'), label, kind: 'view', issns: [], view: captureView(st), createdAtMs: nowMs };
 }
 
 /**
@@ -102,10 +119,14 @@ export function sanitizeView(raw: unknown, knownFieldIds: readonly string[]): Sa
   const pick = <T extends string>(x: unknown, allowed: readonly T[], fallback: T): T =>
     typeof x === 'string' && (allowed as readonly string[]).includes(x) ? (x as T) : fallback;
   const fieldId = str(v.fieldId);
+  const withinQuery = str(v.withinQuery).trim();
+  const withinIssns = Array.isArray(v.withinIssns) ? v.withinIssns.map(str).map((s) => s.trim()).filter(Boolean) : [];
   return {
     fieldId: fieldId === 'ALL_FIELDS' || knownFieldIds.includes(fieldId) ? fieldId : 'ALL_FIELDS',
     issn: str(v.issn).trim(),
     query: str(v.query).trim(),
+    ...(withinQuery ? { withinQuery } : {}),
+    ...(withinIssns.length ? { withinIssns } : {}),
     rankFilter: pick(v.rankFilter, RANKS, 'ALL'),
     statusFilter: pick(v.statusFilter, STATUSES, 'all'),
     yearMinFilter: count(v.yearMinFilter),
@@ -137,6 +158,9 @@ export function sanitizeSavedAlerts(raw: unknown, knownFieldIds: readonly string
 /** Restores a saved view into the state (checked first, see sanitizeView). */
 export function applyView(st: JournalAlertsPersistedState, raw: SavedPoolView, knownFieldIds: readonly string[]): void {
   const v = sanitizeView(raw, knownFieldIds);
+  st.activeAlertId = '';
+  st.withinQuery = v.withinQuery;
+  st.withinIssns = v.withinIssns;
   st.activeFieldId = v.fieldId as JournalAlertsPersistedState['activeFieldId'];
   st.selectedJournalIssn = v.issn;
   st.searchQuery = v.query;

@@ -1,11 +1,10 @@
 // Reader tool modes (hand/select/highlight/box/ink/camera), the floating sub-toolbar and zoom/fit actions.
 import { newId } from './new_id';
-import type { EpubTypographyState } from './epub_reader';
+import { computeEpubCfiFromSelection, type EpubTypographyState } from './epub_reader';
 import { hexToRgba, openPopupBelowButton, QIQQA_HIGHLIGHT_COLOURS, type PdfHighlightItem } from './qiqqa_widgets';
 import { drawPageInkOverlayInSheet } from './qiqqa_reader_boxes';
 import { applySafeEpubHighlights } from './qiqqa_reader_epub';
-import { paintPageHighlightsInPlace } from './qiqqa_reader_highlights';
-import { computeNormalizedRectsOnSheet } from './qiqqa_reader_interactions';
+import { markPdfPages, selectedPdfPages } from './qiqqa_reader_interactions';
 import { refreshRightMetadataInPlace } from './qiqqa_reader_nav';
 import { getActiveHighlightColor } from './qiqqa_reader_scale';
 import { renderFloatingSubToolbarHtml } from './qiqqa_reader_stage';
@@ -31,10 +30,18 @@ export function commitActiveSelectionHighlightIfPresent(rv: ReaderSession): bool
 
   const activeCol = getActiveHighlightColor(rs);
   if (isEpub) {
+    const epubEl = container.querySelector<HTMLElement>('#pr-epub-host');
+    const anchor = epubEl && computeEpubCfiFromSelection(epubEl, sel);
+    if (!anchor) {
+      ctx.onToast('Select text inside the current EPUB chapter before highlighting.');
+      return false;
+    }
     const chNum = rs.epubChapterIdx + 1;
     const newHl: PdfHighlightItem = {
       id: newId('hl'),
       page: chNum,
+      cfi: anchor.cfi,
+      epubSpineIndex: anchor.spineIndex,
       rects: [],
       color: activeCol.hex,
       semanticLabel: activeCol.label,
@@ -45,10 +52,8 @@ export function commitActiveSelectionHighlightIfPresent(rv: ReaderSession): bool
     };
     extra.highlights = extra.highlights ?? [];
     extra.highlights.push(newHl);
-    ctx.onSaveHighlight(doc, rawTxt, activeCol.hex, `ch.${chNum}`);
-    ctx.onMutateDoc(doc);
+    ctx.onSaveHighlight(doc, [newHl]);
     sel.removeAllRanges();
-    const epubEl = container.querySelector<HTMLElement>('#pr-epub-host');
     if (epubEl) {
       applySafeEpubHighlights(epubEl, [newHl], chNum, ctx, extra, () => refreshRightMetadataInPlace(rv));
     }
@@ -56,32 +61,10 @@ export function commitActiveSelectionHighlightIfPresent(rv: ReaderSession): bool
     return true;
   }
 
-  const sheets = Array.from(ownerStage.querySelectorAll<HTMLElement>('[data-page-sheet]'));
-  const createdPages: number[] = [];
-  extra.highlights = extra.highlights ?? [];
-  for (const sh of sheets) {
-    const pNum = Number(sh.dataset.pageSheet) || 1;
-    const rects = computeNormalizedRectsOnSheet(range, sh);
-    if (rects.length === 0) continue;
-    extra.highlights.push({
-      id: newId('hl'),
-      page: pNum,
-      rects,
-      color: activeCol.hex,
-      semanticLabel: activeCol.label,
-      text: rawTxt,
-      comment: '',
-      tags: [],
-      createdAt: new Date().toISOString(),
-      ...(rs.markupStyle && rs.markupStyle !== 'highlight' ? { style: rs.markupStyle } : {}),
-    });
-    createdPages.push(pNum);
-    paintPageHighlightsInPlace(sh, pNum, ctx, extra, () => refreshRightMetadataInPlace(rv));
-  }
-  if (createdPages.length === 0) return false;
+  const pages = selectedPdfPages(ownerStage, range);
+  if (!markPdfPages(pages, { ...doc }, ctx, extra, activeCol.hex, activeCol.label,
+      rs.markupStyle, () => refreshRightMetadataInPlace(rv))) return false;
   sel.removeAllRanges();
-  ctx.onSaveHighlight(doc, rawTxt, activeCol.hex, `p.${createdPages[0]}`);
-  ctx.onMutateDoc(doc);
   refreshRightMetadataInPlace(rv);
   return true;
 }

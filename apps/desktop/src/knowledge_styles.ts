@@ -21,6 +21,64 @@ export function ensureKnowledgeSuiteStyles(): void {
       overflow: hidden;
       border-radius: 6px;
     }
+    .fks-root [data-db-agg] { min-height: 26px; }
+    .fks-rating { display: inline-flex; min-width: 130px; padding: 3px; }
+    .fks-rating input[type=radio] {
+      appearance: none;
+      display: grid;
+      place-content: center;
+      width: 26px;
+      min-width: 26px;
+      height: 28px;
+      color: var(--q-text);
+      background: transparent;
+      border: 0;
+      margin: 0;
+      cursor: pointer;
+      font-size: 19px;
+    }
+    .fks-rating input::before { content: '☆'; }
+    .fks-rating input:checked::before, .fks-rating input:has(~ input:checked)::before { content: '★'; }
+    .fks-rating input:focus-visible { outline: 2px solid currentColor; outline-offset: -1px; }
+    .fks-root input[data-db-cell][type=checkbox], .fks-root [data-peek-chk] {
+      min-width: 24px;
+      min-height: 24px;
+    }
+    #fks-note-recovery, #fks-field-recovery, #fks-quick-recovery, #fks-addition-recovery {
+      flex: none;
+      max-height: 32%;
+      overflow: auto;
+      background: var(--q-light);
+      color: var(--q-text);
+    }
+    #fks-note-recovery section, #fks-field-recovery section, #fks-quick-recovery section, #fks-addition-recovery section {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 6px 12px;
+      padding: 8px 12px;
+      border-inline-start: 3px solid var(--q-link);
+      overflow-wrap: anywhere;
+    }
+    #fks-note-recovery details[open] { flex-basis: 100%; }
+    #fks-note-recovery summary { cursor: pointer; min-height: 28px; line-height: 28px; }
+    #fks-field-recovery span { flex-basis: 100%; }
+    #fks-field-recovery label, #fks-addition-recovery label { flex: 1 1 190px; min-width: 0; font-weight: 600; }
+    #fks-addition-recovery textarea { display: block; width: 100%; color: var(--q-text); background: var(--q-surface); }
+    #fks-addition-recovery button, #not-peek-discard-chk, #ank-discard-card { min-height: 28px; }
+    #fks-field-recovery button, #fks-quick-recovery button, #fks-quick-recovery select { min-height: 28px; }
+    #fks-quick-recovery label { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; min-width: 0; }
+    #fks-quick-recovery select { max-width: 100%; }
+    #fks-note-recovery textarea, #fks-field-recovery textarea, #fks-quick-recovery textarea {
+      display: block;
+      box-sizing: border-box;
+      width: 100%;
+      min-height: 64px;
+      font: 400 13px/1.45 system-ui, sans-serif;
+      background: var(--q-surface);
+      color: var(--q-text);
+      border: 1px solid var(--q-verydark);
+    }
     .fks-topbar {
       display: flex;
       flex-wrap: wrap;
@@ -31,7 +89,7 @@ export function ensureKnowledgeSuiteStyles(): void {
       background: var(--q-light, #f8f2de);
       border-bottom: 1px solid color-mix(in srgb, var(--q-veryverydark, #2a2420) 28%, transparent);
     }
-    .fks-suite-tabs {
+    .fks-suite-tabs, .fks-view-options {
       display: flex;
       align-items: center;
       gap: 6px;
@@ -49,7 +107,7 @@ export function ensureKnowledgeSuiteStyles(): void {
       font-weight: 600;
       font-size: 12.5px;
       cursor: pointer;
-      transition: background 0.14s ease, border-color 0.14s ease;
+      transition: border-color 0.14s ease;
     }
     .fks-suite-tab:hover {
       background: color-mix(in srgb, var(--q-base, #a8c8bb) 35%, var(--q-surface, #f8f5ee));
@@ -131,6 +189,11 @@ export function ensureKnowledgeSuiteStyles(): void {
     .fks-btn:hover {
       background: color-mix(in srgb, var(--q-base, #a8c8bb) 42%, var(--q-light, #f8f2de));
     }
+    .fks-btn[hidden] { display: none; }
+    #fks-restore-review table { width: 100%; color: inherit; text-align: left; }
+    #fks-restore-review th, #fks-restore-review td { padding: 4px 8px; }
+    #fks-restore-review button { min-height: 28px; }
+    #fks-restore-review .studio-modal-body { min-height: 0; overflow: auto; }
     .fks-btn-primary {
       background: var(--q-link, #2c4f9e);
       color: var(--q-on-link, #ffffff);
@@ -182,6 +245,7 @@ export function ensureKnowledgeSuiteStyles(): void {
       background: var(--q-surface, #f8f5ee);
     }
     .fks-inspector {
+      overflow-wrap: anywhere;
       width: 286px;
       min-width: 240px;
       display: flex;
@@ -191,6 +255,20 @@ export function ensureKnowledgeSuiteStyles(): void {
       overflow-y: auto;
       padding: 10px;
       gap: 10px;
+    }
+    .fks-inspector > div { min-width: 0; flex-shrink: 0; }
+    .fks-inspector .fks-btn { flex: none; }
+    .fks-inspector code { white-space: normal; overflow-wrap: anywhere; }
+    .fks-mention-heading {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .fks-mention-heading strong {
+      min-width: 0;
+      font-size: max(11px, calc(11px * var(--q-fs, 1)));
+      line-height: 1.5;
     }
     .fks-subbar {
       display: flex;
@@ -234,6 +312,11 @@ export function ensureKnowledgeSuiteStyles(): void {
     }
     .fks-note-item {
       display: flex;
+      width: 100%;
+      min-height: 26px;
+      background: transparent;
+      text-align: start;
+      font-family: inherit;
       align-items: center;
       justify-content: space-between;
       gap: 4px;

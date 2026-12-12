@@ -4,7 +4,12 @@
 // content type). The stack keeps clips in collection order so a researcher can gather 5, 10 or 30
 // passages across papers and paste them all at once in one of the formats below.
 
+import { clipLocator, clipTextKey, compatibleCapture, imageOrNull, keepClipOriginals, storedClipImage } from './clip_stack_capture';
+export { imageOrNull, MAX_IMAGE_CHARS } from './clip_stack_capture';
+import { parseQueueReceipt, type QueueReceipt } from './clip_stack_capture';
 import { formatInTextAuthors, formatReferenceAuthors, parseAuthors, toSentenceCase } from './citation_format';
+import { protectExcept, type TextRange } from './writing_ranges';
+import { validPdfId } from './pdf_file_details';
 
 export type ClipContentType = 'text' | 'quote' | 'citation' | 'equation' | 'table' | 'image';
 
@@ -24,6 +29,8 @@ export interface FolioClipDetail {
   latex?: string;
   contentType?: ClipContentType | 'cite';
   sourceDocId?: string;
+  sourceLibraryId?: string;
+  sourcePdfId?: string;
   citekey?: string;
   authors?: string;
   year?: number;
@@ -32,11 +39,11 @@ export interface FolioClipDetail {
   highlightColor?: string;
   /** data:image/png|jpeg|webp URL. */
   imageDataUrl?: string;
-  /** Table cells, used when `text` is empty. */
+  /** Structured table cells take precedence over a flattened selection. */
   tableRows?: string[][];
   /** Short note shown under the clip (e.g. the comment on an annotation). */
   note?: string;
-  /** Deep link back to the source, e.g. folio://doc/<id>?page=N (kept for the sender's own use). */
+  /** Deep link back to the source, e.g. folio://doc/<id>?page=N (validated before a reader jump). */
   provenanceUrl?: string;
   origin?: string;
   /** ISO time the excerpt was made. */
@@ -55,12 +62,15 @@ export interface Clip {
   /** Short user note shown under the clip and in the evidence-table "Note" column. */
   note: string;
   sourceDocId: string | null;
+  sourceLibraryId?: string;
+  sourcePdfId?: string;
   citekey: string;
   authors: string;
   year: number | null;
   title: string;
   venue: string;
   page: number | null;
+  provenanceUrl?: string;
   /** Last page when merged clips span several pages. */
   pageEnd: number | null;
   highlightColor: string | null;
@@ -115,16 +125,10 @@ export interface ClipStackState {
   separator: string;
   format: PasteFormatId;
   /** FIFO paste queue: clip ids in paste order and the index of the clip on the clipboard now. */
-  queue: { ids: string[]; index: number } | null;
+  queue: { ids: string[]; index: number; receipt?: QueueReceipt } | null;
 }
 
 export const MAX_CLIPS = 500;
-/** Snapshots above this size are not stored (localStorage is shared by every suite). */
-export const MAX_IMAGE_CHARS = 400_000;
-
-function imageOrNull(v: unknown): string | null {
-  return typeof v === 'string' && /^data:image\/(png|jpeg|webp);base64,/.test(v) && v.length <= MAX_IMAGE_CHARS ? v : null;
-}
 
 export function createClipStackState(): ClipStackState {
   return {
@@ -167,15 +171,21 @@ export function parseClipStackState(v: unknown): ClipStackState | null {
       text: c.text,
       note: str(c.note),
       sourceDocId: typeof c.sourceDocId === 'string' ? c.sourceDocId : null,
+      ...(typeof c.sourceLibraryId === 'string' && c.sourceLibraryId && (c.sourcePdfId === undefined || validPdfId(c.sourcePdfId))
+        ? { sourceLibraryId: c.sourceLibraryId } : {}),
+      ...(validPdfId(c.sourcePdfId) ? { sourcePdfId: c.sourcePdfId } : {}),
       citekey: str(c.citekey),
       authors: str(c.authors),
       year: numOrNull(c.year),
       title: str(c.title),
       venue: str(c.venue),
       page: numOrNull(c.page),
+      provenanceUrl: clipLocator(c.provenanceUrl, {
+        sourceDocId: str(c.sourceDocId), page: numOrNull(c.page), sourceLibraryId: str(c.sourceLibraryId), sourcePdfId: str(c.sourcePdfId),
+      }),
       pageEnd: numOrNull(c.pageEnd),
       highlightColor: typeof c.highlightColor === 'string' ? c.highlightColor : null,
-      imageDataUrl: imageOrNull(c.imageDataUrl),
+      imageDataUrl: storedClipImage(c.imageDataUrl),
       contentType: TYPE_IDS.has(str(c.contentType)) ? (c.contentType as ClipContentType) : 'text',
       tags: Array.isArray(c.tags) ? c.tags.filter((t): t is string => typeof t === 'string') : [],
       pinned: c.pinned === true,
@@ -186,10 +196,12 @@ export function parseClipStackState(v: unknown): ClipStackState | null {
   }
   const ids = new Set(clips.map((c) => c.id));
   let queue: ClipStackState['queue'] = null;
-  const q = o.queue as { ids?: unknown; index?: unknown } | null | undefined;
+  const q = o.queue as { ids?: unknown; index?: unknown; receipt?: unknown } | null | undefined;
   if (q && Array.isArray(q.ids) && typeof q.index === 'number') {
     const qIds = q.ids.filter((x): x is string => typeof x === 'string' && ids.has(x));
-    if (qIds.length > 0 && q.index >= 0 && q.index < qIds.length) queue = { ids: qIds, index: q.index };
+    if (Number.isInteger(q.index) && q.index >= 0 && q.index < qIds.length) {
+      queue = { ids: qIds, index: q.index, ...parseQueueReceipt(q.receipt, FORMAT_IDS) };
+    }
   }
   return {
     version: 1,
@@ -210,8 +222,9 @@ export function parseClipStackState(v: unknown): ClipStackState | null {
  * their layout because tabs and spacing carry meaning there.
  */
 export function normalizeClipText(text: string, type: ClipContentType = 'text'): string {
-  const t = text.replace(/\r\n?/g, '\n').replace(/ /g, ' ');
-  if (type === 'table' || type === 'equation') return t.replace(/^\n+|\n+$/g, '').replace(/[ \t]+$/gm, '');
+  const lines = text.replace(/\r\n?/g, '\n');
+  if (type === 'table' || type === 'equation') return lines.trim() ? lines.replace(/\n$/, '') : '';
+  const t = lines.replace(/ /g, ' ');
   return t
     .replace(/(\p{L})-\n(\p{Ll})/gu, '$1$2')
     .split(/\n{2,}/)
@@ -220,8 +233,8 @@ export function normalizeClipText(text: string, type: ClipContentType = 'text'):
     .join('\n\n');
 }
 
-function dedupeKey(text: string, docId: string | null): string {
-  return `${docId ?? ''}::${text.replace(/\s+/g, ' ').trim().toLowerCase()}`;
+function dedupeKey(source: ClipInput, text = source.text): string {
+  return JSON.stringify([source.sourceLibraryId, source.sourceDocId, source.sourcePdfId, clipTextKey(source.contentType, text)]);
 }
 
 export interface AddClipResult {
@@ -241,13 +254,15 @@ export function addClip(state: ClipStackState, input: ClipInput, now: number, id
   if (!text) return { state, clip: null, duplicate: false, evicted: 0, full: false };
   const docId = input.sourceDocId ?? null;
   if (state.dedupe) {
-    const key = dedupeKey(text, docId);
-    const twin = state.clips.find((c) => dedupeKey(c.text, c.sourceDocId) === key);
+    const key = dedupeKey(input, text);
+    const twin = state.clips.find((c) => dedupeKey(c) === key && compatibleCapture(c, input));
     if (twin) {
       // The same copy can arrive twice (generic copy listener + the reader's own event); keep
       // whichever provenance is richer.
       const moved: Clip = {
         ...twin,
+        note: twin.note || input.note || '',
+        pinned: twin.pinned || input.pinned === true,
         citekey: twin.citekey || input.citekey || '',
         authors: twin.authors || input.authors || '',
         year: twin.year ?? input.year ?? null,
@@ -255,6 +270,7 @@ export function addClip(state: ClipStackState, input: ClipInput, now: number, id
         venue: twin.venue || input.venue || '',
         page: twin.page ?? input.page ?? null,
         pageEnd: twin.page != null ? twin.pageEnd : input.pageEnd ?? null,
+        provenanceUrl: twin.provenanceUrl ?? clipLocator(input.provenanceUrl, input),
         highlightColor: twin.highlightColor ?? input.highlightColor ?? null,
         imageDataUrl: twin.imageDataUrl ?? imageOrNull(input.imageDataUrl),
         contentType: twin.contentType === 'text' && type !== 'text' ? type : twin.contentType,
@@ -272,6 +288,8 @@ export function addClip(state: ClipStackState, input: ClipInput, now: number, id
     text,
     note: input.note ?? '',
     sourceDocId: docId,
+    ...(docId && input.sourceLibraryId ? { sourceLibraryId: input.sourceLibraryId } : {}),
+    ...(docId && validPdfId(input.sourcePdfId) ? { sourcePdfId: input.sourcePdfId } : {}),
     citekey: input.citekey ?? '',
     authors: input.authors ?? '',
     year: input.year ?? null,
@@ -279,6 +297,7 @@ export function addClip(state: ClipStackState, input: ClipInput, now: number, id
     venue: input.venue ?? '',
     page: input.page ?? null,
     pageEnd: input.pageEnd ?? null,
+    provenanceUrl: clipLocator(input.provenanceUrl, input),
     highlightColor: input.highlightColor ?? null,
     imageDataUrl: imageOrNull(input.imageDataUrl),
     contentType: type,
@@ -296,7 +315,8 @@ export function addClip(state: ClipStackState, input: ClipInput, now: number, id
     for (const c of unpinned.slice(0, excess)) drop.add(c.id);
   }
   const clips = [...state.clips.filter((c) => !drop.has(c.id)), clip];
-  return { state: { ...state, clips }, clip, duplicate: false, evicted: drop.size, full: false };
+  const next = { ...state, clips };
+  return { state: drop.size ? pruneQueue(next) : next, clip, duplicate: false, evicted: drop.size, full: false };
 }
 
 function pruneQueue(state: ClipStackState): ClipStackState {
@@ -306,7 +326,7 @@ function pruneQueue(state: ClipStackState): ClipStackState {
   const qIds = state.queue.ids.filter((x) => ids.has(x));
   if (qIds.length === 0) return { ...state, queue: null };
   const idx = qIds.indexOf(current);
-  return { ...state, queue: { ids: qIds, index: idx >= 0 ? idx : Math.min(state.queue.index, qIds.length - 1) } };
+  return { ...state, queue: { ...state.queue, ids: qIds, index: idx >= 0 ? idx : Math.min(state.queue.index, qIds.length - 1) } };
 }
 
 export function removeClips(state: ClipStackState, ids: Iterable<string>): ClipStackState {
@@ -394,6 +414,7 @@ function fillProvenance(into: Clip, from: Clip): Clip {
     venue: into.venue || from.venue,
     page: into.page ?? from.page,
     pageEnd: into.page != null ? into.pageEnd : from.pageEnd,
+    provenanceUrl: into.provenanceUrl ?? from.provenanceUrl,
     highlightColor: into.highlightColor ?? from.highlightColor,
     imageDataUrl: into.imageDataUrl ?? from.imageDataUrl,
     contentType: into.contentType === 'text' && from.contentType !== 'text' ? from.contentType : into.contentType,
@@ -405,6 +426,7 @@ function fillProvenance(into: Clip, from: Clip): Clip {
 
 function changedSince(cur: Clip, snap: Clip): boolean {
   return (
+    cur.text !== snap.text ||
     cur.pinned !== snap.pinned ||
     cur.note !== snap.note ||
     cur.tags.join('\u0000') !== snap.tags.join('\u0000') ||
@@ -428,8 +450,6 @@ function changedSince(cur: Clip, snap: Clip): boolean {
 export function revertClipChange(now: ClipStackState, change: ClipChange): RevertOutcome {
   const createdById = new Map(change.created.map((c) => [c.id, c]));
   const editedById = new Map(change.edited.map((e) => [e.before.id, e]));
-  const keysOf = (cs: Clip[], except?: string) =>
-    new Set(cs.filter((c) => c.id !== except).map((c) => dedupeKey(c.text, c.sourceDocId)));
   let keptEditText = 0;
   let folded = 0;
   // A merge result the user changed since (pinned, noted, tagged or captured again) is kept
@@ -451,7 +471,9 @@ export function revertClipChange(now: ClipStackState, change: ClipChange): Rever
     // Keep the current text when the edited passage was captured again since (Skip duplicates
     // merged that capture into this clip), or when the old text now lives in another clip.
     const recaptured = (c.recaptures ?? 0) > (e.after.recaptures ?? 0);
-    const oldTextElsewhere = now.dedupe && keysOf(all, c.id).has(dedupeKey(e.before.text, c.sourceDocId));
+    const key = dedupeKey(c, e.before.text);
+    const oldTextElsewhere = now.dedupe && all.some((other) =>
+      other.id !== c.id && dedupeKey(other) === key && compatibleCapture(other, e.before));
     const keep = recaptured || Boolean(oldTextElsewhere);
     if (keep && e.before.text !== e.after.text) keptEditText++;
     return revertEdit(c, e.before, e.after, keep);
@@ -461,9 +483,9 @@ export function revertClipChange(now: ClipStackState, change: ClipChange): Rever
   const back: Clip[] = [];
   for (const c of change.removed) {
     if (present.has(c.id)) continue;
-    const key = dedupeKey(c.text, c.sourceDocId);
+    const key = dedupeKey(c);
     const twinIdx = now.dedupe
-      ? clips.findIndex((x) => !keptMergedIds.has(x.id) && dedupeKey(x.text, x.sourceDocId) === key)
+      ? clips.findIndex((x) => !keptMergedIds.has(x.id) && dedupeKey(x) === key && compatibleCapture(x, c))
       : -1;
     if (twinIdx < 0) {
       back.push(c);
@@ -585,15 +607,21 @@ export function mergeClips(state: ClipStackState, ids: string[], now: number, ne
   const set = new Set(ids);
   const parts = state.clips.filter((c) => set.has(c.id));
   if (parts.length < 2) return state;
+  const keep = keepClipOriginals(parts);
+  if (keep && state.clips.length >= MAX_CLIPS) return state;
   const first = parts[0];
-  const samePaper = parts.every((p) => p.sourceDocId === first.sourceDocId && p.citekey === first.citekey);
+  const samePaper = parts.every((p) => p.sourceDocId === first.sourceDocId && p.sourceLibraryId === first.sourceLibraryId &&
+    p.sourcePdfId === first.sourcePdfId && p.citekey === first.citekey);
   const spans = parts.map(pageSpan).filter((s): s is [number, number] => s !== null);
   const merged: Clip = {
     ...first,
     id: newId,
     text: parts.map((p) => p.text).join(joiner),
     note: parts.map((p) => p.note).filter(Boolean).join(' · '),
+    provenanceUrl: samePaper && parts.every((p) => p.provenanceUrl === first.provenanceUrl) ? first.provenanceUrl : undefined,
     sourceDocId: samePaper ? first.sourceDocId : null,
+    sourceLibraryId: samePaper ? first.sourceLibraryId : undefined,
+    sourcePdfId: samePaper ? first.sourcePdfId : undefined,
     citekey: samePaper ? first.citekey : '',
     authors: samePaper ? first.authors : '',
     year: samePaper ? first.year : null,
@@ -603,14 +631,17 @@ export function mergeClips(state: ClipStackState, ids: string[], now: number, ne
     pageEnd: samePaper && spans.length ? Math.max(...spans.map((s) => s[1])) : null,
     contentType: parts.every((p) => p.contentType === first.contentType) ? first.contentType : 'text',
     tags: Array.from(new Set(parts.flatMap((p) => p.tags))),
-    pinned: parts.some((p) => p.pinned),
+    pinned: !keep && parts.some((p) => p.pinned),
+    highlightColor: keep ? null : parts.find((p) => p.highlightColor)?.highlightColor ?? null,
+    ...(keep && { contentType: 'text' as const, imageDataUrl: null,
+      origin: 'Joined text', recaptures: 0 }),
     createdAt: now,
   };
   if (merged.page != null && merged.pageEnd === merged.page) merged.pageEnd = null;
   const clips: Clip[] = [];
   for (const c of state.clips) {
     if (c.id === first.id) clips.push(merged);
-    else if (!set.has(c.id)) clips.push(c);
+    if (keep || !set.has(c.id)) clips.push(c);
   }
   return pruneQueue({ ...state, clips });
 }
@@ -618,6 +649,7 @@ export function mergeClips(state: ClipStackState, ids: string[], now: number, ne
 export interface ClipFilter {
   query?: string;
   docId?: string;
+  paperKey?: string;
   type?: ClipContentType | '';
   tag?: string;
   pinnedOnly?: boolean;
@@ -628,6 +660,7 @@ export function filterClips(clips: Clip[], f: ClipFilter): Clip[] {
   const terms = q ? q.split(/\s+/) : [];
   return clips.filter((c) => {
     if (f.docId && c.sourceDocId !== f.docId) return false;
+    if (f.paperKey && clipPaperKey(c) !== f.paperKey) return false;
     if (f.type && c.contentType !== f.type) return false;
     if (f.tag && !c.tags.includes(f.tag)) return false;
     if (f.pinnedOnly && !c.pinned) return false;
@@ -657,7 +690,7 @@ export interface PaperGroup {
 export function paperGroups(clips: Clip[]): PaperGroup[] {
   const out = new Map<string, PaperGroup>();
   for (const c of clips) {
-    const key = c.sourceDocId ?? (c.citekey ? `@${c.citekey}` : '');
+    const key = clipPaperKey(c);
     const g = out.get(key);
     if (g) g.count++;
     else out.set(key, { key, docId: c.sourceDocId, label: key ? paperLabel(c) : 'No source paper', count: 1 });
@@ -666,7 +699,7 @@ export function paperGroups(clips: Clip[]): PaperGroup[] {
 }
 
 export function clipPaperKey(c: Clip): string {
-  return c.sourceDocId ?? (c.citekey ? `@${c.citekey}` : '');
+  return c.sourceLibraryId && c.sourceDocId ? JSON.stringify([c.sourceLibraryId, c.sourceDocId]) : c.sourceDocId ?? (c.citekey ? `@${c.citekey}` : '');
 }
 
 export function allTags(clips: Clip[]): string[] {
@@ -744,7 +777,7 @@ function chicagoShortNote(c: Clip): string {
 }
 
 function sourceKey(c: Clip): string {
-  return c.sourceDocId ?? c.citekey ?? '';
+  return clipPaperKey(c);
 }
 
 function hasSource(c: Clip): boolean {
@@ -766,14 +799,20 @@ function citeTag(c: Clip): string {
 }
 
 /** Formats clips (in the order given) for pasting. */
-export function formatClips(clips: Clip[], format: PasteFormatId, separator = '\n\n'): string {
+export function formatClips(clips: Clip[], format: PasteFormatId, separator = '\n\n', references?: TextRange[]): string {
   if (clips.length === 0) return '';
+  let cursor = 0;
+  function line(prefix: string, tag: string, suffix = '', gap = 1) {
+    if (tag) references?.push({ start: cursor + prefix.length, text: tag });
+    cursor += prefix.length + tag.length + suffix.length + gap;
+    return prefix + tag + suffix;
+  }
   switch (format) {
     case 'plain':
       return clips.map((c) => c.text).join(separator);
     case 'bulleted':
       return clips
-        .map((c) => `- ${c.contentType === 'equation' ? `$${oneLine(c.text)}$` : oneLine(quoted(c))}${citeTag(c) ? ` ${citeTag(c)}` : ''}`)
+        .map((c) => line(`- ${c.contentType === 'equation' ? `$${oneLine(c.text)}$` : oneLine(quoted(c))}${c.citekey ? ' ' : ''}`, citeTag(c)))
         .join('\n');
     case 'obsidian':
       return clips
@@ -786,10 +825,10 @@ export function formatClips(clips: Clip[], format: PasteFormatId, separator = '\
                 : quoted(c).split('\n');
           const lines = body.map((l) => `> ${l}`);
           const p = pageText(c);
-          if (c.citekey) lines.push(`> — [[@${c.citekey}]]${p ? ` (${p})` : ''}`);
-          else if (p) lines.push(`> — (${p})`);
-          if (c.note) lines.push(`> *${oneLine(c.note)}*`);
-          return lines.join('\n');
+          const note = c.note ? `\n> *${oneLine(c.note)}*` : '';
+          const prefix = lines.join('\n') + (c.citekey || p ? '\n> — ' : '');
+          const suffix = (p ? (c.citekey ? ' ' : '') + `(${p})` : '') + note;
+          return line(prefix, c.citekey ? `[[@${c.citekey}]]` : '', suffix, 2);
         })
         .join('\n\n');
     case 'outline': {
@@ -808,13 +847,13 @@ export function formatClips(clips: Clip[], format: PasteFormatId, separator = '\
       return groups
         .map((g, i) => {
           const head = hasSource(g.c)
-            ? `${i + 1}. ${paperLabel(g.c)}${g.c.title ? ` — ${g.c.title}` : ''}${g.c.citekey ? ` [@${g.c.citekey}]` : ''}`
+            ? `${i + 1}. ${paperLabel(g.c)}${g.c.title ? ` — ${g.c.title}` : ''}${g.c.citekey ? ' ' : ''}`
             : `${i + 1}. ${oneLine(g.c.text)}${g.c.note ? ` — ${oneLine(g.c.note)}` : ''}`;
           // A clip without a source paper is its own group, so its text is the heading.
           const items = hasSource(g.c)
             ? g.items.map((c, j) => `   ${i + 1}.${j + 1} ${oneLine(quoted(c))}${pageText(c) ? ` (${pageText(c)})` : ''}${c.note ? ` — ${oneLine(c.note)}` : ''}`)
             : [];
-          return [head, ...items].join('\n');
+          return line(head, g.c.citekey ? `[@${g.c.citekey}]` : '', items.length ? '\n' + items.join('\n') : '');
         })
         .join('\n');
     }
@@ -823,15 +862,15 @@ export function formatClips(clips: Clip[], format: PasteFormatId, separator = '\
         'Paper\tPage\tExcerpt\tNote',
         ...clips.map((c) => [hasSource(c) ? paperLabel(c) : '', bare(c), c.text, c.note].map(tsvCell).join('\t')),
       ].join('\n');
-    case 'mdtable':
-      return [
-        '| Paper | Page | Excerpt | Note |',
-        '| --- | --- | --- | --- |',
-        ...clips.map(
-          (c) =>
-            `| ${mdCell(hasSource(c) ? `${paperLabel(c)}${c.citekey ? ` [@${c.citekey}]` : ''}` : '')} | ${mdCell(bare(c))} | ${mdCell(c.text)} | ${mdCell(c.note)} |`
-        ),
-      ].join('\n');
+    case 'mdtable': {
+      const header = '| Paper | Page | Excerpt | Note |\n| --- | --- | --- | --- |';
+      cursor = header.length + 1;
+      return [header, ...clips.map((c) => line(
+        `| ${mdCell(hasSource(c) ? paperLabel(c) : '')}${c.citekey ? ' ' : ''}`,
+        c.citekey ? `[@${mdCell(c.citekey)}]` : '',
+        ` | ${mdCell(bare(c))} | ${mdCell(c.text)} | ${mdCell(c.note)} |`,
+      ))].join('\n');
+    }
     case 'apa': {
       const refs = new Map<string, string>();
       const body = clips.map((c) => {
@@ -875,6 +914,45 @@ export function formatClips(clips: Clip[], format: PasteFormatId, separator = '\
   }
 }
 
+/** Only author edits and formatter-authored reference tags may follow a key
+ * change. The same token occurring in the actual clip must remain literal. */
+export function clipCaptures(clips: Clip[], format: PasteFormatId, body: string, separator = '\n\n') {
+  const tags: TextRange[] = [];
+  const expected = formatClips(clips, format, separator, tags);
+  if (expected !== body) return protectExcept(body, []);
+  const origin = (clip: Clip) => clip.sourceDocId && clip.sourceLibraryId
+    ? { libraryId: clip.sourceLibraryId, docId: clip.sourceDocId, ...(clip.page && { page: clip.page }),
+        ...(clip.sourcePdfId && { pdfId: clip.sourcePdfId }) }
+    : undefined;
+  if (format === 'plain') {
+    let start = 0;
+    const spans: TextRange[] = [];
+    for (const clip of clips) {
+      const source = origin(clip);
+      if (clip.text) spans.push({ start, text: clip.text, ...(source && { source }) });
+      start += clip.text.length;
+      if (separator && start < body.length) spans.push({ start, text: separator });
+      start += separator.length;
+    }
+    return spans;
+  }
+  // Only these two formatters prefix every nonempty line themselves.
+  // A '>' or '-' at the start of a plain excerpt is part of the research.
+  if (format === 'bulleted' || format === 'obsidian') {
+    const prefix = format === 'bulleted' ? '- ' : '> ';
+    let at = 0;
+    for (const line of body.split('\n')) {
+      if (line.startsWith(prefix)) tags.push({ start: at, text: prefix });
+      at += line.length + 1;
+    }
+    tags.sort((a, b) => a.start - b.start);
+  }
+  const spans = protectExcept(body, tags);
+  const source = clips.length === 1 && origin(clips[0]);
+  if (source) for (const span of spans) span.source = source;
+  return spans;
+}
+
 /** Rows for a spreadsheet paste: header, then Paper, Citekey, Page, Excerpt, Note, Type, Tags. */
 export function clipsToRows(clips: Clip[]): string[][] {
   return [
@@ -907,7 +985,7 @@ export function stepQueue(state: ClipStackState, delta: 1 | -1 = 1): ClipStackSt
   const index = state.queue.index + delta;
   if (index < 0) return state;
   if (index >= state.queue.ids.length) return { ...state, queue: null };
-  return { ...state, queue: { ...state.queue, index } };
+  return { ...state, queue: { ids: state.queue.ids, index } };
 }
 
 export function queueCurrent(state: ClipStackState): Clip | null {

@@ -11,7 +11,8 @@ impl StudioEngine {
         question: &str,
         max_excerpts: usize,
     ) -> Result<(Vec<SearchHit>, Vec<GroundedExcerpt>)> {
-        let mut hits = self.search_hybrid(library_id, question, (max_excerpts * 3).max(8))?;
+        let mut hits =
+            self.search_hybrid(library_id, question, max_excerpts.saturating_mul(3).max(8))?;
         let cands: Vec<RerankCandidate> = hits
             .iter()
             .map(|h| RerankCandidate {
@@ -34,14 +35,34 @@ impl StudioEngine {
 
         let mut passages = Vec::new();
         for h in hits.iter().take(6) {
-            if let Ok(Some(doc)) = self.store.get_document(&h.doc_id) {
-                let text = if doc.abstract_text.is_empty() {
-                    doc.title
-                } else {
-                    format!("{}. {}", doc.title, doc.abstract_text)
-                };
-                passages.push((h.doc_id.clone(), h.location.clone(), text));
+            let Some(doc) = self.store.get_document(&h.doc_id)? else {
+                continue;
+            };
+            if doc.library_id != library_id || doc.deleted_hlc.is_some() {
+                continue;
             }
+            // Only a matching chunk can establish the page. A dense match or a
+            // title-only hit must not lend its page to the document abstract.
+            let (source, text) = if h.location != "semantic" && !h.snippet_html.trim().is_empty() {
+                // Remove Tantivy match delimiters before decoding source text once.
+                let text = h
+                    .snippet_html
+                    .replace("<b>", "")
+                    .replace("</b>", "")
+                    .replace("&lt;", "<")
+                    .replace("&gt;", ">")
+                    .replace("&quot;", "\"")
+                    .replace("&#x27;", "'")
+                    .replace("&#39;", "'")
+                    .replace("&#x2F;", "/")
+                    .replace("&amp;", "&");
+                (h.location.as_str(), text)
+            } else if !doc.abstract_text.trim().is_empty() {
+                ("abstract", doc.abstract_text)
+            } else {
+                ("title", doc.title)
+            };
+            passages.push((h.doc_id.clone(), source.to_owned(), text));
         }
         let excerpts = grounded_extractive_answer(question, &passages, max_excerpts);
         Ok((hits, excerpts))
@@ -101,40 +122,37 @@ impl StudioEngine {
         citekeys: &[String],
         numeric_style: bool,
     ) -> Result<(Vec<u8>, usize)> {
-        let page = self.store.query_documents_keyset(&LibraryQuery {
-            library_id: library_id.to_string(),
-            limit: 500,
-            ..Default::default()
-        })?;
-        let mut refs = Vec::new();
-        for row in page.rows {
-            if let Ok(Some(doc)) = self.store.get_document(&row.id) {
-                let ck = doc.citekey.clone().unwrap_or_else(|| doc.id.clone());
-                refs.push(folio_citations::ScholarlyReference {
-                    citekey: ck,
-                    entry_type: "article".into(),
-                    title: doc.title,
-                    authors: doc
-                        .authors_display
-                        .split(';')
-                        .map(|s| s.trim().to_string())
-                        .filter(|s| !s.is_empty())
-                        .collect(),
-                    year: doc.year,
-                    venue: doc.venue,
-                    doi: doc.doi,
-                    ..Default::default()
-                });
+        self.format_docx_with_csl_ids(library_id, docx_bytes, citekeys, None, numeric_style)
+    }
+
+    /// Check the papers selected before the file dialogs in the same transaction
+    /// used to render them. Key-only callers (including the CLI) remain supported.
+    pub fn format_docx_with_csl_ids(
+        &self,
+        library_id: &str,
+        docx_bytes: &[u8],
+        citekeys: &[String],
+        doc_ids: Option<&[String]>,
+        numeric_style: bool,
+    ) -> Result<(Vec<u8>, usize)> {
+        let (inlines, bib_entries) = if let Some(ids) = doc_ids {
+            if ids.len() != citekeys.len() {
+                return Err(AppError::InvalidInput(
+                    "The library changed. Choose the Word file again.".into(),
+                ));
             }
-        }
-        let bib_src = export_bibtex(&refs);
-        let style_xml = if numeric_style {
-            CLEAN_SHEET_NUMERIC_CSL
+            let spans: Vec<_> = citekeys
+                .iter()
+                .zip(ids)
+                .map(|(key, id)| WordCitationSpan {
+                    doc_ids: vec![id.clone()],
+                    ..WordCitationSpan::single(key)
+                })
+                .collect();
+            self.render_word_clusters(library_id, &spans, numeric_style)?
         } else {
-            CLEAN_SHEET_AUTHOR_YEAR_CSL
+            self.render_library_csl_preview(library_id, citekeys, numeric_style)?
         };
-        let key_refs: Vec<&str> = citekeys.iter().map(String::as_str).collect();
-        let (inlines, bib_entries) = render_csl_bibliography(&bib_src, &key_refs, style_xml, &[])?;
         let mut inline_map = HashMap::new();
         for (k, formatted) in citekeys.iter().zip(inlines) {
             inline_map.insert(k.clone(), formatted);
@@ -482,6 +500,27 @@ fn cut_log_back(path: &std::path::Path, len: Option<u64>) {
             let _ = std::fs::remove_file(path);
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn docx_formatter_rejects_reassigned_papers_before_processing_the_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut engine = StudioEngine::open(dir.path()).unwrap();
+    let lib = engine.ensure_default_library().unwrap().id;
+    let mut paper = engine
+        .create_vanilla_reference(&lib, "Current paper", "Test, A", Some(2020), "", None, "")
+        .unwrap();
+    paper.citekey = Some("key".into());
+    engine.store.upsert_document(&paper).unwrap();
+    let err = engine
+        .format_docx_with_csl_ids(&lib, &[], &["key".into()], Some(&["old".into()]), true)
+        .unwrap_err();
+    assert!(err.to_string().contains("different source"));
+    assert!(matches!(
+        engine.format_docx_with_csl_ids(&lib, &[], &["key".into()], Some(&[]), true),
+        Err(AppError::InvalidInput(_))
+    ));
 }
 
 #[cfg(test)]

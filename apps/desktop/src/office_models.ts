@@ -13,30 +13,9 @@ export function colIndexToLetters(col: number): string {
   return out || 'A';
 }
 
-export function createDefaultWordDocument(docs: DocRecord[]): WordDocumentModelDto {
-  const firstCite = docs[0]?.citekey || 'citekey';
-  return {
-    title: 'Research Synthesis Manuscript',
-    blocks: [
-      { kind: 'heading', level: 1, text: 'Research Synthesis Manuscript' },
-      {
-        kind: 'paragraph',
-        text: `Draft directly alongside your PDFs, EPUBs, and spreadsheets. Cite any paper in your vault using [@${firstCite}] — Folio Studio formats inline citations and builds a Hayagriva CSL 1.0.2 References section automatically when saving .docx.`,
-      },
-      { kind: 'heading', level: 2, text: '1. Your first section' },
-      {
-        kind: 'bullet',
-        text: 'Use the "+ Cite @key" picker above to insert citations from your active library.',
-      },
-      {
-        kind: 'table',
-        rows: [
-          ['Study', 'Method', 'Key result', 'Notes'],
-          [`@${firstCite}`, '(fill in)', '(fill in)', ''],
-        ],
-      },
-    ],
-  };
+/** A new document is empty. Examples and writing prompts belong to the editor. */
+export function createDefaultWordDocument(_docs: DocRecord[]): WordDocumentModelDto {
+  return { title: '', blocks: [{ kind: 'paragraph', text: '' }] };
 }
 
 export function createDefaultSpreadsheet(docs: DocRecord[], maxRows = 6): SpreadsheetWorkbookDto {
@@ -52,12 +31,12 @@ export function createDefaultSpreadsheet(docs: DocRecord[], maxRows = 6): Spread
   sample.forEach((d, i) => {
     const r = i + 2;
     cells.push(
-      { row: r, col: 1, input: `@${d.citekey}`, display: `@${d.citekey}` },
-      { row: r, col: 2, input: d.title.slice(0, 44), display: d.title.slice(0, 44) },
+      { row: r, col: 1, input: `@${d.citekey}`, display: `@${d.citekey}`, literal: true },
+      { row: r, col: 2, input: d.title.slice(0, 44), display: d.title.slice(0, 44), literal: true },
       { row: r, col: 3, input: d.year ? String(d.year) : '', display: d.year ? String(d.year) : '' },
       { row: r, col: 4, input: d.rating ? String(d.rating) : '', display: d.rating ? String(d.rating) : '' },
       { row: r, col: 5, input: d.page_or_spine_cnt ? String(d.page_or_spine_cnt) : '', display: d.page_or_spine_cnt ? String(d.page_or_spine_cnt) : '' },
-      { row: r, col: 6, input: d.reading_stage, display: d.reading_stage }
+      { row: r, col: 6, input: d.reading_stage, display: d.reading_stage, literal: true }
     );
   });
   const lastRow = Math.max(2, sample.length + 1);
@@ -122,7 +101,9 @@ export function evaluateWorkbookFallback(wb: SpreadsheetWorkbookDto): Spreadshee
         if (parts.length !== 2) {
           const single = parseRef(expr);
           if (!single) return [];
-          const v = Number(map.get(`${single[0]}:${single[1]}`)?.display ?? '');
+          const cell = map.get(`${single[0]}:${single[1]}`);
+          if (cell?.literal) return [];
+          const v = Number(cell?.display || cell?.input || '');
           return Number.isFinite(v) ? [v] : [];
         }
         const a = parseRef(parts[0]);
@@ -131,7 +112,9 @@ export function evaluateWorkbookFallback(wb: SpreadsheetWorkbookDto): Spreadshee
         const nums: number[] = [];
         for (let r = Math.min(a[0], b[0]); r <= Math.max(a[0], b[0]); r++) {
           for (let c = Math.min(a[1], b[1]); c <= Math.max(a[1], b[1]); c++) {
-            const raw = map.get(`${r}:${c}`)?.display || map.get(`${r}:${c}`)?.input || '';
+            const source = map.get(`${r}:${c}`);
+            if (source?.literal) continue;
+            const raw = source?.display || source?.input || '';
             const n = Number(raw);
             if (raw.trim() !== '' && Number.isFinite(n)) nums.push(n);
           }
@@ -140,7 +123,7 @@ export function evaluateWorkbookFallback(wb: SpreadsheetWorkbookDto): Spreadshee
       };
       const evaluated = sheet.cells.map((cell) => {
         const inp = cell.input.trim();
-        if (!inp.startsWith('=')) return { ...cell, display: cell.input };
+        if (cell.literal || !inp.startsWith('=')) return { ...cell, display: cell.input };
         const fn = /^=([A-Z]+)\((.+)\)$/i.exec(inp);
         if (!fn) return { ...cell, display: cell.input };
         const name = fn[1].toUpperCase();
@@ -175,8 +158,9 @@ export function evaluateWorkbookFallback(wb: SpreadsheetWorkbookDto): Spreadshee
               let cnt = 0;
               for (let r = Math.min(a[0], b[0]); r <= Math.max(a[0], b[0]); r++) {
                 for (let c = Math.min(a[1], b[1]); c <= Math.max(a[1], b[1]); c++) {
-                  const val = map.get(`${r}:${c}`)?.input ?? '';
-                  if (name === 'COUNTA' ? val.trim() !== '' : val.trim() !== '' && Number.isFinite(Number(val))) {
+                  const source = map.get(`${r}:${c}`);
+                  const val = source?.input ?? '';
+                  if (name === 'COUNTA' ? val !== '' : !source?.literal && val.trim() !== '' && Number.isFinite(Number(val))) {
                     cnt++;
                   }
                 }

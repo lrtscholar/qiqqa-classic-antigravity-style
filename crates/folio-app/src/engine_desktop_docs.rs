@@ -463,20 +463,63 @@ impl StudioEngine {
         Ok(doc)
     }
 
-    /// Fetches full document details including annotations, portals, tags, PDF smart jumps, and EPUB spine.
-    pub fn get_document_detail(&self, doc_id: &str) -> Result<Option<DocumentDetailPayload>> {
+    /// Report reads need the document identity and complete annotation anchors.
+    /// Do not open or parse the PDF/EPUB for each selected paper.
+    pub fn get_document_annotation_detail(
+        &self,
+        doc_id: &str,
+    ) -> Result<Option<DocumentDetailPayload>> {
         let Some(doc) = self.store.get_document(doc_id)? else {
             return Ok(None);
         };
-        let tags = self.store.list_document_tags(doc_id)?;
-        let annotations = self.store.list_annotations_for_document(doc_id)?;
-        let portals = self.store.list_portals_for_document(doc_id)?;
+        Ok(Some(DocumentDetailPayload {
+            document: doc,
+            tags: self.store.list_document_tags(doc_id)?,
+            annotations: self.store.list_annotations_for_document(doc_id)?,
+            portals: Vec::new(),
+            portal_targets: Vec::new(),
+            epub_chapters: Vec::new(),
+            smart_jumps: Vec::new(),
+        }))
+    }
+
+    /// Fetches full document details including annotations, portals, tags, PDF smart jumps, and EPUB spine.
+    pub fn get_document_detail(&self, doc_id: &str) -> Result<Option<DocumentDetailPayload>> {
+        let Some(detail) = self.get_document_annotation_detail(doc_id)? else {
+            return Ok(None);
+        };
+        let doc = &detail.document;
+        let mut portals = self.store.list_portals_for_document(doc_id)?;
+        let mut portal_targets = Vec::new();
+        if !portals.is_empty() {
+            let anchors: HashMap<_, _> = self
+                .store
+                .list_anchors_for_target(doc_id)?
+                .into_iter()
+                .filter(|a| {
+                    a.library_id == doc.library_id
+                        && a.deleted_hlc.is_none()
+                        && a.locator.matches_document_file(doc)
+                })
+                .map(|a| (a.id.clone(), a))
+                .collect();
+            portals.retain(|p| {
+                if p.library_id == doc.library_id
+                    && anchors.contains_key(&p.source_anchor_id)
+                    && let Some(target) = anchors.get(&p.target_anchor_id)
+                {
+                    portal_targets.push(target.clone());
+                    return true;
+                }
+                false
+            });
+        }
         let mut epub_chapters = Vec::new();
         let mut smart_jumps = Vec::new();
         if matches!(doc.doc_kind, DocKind::EpubReflow | DocKind::EpubFixed)
             && let Some(hash) = &doc.content_blake3
             && let Ok(raw) = self.cas.get_verified(hash, "epub")
-            && let Ok(parsed) = parse_epub_bytes(&raw)
+            && let Ok(parsed) = folio_epub::parse_epub_for_reader(&raw)
         {
             for ch in parsed.chapters {
                 let step = (ch.spine_index + 1) * 2;
@@ -498,12 +541,11 @@ impl StudioEngine {
             smart_jumps = detect_smart_jump_links(&extracted.pages);
         }
         Ok(Some(DocumentDetailPayload {
-            document: doc,
-            tags,
-            annotations,
             portals,
+            portal_targets,
             epub_chapters,
             smart_jumps,
+            ..detail
         }))
     }
 
@@ -519,20 +561,76 @@ impl StudioEngine {
         comment: String,
         color_argb: u32,
     ) -> Result<Annotation> {
+        let file = self
+            .store
+            .get_document(doc_id)?
+            .and_then(|doc| doc.content_blake3);
+        self.add_document_annotation_for_file(
+            doc_id,
+            kind,
+            page_1based,
+            epub_cfi,
+            quote,
+            comment,
+            color_argb,
+            file,
+            Vec::new(),
+        )
+    }
+
+    /// Compare the displayed file with the current primary under the same engine lock as the save.
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_document_annotation_for_file(
+        &mut self,
+        doc_id: &str,
+        kind: AnnotationKind,
+        page_or_spine: Option<u32>,
+        epub_cfi: Option<String>,
+        quote: String,
+        comment: String,
+        color_argb: u32,
+        expected_blake3: Option<String>,
+        quads: Vec<NormRect>,
+    ) -> Result<Annotation> {
         let doc = self
             .store
             .get_document(doc_id)?
+            .filter(|doc| doc.deleted_hlc.is_none())
             .ok_or_else(|| AppError::NotFound(format!("document {doc_id}")))?;
-        let ts = now_ms();
+        if doc.content_blake3 != expected_blake3 {
+            return Err(AppError::InvalidInput(
+                "The file changed. Reopen it before highlighting.".into(),
+            ));
+        }
+        if quads.iter().any(|rect| !rect.is_valid()) {
+            return Err(AppError::InvalidInput("Invalid highlight geometry.".into()));
+        }
         let locator = if let Some(cfi) = epub_cfi {
+            if !matches!(doc.doc_kind, DocKind::EpubReflow | DocKind::EpubFixed)
+                || !cfi.starts_with("epubcfi(")
+                || !cfi.ends_with(')')
+            {
+                return Err(AppError::InvalidInput(
+                    "Invalid EPUB highlight location.".into(),
+                ));
+            }
             AnchorLocator::EpubCfi {
                 cfi,
-                spine_idx: page_1based.unwrap_or(0),
+                spine_idx: page_or_spine
+                    .ok_or_else(|| AppError::InvalidInput("Missing EPUB spine index.".into()))?,
             }
         } else {
+            if page_or_spine == Some(0)
+                || matches!(doc.doc_kind, DocKind::EpubReflow | DocKind::EpubFixed)
+            {
+                return Err(AppError::InvalidInput(
+                    "Invalid PDF highlight location.".into(),
+                ));
+            }
             AnchorLocator::PdfRegion {
-                page: page_1based.unwrap_or(1),
-                quads: vec![NormRect::new(0.1, 0.2, 0.7, 0.04)],
+                content_blake3: doc.content_blake3.clone(),
+                page: page_or_spine.unwrap_or(1),
+                quads,
                 rotation: 0,
             }
         };
@@ -545,37 +643,16 @@ impl StudioEngine {
                 suffix: String::new(),
             })
         };
-        let anchor = Anchor {
-            id: new_id(),
-            library_id: doc.library_id.clone(),
-            target_id: doc.id.clone(),
-            locator,
-            quote: quote_sel,
-            created_at_ms: ts,
-            deleted_hlc: None,
-        };
-        self.store.upsert_anchor(&anchor)?;
-        let ann = Annotation {
-            id: new_id(),
-            library_id: doc.library_id.clone(),
-            anchor_id: anchor.id.clone(),
-            ann_kind: kind,
-            color_argb,
-            body_md: comment,
-            tags: Vec::new(),
-            rating: 0,
-            follow_up_ms: None,
-            suppress_in_report: false,
-            legacy_pdf_native: false,
-            created_at_ms: ts,
-            modified_at_ms: ts,
-            deleted_hlc: None,
-        };
-        self.store.upsert_annotation(&ann)?;
-        self.append_op(&doc.library_id, OpPayload::UpsertAnchor(Box::new(anchor)))?;
-        self.append_op(
+        let (_, ann, _) = self.create_annotation(
             &doc.library_id,
-            OpPayload::UpsertAnnotation(Box::new(ann.clone())),
+            doc_id,
+            locator,
+            quote_sel,
+            kind,
+            color_argb,
+            comment,
+            Vec::new(),
+            None,
         )?;
         Ok(ann)
     }

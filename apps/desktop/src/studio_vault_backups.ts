@@ -4,9 +4,9 @@
 import { desktopStep, isTauriRuntime } from './bridge';
 import { html, setHtml } from './html_util';
 import {
-  applyBundleToStore,
-  collectSuiteEntries,
-  restoreSuiteEntries,
+  commitSuiteRestore,
+  collectSuiteEntries, rawSuiteEntries, sameSuiteEntries,
+  isSyncableSuiteKey,
   SUITE_REGISTRY,
   type KeyValueStore,
   type StudioSuitesBundle,
@@ -21,14 +21,38 @@ export interface SuiteBackupInfo {
   error: string | null;
 }
 
+type Preview = Record<string, string> | undefined;
+
+export function restorePreview(): Preview {
+  try { return rawSuiteEntries(localStorage); }
+  catch { return undefined; }
+}
+
+export function restoreConflict(before: Preview): string | undefined {
+  const now = restorePreview();
+  if (!before || !now) return 'Could not verify the current suites. Nothing was restored.';
+  if (before.folio_clip_stack_v1 !== now.folio_clip_stack_v1) {
+    return 'Clipboard Stack changed while the confirmation was open. Review the latest clips and select the backup again.';
+  }
+  if (!sameSuiteEntries(before, now)) {
+    return 'Saved work changed while the confirmation was open. Check the latest edits and select the backup again.';
+  }
+}
+
+type Preserve = (before: Record<string, string>, target: Record<string, string>) => Promise<boolean>;
+
 export interface SuiteBackupsCtx {
   onToast: (msg: string) => void;
   /** Saves the restored suites to the vault; resolves false (already reported) on failure. */
   flush: (changedKeys: string[]) => Promise<boolean>;
+  preserve?: Preserve;
+  beginRestore: () => boolean;
+  endRestore: () => void;
   rerender: () => void;
 }
 
 let pendingFile: string | null = null;
+let pendingSuites: Preview;
 let focusAfterRender: 'cancel' | { opener: string } | null = null;
 let cached: { rows: SuiteBackupInfo[] | null; error: string | null; loading: boolean } = { rows: null, error: null, loading: false };
 
@@ -41,6 +65,7 @@ function suiteLabel(key: string): string {
 }
 
 function kindLabel(kind: string): string {
+  if (kind === 'before-restore') return 'Before restore on this device';
   return kind === 'removed' ? 'Removed by a save' : kind === 'overwritten' ? 'Replaced by a save' : kind;
 }
 
@@ -49,6 +74,7 @@ export interface RestoreSuiteBackupDeps {
   read: (fileName: string) => Promise<{ ok: true; value: StudioSuitesBundle | null } | { ok: false; error: string }>;
   /** Saves the restored suites (with vault backups of what they replace); false when it failed. */
   flush: (changedKeys: string[]) => Promise<boolean>;
+  preserve?: Preserve;
   store: KeyValueStore;
 }
 
@@ -61,33 +87,35 @@ export async function restoreSuiteBackup(
   fileName: string,
   deps: RestoreSuiteBackupDeps
 ): Promise<{ ok: true; count: number } | { ok: false; message: string }> {
-  const read = await deps.read(fileName);
+  // Confirmation applies only to the versions the user could see then.
+  // Compare the same snapshot inside the writer after the desktop read.
+  let before: Record<string, string>;
+  let read: Awaited<ReturnType<RestoreSuiteBackupDeps['read']>>;
+  try {
+    before = collectSuiteEntries(deps.store);
+    read = await deps.read(fileName);
+  } catch {
+    return { ok: false, message: 'Could not read the backup or current suites. Nothing was restored.' };
+  }
   if (!read.ok) return { ok: false, message: `Could not read the backup: ${read.error}` };
   const entries = read.value?.entries ?? {};
   const keys = Object.keys(entries);
   if (keys.length === 0) return { ok: false, message: 'That backup holds no suites.' };
-  const before = collectSuiteEntries(deps.store);
-  const applied = applyBundleToStore(deps.store, { entries }, 'merge');
-  if (applied.error) {
-    return {
-      ok: false,
-      message: `Restore stopped: ${applied.error}. ${applied.rollbackIncomplete ? 'Some suites could not be put back; export a backup now.' : 'Your current suites are unchanged.'}`,
-    };
+  if (keys.some((key) => !isSyncableSuiteKey(key) || typeof entries[key] !== 'string')) {
+    return { ok: false, message: 'That backup contains an invalid suite.' };
   }
-  if (!(await deps.flush(keys))) {
-    const back = restoreSuiteEntries(deps.store, before);
-    return {
-      ok: false,
-      message: `Restore undone: the desktop vault did not save it. ${back ? 'Your current suites are unchanged.' : 'Some suites could not be put back; export a backup now.'}`,
-    };
-  }
-  return { ok: true, count: keys.length };
+  const result = await commitSuiteRestore(deps.store, before, { ...before, ...entries }, async (write, target) => {
+    if (deps.preserve && !await deps.preserve(before, target)) throw new Error('Could not back up the current versions. Nothing was restored.');
+    write();
+    if (!await deps.flush(keys)) throw new Error('The desktop vault did not save it.');
+  });
+  return result.ok ? { ok: true, count: keys.length } : result;
 }
 
 /** The question shown before a restore: which suites, from when, and what happens to the current ones. */
 export function restoreQuestion(info: Pick<SuiteBackupInfo, 'keys' | 'saved_at_ms' | 'kind'>): string {
   const when = info.saved_at_ms ? new Date(info.saved_at_ms).toLocaleString() : 'an unknown time';
-  return `Restore ${info.keys.length} suite(s) from the backup saved ${when}: ${info.keys.map(suiteLabel).join('; ')}? Your current versions of these suites are replaced, and the desktop vault keeps a backup copy of them first.`;
+  return `Restore ${info.keys.length} suite(s) from the backup saved ${when}: ${info.keys.map(suiteLabel).join('; ')}? Your current versions of these suites are replaced, and the desktop vault keeps a backup copy of them first. Restoring cannot turn clipboard capture on.`;
 }
 
 /** Renders the section into `host` (loads the list the first time). */
@@ -144,6 +172,7 @@ export function renderSuiteBackups(host: HTMLElement, ctx: SuiteBackupsCtx): voi
     btn.addEventListener('keydown', preventRepeatedEnter);
     btn.addEventListener('click', () => {
       pendingFile = btn.dataset.svmBackup ?? null;
+      pendingSuites = restorePreview();
       focusAfterRender = 'cancel';
       ctx.rerender();
     });
@@ -153,6 +182,7 @@ export function renderSuiteBackups(host: HTMLElement, ctx: SuiteBackupsCtx): voi
   cancel?.addEventListener('click', () => {
     if (pendingFile) focusAfterRender = { opener: pendingFile };
     pendingFile = null;
+    pendingSuites = undefined;
     ctx.rerender();
   });
   if (focusAfterRender) {
@@ -166,12 +196,18 @@ export function renderSuiteBackups(host: HTMLElement, ctx: SuiteBackupsCtx): voi
   }
   host.querySelector<HTMLButtonElement>('[data-svm-confirm]')?.addEventListener('click', async (e) => {
     const file = pendingFile;
-    if (!file) return;
-    const btn = e.currentTarget as HTMLButtonElement;
-    btn.disabled = true;
-    const res = await restoreSuiteBackup(file, { read: readFromVault, flush: ctx.flush, store: localStorage });
+    if (!file || !ctx.beginRestore()) return;
+    (e.currentTarget as HTMLButtonElement).textContent = 'Restoring…';
+    const conflict = restoreConflict(pendingSuites);
+    const res = conflict
+      ? { ok: false as const, message: conflict }
+      : await restoreSuiteBackup(file, { read: readFromVault, preserve: ctx.preserve, flush: ctx.flush, store: localStorage })
+        .catch(() => ({ ok: false as const, message: 'Restore stopped. Review your saved work before retrying.' }));
     pendingFile = null;
+    pendingSuites = undefined;
     if (!res.ok) {
+      ctx.endRestore();
+      focusAfterRender = { opener: file };
       ctx.onToast(res.message);
       ctx.rerender();
       return;
@@ -185,5 +221,6 @@ export function renderSuiteBackups(host: HTMLElement, ctx: SuiteBackupsCtx): voi
 export function invalidateSuiteBackups(): void {
   cached = { rows: null, error: null, loading: false };
   pendingFile = null;
+  pendingSuites = undefined;
   focusAfterRender = null;
 }

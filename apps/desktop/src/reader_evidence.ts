@@ -1,9 +1,20 @@
 // Evidence spans for "jump to the evidence": a tool (the research copilot, fact-checker, brief…) asks
 // the Reader to open a page and mark the exact sentence it quoted. The Reader paints the span when
 // that page's text layer is ready and says so if the sentence cannot be found on the page.
-// No imports: a leaf module shared by the shell and the Reader.
+import type { DocRecord } from './bridge';
+import { activePdfId } from './pdf_file_details';
 
-export interface PendingEvidence {
+export interface EvidenceTarget {
+  readonly libraryId: string;
+  readonly docId: string;
+  readonly pdfId?: string;
+}
+
+export function evidenceTarget(libraryId: string, doc: DocRecord): EvidenceTarget {
+  return { libraryId, docId: doc.id, pdfId: activePdfId(doc) };
+}
+
+export interface PendingEvidence extends EvidenceTarget {
   page: number;
   quote: string;
   /** Set once the Reader has painted or reported the span, so it scrolls and toasts only once. */
@@ -12,18 +23,25 @@ export interface PendingEvidence {
 
 const pending = new Map<string, PendingEvidence>();
 
-export function setPendingEvidence(docId: string, page: number, quote: string): void {
+export function setPendingEvidence(target: EvidenceTarget, page: number, quote: string): void {
   const q = quote.replace(/\s+/g, ' ').trim();
-  if (!docId || !q) return;
-  pending.set(docId, { page: Math.max(1, Math.floor(page) || 1), quote: q, reported: false });
+  pending.delete(target.docId);
+  if (!target.libraryId || !target.docId || !q) return;
+  pending.set(target.docId, { ...target, page: Math.max(1, Math.floor(page) || 1), quote: q, reported: false });
 }
 
-export function getPendingEvidence(docId: string): PendingEvidence | undefined {
-  return pending.get(docId);
+/** A late paint callback must neither read nor clear a newer Reader's quote. */
+export function getPendingEvidence(target: EvidenceTarget): PendingEvidence | undefined {
+  const mark = pending.get(target.docId);
+  if (mark && mark.libraryId === target.libraryId && mark.pdfId === target.pdfId) return mark;
 }
 
-export function clearPendingEvidence(docId: string): void {
-  pending.delete(docId);
+export function clearPendingEvidence(target: EvidenceTarget): void {
+  if (getPendingEvidence(target)) pending.delete(target.docId);
+}
+
+export function discardSupersededEvidence(target: EvidenceTarget): void {
+  if (!getPendingEvidence(target)) pending.delete(target.docId);
 }
 
 export type EvidenceMatchKind = 'exact' | 'approximate' | 'partial';

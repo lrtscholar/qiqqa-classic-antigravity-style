@@ -14,18 +14,16 @@ import {
   annotationFacets,
   annotationsToNoteMarkdown,
   collectReaderAnnotations,
-  deleteAnnotationsWithUndo,
   emptyAnnotFilter,
   filterReaderAnnotations,
   toggleFacet,
-  undoAnnotationDeletion,
   type ReaderAnnot,
   type ReaderAnnotKind,
 } from './reader_annot_core';
 import { colourNameOf } from './reader_zotero_palette';
 import { exportAnnotatedPdf, importAnnotationsFromPdf, planImportFromPdf, printWithAnnotations } from './reader_annot_io';
 import { planCount } from './reader_annot_pdf_core';
-import { emitReaderClip, readerProvenanceUrl } from './reader_clip_events';
+import { emitReaderClip } from './reader_clip_events';
 import { jumpToPageRegion } from './reader_portals';
 import { invalidateThumbnails, renderOutlineTab, renderPagesTab } from './reader_side_pages';
 import { renderRefsTab } from './reader_side_refs';
@@ -319,7 +317,7 @@ function renderAnnotationsTab(rv: ReaderSession, panel: HTMLElement): void {
 
   panel.querySelector('#rsp-add-note')?.addEventListener('click', () => {
     if (!selected.length) return;
-    const md = annotationsToNoteMarkdown(doc, selected);
+    const md = annotationsToNoteMarkdown(doc, selected, ctx.libraryId);
     if (ctx.onCreateNoteFromMarkdown) ctx.onCreateNoteFromMarkdown(doc, md);
     else ctx.onClipToNote(doc, md, `${selected.length} annotation${selected.length === 1 ? '' : 's'}`);
   });
@@ -332,13 +330,15 @@ function renderAnnotationsTab(rv: ReaderSession, panel: HTMLElement): void {
         contentType: a.text.trim() ? 'quote' : 'text',
         origin: 'Reader',
         sourceDocId: doc.id,
+        sourceLibraryId: ctx.libraryId,
+        sourcePdfId: rv.source.pdfId,
         citekey: doc.citekey,
         authors: doc.authors_display,
         year: doc.year ?? null,
         page: a.page,
         highlightColor: a.color || undefined,
         note: [a.comment.trim(), a.tags.map((t) => `#${t}`).join(' ')].filter(Boolean).join(' '),
-        provenanceUrl: a.bbox ? annotationDeepLink(doc.id, a) : readerProvenanceUrl(doc.id, a.page),
+        provenanceUrl: annotationDeepLink(doc.id, a, ctx.libraryId, rv.source.pdfId),
         createdAt: new Date().toISOString(),
       });
       if (!ok) break;
@@ -346,34 +346,35 @@ function renderAnnotationsTab(rv: ReaderSession, panel: HTMLElement): void {
     }
     if (taken === selected.length) ctx.onToast(`Added ${taken} annotation${taken === 1 ? '' : 's'} to the Clipboard Stack.`);
     else {
-      const md = annotationsToNoteMarkdown(doc, selected);
+      const md = annotationsToNoteMarkdown(doc, selected, ctx.libraryId);
       void copyTextReporting(md, `The Clipboard Stack took ${taken} of ${selected.length}; copied all ${selected.length} as Markdown to the system clipboard instead.`, ctx.onToast);
     }
   });
   panel.querySelector('#rsp-copy-links')?.addEventListener('click', () => {
-    const links = selected.map((a) => annotationDeepLink(doc.id, a)).join('\n');
+    const links = selected.map((a) => annotationDeepLink(doc.id, a, ctx.libraryId, rv.source.pdfId)).join('\n');
     void copyTextReporting(
       links,
       `Copied ${selected.length === 1 ? 'a link' : `${selected.length} links`} to ${selected.length === 1 ? 'the annotation' : 'the annotations'}. Paste into a note: clicking it opens this paper there.`,
       ctx.onToast
     );
   });
-  panel.querySelector('#rsp-delete')?.addEventListener('click', () => {
+  panel.querySelector('#rsp-delete')?.addEventListener('click', async () => {
     if (!selected.length) return;
     if (!window.confirm(`Delete ${selected.length} annotation${selected.length === 1 ? '' : 's'}? You can undo this from the sidebar.`)) return;
-    const del = deleteAnnotationsWithUndo(extra, selected.map((a) => a.key));
+    const del = await ctx.onChangeAnnotations(selected.map((a) => a.key));
+    if (!del) return;
     st.selected = [];
     st.lastDeletion = { ...del, docId: doc.id };
-    ctx.onMutateDoc(doc);
     ctx.onToast(`Deleted ${del.count} annotation${del.count === 1 ? '' : 's'}. Press Undo delete in the sidebar to put ${del.count === 1 ? 'it' : 'them'} back.`);
     ctx.onRerender();
   });
-  panel.querySelector('#rsp-undo-delete')?.addEventListener('click', () => {
+  panel.querySelector('#rsp-undo-delete')?.addEventListener('click', async () => {
     const del = st.lastDeletion;
     if (!del || del.docId !== doc.id) return;
+    const restored = await ctx.onChangeAnnotations(del);
+    if (!restored) return;
     st.lastDeletion = null;
-    const n = undoAnnotationDeletion(extra, del);
-    ctx.onMutateDoc(doc);
+    const n = restored.count;
     ctx.onToast(`Restored ${n} annotation${n === 1 ? '' : 's'}.`);
     ctx.onRerender();
   });

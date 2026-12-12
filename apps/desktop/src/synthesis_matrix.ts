@@ -2,10 +2,20 @@
 
 import { autoFitTextareas } from './fit_textarea';
 import type { DocRecord } from './bridge';
+import { activePdfId, pdfPageWarning, pdfSourceAvailable } from './pdf_file_details';
+import {
+  acceptMatrixBase, discardMatrixDraft, earlierMatrixCells, loadSynthesisMatrixState, saveMatrixCell,
+  saveSynthesisMatrixState, unresolvedMatrixCells, writeMatrixCell,
+  type MatrixCellData, type MatrixColumnDef, type MatrixResult,
+} from './matrix_store';
+import { newId } from './new_id';
+import { matrixParts } from './matrix_highlights';
+import { isChapterSource } from './source_metadata';
+import { matrixEditHistory } from './matrix_authorship';
+import { openStudioModal } from './ui_modal';
 import { icon } from './icons';
 import type { DocExtraUserMeta } from './qiqqa_widgets';
 import { copyTextReporting } from './copy_text';
-import { asRecord, loadLocalJson, saveLocalJson } from './local_store';
 import { html, setHtml } from './html_util';
 import { markHorizontalOverflow } from './scroll_cue';
 import { buildColumnFillPrompt, fillColumnFromSources, parseColumnFillReply, type FillSource } from './matrix_column_fill';
@@ -31,7 +41,8 @@ export function fillSourcesForDoc(doc: DocRecord, extra: DocExtraUserMeta): Fill
 function sentenceFillCell(col: MatrixColumnDef, doc: DocRecord, extra: DocExtraUserMeta): MatrixCellData {
   const hit = fillColumnFromSources(col.question?.trim() || col.label, fillSourcesForDoc(doc, extra));
   return hit
-    ? { value: hit.value, verified: false, autoExtracted: true, sourceQuote: hit.quote, sourcePage: hit.page, sourceKind: hit.sourceKind, fillMethod: 'sentence-match' }
+    ? { value: hit.value, verified: false, autoExtracted: true, sourceQuote: hit.quote, sourcePage: hit.page,
+      sourcePdfId: activePdfId(doc), sourceKind: hit.sourceKind, fillMethod: 'sentence-match' }
     : { value: '', verified: false, autoExtracted: true, fillMethod: 'sentence-match' };
 }
 
@@ -39,102 +50,10 @@ function sentenceFillCell(col: MatrixColumnDef, doc: DocRecord, extra: DocExtraU
 // 1. Deterministic Literature Synthesis & Comparison Matrix Builder
 // ============================================================================
 
-export interface MatrixColumnDef {
-  id: string;
-  label: string;
-  builtIn: boolean;
-  /** Extraction question for a custom column ("Which country is the sample from?"). */
-  question?: string;
-}
-
-export interface MatrixCellData {
-  value: string;
-  verified: boolean;
-  autoExtracted: boolean;
-  /** Sentence in the paper the value came from (custom-column fills). */
-  sourceQuote?: string;
-  sourcePage?: number;
-  sourceKind?: string;
-  /** How the value was filled: best-matching sentence, or the local model (quote checked). */
-  fillMethod?: 'sentence-match' | 'local-model';
-  /** The local model answered but its quote is not in the paper's text. */
-  unverifiedModelAnswer?: boolean;
-}
-
-export interface SynthesisMatrixPersistedState {
-  title: string;
-  includedDocIds: string[]; // empty means all library docs
-  columns: MatrixColumnDef[];
-  cells: Record<string, Record<string, MatrixCellData>>; // docId -> colId -> cell
-  filterQuery: string;
-}
-
-const MATRIX_STORAGE_KEY = 'folio_synthesis_matrix_v7';
-
-const DEFAULT_MATRIX_COLUMNS: MatrixColumnDef[] = [
-  { id: 'objective', label: 'Objective / Research Question', builtIn: true },
-  { id: 'methodology', label: 'Methodology & Model', builtIn: true },
-  { id: 'dataset', label: 'Dataset / Sample', builtIn: true },
-  { id: 'metric', label: 'Key Metric & Finding', builtIn: true },
-  { id: 'limitations', label: 'Limitations / Scope', builtIn: true },
-  { id: 'artifacts', label: 'Code / Artifacts / Tags', builtIn: true },
-];
-
-export function loadSynthesisMatrixState(): SynthesisMatrixPersistedState {
-  const def: SynthesisMatrixPersistedState = {
-    title: 'Literature Synthesis & Evidence Matrix',
-    includedDocIds: [],
-    columns: [...DEFAULT_MATRIX_COLUMNS],
-    cells: {},
-    filterQuery: '',
-  };
-  return loadLocalJson(
-    MATRIX_STORAGE_KEY,
-    'synthesis matrix',
-    (v) => {
-      const parsed = asRecord(v) as Partial<SynthesisMatrixPersistedState> | null;
-      if (!parsed) return null;
-      return {
-        ...def,
-        ...parsed,
-        columns:
-          Array.isArray(parsed.columns) && parsed.columns.length > 0
-            ? parsed.columns
-            : [...DEFAULT_MATRIX_COLUMNS],
-        cells: parsed.cells ?? {},
-        includedDocIds: Array.isArray(parsed.includedDocIds) ? parsed.includedDocIds : [],
-      };
-    },
-    () => def
-  );
-}
-
-export function saveSynthesisMatrixState(st: SynthesisMatrixPersistedState) {
-  saveLocalJson(MATRIX_STORAGE_KEY, st, 'the synthesis matrix');
-}
-
-export function setSynthesisCellValue(
-  docId: string,
-  colId: string,
-  text: string,
-  verified = true
-) {
-  const clean = text.trim();
-  if (!clean) return;
-  const st = loadSynthesisMatrixState();
-  if (!st.cells[docId]) st.cells[docId] = {};
-  const existing = st.cells[docId][colId];
-  const nextVal =
-    existing && existing.verified && !existing.autoExtracted && existing.value.trim() && !existing.value.includes(clean)
-      ? `${existing.value.trim()}\n• ${clean}`
-      : clean;
-  st.cells[docId][colId] = {
-    value: nextVal,
-    verified,
-    autoExtracted: false,
-  };
-  saveSynthesisMatrixState(st);
-}
+export {
+  addMatrixSelections, loadSynthesisMatrixState, saveSynthesisMatrixState, setSynthesisCellValue, writeMatrixCell,
+  type MatrixColumnDef, type MatrixCellData, type SynthesisMatrixPersistedState,
+} from './matrix_store';
 
 function extractDeterministicSlotsForDoc(
   doc: DocRecord,
@@ -203,36 +122,52 @@ function extractDeterministicSlotsForDoc(
 /** The one local-model column fill allowed at a time (survives re-renders of the matrix tab). */
 let activeModelFill: { colId: string; ctrl: AbortController } | null = null;
 
-/**
- * Writes one cell into freshly loaded matrix state and saves it. Refuses when the user has checked
- * that cell (or removed the column) in the meantime, so a running fill never overwrites their work.
- */
-export function writeMatrixCell(docId: string, colId: string, cell: MatrixCellData): 'saved' | 'checked' | 'column-gone' {
-  const fresh = loadSynthesisMatrixState();
-  if (!fresh.columns.some((c) => c.id === colId)) return 'column-gone';
-  if (fresh.cells[docId]?.[colId]?.verified) return 'checked';
-  if (!fresh.cells[docId]) fresh.cells[docId] = {};
-  fresh.cells[docId][colId] = cell;
-  saveSynthesisMatrixState(fresh);
-  return 'saved';
-}
+
 
 function cellStatusText(cell: MatrixCellData): string {
-  if (cell.verified) return '✓ Checked by you';
+  if (cell.revisedModelAnswer && cell.value.trim()) {
+    return cell.verified ? '✓ Checked by you · Edited model answer' : 'Edited model answer. Verify it before capture.';
+  }
+  if (cell.entries?.length) {
+    const parts = matrixParts(cell);
+    if (parts.length === 1) return cellStatusText(parts[0]);
+    return cell.verified ? '✓ Checked by you' : 'Some entries need checking';
+  }
+  if (cell.verified) return cell.fillMethod === 'local-model' ? '✓ Checked by you · Local model answer' : '✓ Checked by you';
   if (!cell.value.trim()) return 'No matching sentence found';
   if (cell.fillMethod === 'local-model') {
     return cell.unverifiedModelAnswer ? '⚠ Local model answer, quote not found in the paper' : 'Local model answer with a quote from the paper, check it';
   }
   if (cell.fillMethod === 'sentence-match') return `Best-matching sentence${cell.sourceKind ? ` (${cell.sourceKind})` : ''}, check it`;
+  if (!cell.autoExtracted) return 'Needs checking';
   return 'Suggested by keyword match, check it';
 }
 
+function matrixSourceLinks(doc: DocRecord, cell: MatrixCellData) {
+  const parts = matrixParts(cell);
+  return html`${parts.map((entry, i) => {
+    const { sourcePage: page, sourceQuote: quote, sourcePdfId: pdfId, sourceKind: kind } = entry;
+    const label = isChapterSource(doc) ? 'Chapter' : 'p.';
+    const model = entry.fillMethod === 'local-model';
+    const link = typeof quote === 'string' && quote.trim() && typeof page === 'number' && Number.isSafeInteger(page)
+      && page > 0 && page <= 10_000_000 && !entry.unverifiedModelAnswer && !/^(abstract|your notes)$/i.test(kind ?? '');
+    if (!link && !model) return '';
+    return html`<span>
+      ${parts.length > 1 && html`<span>Source ${i + 1} · ${model ? 'Local model answer' : kind ?? 'Saved text'} · ${entry.verified ? 'Checked' : 'Needs checking'} </span>`}
+      ${link && (pdfSourceAvailable(doc, { page, pdfId })
+        ? html`<button class="aug-small-btn" data-sm-src-doc="${doc.id}" data-sm-src-page="${page}" data-sm-src-file="${pdfId}" data-sm-src-quote="${quote}" title="${`Source (${kind ?? 'paper'}): “${quote}”`}">${label} ${page}</button>`
+        : html`<span data-sm-src-unavailable>${label} ${page} · ${pdfPageWarning(doc, { page, pdfId }) ?? 'Original PDF unavailable'}</span>`)}
+    </span>`;
+  })}`;
+}
+
 export interface SynthesisMatrixCallbacks {
+  libraryId: string;
   docs: DocRecord[];
   getExtra: (d: DocRecord) => DocExtraUserMeta;
   onOpenDoc: (docId: string) => void;
   /** Opens the page and marks the sentence a cell was filled from. */
-  onOpenDocAtEvidence?: (docId: string, page: number, quote: string) => void;
+  onOpenDocAtEvidence?: (docId: string, page: number, quote: string, pdfId?: string) => void;
   onSplitDocBesideMatrix: (docId: string) => void;
   onSendToIronCalc: (title: string, rows: string[][]) => void;
   onInsertIntoWord: (title: string, headers: string[], rows: string[][], citekeys: string[]) => void;
@@ -243,24 +178,127 @@ export function renderSynthesisMatrixTab(
   container: HTMLElement,
   cb: SynthesisMatrixCallbacks
 ) {
-  const st = loadSynthesisMatrixState();
+  const st = loadSynthesisMatrixState(cb.libraryId);
+  const earlier = earlierMatrixCells(cb.libraryId, new Set(cb.docs.map((doc) => doc.id)));
+  const priorAvailable = () => earlier.filter(({ doc, column }) => {
+    const current = st.cells[doc]?.[column.id];
+    return !current || current.autoExtracted && !current.verified;
+  });
+  const editing = new Set<string>();
+
+  function showSaveStatus() {
+    const status = container.querySelector<HTMLElement>('[data-sm-save]');
+    if (!status || !container.isConnected) return;
+    const failed = unresolvedMatrixCells(cb.libraryId);
+    setHtml(status, failed.length ? html`<button type="button" class="aug-small-btn" data-sm-review>
+      Review unsaved edits (${failed.length})</button>` : html`${editing.size ? 'Saving…' : ''}`);
+    status.querySelector('[data-sm-review]')?.addEventListener('click', () => reviewConflict());
+  }
+
+  function problem(result: MatrixResult) {
+    if (result === 'saved') return;
+    cb.onToast(result === 'failed' ? 'Matrix could not save your edit. Keep this window open and retry.'
+      : 'Matrix changed in another window. Your edit has not replaced the saved text. Review unsaved edits.');
+  }
+
+  function saveCell(doc: string, col: string) {
+    const value = st.cells[doc][col];
+    const key = JSON.stringify([doc, col]);
+    editing.add(key);
+    showSaveStatus();
+    void saveMatrixCell(st, doc, col).then((result) => {
+      if (st.cells[doc]?.[col] === value) {
+        editing.delete(key);
+        problem(result);
+      }
+      showSaveStatus();
+    });
+  }
+
+  function reviewConflict() {
+    const draft = unresolvedMatrixCells(cb.libraryId)[0];
+    if (!draft) return showSaveStatus();
+    const { doc, col, value } = draft;
+    const latest = loadSynthesisMatrixState(cb.libraryId);
+    const saved = latest.cells[doc]?.[col];
+    const column = latest.columns.find((item) => item.id === col);
+    openStudioModal({
+      id: 'sm-unsaved', title: 'Review unsaved Matrix edit', width: '520px',
+      render: (body, dialog) => {
+        setHtml(body, html`<p>${cb.docs.find((d) => d.id === doc)?.title} · ${column?.label ?? 'Column removed'}</p>
+          <strong>Saved text</strong><p>${saved?.value || 'Empty'}</p>
+          <strong>Your edit</strong><p>${value.value || 'Empty'}</p>
+          <div class="aug-toolbar-tray">
+            ${column && html`<button type="button" class="btn btn-primary" data-sm-retry>Save my edit</button>`}
+            <button type="button" class="btn" data-sm-copy>Copy my text</button>
+            <button type="button" class="btn" data-sm-discard>Discard my edit</button>
+          </div>`);
+        const restore = (keep: boolean) => {
+          if (!container.isConnected || unresolvedMatrixCells(cb.libraryId)[0] !== draft) return dialog.close();
+          acceptMatrixBase(st, doc, col, saved);
+          if (!st.cells[doc]) st.cells[doc] = Object.create(null);
+          if (keep) {
+            st.cells[doc][col] = { ...value };
+            saveCell(doc, col);
+          } else {
+            discardMatrixDraft(cb.libraryId, doc, col);
+            if (saved) st.cells[doc][col] = saved;
+            else delete st.cells[doc][col];
+          }
+          dialog.close();
+          render();
+        };
+        body.querySelector('[data-sm-copy]')!.addEventListener('click', () => void copyTextReporting(value.value, 'Copied your Matrix edit.', cb.onToast));
+        body.querySelector('[data-sm-retry]')?.addEventListener('click', () => restore(true));
+        body.querySelector('[data-sm-discard]')!.addEventListener('click', () => restore(false));
+      },
+    });
+  }
+
+  function reviewEarlier() {
+    const items = priorAvailable();
+    openStudioModal({
+      id: 'sm-earlier', title: 'Review previous Matrix entries', width: '560px',
+      render: (body, dialog) => {
+        setHtml(body, html`<p>These older entries have no library label. Copy an entry only if its paper belongs here.
+          The original stays intact.</p>
+          ${items.map(({ doc, column, cell }, i) => html`<section>
+            <strong>${cb.docs.find((d) => d.id === doc)?.title} · ${column.label}</strong>
+            <p>${cell.value}</p>
+            <button type="button" class="btn" data-sm-recover="${i}">Copy this entry</button>
+          </section>`)}`);
+        body.querySelectorAll<HTMLButtonElement>('[data-sm-recover]').forEach((button) => button.addEventListener('click', async () => {
+          const item = items[Number(button.dataset.smRecover)];
+          if (!container.isConnected || !priorAvailable().includes(item)) return;
+          button.disabled = true;
+          const { doc, column, cell } = item;
+          if (!st.columns.some((c) => c.id === column.id)) st.columns.push(column);
+          st.cells[doc][column.id] = { ...cell, citationLibraryId: cb.libraryId };
+          const result = await saveSynthesisMatrixState(st);
+          dialog.close();
+          problem(result);
+          if (container.isConnected) render();
+        }));
+      },
+    });
+  }
 
   const ensurePopulated = (forceOverwrite = false) => {
     for (const d of cb.docs) {
-      if (!st.cells[d.id]) st.cells[d.id] = {};
+      if (!st.cells[d.id]) st.cells[d.id] = Object.create(null);
       const auto = extractDeterministicSlotsForDoc(d, cb.getExtra(d));
       for (const col of st.columns) {
         const cur = st.cells[d.id][col.id];
-        if (!cur || (forceOverwrite && !cur.verified)) {
+        if (!cur || (forceOverwrite && !cur.verified && cur.autoExtracted)) {
           st.cells[d.id][col.id] = col.builtIn
             ? { value: auto[col.id] ?? '', verified: false, autoExtracted: true }
             : sentenceFillCell(col, d, cb.getExtra(d));
         }
       }
     }
-    saveSynthesisMatrixState(st);
+    return saveSynthesisMatrixState(st);
   };
-  ensurePopulated(false);
+  void ensurePopulated(false).then(problem);
 
   /** The column's fill button as currently drawn (renders replace it while a fill runs). */
   const fillButton = (colId: string): HTMLButtonElement | null =>
@@ -310,6 +348,7 @@ export function renderSynthesisMatrixTab(
         if (ctrl.signal.aborted) break;
         const d = targets[i];
         showStep(`Stop (${i + 1} of ${targets.length})`, `Asking ${conn.chatModel} about @${d.citekey} (${i + 1} of ${targets.length})…`);
+        const sourcePdfId = activePdfId(d);
         const sources = fillSourcesForDoc(d, cb.getExtra(d));
         if (sources.length === 0) {
           notFound++;
@@ -326,26 +365,33 @@ export function renderSynthesisMatrixTab(
         let cell: MatrixCellData | null = null;
         if (parsed.kind === 'answer') {
           const r = parsed.result;
-          cell = { value: r.value, verified: false, autoExtracted: true, sourceQuote: r.quote, sourcePage: r.page, sourceKind: r.sourceKind, fillMethod: 'local-model' };
+          cell = { value: r.value, verified: false, autoExtracted: true, sourceQuote: r.quote, sourcePage: r.page, sourcePdfId, sourceKind: r.sourceKind, fillMethod: 'local-model' };
           answered++;
         } else if (parsed.kind === 'unverified') {
           unverified++;
           // Keep a sentence-backed cell rather than replace it with an answer the model could not back up.
-          const cur = loadSynthesisMatrixState().cells[d.id]?.[col.id];
+          const cur = loadSynthesisMatrixState(cb.libraryId).cells[d.id]?.[col.id];
           if (!cur?.sourceQuote) cell = { value: parsed.answer, verified: false, autoExtracted: true, fillMethod: 'local-model', unverifiedModelAnswer: true };
         } else {
           notFound++;
         }
         if (cell) {
           // Write only this cell into freshly loaded state, so edits made elsewhere meanwhile survive.
-          const res = writeMatrixCell(d.id, col.id, cell);
+          const res = await writeMatrixCell(d.id, col.id, cell, cb.libraryId);
+          if (res === 'failed') {
+            failed = 'the Matrix cell could not be saved';
+            break;
+          }
           if (res === 'column-gone') {
             failed = 'the column was removed';
             break;
           }
           if (res === 'checked') continue;
           if (!st.cells[d.id]) st.cells[d.id] = {};
-          st.cells[d.id][col.id] = cell;
+          if (!st.cells[d.id][col.id]?.verified) {
+            st.cells[d.id][col.id] = cell;
+            acceptMatrixBase(st, d.id, col.id, cell);
+          }
         }
       }
     } finally {
@@ -356,7 +402,6 @@ export function renderSynthesisMatrixTab(
     const summary = `${conn.chatModel} answered ${answered} with a quote found in the paper${unverified ? `, ${unverified} without a quote it could back up` : ''}${notFound ? `, ${notFound} not found` : ''}.${stopped ? ' Stopped.' : ''}${failed ? ` Stopped early: ${failed}.` : ''}`;
     cb.onToast(summary);
     if (!container.isConnected) return;
-    Object.assign(st, loadSynthesisMatrixState());
     render();
     const after = container.querySelector<HTMLElement>('#sm-fill-status');
     if (after) after.textContent = summary;
@@ -385,7 +430,9 @@ export function renderSynthesisMatrixTab(
         ...st.columns.map((c) => {
           const cell = st.cells[d.id]?.[c.id];
           if (!cell) return '';
-          return cell.unverifiedModelAnswer && !cell.verified && cell.value ? `${cell.value} [unverified model answer]` : cell.value;
+          const unsupported = matrixParts(cell).some((part) => !part.verified && (part.unverifiedModelAnswer ||
+            (part.fillMethod === 'local-model' && !part.sourceQuote)));
+          return unsupported && cell.value ? `${cell.value} [unverified model answer]` : cell.value;
         }),
       ]);
       return { headers, rows };
@@ -398,6 +445,8 @@ export function renderSynthesisMatrixTab(
             <span style="font-weight:700;font-size:13px;display:inline-flex;align-items:center;gap:6px;">
               ${icon('matrix', 17)} Literature Synthesis &amp; Comparison Matrix
             </span>
+            <span role="status" data-sm-save></span>
+            ${priorAvailable().length > 0 && html`<button type="button" class="aug-small-btn" data-sm-earlier>Previous entries</button>`}
             <input
               id="sm-filter" aria-label="Filter matrix rows"
               value="${st.filterQuery}"
@@ -481,11 +530,7 @@ export function renderSynthesisMatrixTab(
                           >${cell.value}</textarea>
                           <div class="sm-cell-foot" style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:4px 8px;margin-top:3px;">
                             <span data-sm-status="1" style="font-size:max(11px, calc(10px * var(--q-fs, 1)));color:var(--q-muted);">${cellStatusText(cell)}</span>
-                            ${
-                              cell.sourceQuote && cell.sourcePage
-                                ? html`<button class="aug-small-btn" data-sm-src-doc="${d.id}" data-sm-src-page="${cell.sourcePage}" data-sm-src-quote="${cell.sourceQuote}" title="${`Source (${cell.sourceKind ?? 'paper'}): “${cell.sourceQuote}”`}" style="padding:0 5px;font-size:max(11px, calc(10px * var(--q-fs, 1)));">p. ${cell.sourcePage}</button>`
-                                : ''
-                            }
+                            <span data-sm-sources>${matrixSourceLinks(d, cell)}</span>
                             <button
                               class="aug-small-btn ${cell.verified ? 'primary' : ''}"
                               data-sm-ver-doc="${d.id}"
@@ -504,13 +549,15 @@ export function renderSynthesisMatrixTab(
     `);
 
     container.querySelectorAll<HTMLElement>('.sm-table-scroll').forEach(markHorizontalOverflow);
+    container.querySelector('[data-sm-earlier]')?.addEventListener('click', reviewEarlier);
+    showSaveStatus();
     container.querySelector<HTMLInputElement>('#sm-filter')?.addEventListener('input', (e) => {
       if ((e as InputEvent).isComposing) return;
       const src = e.target as HTMLInputElement;
       const selStart = src.selectionStart ?? src.value.length;
       const selEnd = src.selectionEnd ?? src.value.length;
       st.filterQuery = src.value;
-      saveSynthesisMatrixState(st);
+      void saveSynthesisMatrixState(st).then(problem);
       render();
       const inp = container.querySelector<HTMLInputElement>('#sm-filter');
       if (inp) {
@@ -519,7 +566,7 @@ export function renderSynthesisMatrixTab(
       }
     });
 
-    const addColumn = (): void => {
+    const addColumn = async (): Promise<void> => {
       const label = container.querySelector<HTMLInputElement>('#sm-new-col-label')?.value.trim() ?? '';
       const question = container.querySelector<HTMLInputElement>('#sm-new-col-q')?.value.trim() ?? '';
       if (!label && !question) {
@@ -527,7 +574,7 @@ export function renderSynthesisMatrixTab(
         container.querySelector<HTMLInputElement>('#sm-new-col-label')?.focus();
         return;
       }
-      const col: MatrixColumnDef = { id: `col_${Date.now()}`, label: label || question.slice(0, 40), builtIn: false, question: question || undefined };
+      const col: MatrixColumnDef = { id: newId('col'), label: label || question.slice(0, 40), builtIn: false, question: question || undefined };
       st.columns.push(col);
       let filled = 0;
       for (const d of cb.docs) {
@@ -536,7 +583,9 @@ export function renderSynthesisMatrixTab(
         st.cells[d.id][col.id] = cell;
         if (cell.value) filled++;
       }
-      saveSynthesisMatrixState(st);
+      const result = await saveSynthesisMatrixState(st);
+      if (result !== 'saved') return problem(result);
+      if (!container.isConnected) return;
       cb.onToast(
         `Added "${col.label}". ${filled} of ${cb.docs.length} papers have a matching sentence${filled < cb.docs.length ? '; the others are left empty for you' : ''}. Check each cell before you rely on it.`
       );
@@ -548,12 +597,14 @@ export function renderSynthesisMatrixTab(
         if (e.key === 'Enter') addColumn();
       })
     );
-    container.querySelectorAll<HTMLButtonElement>('[data-sm-src-doc]').forEach((b) =>
-      b.addEventListener('click', () => {
+    container.querySelectorAll<HTMLElement>('[data-sm-sources]').forEach((links) =>
+      links.addEventListener('click', (event) => {
+        const b = (event.target as Element).closest<HTMLButtonElement>('[data-sm-src-doc]');
+        if (!b) return;
         const docId = b.dataset.smSrcDoc!;
         const page = Number(b.dataset.smSrcPage) || 1;
         const quote = b.dataset.smSrcQuote ?? '';
-        if (cb.onOpenDocAtEvidence) cb.onOpenDocAtEvidence(docId, page, quote);
+        if (cb.onOpenDocAtEvidence) cb.onOpenDocAtEvidence(docId, page, quote, b.dataset.smSrcFile || undefined);
         else cb.onOpenDoc(docId);
       })
     );
@@ -564,39 +615,46 @@ export function renderSynthesisMatrixTab(
     container.querySelectorAll<HTMLButtonElement>('[data-sm-rmcol]').forEach((b) =>
       b.addEventListener('click', () => {
         st.columns = st.columns.filter((c) => c.id !== b.dataset.smRmcol);
-        saveSynthesisMatrixState(st);
+        void saveSynthesisMatrixState(st).then(problem);
         render();
       })
     );
 
-    container.querySelector('#sm-reextract')?.addEventListener('click', () => {
-      ensurePopulated(true);
+    container.querySelector('#sm-reextract')?.addEventListener('click', async () => {
+      const result = await ensurePopulated(true);
+      if (result !== 'saved') return problem(result);
+      if (!container.isConnected) return;
       cb.onToast('Re-extracted unverified synthesis slots across library');
       render();
     });
 
     // Cells show whole lines of their text (4 to 8), never a line cut in half.
     autoFitTextareas(container, '.q-matrix-cell-ta', 4, 8);
-    container.querySelectorAll<HTMLTextAreaElement>('.q-matrix-cell-ta').forEach((ta) =>
-      ta.addEventListener('input', () => {
-        const dId = ta.dataset.smDoc!;
-        const cId = ta.dataset.smCol!;
-        if (!st.cells[dId]) st.cells[dId] = {};
-        st.cells[dId][cId] = {
-          value: ta.value,
-          verified: true,
-          autoExtracted: false,
-        };
-        saveSynthesisMatrixState(st);
+    container.querySelectorAll<HTMLTextAreaElement>('.q-matrix-cell-ta').forEach((ta) => {
+      const dId = ta.dataset.smDoc!;
+      const cId = ta.dataset.smCol!;
+      let edit: ReturnType<typeof matrixEditHistory> | undefined;
+      const record = (inputType: string, composing = false) => {
+        edit ??= matrixEditHistory(cb.libraryId);
+        const previous = st.cells[dId][cId];
+        const updated = edit(previous, ta.value, inputType, composing);
+        if (previous === updated) return;
+        st.cells[dId][cId] = updated;
+        saveCell(dId, cId);
+        const links = ta.parentElement?.querySelector<HTMLElement>('[data-sm-sources]');
+        const doc = cb.docs.find((d) => d.id === dId);
+        if (links && doc) setHtml(links, matrixSourceLinks(doc, updated));
         const statusSpan = ta.parentElement?.querySelector<HTMLElement>('[data-sm-status]');
-        if (statusSpan) statusSpan.textContent = '✓ Checked by you';
+        if (statusSpan) statusSpan.textContent = cellStatusText(updated);
         const verBtn = ta.parentElement?.querySelector<HTMLButtonElement>('[data-sm-ver-doc]');
         if (verBtn) {
-          verBtn.textContent = '✓ Verified';
-          verBtn.classList.add('primary');
+          verBtn.textContent = updated.verified ? '✓ Verified' : 'Verify';
+          verBtn.classList.toggle('primary', updated.verified);
         }
-      })
-    );
+      };
+      ta.addEventListener('input', (event) => record((event as InputEvent).inputType, (event as InputEvent).isComposing));
+      ta.addEventListener('compositionend', () => record('insertCompositionText'));
+    });
 
     container.querySelectorAll<HTMLButtonElement>('[data-sm-ver-doc]').forEach((b) =>
       b.addEventListener('click', () => {
@@ -604,8 +662,12 @@ export function renderSynthesisMatrixTab(
         const cId = b.dataset.smVerCol!;
         if (!st.cells[dId]) st.cells[dId] = {};
         const prev = st.cells[dId][cId] ?? { value: '', verified: false, autoExtracted: true };
-        st.cells[dId][cId] = { ...prev, verified: !prev.verified };
-        saveSynthesisMatrixState(st);
+        const verified = !prev.verified;
+        st.cells[dId][cId] = { ...prev, verified,
+          ...(Array.isArray(prev.entries) && { entries: prev.entries.map((entry) => ({ ...entry, verified })) }),
+          ...(Array.isArray(prev.contributors) && { contributors: prev.contributors.map((member) => ({ ...member, verified })) }),
+        };
+        saveCell(dId, cId);
         render();
       })
     );

@@ -37,20 +37,29 @@ export interface SplitWorkspaceState {
 
 export interface SplitWorkspaceHostCtx {
   libraryId: string;
+  passwordFor?: import('./saved_reader_pdf').PdfPasswordLookup;
   theme: 'light' | 'dark';
   touchMode: boolean;
   docs: DocRecord[];
   notes: NoteRecord[];
   notebooks: InkNotebookRecord[];
-  wordDoc: WordDocumentModelDto;
+  readonly wordDoc: WordDocumentModelDto;
   workbook: SpreadsheetWorkbookDto;
   citationNet: CitationNetworkDto | null;
   wsState: SplitWorkspaceState;
   onWordChange: (next: WordDocumentModelDto) => void;
-  onWorkbookChange: (next: SpreadsheetWorkbookDto) => void;
+  onWordMount?: (root: HTMLElement) => void;
+  onWordOpenSource?: (id: string) => void;
+  onWordReplace?: (next: WordDocumentModelDto) => Promise<WordDocumentModelDto | undefined>;
+  isWordCurrent?: (model: WordDocumentModelDto) => boolean;
+  numeric?: boolean;
+  onWorkbookChange: (next: SpreadsheetWorkbookDto, previous: SpreadsheetWorkbookDto) => void;
   onCitationNetChange: (next: CitationNetworkDto) => void;
   /** Saves a note into the vault (a new note when `id` is empty) and returns it as stored. */
-  onSaveNote: (note: { id: string; title: string; markdown: string }) => Promise<NoteRecord>;
+  onSaveNote: (note: {
+    id: string; title: string; markdown: string; base?: { title: string; markdown: string };
+    displayed?: NoteRecord; unlinkedCopy?: boolean;
+  }) => Promise<NoteRecord>;
   onToast: (msg: string) => void;
   onPersistState: () => void;
 }

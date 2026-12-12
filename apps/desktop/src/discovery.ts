@@ -205,7 +205,7 @@ export function renderLiveExpeditionHtml(
           (t, i) => `
         <div class="is-1169661 portal-figure-card">
           <div class="is-bdcedc4">
-            RUST c-TF-IDF CLUSTER #${i + 1} · ${t.doc_indices.length} DOCS
+            Theme ${i + 1} · ${t.doc_indices.length} papers at last run
           </div>
           <div class="is-9619132">
             ${escapeHtml(t.label || `Theme ${i + 1}`)}
@@ -234,7 +234,7 @@ export function renderLiveExpeditionHtml(
           ${
             docs.length === 0
               ? 'Add papers to this library, then press <strong>Recompute Themes &amp; YAKE AutoTags</strong>.'
-              : `Press <strong>Recompute Themes &amp; YAKE AutoTags</strong> to cluster the ${docs.length} paper(s) in this library. Themes come only from that run; nothing is shown until it succeeds.`
+              : `Press <strong>Recompute Themes &amp; YAKE AutoTags</strong> to analyze up to the first 1,000 papers in this library.`
           }
         </div>
       </div>`;
@@ -255,9 +255,9 @@ export function renderLiveExpeditionHtml(
 
       <div class="is-ca7d50c pane">
         <div class="inspector-section">
-          <h4>AutoTags Whitelist (Always Promote)</h4>
+          <h4>Preferred AutoTags</h4>
           <p class="is-0d8b489">
-            Classic Qiqqa AutoTags upgraded with YAKE statistical extraction + deterministic domain whitelists.
+            Expedition prefers terms found in a title or abstract. Each run selects up to five tags per paper. Rules last for this session.
           </p>
           <div class="is-a6f47a8">
             ${rules.whitelist
@@ -268,13 +268,14 @@ export function renderLiveExpeditionHtml(
               .join('')}
           </div>
           <div class="is-49cd092">
-            <input id="input-whitelist-term" class="is-dae59b7 search-input" placeholder="Add whitelist keyword..." />
+            <input id="input-whitelist-term" aria-label="Term to prefer when matched" class="is-dae59b7 search-input" placeholder="Prefer a term…" />
             <button class="btn" id="btn-add-whitelist">Add</button>
           </div>
         </div>
 
         <div class="inspector-section">
-          <h4>AutoTags Blacklist (Always Suppress)</h4>
+          <h4>Ignored AutoTags</h4>
+          <p class="is-0d8b489">Future runs skip these exact terms, even if preferred. Existing tags stay in place.</p>
           <div class="is-a6f47a8">
             ${rules.blacklist
               .map(
@@ -284,7 +285,7 @@ export function renderLiveExpeditionHtml(
               .join('')}
           </div>
           <div class="is-49cd092">
-            <input id="input-blacklist-term" class="is-dae59b7 search-input" placeholder="Suppress noisy term..." />
+            <input id="input-blacklist-term" aria-label="Term to ignore" class="is-dae59b7 search-input" placeholder="Ignore a term…" />
             <button class="btn" id="btn-add-blacklist">Suppress</button>
           </div>
         </div>

@@ -3,6 +3,8 @@
 // /folio/export and /folio/cayw requests.
 
 import { setToast, state } from './app_state';
+import { catalogKey } from './browser_catalog';
+import { selectedPaperIds, selectedPapers } from './main_paper_selection';
 import type { DocRecord } from './bridge';
 import { desktopStep, invokeDesktopOrThrow, isTauriRuntime, listenDesktopEvent } from './bridge';
 import { getDocExtra, openToolMdiTab, saveDocExtrasToStorage } from './main_shell_actions';
@@ -39,16 +41,6 @@ const withExtra = (docs: DocRecord[]): DocWithExtra[] => docs.map((doc) => ({ do
 const exportExtra = (doc: DocRecord) => getDocExtra(doc, null);
 const withExportExtra = (docs: DocRecord[]): DocWithExtra[] => docs.map((doc) => ({ doc, extra: exportExtra(doc) }));
 
-/** The library's checked papers, else the selected one. */
-function selectedPaperIds(): Set<string> {
-  const checked = new Set(state.libFilters.checkedDocIds);
-  return checked.size ? checked : new Set([state.selectedDocId]);
-}
-
-function selectedPapers(docs = state.docs, ids = selectedPaperIds()): DocRecord[] {
-  return docs.filter((doc) => ids.has(doc.id));
-}
-
 /** Papers a smart collection shows (same rules as clicking it in the library). */
 export function docsInSmartCollection(sc: SmartLibraryCollection, input?: CitationExportSource): DocRecord[] {
   const f = createDefaultLibraryFilters();
@@ -78,7 +70,10 @@ export function docsInSmartCollection(sc: SmartLibraryCollection, input?: Citati
 }
 
 function citationExportLibrary(): AutoExportLibrary | null {
-  if (!isTauriRuntime()) return { id: 'browser', title: 'Browser library' };
+  if (!isTauriRuntime()) return {
+    id: catalogKey('browser'),
+    title: state.libraries.find((lib) => lib.id === state.activeLibraryId)?.title ?? 'Browser library',
+  };
   const load = state.citationLibraryLoad;
   if (!load || load.libraryId !== state.activeLibraryId) return null;
   if (!load.native) return localLibraryModelReady() ? { id: 'sample', title: 'Sample library' } : null;
@@ -148,7 +143,7 @@ async function tagManuscriptDocs(library: AutoExportLibrary, ids: string[], tag:
     if (citationExportLibrary()?.id === library.id) await shell.hydrateFromNativeDesktop(false, libraryId, true);
     return result.value.length;
   }
-  if (library.id !== 'browser') return null;
+  if (library.id !== catalogKey('browser')) return null;
   const targets = new Set(ids);
   const docs = userDocs().filter((doc) => targets.has(doc.id));
   const changes = docs.filter((doc) => !doc.tags.includes(tag)).map((doc) => ({
@@ -196,7 +191,7 @@ export function openManuscriptScanNow(): void {
       docs,
       libraryTitle: library.title,
       taggableIds: library.id.startsWith('vault:') ? undefined
-        : new Set(library.id === 'browser' ? userDocs(docs).map((doc) => doc.id) : []),
+        : new Set(library.id === catalogKey('browser') ? userDocs(docs).map((doc) => doc.id) : []),
       onToast: setToast,
       onTagDocs: (ids, tag) => tagManuscriptDocs(library, ids, tag),
       onSaveSmartCollection: saveManuscriptCollection,
@@ -292,10 +287,11 @@ const dragCache = new Map<string, { html: string; text: string }>();
 function installDragProvider(): void {
   setQuickCopyDragProvider({
     warm: (ids) => {
-      const key = ids.join('|');
+      if (!ids.length || ids.length > 50) return;
+      const key = JSON.stringify([state.activeLibraryId, ids]);
       if (dragCache.has(key)) return;
-      const docs = state.docs.filter((d) => ids.includes(d.id));
-      if (docs.length === 0 || docs.length > 50) return;
+      const docs = selectedPapers(undefined, new Set(ids));
+      if (docs.length !== ids.length) return;
       void quickCopyPieces(docs, 'bibliography')
         .then(({ pieces, exportText }) => {
           if (dragCache.size > 30) dragCache.clear();
@@ -310,11 +306,11 @@ function installDragProvider(): void {
           // Without a formatted version the drag still carries the citekeys as plain text.
         });
     },
-    get: (ids) => dragCache.get(ids.join('|')) ?? null,
+    get: (ids) => dragCache.get(JSON.stringify([state.activeLibraryId, ids])) ?? null,
   });
   // Formatting depends on the records and the settings; drop stale entries when either changes.
   onLocalStoreChange((key) => {
-    if (key === 'folio_qiqqa_doc_extra_v5' || key === 'folio_cite_prefs_v1') dragCache.clear();
+    if (key === catalogKey('folio_qiqqa_doc_extra_v5') || key === 'folio_cite_prefs_v1') dragCache.clear();
   });
 }
 
@@ -520,7 +516,7 @@ function installAutoExport(): void {
   }, setToast);
   if (!isTauriRuntime()) return;
   onLocalStoreChange((key) => {
-    if (key === 'folio_qiqqa_doc_extra_v5' || key === 'folio_smart_collections_v10') scheduleAutoExportsOnChange();
+    if (key === catalogKey('folio_qiqqa_doc_extra_v5') || key === catalogKey('folio_smart_collections_v10')) scheduleAutoExportsOnChange();
   });
   // Collection membership, renames and moves live in the library model.
   onLibraryModelChange(() => scheduleAutoExportsOnChange());

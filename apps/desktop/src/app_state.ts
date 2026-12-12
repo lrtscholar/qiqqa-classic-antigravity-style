@@ -2,6 +2,7 @@
 import { setOpenExternalReporter } from './open_external';
 import { escapeHtml } from './html_util';
 import { isTauriRuntime } from './bridge';
+import { browserCatalogId, catalogKey, catalogLibraries } from './browser_catalog';
 import type {
   AudioRecordingItem,
   CanvasBoardEdge,
@@ -11,13 +12,11 @@ import type {
   DocRecord,
   DuplicateClusterDto,
   ExpeditionDto,
-  GroundedExcerptDto,
   InkNotebookRecord,
   InkStrokeItem,
   LibraryRecord,
   NoteRecord,
   ScreeningDoc,
-  SearchHitDto,
   SpreadsheetWorkbookDto,
   SrsCardItem,
   StylusTelemetrySnapshot,
@@ -33,7 +32,9 @@ import type { ProxyRule } from './connector_proxies';
 import type { RenderedGraphNode } from './discovery';
 import type { EpubTypographyState } from './epub_reader';
 import type { InkLayer, PaperModeType } from './ink';
-import { createDefaultSpreadsheet, createDefaultWordDocument } from './office_panes';
+import { createDefaultSpreadsheet } from './office_panes';
+import { workbookFile } from './office_documents';
+import { wordFiles } from './office_word_state';
 import {
   createDefaultBrainstormState,
   createDefaultPivotState,
@@ -41,7 +42,7 @@ import {
 } from './qiqqa_discovery_modules';
 import type { QiqqaBrainstormState, QiqqaExpeditionState, QiqqaPivotState } from './qiqqa_discovery_modules';
 import { createInitialDockLayoutState } from './qiqqa_dock_layout';
-import type { DockLayoutState, DockTabKind } from './qiqqa_dock_layout';
+import type { DockLayoutState, DockTabKind, LibrarySearchSheet } from './qiqqa_dock_layout';
 import {
   createDefaultInCiteState,
   createDefaultQiqqaConfigState,
@@ -62,6 +63,7 @@ import type { InkHitWithLibrary } from './ink_view_actions';
 import { createDefaultStartPageState } from './qiqqa_start';
 import type { StartPageState } from './qiqqa_start';
 import type { DocExtraUserMeta } from './qiqqa_widgets';
+import { DocExtraStore } from './doc_extra_store';
 import { DEFAULT_MODEL_PACKS } from './settings';
 import type { AutoTagRuleState, ModelPackRow } from './settings';
 import { createDefaultSplitWorkspaceState } from './split_workspace';
@@ -74,49 +76,61 @@ export const manualViewState = { activeChapterId: 'ch1', filterQuery: '' };
 
 type StudioTheme = 'qiqqa' | 'parchment' | 'dark';
 
-export const DOC_EXTRAS_STORAGE_KEY = 'folio_qiqqa_doc_extra_v5';
+export const DOC_EXTRAS_STORAGE_KEY = catalogKey('folio_qiqqa_doc_extra_v5');
 
-function loadSavedDocExtras(): Record<string, DocExtraUserMeta> {
-  return loadLocalJson(
-    DOC_EXTRAS_STORAGE_KEY,
-    'extra document details',
-    (v) => asRecord(v) as Record<string, DocExtraUserMeta> | null,
-    () => ({})
-  );
+export const docExtraStore = new DocExtraStore(DOC_EXTRAS_STORAGE_KEY);
+
+const words = wordFiles();
+type PublishingState = Pick<AppState, 'manuscriptTitle' | 'manuscriptAuthor' | 'manuscriptBody'
+  | 'compiledTypst' | 'typstCompileError' | 'rustCslBibLines'>;
+const manuscripts = new Map<string, PublishingState>();
+function publishing(libraryId: string): PublishingState {
+  const current = manuscripts.get(libraryId);
+  if (current) return current;
+  const initial: PublishingState = {
+    manuscriptTitle: 'Offline-First Active Recall and Systematic Synthesis in Large Academic Libraries',
+    manuscriptAuthor: 'Folio Studio Researcher',
+    manuscriptBody: INITIAL_MANUSCRIPT_BODY,
+    compiledTypst: null,
+    typstCompileError: null,
+    rustCslBibLines: [],
+  };
+  manuscripts.set(libraryId, initial);
+  return initial;
 }
 
-const WORD_DOC_STORAGE_KEY = 'folio_word_doc_v8';
-const WORKBOOK_STORAGE_KEY = 'folio_workbook_v8';
+export function previousWordDocument() {
+  return words.previous(state.activeLibraryId, state.docs);
+}
 
-function loadSavedWordDoc(docs: DocRecord[]): WordDocumentModelDto {
-  // An empty document (no blocks) is a real saved state, not a reason to bring the sample back.
-  return loadLocalJson(
-    WORD_DOC_STORAGE_KEY,
-    'Word document',
-    (v) => (Array.isArray(asRecord(v)?.blocks) ? (v as WordDocumentModelDto) : null),
-    () => createDefaultWordDocument(docs)
-  );
+export function wordRecovery(libraryId: string, reopen: () => void) {
+  return words.recovery(libraryId, reopen, state.docs);
 }
 
 export function saveWordDocToStorage(doc: WordDocumentModelDto) {
-  saveLocalJson(WORD_DOC_STORAGE_KEY, doc, 'the Word document');
+  const libraryId = state.activeLibraryId;
+  const docs = state.docs;
+  const replacing = doc !== words.open(libraryId, docs).doc;
+  const current = () => libraryId === state.activeLibraryId && docs === state.docs;
+  // A keystroke belongs in its original library even if navigation has since
+  // continued. Transfers require that the active destination is still open.
+  return words.save(libraryId, doc, replacing ? current : undefined).then((saved) => saved && current());
 }
 
-function loadSavedWorkbook(docs: DocRecord[]): SpreadsheetWorkbookDto {
-  // A workbook always has at least one sheet; anything else is kept aside as unreadable.
-  return loadLocalJson(
-    WORKBOOK_STORAGE_KEY,
-    'spreadsheet',
-    (v) => {
-      const sheets = asRecord(v)?.sheets;
-      return Array.isArray(sheets) && sheets.length > 0 ? (v as SpreadsheetWorkbookDto) : null;
-    },
-    () => createDefaultSpreadsheet(docs)
-  );
+const firstWorkbook = () => createDefaultSpreadsheet(initialPapers);
+
+export function loadSavedWorkbook(): SpreadsheetWorkbookDto {
+  return workbookFile.open(firstWorkbook);
 }
 
-export function saveWorkbookToStorage(wb: SpreadsheetWorkbookDto) {
-  saveLocalJson(WORKBOOK_STORAGE_KEY, wb, 'the spreadsheet');
+export function saveWorkbookToStorage(wb: SpreadsheetWorkbookDto, previous = wb) {
+  return workbookFile.save(wb, previous);
+}
+
+export async function changeWorkbook<R>(update: (book: SpreadsheetWorkbookDto) => R): Promise<R | null> {
+  const result = await workbookFile.change(firstWorkbook, update);
+  if (result !== null) state.workbook = loadSavedWorkbook();
+  return result;
 }
 
 export interface AppState {
@@ -134,7 +148,7 @@ export interface AppState {
   webState: QiqqaWebBrowserState;
   annReportDocs: DocRecord[];
   annReportCfg: AnnotationReportConfig;
-  crossSearchQuery: string;
+  searchSheet?: LibrarySearchSheet;
   docExtras: Record<string, DocExtraUserMeta>;
 
   theme: StudioTheme;
@@ -158,9 +172,7 @@ export interface AppState {
   splitWorkspace: SplitWorkspaceState;
 
   searchQuery: string;
-  groundedDrawerOpen: boolean;
-  groundedHits: SearchHitDto[];
-  groundedExcerpts: GroundedExcerptDto[];
+  askAnswer?: Pick<LibrarySearchSheet, 'query' | 'libraryId' | 'source' | 'excerpts'>;
   duplicateDrawerOpen: boolean;
   duplicateClusters: DuplicateClusterDto[];
 
@@ -253,6 +265,8 @@ export interface AppState {
 // settings were never restored at startup.
 export const QCONFIG_KEY = 'folio_qiqqa_config_v1';
 
+const initialPapers = browserCatalogId === 'default' ? SEED_DOCUMENTS : [];
+const firstPaper = initialPapers[0]?.id ?? '';
 export const state: AppState = {
   tab: 'start',
   dockLayout: createInitialDockLayoutState(),
@@ -260,11 +274,11 @@ export const state: AppState = {
   qConfig: loadQiqqaConfig(),
   startPage: createDefaultStartPageState(),
   readerStateByTab: {},
-  inCiteState: createDefaultInCiteState(SEED_DOCUMENTS[0].id),
-  expeditionState: createDefaultQiqqaExpeditionState(SEED_DOCUMENTS[0].id),
+  inCiteState: createDefaultInCiteState(firstPaper),
+  expeditionState: createDefaultQiqqaExpeditionState(firstPaper),
   brainstormState: createDefaultBrainstormState(),
   pivotState: createDefaultPivotState(),
-  snifferState: createDefaultSnifferState(SEED_DOCUMENTS[0].id),
+  snifferState: createDefaultSnifferState(firstPaper),
   webState: createDefaultWebBrowserState(),
   annReportDocs: [],
   annReportCfg: {
@@ -278,12 +292,11 @@ export const state: AppState = {
     stageFilter: '',
     selectedTags: new Set<string>(),
   },
-  crossSearchQuery: '',
-  docExtras: loadSavedDocExtras(),
+  docExtras: docExtraStore.records,
 
   theme: 'qiqqa',
   touchMode: false,
-  libraries: [
+  libraries: !isTauriRuntime() ? catalogLibraries() : [
     {
       id: 'default',
       title: 'Research Library',
@@ -292,7 +305,7 @@ export const state: AppState = {
       created_at_ms: Date.now(),
     },
   ],
-  activeLibraryId: 'default',
+  activeLibraryId: browserCatalogId,
   notebooks: [{ id: 'default-notebook', title: 'Research Scratchpad', attached_doc_id: null }],
   activeNotebookId: 'default-notebook',
   activeInkPage: 0,
@@ -302,26 +315,24 @@ export const state: AppState = {
   nativeCatalogLoad: null,
   citationLibraryLoad: null,
 
-  wordDoc: loadSavedWordDoc(SEED_DOCUMENTS),
-  workbook: loadSavedWorkbook(SEED_DOCUMENTS),
+  get wordDoc() { return words.open(this.activeLibraryId, this.docs).doc; },
+  set wordDoc(value) { words.open(this.activeLibraryId, this.docs).doc = value; },
+  workbook: loadSavedWorkbook(),
   splitWorkspace: createDefaultSplitWorkspaceState(
-    SEED_DOCUMENTS,
+    initialPapers,
     [],
     [{ id: 'default-notebook', title: 'Research Scratchpad', attached_doc_id: null }]
   ),
 
   searchQuery: '',
-  groundedDrawerOpen: false,
-  groundedHits: [],
-  groundedExcerpts: [],
   duplicateDrawerOpen: false,
   duplicateClusters: [],
 
   libFilters: createDefaultLibraryFilters(),
   showPivot: false,
-  docs: structuredClone(SEED_DOCUMENTS),
-  selectedDocId: SEED_DOCUMENTS[0].id,
-  openTabDocIds: [SEED_DOCUMENTS[0].id],
+  docs: structuredClone(initialPapers),
+  selectedDocId: firstPaper,
+  openTabDocIds: firstPaper ? [firstPaper] : [],
 
   activePortalIdx: 0,
   pdfPageByDoc: {},
@@ -332,7 +343,7 @@ export const state: AppState = {
   readingRulerActive: false,
   columnCrop: false,
   showWritingMargin: true,
-  marginNotes: {
+  marginNotes: !firstPaper ? {} : {
     [SEED_DOCUMENTS[0].id]: [
       'Compare DSR stability curve against SM-2 baseline on 10k-card decks.',
       'Check Eq. (2) decay factor when desired retention R = 0.90.',
@@ -431,13 +442,18 @@ export const state: AppState = {
 
   cslStyle: 'apa',
   publishFormat: 'typst',
-  manuscriptTitle:
-    'Offline-First Active Recall and Systematic Synthesis in Large Academic Libraries',
-  manuscriptAuthor: 'Folio Studio Researcher',
-  manuscriptBody: INITIAL_MANUSCRIPT_BODY,
-  compiledTypst: null,
-  typstCompileError: null,
-  rustCslBibLines: [],
+  get manuscriptTitle() { return publishing(this.activeLibraryId).manuscriptTitle; },
+  set manuscriptTitle(value) { publishing(this.activeLibraryId).manuscriptTitle = value; },
+  get manuscriptAuthor() { return publishing(this.activeLibraryId).manuscriptAuthor; },
+  set manuscriptAuthor(value) { publishing(this.activeLibraryId).manuscriptAuthor = value; },
+  get manuscriptBody() { return publishing(this.activeLibraryId).manuscriptBody; },
+  set manuscriptBody(value) { publishing(this.activeLibraryId).manuscriptBody = value; },
+  get compiledTypst() { return publishing(this.activeLibraryId).compiledTypst; },
+  set compiledTypst(value) { publishing(this.activeLibraryId).compiledTypst = value; },
+  get typstCompileError() { return publishing(this.activeLibraryId).typstCompileError; },
+  set typstCompileError(value) { publishing(this.activeLibraryId).typstCompileError = value; },
+  get rustCslBibLines() { return publishing(this.activeLibraryId).rustCslBibLines; },
+  set rustCslBibLines(value) { publishing(this.activeLibraryId).rustCslBibLines = value; },
 
   watchFolders: [],
   modelPacks: structuredClone(DEFAULT_MODEL_PACKS),
@@ -454,7 +470,16 @@ export const state: AppState = {
     : 'Ready (browser preview). Right-click a tab to split it.',
 };
 
+// The sync journal retains every background update. A delayed confirmation
+// should leave the user's last action (and any Undo button) on screen.
+let lastActionAt = -Infinity;
+export function setSyncNotice(msg: string) {
+  if (performance.now() - lastActionAt < 4000 || document.querySelector('#status-toast .status-toast-action')) return;
+  setToast(msg);
+}
+
 export function setToast(msg: string) {
+  lastActionAt = performance.now();
   state.toast = msg;
   const el = document.getElementById('status-toast');
   if (el) {
@@ -474,6 +499,7 @@ export function setToastAction(msg: string, label: string, run: () => void) {
   const b = document.createElement('button');
   b.type = 'button';
   b.className = 'aug-small-btn status-toast-action';
+  b.dataset.toastLibrary = state.activeLibraryId;
   b.textContent = label;
   b.setAttribute('aria-label', `${label}: ${msg}`);
   b.addEventListener('click', () => {

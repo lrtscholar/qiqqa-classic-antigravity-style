@@ -1,4 +1,5 @@
 import { audit, boot, expect, expectAccessible, runPaletteAction, test } from './fixtures';
+import { checkColumnAlignment } from './library_table_checks';
 import type { Page } from '@playwright/test';
 import { writeFileSync } from 'node:fs';
 
@@ -75,6 +76,13 @@ test('table view: columns, density, header sort and accessible markup', async ({
   await expect(table).toBeVisible();
   await expect(table.locator('th[data-lib-col="doi"]')).toBeVisible();
   await expect(table).toHaveClass(/q-density-compact/);
+  await checkColumnAlignment(table);
+  const titles = table.locator('td.q-lib-td-title');
+  await titles.first().click();
+  await expect(table.locator('tr[aria-current="true"]')).toHaveAttribute('aria-rowindex', '2');
+  await page.locator('#lc-catalog-zone').press('ArrowDown');
+  await expect(table.locator('tr[aria-current="true"]')).toHaveAttribute('aria-rowindex', '3');
+  await expect(table.locator('tr.selected')).toHaveAttribute('aria-current', 'true');
   await table.locator('[data-lib-sort="year"]').click();
   const yearTh = page.locator('th[data-lib-col="year"]');
   const first = await yearTh.getAttribute('aria-sort');
@@ -82,6 +90,17 @@ test('table view: columns, density, header sort and accessible markup', async ({
   await expect(page.locator('th[data-lib-col="year"]')).not.toHaveAttribute('aria-sort', first ?? 'none');
   await expect(page.locator('td.q-lib-td-doi', { hasText: '10.1287/orsc.1050.0133' })).toBeVisible();
   expectAccessible(await audit(page), 'Library table view');
+  // Sort with a keyboard from the right edge. A detached button cannot keep focus by itself.
+  const list = page.locator('#lc-listview');
+  const pages = table.locator('[data-lib-sort="pages"]');
+  await list.evaluate((el) => { el.scrollLeft = el.scrollWidth; });
+  await pages.focus();
+  const left = await list.evaluate((el) => el.scrollLeft);
+  await page.keyboard.press('Enter');
+  await expect(table.locator('[data-lib-col="pages"]')).not.toHaveAttribute('aria-sort', 'none');
+  await expect(pages).toBeFocused();
+  await expect.poll(() => list.evaluate((el) => el.scrollLeft)).toBeCloseTo(left, 0);
+  await expect(pages).toBeInViewport();
   // The choice persists across a reload.
   await page.reload();
   await expect(page.locator('#dtl-root')).toBeVisible();
@@ -110,11 +129,22 @@ test('nested tags show as a tree, and dragging a paper onto a tag or stage appli
 
   await page.locator('[data-tag-toggle="Theory"]').click();
   const row = page.locator('[data-cat-id]', { hasText: 'A Primer on Decision Making' }).first();
-  await row.dragTo(page.locator('[data-drop-tag="Theory::Sensemaking"]'));
-  await expect(page.locator('#status-toast')).toContainText('Tagged 1 paper "Theory::Sensemaking"');
+  // A sync announcement can immediately replace a success toast. Verify
+  // membership through the actual filters, including a paper left out.
+  const tag = page.locator('[data-drop-tag="Theory::Sensemaking"]');
+  await row.dragTo(tag);
+  await tag.click();
+  await expect(tag).toHaveClass(/selected/);
+  await expect(row).toBeVisible();
+  await expect(page.locator('#lc-listview')).not.toContainText('Sleep-dependent');
+  await tag.click();
   await page.locator('[data-lf-tab="stage"]').click();
-  await row.dragTo(page.locator('[data-drop-stage="Read again"]').first());
-  await expect(page.locator('#status-toast')).toContainText('to "Read again"');
+  const stage = page.locator('[data-drop-stage="Read again"]').first();
+  await row.dragTo(stage);
+  await stage.click();
+  await expect(stage).toHaveClass(/selected/);
+  await expect(row).toBeVisible();
+  await expect(page.locator('#lc-listview')).not.toContainText('Organizing and the Process');
   expectAccessible(await audit(page), 'Library tag tree');
   expect(pageErrors).toEqual([]);
 });
@@ -149,8 +179,14 @@ test('keyboard: J/K move, Space Quick Look, Ctrl+E batch edit, Del asks before d
   await be.locator('#be-stage').selectOption('Top priority');
   await be.locator('#be-add').fill('decision; Method::Theory');
   await be.locator('#be-apply').click();
-  await expect(page.locator('#status-toast')).toContainText('Updated 1 paper');
-  await expect(page.locator('[data-cat-id].selected').first()).toContainText('Top priority');
+  // A follow-up Notion sync can immediately replace the toast. Assert the
+  // edited paper and its actual fields after the catalog has repainted.
+  const edited = page.locator('[data-cat-id].selected').first();
+  await expect(edited).toHaveAttribute('data-cat-id', before!);
+  await expect(edited).toContainText('Top priority');
+  await expect(edited).toContainText('decision');
+  await expect(edited).toContainText('Method::Theory');
+  await expect(page.locator('[data-cat-id]', { hasText: 'Sensemaking' }).first()).not.toContainText('Method::Theory');
 
   await zone.focus();
   await page.keyboard.press('Delete');
@@ -311,9 +347,17 @@ test('table view renders a window of rows for a large library and follows the sc
   const rendered = await table.locator('tr.q-lib-row').count();
   expect(rendered).toBeLessThanOrEqual(240);
   expect(Number(await table.getAttribute('aria-rowcount'))).toBeGreaterThanOrEqual(1201);
-  await page.locator('#lc-listview').evaluate((el) => (el.scrollTop = el.scrollHeight));
+  const list = page.locator('#lc-listview');
+  const pages = table.locator('[data-lib-sort="pages"]');
+  await list.evaluate((el) => { el.scrollLeft = el.scrollWidth; });
+  await pages.focus();
+  const left = await list.evaluate((el) => el.scrollLeft);
+  await list.evaluate((el) => { el.scrollTop = el.scrollHeight; });
   await expect(page.locator('tr.q-lib-row').last()).toHaveAttribute('aria-rowindex', String(Number(await table.getAttribute('aria-rowcount'))));
   expect(await page.locator('tr.q-lib-row').count()).toBeLessThanOrEqual(240);
+  await expect(pages).toBeFocused();
+  await expect.poll(() => list.evaluate((el) => el.scrollLeft)).toBeCloseTo(left, 0);
+  await expect(pages).toBeInViewport();
   expect(pageErrors).toEqual([]);
 });
 

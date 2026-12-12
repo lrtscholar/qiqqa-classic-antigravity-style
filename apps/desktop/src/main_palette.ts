@@ -1,7 +1,9 @@
 // Command palette (Ctrl+K) actions for the app shell, including the v1.1 tools and saved layouts.
 import { lookupDetailsForIncompleteRecords, openReferenceLookup } from './main_metadata_lookup';
-import { getSelectedDoc, setToast, state } from './app_state';
+import { setToast, state } from './app_state';
+import { requirePaper, runReaderCommand } from './main_paper_selection';
 import { shell } from './app_shell';
+import { openResearchStudio } from './main_research';
 import type { PaletteActionItem } from './command_palette';
 import type { PopupMenuEntry } from './qiqqa_widgets';
 import { openResearchSyncPanel } from './research_bus';
@@ -45,10 +47,70 @@ export function buildPaletteActions(): PaletteActionItem[] {
       onExecute: () => shell.openToolMdiTab('library'),
     },
     {
+      id: 'research:studio', category: 'Research Suites',
+      title: 'Research Studio', subtitle: 'Projects, reading queue, evidence, ideas, writing and practice',
+      keywords: 'research dashboard project research home', iconName: 'expedition',
+      onExecute: () => openResearchStudio(),
+    },
+    {
+      id: 'research:guide', category: 'Research Suites',
+      title: 'Research Studio · Project guide', subtitle: 'Pick a goal and see what you can do next with this project',
+      keywords: 'get started help how to plan research walkthrough steps', iconName: 'expedition',
+      onExecute: () => openResearchStudio('overview', { guide: true }),
+    },
+    {
+      id: 'research:atlas', category: 'Research Suites',
+      title: 'Research Studio · Library atlas', subtitle: 'Explore publication years, reading stages, ratings and evidence',
+      keywords: 'charts visualizations sankey graph', iconName: 'chart',
+      onExecute: () => openResearchStudio('atlas'),
+    },
+    {
+      id: 'research:brief', category: 'Research Suites',
+      title: 'Research Studio · Project brief', subtitle: 'Check evidence, assess alternatives and export a research or decision brief',
+      keywords: 'research assessment synthesis gaps evidence memo report summary', iconName: 'review',
+      onExecute: () => openResearchStudio('brief'),
+    },
+    {
+      id: 'research:writing', category: 'Research Suites',
+      title: 'Research Studio · Project draft', subtitle: 'Write with evidence and check your argument',
+      keywords: 'writing outline manuscript references', iconName: 'ink',
+      onExecute: () => openResearchStudio('writing'),
+    },
+    {
+      id: 'research:focus', category: 'Research Suites',
+      title: 'Research Studio · Focus session', subtitle: 'Set a goal, start a timer or play background music',
+      keywords: 'pomodoro timer focus sprint music sounds', iconName: 'timer',
+      onExecute: () => openResearchStudio('overview', { focus: true }),
+    },
+    {
+      id: 'research:papers', category: 'Research Suites',
+      title: 'Research Studio · Project papers', subtitle: 'Choose articles, track reading progress and inspect sources',
+      keywords: 'library project reading list', iconName: 'library',
+      onExecute: () => openResearchStudio('papers'),
+    },
+    {
+      id: 'research:evidence', category: 'Research Suites',
+      title: 'Research Studio · Evidence', subtitle: 'Compare passages from your papers and check the sources for a claim',
+      keywords: 'annotations highlights quotes evidence comparison', iconName: 'quote',
+      onExecute: () => openResearchStudio('evidence'),
+    },
+    {
+      id: 'research:ideas', category: 'Research Suites',
+      title: 'Research Studio · Ideas', subtitle: 'Record an idea, consider alternatives and plan a test',
+      keywords: 'ideas hypotheses explanations', iconName: 'brainstorm',
+      onExecute: () => openResearchStudio('ideas'),
+    },
+    {
+      id: 'research:practice', category: 'Research Suites',
+      title: 'Research Studio · Practice', subtitle: 'Recall evidence, check your answer and make flashcards',
+      keywords: 'practice retrieval recall study', iconName: 'cards',
+      onExecute: () => openResearchStudio('practice'),
+    },
+    {
       id: 'power:feature-atlas',
       category: 'Research Suites',
       title: 'Feature list: find a tool by name',
-      subtitle: 'Search and launch every capability (all themes together count as one feature)',
+      subtitle: 'Open the feature guide to browse sections and search by task',
       keywords: 'atlas features catalog 300 347 guide help tour',
       iconName: 'sparkles',
       onExecute: () => shell.openFeatureAtlasNow(),
@@ -193,11 +255,29 @@ export function buildPaletteActions(): PaletteActionItem[] {
         shell.openOfficeStatsLabNow('prisma_stats', shiftKey ? 'top-right' : undefined),
     },
     {
+      id: 'power:publisher',
+      category: 'Research Power Tools',
+      title: 'Write and publish · Typst, PDF and DOCX',
+      subtitle: 'Prepare a manuscript, preview the pages and export a file',
+      keywords: 'publisher bibliography typst pandoc citations latex word',
+      iconName: 'pdf',
+      onExecute: () => shell.openToolMdiTab('publish'),
+    },
+    {
+      id: 'power:web',
+      category: 'Research Power Tools',
+      title: 'Scholarly Web Browser',
+      subtitle: 'Find Crossref records or open a provider in your browser',
+      keywords: 'scholarly search pubmed google scholar ezproxy web address',
+      iconName: 'globe',
+      onExecute: () => shell.openToolMdiTab('web'),
+    },
+    {
       id: 'power:journals',
       category: 'Research Power Tools',
       title: 'ABDC (A* & A) + Nature & Science Downloaded Article Pool',
       subtitle: 'Offline filtering of saved articles from ABDC A*/A, Nature and Science journals (sync to download)',
-      keywords: 'abdc a* nature science crossref journals local pool issn management finance economics',
+      keywords: 'abdc a* nature science crossref journals journal radar local pool issn management finance economics',
       iconName: 'journal',
       onExecute: () => shell.openToolMdiTab('journals', 'ABDC & Nature/Science Pool', 'journal'),
     },
@@ -244,7 +324,7 @@ export function buildPaletteActions(): PaletteActionItem[] {
       subtitle: 'Live Crossref & DOI metadata verification with Goodness-of-Fit highlights',
       shortcut: 'Ctrl+B',
       iconName: 'sniffer',
-      onExecute: () => shell.openSnifferForDoc(getSelectedDoc()),
+      onExecute: () => shell.openSnifferForDoc(),
     },
     {
       id: 'nav:expedition',
@@ -347,14 +427,7 @@ export function buildPaletteActions(): PaletteActionItem[] {
       keywords: 'fit full width zoom expand page w',
       shortcut: 'W',
       iconName: 'zoom_in',
-      onExecute: () => {
-        const btn = document.getElementById('pr-btn-fit-width') as HTMLButtonElement | null;
-        if (btn) btn.click();
-        else {
-          for (const rs of Object.values(state.readerStateByTab)) rs.fitMode = 'width';
-          shell.openDocInReader(state.selectedDocId || state.docs[0]?.id || '');
-        }
-      },
+      onExecute: () => runReaderCommand('fit-width'),
     },
     {
       id: 'reader:fit-page',
@@ -364,14 +437,7 @@ export function buildPaletteActions(): PaletteActionItem[] {
       keywords: 'fit whole page height zoom f',
       shortcut: 'F',
       iconName: 'zoom_out',
-      onExecute: () => {
-        const btn = document.getElementById('pr-btn-fit-page') as HTMLButtonElement | null;
-        if (btn) btn.click();
-        else {
-          for (const rs of Object.values(state.readerStateByTab)) rs.fitMode = 'page';
-          shell.openDocInReader(state.selectedDocId || state.docs[0]?.id || '');
-        }
-      },
+      onExecute: () => runReaderCommand('fit-page'),
     },
     {
       id: 'reader:run-ocr',
@@ -380,21 +446,7 @@ export function buildPaletteActions(): PaletteActionItem[] {
       subtitle: 'Extracts word bounding boxes locally via Windows Native OCR or WASM Tesseract',
       keywords: 'ocr scanned pdf recognize text highlightable',
       iconName: 'search',
-      onExecute: () => {
-        const bannerBtn = document.getElementById('pr-banner-ocr-page') as HTMLButtonElement | null;
-        const tbBtn = document.getElementById('pr-btn-ocr') as HTMLButtonElement | null;
-        if (bannerBtn) bannerBtn.click();
-        else if (tbBtn) tbBtn.click();
-        else {
-          shell.openDocInReader(state.selectedDocId || state.docs[0]?.id || '');
-          setTimeout(() => {
-            const b =
-              (document.getElementById('pr-banner-ocr-page') as HTMLButtonElement | null) ||
-              (document.getElementById('pr-btn-ocr') as HTMLButtonElement | null);
-            b?.click();
-          }, 400);
-        }
-      },
+      onExecute: () => runReaderCommand('ocr'),
     },
     {
       id: 'split:unsplit',
@@ -414,7 +466,7 @@ export function buildPaletteActions(): PaletteActionItem[] {
       keywords: 'split references dual view side by side',
       iconName: 'split',
       onExecute: () => {
-        const doc = getSelectedDoc() ?? state.docs[0];
+        const doc = requirePaper();
         if (doc) void shell.handleOpenDocRefsSplit(doc.id);
       },
     },
@@ -455,10 +507,9 @@ export function buildPaletteActions(): PaletteActionItem[] {
       onExecute: () => {
         const cur = loadAppearanceSettings();
         cur.readingRulerEnabled = !cur.readingRulerEnabled;
-        saveAppearanceSettings(cur);
-        state.appearance = cur;
+        if (!saveAppearanceSettings(cur)) return;
+        shell.refreshShellAppearance();
         setToast(`Sioyek Focus Reading Ruler: ${cur.readingRulerEnabled ? 'ON' : 'OFF'}`);
-        shell.renderApp();
       },
     },
     // Sidebars & Layout Customization
@@ -530,9 +581,8 @@ export function buildPaletteActions(): PaletteActionItem[] {
       onExecute: () => {
         const cur = loadAppearanceSettings();
         cur.pdfPaperTint = tintId;
-        saveAppearanceSettings(cur);
-        state.appearance = cur;
-        shell.renderApp();
+        if (!saveAppearanceSettings(cur)) return;
+        shell.refreshShellAppearance();
         setToast(`Applied ${label}`);
       },
     })),
@@ -547,11 +597,8 @@ export function buildPaletteActions(): PaletteActionItem[] {
       onExecute: () => {
         const cur = loadAppearanceSettings();
         cur.themeId = t.id;
-        saveAppearanceSettings(cur);
-        state.appearance = cur;
-        state.qConfig.darkMode = t.scheme === 'dark';
-        state.theme = t.scheme === 'dark' ? 'dark' : 'qiqqa';
-        shell.renderApp();
+        if (!saveAppearanceSettings(cur)) return;
+        shell.refreshShellAppearance();
         setToast(`Activated Theme: ${t.name}`);
       },
     })),
@@ -618,9 +665,8 @@ function buildV11PaletteActions(): PaletteActionItem[] {
       keywords: 'find metadata enrich doi crossref openalex bibtex details lookup',
       iconName: 'globe',
       onExecute: () => {
-        const doc = getSelectedDoc();
+        const doc = requirePaper();
         if (doc) openReferenceLookup(doc);
-        else setToast('Select a record in the Library first.');
       },
     },
     {

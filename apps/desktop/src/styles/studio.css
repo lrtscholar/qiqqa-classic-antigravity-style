@@ -397,7 +397,7 @@ body,
   font-weight: 500;
   cursor: pointer;
   line-height: 1.25;
-  transition: background 100ms ease, border-color 100ms ease;
+  transition: border-color 100ms ease;
 }
 
 .btn:hover {
@@ -1338,7 +1338,38 @@ body,
   font-weight: 600;
 }
 
+/* Reader feedback for unsaved desktop annotations */
+.reader-highlight-drafts {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  padding: 6px 10px;
+  background: var(--bg-surface);
+  color: var(--ink-primary);
+  border-inline-start: 4px solid var(--accent-primary);
+}
+
+.reader-highlight-drafts button {
+  min-height: 28px;
+}
+
 /* Dedicated Tear-Off Sioyek Portal Window */
+.portal-reader-header {
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  color: var(--ink-primary);
+  overflow-wrap: anywhere;
+}
+
+.portal-reader-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  white-space: nowrap;
+}
+
 .portal-window-shell {
   display: flex;
   flex-direction: column;
@@ -1488,6 +1519,15 @@ body,
   min-width: 0;
 }
 
+.split-pane-extra-controls [data-doc-sel] {
+  min-width: 0;
+  min-height: 28px;
+}
+
+#pop-slot .split-pane-extra-controls {
+  flex-basis: 26rem;
+}
+
 .split-popout-btn {
   padding: 3px 8px;
   font-size: max(11px, calc(11px * var(--q-fs, 1)));
@@ -1518,6 +1558,27 @@ body,
   overflow: hidden;
 }
 
+.office-recovery:not([hidden]) {
+  flex: 0 0 auto;
+  max-height: 35%;
+  overflow: auto;
+  background: var(--bg-surface-2);
+  color: var(--ink-primary);
+  border-bottom: 1px solid var(--border-strong);
+}
+
+.office-recovery > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+}
+
+.office-recovery button {
+  min-height: 26px;
+}
+
 .office-toolbar {
   display: flex;
   align-items: center;
@@ -1526,6 +1587,48 @@ body,
   padding: 6px 10px;
   background: var(--bg-surface-2);
   border-bottom: 1px solid var(--border-hairline);
+}
+
+.fks-source-review {
+  padding: 6px 12px;
+  overflow: auto;
+  max-height: 45%;
+  flex: none;
+  background: var(--bg-surface-2);
+}
+
+.fks-source-review summary {
+  cursor: pointer;
+  line-height: 32px;
+}
+
+.fks-source-review textarea {
+  box-sizing: border-box;
+  width: 100%;
+  font: inherit;
+  padding: 6px;
+  color: inherit;
+  background: var(--bg-canvas);
+}
+
+.office-comparison {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr));
+  gap: 12px;
+  margin-block: 12px;
+}
+
+.office-comparison textarea {
+  box-sizing: border-box;
+  width: 100%;
+  display: block;
+  padding: 8px;
+  margin-top: 4px;
+  font: inherit;
+  color: inherit;
+  background: var(--bg-surface-2);
+  border: 1px solid var(--border-hairline);
+  border-radius: 6px;
 }
 
 .word-paper-scroll {
@@ -1670,6 +1773,7 @@ body,
 /* IronCalc Spreadsheet Grid */
 .sheet-formula-bar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   padding: 5px 10px;
@@ -1689,7 +1793,20 @@ body,
   border-radius: 3px;
 }
 
+.sheet-formula-bar select {
+  min-height: 28px;
+  max-width: 7.5em;
+  color: var(--ink-primary);
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+}
+
 .sheet-fx-input {
+  min-width: 3em;
+  min-height: 28px;
+  max-height: 12em;
+  resize: vertical;
   flex: 1;
   border: 1px solid var(--border-hairline);
   border-radius: 4px;
@@ -1857,7 +1974,6 @@ body,
   cursor: pointer;
   white-space: nowrap;
   flex-shrink: 0;
-  transition: background 100ms ease, color 100ms ease;
 }
 
 .q-mdi-tab:hover {
@@ -2071,7 +2187,7 @@ body,
   border-radius: 6px;
   padding: 12px 14px;
   cursor: pointer;
-  transition: border-color 110ms ease, background 110ms ease, transform 110ms ease;
+  transition: border-color 110ms ease, transform 110ms ease;
 }
 
 .q-lib-card:hover {
@@ -2158,7 +2274,7 @@ body,
   background: var(--bg-surface);
   color: var(--ink-primary);
   cursor: pointer;
-  transition: border-color 100ms ease, background 100ms ease;
+  transition: border-color 100ms ease;
 }
 
 .q-start-tile:hover {
@@ -2390,7 +2506,7 @@ body,
   color: var(--ink-primary);
   cursor: pointer;
   flex-shrink: 0;
-  transition: background 100ms ease, border-color 100ms ease;
+  transition: border-color 100ms ease;
 }
 
 .q-ribbon-btn:hover {
@@ -2756,7 +2872,6 @@ body,
   padding: 9px 12px;
   border-bottom: 1px solid var(--border-hairline);
   cursor: pointer;
-  transition: background 90ms ease;
 }
 
 .q-doc-row:hover {

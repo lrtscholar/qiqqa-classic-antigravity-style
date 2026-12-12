@@ -1,0 +1,253 @@
+/* The graph shares the Notes sheet. Use actual CSS pixels for type and pen
+   widths, leaving saved positions and the vault's paper identities untouched. */
+.fks-note-graph {
+  --ng-ink: var(--q-text);
+  --ng-note: var(--q-link);
+  --ng-paper: var(--q-ok-text);
+  --ng-tag: var(--q-warn-text);
+  --ng-stock: var(--q-surface);
+  --ng-rule: color-mix(in srgb, var(--q-text) 20%, transparent);
+  --ng-highlight: var(--q-light);
+  --ng-size: max(12px, calc(12px * var(--q-fs, 1)));
+  --ng-pad: var(--ll-gutter, 10px);
+  container: notes-graph / inline-size;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  color: var(--ng-ink);
+  font: 400 var(--ng-size)/1.45 var(--ui-font-sans, system-ui, sans-serif);
+}
+:root[data-ll-style="1"] .fks-note-graph {
+  --ng-ink: var(--ll-text);
+  --ng-note: var(--ll-link);
+  --ng-paper: var(--ll-studio-spruce);
+  --ng-tag: var(--ll-studio-clay);
+  --ng-stock: var(--ll-slip);
+  --ng-rule: var(--ll-rule);
+  --ng-highlight: var(--ll-highlight);
+}
+.fks-main:has(> .fks-note-graph) > .fks-subbar { flex-shrink: 0; }
+.fks-note-graph [hidden], .fks-note-graph p:empty { display: none; }
+.fks-note-graph p {
+  padding-inline: var(--ng-pad);
+  margin: 6px 0;
+  color: var(--ll-muted, var(--q-muted));
+  overflow-wrap: anywhere;
+}
+.fks-graph-header, .fks-graph-bar, .fks-graph-filters, .fks-graph-readout,
+.fks-graph-legend, .fks-graph-views, .fks-graph-find {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px 12px;
+  min-width: 0;
+}
+.fks-graph-header, .fks-graph-bar, .fks-graph-filters, .fks-graph-readout, .fks-graph-find {
+  padding: 7px var(--ng-pad);
+}
+.fks-graph-header strong, .fks-graph-key, .fks-graph-filters label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+}
+.fks-graph-header strong {
+  color: var(--ng-ink);
+  font-size: var(--suite-heading, 15px);
+}
+.fks-graph-active {
+  min-width: 0;
+  padding: 3px 6px;
+  background: var(--ll-swipe, var(--ng-highlight));
+  color: var(--ng-ink);
+  overflow-wrap: anywhere;
+}
+.fks-graph-filters {
+  padding-block-start: 0;
+  border-block-end: 1px solid var(--ng-rule);
+}
+.fks-graph-filters label {
+  min-height: 28px;
+  cursor: pointer;
+  font-weight: 600;
+}
+.fks-graph-filters label:has(:disabled) { cursor: default; }
+.fks-graph-filters .fks-select { min-width: 0; max-width: 100%; min-height: 28px; }
+.fks-graph-filters input[type="checkbox"] {
+  accent-color: var(--ng-note);
+  width: 24px;
+  height: 24px;
+  margin: 0;
+  cursor: inherit;
+}
+.fks-graph-bar, .fks-graph-readout { justify-content: space-between; }
+.fks-graph-views { gap: 4px; }
+.fks-note-graph .fks-graph-views button[aria-pressed="true"],
+:root[data-ll-style="1"] .fks-note-graph .fks-graph-views button[aria-pressed="true"]:enabled {
+  background: var(--ng-highlight);
+  color: var(--ng-ink);
+  border-color: var(--ng-note);
+  box-shadow: inset 0 -2px var(--ng-note);
+  font-weight: 700;
+}
+.fks-graph-legend { font-variant-numeric: tabular-nums; }
+.fks-graph-key::before {
+  content: "";
+  width: 10px;
+  height: 10px;
+  background-color: var(--ng-note);
+  border-radius: 50%;
+}
+.fks-graph-key[data-kind="paper"]::before {
+  height: 12px;
+  background-color: var(--ng-paper);
+  border-radius: 1px;
+}
+.fks-graph-key[data-kind="tag"]::before {
+  width: 9px;
+  height: 9px;
+  transform: rotate(45deg);
+  background-color: var(--ng-tag);
+  border-radius: 0;
+}
+#obs-graph-map { padding-block-end: 4px; }
+#obs-force-svg {
+  display: block;
+  width: 100%;
+  height: clamp(285px, 53cqi, 485px);
+  background-color: var(--ll-graph, var(--ng-stock));
+  background-image: var(--ll-lines, none), var(--ll-paper-grain, none);
+  background-size: var(--ll-line-size, auto), auto;
+  box-shadow: inset 0 1px var(--ng-rule), inset 0 -1px var(--ng-rule);
+  user-select: none;
+}
+.fks-graph-lines line {
+  pointer-events: none;
+  stroke: var(--ng-note);
+  stroke-width: max(1.6px, var(--ll-pen-w, 1px));
+  stroke-linecap: round;
+}
+.fks-graph-lines [data-kind="cite"] { stroke: var(--ng-paper); }
+.fks-graph-lines [data-kind="tag"] {
+  stroke: var(--ng-tag);
+  stroke-dasharray: 4 5;
+}
+.fks-graph-lines .is-traced { stroke-width: 3px; }
+.fks-graph-node {
+  --ng-symbol: var(--ng-note);
+  color: var(--ng-symbol);
+  cursor: pointer;
+  touch-action: none;
+}
+.fks-graph-node[data-kind="paper"] { --ng-symbol: var(--ng-paper); }
+.fks-graph-node[data-kind="tag"] { --ng-symbol: var(--ng-tag); }
+.fks-graph-node.is-dragging { cursor: grabbing; }
+.fks-graph-hit { fill: transparent; }
+.fks-graph-ring { fill: none; stroke: none; }
+.fks-graph-mark {
+  fill: currentColor;
+  stroke: currentColor;
+  stroke-width: 2px;
+}
+.fks-graph-node[data-degree="0"] .fks-graph-mark { fill: var(--ng-stock); }
+.fks-graph-node[data-active="true"] .fks-graph-ring {
+  fill: var(--ng-highlight);
+  stroke: currentColor;
+  stroke-width: 2px;
+}
+.fks-graph-pin { fill: var(--ng-ink); stroke: var(--ng-stock); stroke-width: 1.5px; }
+.fks-graph-node[data-pinned="false"] .fks-graph-pin { display: none; }
+.fks-graph-node .fks-graph-caption rect { fill: var(--ng-stock); }
+.fks-graph-caption text {
+  fill: var(--ng-ink);
+  font: 600 var(--ng-size)/1.25 var(--ui-font-sans, system-ui, sans-serif);
+}
+.fks-graph-node[data-active="true"] .fks-graph-caption text { font-weight: 750; }
+.fks-graph-node:is([data-active="true"], .is-traced) .fks-graph-caption rect { fill: var(--ng-highlight); }
+.fks-graph-node:is(.is-traced, .is-neighbor, :focus-visible) .fks-graph-ring {
+  stroke: currentColor;
+  stroke-width: 2px;
+}
+.fks-graph-node:is(.is-traced, :focus-visible) .fks-graph-ring {
+  stroke: var(--ng-ink);
+  stroke-width: 3px;
+}
+.fks-graph-node:focus-visible .fks-graph-caption rect { stroke: var(--ng-ink); stroke-width: 1px; }
+.fks-graph-readout {
+  background-color: var(--ng-stock);
+  border-block-end: 1px solid var(--ng-rule);
+}
+#obs-graph-detail {
+  flex: 1 1 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+  min-width: 0;
+}
+.fks-graph-empty { padding: var(--ng-pad); }
+.fks-graph-find { font-weight: 600; }
+.fks-graph-find input { flex: 1 1 145px; min-width: 0; max-width: 100%; }
+#obs-graph-list ul {
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+#obs-graph-list li:not([hidden]) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 6em minmax(0, 1fr);
+  align-items: center;
+  padding: 5px var(--ng-pad);
+  gap: 4px;
+  border-block-end: 1px solid var(--ng-rule);
+}
+#obs-graph-list li > span { text-align: center; }
+.fks-graph-link {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 30px;
+  min-width: 24px;
+  padding: 4px;
+  border: 0;
+  text-align: start;
+  background: transparent;
+  color: var(--ng-note);
+  cursor: pointer;
+  font: 600 var(--suite-type, 13px)/1.4 var(--ui-font-sans, system-ui, sans-serif);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.fks-graph-link .qi-icon { flex-shrink: 0; }
+.fks-graph-link:hover, .fks-graph-link:focus-visible {
+  background-color: var(--ll-hover-wash, var(--q-light));
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.fks-graph-alone strong { display: block; padding: var(--ng-pad); }
+#obs-graph-list .fks-graph-alone li:not([hidden]) { grid-template-columns: 1fr; }
+
+@container notes-graph (width < 435px) {
+  #obs-graph-list li:not([hidden]) { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  #obs-graph-list li > span { text-align: start; padding-inline-start: 24px; }
+  .fks-graph-legend { gap: 4px 10px; }
+  .fks-graph-filters { gap: 4px 10px; }
+  .fks-graph-header { gap: 4px; }
+  .fks-graph-header strong { width: 100%; }
+}
+@media (forced-colors: active) {
+  .fks-note-graph {
+    forced-color-adjust: auto;
+  }
+  #obs-force-svg {
+    --ng-ink: CanvasText;
+    --ng-stock: Canvas;
+    --ng-highlight: Canvas;
+    --ng-note: LinkText;
+    --ng-paper: CanvasText;
+    --ng-tag: CanvasText;
+    forced-color-adjust: none;
+  }
+}

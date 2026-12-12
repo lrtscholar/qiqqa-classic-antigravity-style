@@ -30,3 +30,9 @@ export const ankiUi: {
   creatorSourcePage: 1,
   typedAnswers: {},
 };
+
+export function resetStudySession(): void {
+  ankiUi.ankiUndoStack.length = 0;
+  ankiUi.studyAnswerRevealedCardId = null;
+  ankiUi.typedAnswers = {};
+}

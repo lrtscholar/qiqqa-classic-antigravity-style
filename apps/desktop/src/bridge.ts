@@ -25,13 +25,23 @@ export interface DocRecord extends CitationKeyRecord {
   auto_tags: string[];
   abstract_text: string;
   excerpt_html: string;
-  portals: { id: string; label: string; target: string; page?: number; caption: string; formula?: string }[];
+  portals: { id: string; label: string; target: string; page?: number; caption: string; formula?: string; sourcePage?: number; pdfId?: string }[];
+  /** Browser-only archive. Only the current PDF's portals are projected into the Reader. */
+  browserPortalFiles?: Record<string, DocRecord['portals']>;
   content_blake3?: string | null;
   ocr_status?: 'none' | 'embedded' | 'ocr_done' | 'failed';
   localPdfBytes?: Uint8Array;
   /** Browser build: this record's PDF is kept in the browser's own storage (see browser_library_store.ts). */
   browserStoredPdf?: boolean;
+  /** Changes in the same transaction as the browser's primary PDF, even for equal-length files. */
+  browserPdfRevision?: string;
+  /** Identity of these PDF bytes. Unlike the write revision, it survives a round trip through attachments. */
+  browserPdfId?: string;
+  /** Original local file name, retained when the primary is moved to attachments. */
+  browserPdfName?: string;
   epubChapters?: EpubChapterPayload[];
+  /** Locator for a reference-only record imported without its original book. */
+  referenceUnit?: 'chapter';
   /** Structured item data (CSL-JSON: type, creators with roles, full date, type fields); see csl_item.ts. */
   csl?: import('./csl_item').CslItem;
   /** Last change to the record (ms since the epoch), when known. */
@@ -150,6 +160,7 @@ export interface SynthesizedAudioResult {
 export interface NativeDocumentDto {
   id: string;
   library_id: string;
+  deleted_hlc?: string | null;
   doc_kind: 'pdf' | 'epub_reflow' | 'epub_fixed' | 'vanilla' | 'vanilla_reference';
   content_blake3: string | null;
   page_or_spine_cnt: number;
@@ -177,6 +188,12 @@ export interface LibraryRecord {
   created_at_ms: number;
 }
 
+export interface CapturedPaper {
+  libraryId?: string;
+  docId: string | null;
+  citekey: string;
+}
+
 export interface NoteRecord {
   id: string;
   title: string;
@@ -184,6 +201,14 @@ export interface NoteRecord {
   modified_at_ms?: number;
   /** The library record the note is about (vault notes with a `docId` in their frontmatter). */
   doc_id?: string;
+  /** Local identity retained when projecting a vault note into library search. */
+  source_library_id?: string;
+  source_citekey?: string;
+  source_kind?: 'draft' | 'snapshot' | 'literature';
+  captured_papers?: CapturedPaper[];
+  bindings?: import('./writing_ranges').CitationBinding[];
+  captured?: import('./writing_ranges').TextRange[];
+  generated_prefix?: string;
 }
 
 export interface CanvasBoardRecord {
@@ -304,6 +329,8 @@ export interface ExpeditionDto {
 }
 
 export interface SpreadsheetCellDto {
+  /** Exact evidence text, even when it starts with an equals sign. */
+  literal?: boolean;
   row: number;
   col: number;
   input: string;
@@ -322,16 +349,23 @@ export interface SpreadsheetWorkbookDto {
   sheets: SpreadsheetSheetDto[];
 }
 
-export type WordBlockDto =
+export type WordBlockDto = import('./writing_ranges').WritingOrigins & {
+  /** Only this exact group of generated blocks may be refreshed as a bibliography. */
+  generatedList?: { text: string; index: number; count: number };
+  /** An optional writing prompt shown only while an outline paragraph is blank. */
+  prompt?: string;
+} & (
   | { kind: 'heading'; level: number; text: string }
   | { kind: 'paragraph'; text: string; bold?: boolean; italic?: boolean }
   | { kind: 'bullet'; text: string }
   | { kind: 'quote'; text: string }
-  | { kind: 'table'; rows: string[][] };
+  | { kind: 'table'; rows: string[][] });
 
 export interface WordDocumentModelDto {
   title: string;
   blocks: WordBlockDto[];
+  /** The draft's last explicit choice in Quick Word or InCite. */
+  numeric?: boolean;
 }
 
 export interface InkNoteHitDto {
@@ -384,10 +418,15 @@ export interface NativeDocDetailPayload {
   document: NativeDocumentDto;
   tags: [string, string, number][];
   annotations: [
-    { id: string; body_md: string; color_argb: number },
-    { id: string; quote: { exact: string } | null; locator: Record<string, unknown> }
+    { id: string; body_md: string; color_argb: number; library_id?: string; anchor_id?: string;
+      ann_kind?: string; tags?: string[]; suppress_in_report?: boolean; deleted_hlc?: string | null;
+      created_at_ms?: number; modified_at_ms?: number },
+    { id: string; quote: { exact: string } | null; locator: Record<string, unknown>;
+      library_id?: string; target_id?: string; deleted_hlc?: string | null }
   ][];
   portals: { id: string; label: string; target_anchor_id: string }[];
+  portal_targets?: { id: string; library_id: string; target_id: string; quote: { exact: string } | null;
+    locator: { kind: string; page?: number; content_blake3?: string | null } }[];
   epub_chapters: EpubChapterPayload[];
   smart_jumps?: SmartJumpDto[];
 }
@@ -440,6 +479,7 @@ export async function pickNativeFiles(opts: {
   title: string;
   multiple?: boolean;
   extensions: string[];
+  onError?: (message: string) => void;
 }): Promise<string[] | null> {
   if (!isTauriRuntime()) return null;
   try {
@@ -451,7 +491,8 @@ export async function pickNativeFiles(opts: {
     });
     if (!res) return null;
     return Array.isArray(res) ? res : [res];
-  } catch {
+  } catch (error) {
+    opts.onError?.(`Could not open the file picker. ${String(error)}`);
     return null;
   }
 }
@@ -471,6 +512,7 @@ export async function pickNativeSavePath(opts: {
   title: string;
   defaultPath: string;
   extensions: string[];
+  onError?: (message: string) => void;
 }): Promise<string | null> {
   if (!isTauriRuntime()) return null;
   try {
@@ -480,7 +522,8 @@ export async function pickNativeSavePath(opts: {
       filters: [{ name: opts.title, extensions: opts.extensions }],
     });
     return res ?? null;
-  } catch {
+  } catch (error) {
+    opts.onError?.(`Could not open the save dialog. ${String(error)}`);
     return null;
   }
 }
@@ -557,22 +600,11 @@ export function mapNativeDocToRecord(
     doi: dto.doi,
     tags: userTags,
     auto_tags: autoTags,
-    abstract_text:
-      dto.abstract_text ||
-      'Stored in local BLAKE3 CAS and indexed in Tantivy BM25F + SQLite WAL.',
+    abstract_text: dto.abstract_text || '',
     excerpt_html: `<p>${(dto.abstract_text || 'Open in the Reader to inspect full pages, create highlights, or pin Sioyek Portals.').replaceAll('<', '&lt;')}</p>`,
-    portals:
-      kind === 'pdf' && (dto.page_or_spine_cnt || 1) > 1
-        ? [
-            {
-              id: `p-fig-${dto.id}`,
-              label: 'Page 2 Preview Portal',
-              target: 'Page 2',
-              page: 2,
-              caption: 'Live synchronized Sioyek Portal rendering target page directly from local PDF.',
-            },
-          ]
-        : [],
+    // A catalog row has no targets. Only a matching detail response can
+    // supply a saved pin or a detected jump for this file.
+    portals: [],
     content_blake3: dto.content_blake3,
     ocr_status: dto.ocr_status,
     ...(nativeCsl(dto.csl_json) ? { csl: dto.csl_json as DocRecord['csl'] } : {}),

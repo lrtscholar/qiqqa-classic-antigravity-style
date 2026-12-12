@@ -241,6 +241,19 @@ test('import: a title match without a DOI also needs the year and first author t
   assert.equal(sameWorkWithoutDoi(have, { title: 'Conclusion', year: 2009, authors: ['Kim, P.'] }), false);
 });
 
+test('table view: touch targets and virtual spacers share a row height across densities', async () => {
+  const { libraryRowHeight, windowStartForScroll } = await import('../../src/library_table_view');
+  const densities = ['compact', 'comfortable', 'spacious'] as const;
+  assert.deepEqual(densities.map(density => libraryRowHeight(density, false)), [24, 28, 40]);
+  for (const density of densities) {
+    const height = libraryRowHeight(density, true);
+    assert.equal(height, 46);
+    const offset = 76000 * height;
+    const start = windowStartForScroll(offset, 15, height, { start: 0, end: 240 }, 100_000);
+    assert.ok(start !== null && start <= 76000 && start + 240 >= 76015);
+  }
+});
+
 test('table view: large libraries render a window that follows the selection and the scroll', async () => {
   const { tableWindow, windowStartForScroll, TABLE_WINDOW_ROWS } = await import('../../src/library_table_view');
   assert.deepEqual(tableWindow(100, 50, null), { start: 0, end: 100 });

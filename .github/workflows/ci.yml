@@ -47,21 +47,33 @@ jobs:
         run: bash oracles/qiqqa-parity/verify_parity.sh ./target/release/folio-cli
 
   desktop-frontend:
-    name: Desktop UI Typecheck, Build, Unit & Persona E2E
+    name: Desktop UI and persona checks (${{ matrix.shard }}/4)
     runs-on: ubuntu-latest
+    # Keep all ten personas with their original two-worker concurrency per
+    # runner. Split by Playwright test group so slow specs can finish in time.
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Install & verify frontend
+      - name: Install frontend
+        working-directory: apps/desktop
+        run: npm ci
+      - name: Check frontend licenses and types
+        if: matrix.shard == 1
         working-directory: apps/desktop
         run: |
-          npm ci
           npm run check:licenses
           npm run typecheck
-          npm run build
+      - name: Build production frontend
+        working-directory: apps/desktop
+        run: npm run build
       - name: Frontend unit tests (contrast, keymap, research bus, vault, submission desk)
+        if: matrix.shard == 1
         working-directory: apps/desktop
         # The Journal Radar latency tests measure real time and share this runner's CPUs.
         run: node --import ./tests/unit/register.mjs --test --test-concurrency=1 "tests/unit/*.test.ts"
@@ -76,12 +88,12 @@ jobs:
           printf 'PLAYWRIGHT_CHROME_PATH=%s\n' "$chrome" >> "$GITHUB_ENV"
       - name: Ten-persona Playwright suite (offline, WCAG AA, zero page errors)
         working-directory: apps/desktop
-        run: npm run test:e2e
+        run: npm run test:e2e -- --shard=${{ matrix.shard }}/4
       - name: Upload Playwright report
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: playwright-report
+          name: playwright-report-${{ matrix.shard }}
           path: apps/desktop/playwright-report
           retention-days: 7
 

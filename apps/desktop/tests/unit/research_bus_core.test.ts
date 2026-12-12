@@ -43,6 +43,29 @@ test('newly imported documents do not emit a storm of events', () => {
   assert.deepEqual(diffResearchSnapshots({}, next), []);
 });
 
+test('a primary change never retracts or duplicates Matrix lines for archived highlights', () => {
+  const snapshot = (file: string, mark: string, stage = 'Read') => buildResearchSnapshot(
+    [{ ...doc({ reading_stage: stage }), browserStoredPdf: true, browserPdfId: file }],
+    () => ({ highlights: mark ? [{ id: mark, page: 1, text: mark, semanticLabel: 'Evidence', color: '', comment: '' }] : [],
+      boxAnnotations: mark ? [{ id: mark, page: 2, left: 0, top: 0, width: 1, height: 1, text: mark }] : [] }),
+  );
+  const first = snapshot('file-a', 'a');
+  const second = snapshot('file-b', 'b');
+  assert.deepEqual(diffResearchSnapshots(first, second), []);
+  assert.deepEqual(diffResearchSnapshots(second, first), []);
+  assert.deepEqual(diffResearchSnapshots(first, snapshot('file-b', '', 'Review')).map((event) => event.type), ['doc.stage']);
+  const events = diffResearchSnapshots(first, snapshot('file-a', ''));
+  assert.deepEqual(events.map((e) => e.type), ['highlight.removed', 'box.removed']);
+  for (const event of events) {
+    assert.ok('prov' in event);
+    const url = provenanceUrl(event.prov);
+    assert.equal(parseProvenanceUrl(url)?.pdfId, 'file-a');
+    assert.equal(parseProvenanceUrl(url + '&pdf=file-b'), null);
+  }
+  assert.equal(parseProvenanceUrl('folio://doc/d1?pdf=__proto__'), null);
+  assert.equal(parseProvenanceUrl('folio://doc/d1?library=default')?.documentOnly, true);
+});
+
 test('provenance links round-trip page, bounding box and annotation id', () => {
   const url = provenanceUrl({ docId: 'doc 1', citekey: 'k', page: 7, rect: { x: 0.1, y: 0.25, w: 0.5, h: 0.05 }, annotationId: 'h9' });
   assert.match(url, /^folio:\/\/doc\/doc%201\?/);
@@ -54,25 +77,30 @@ test('provenance links round-trip page, bounding box and annotation id', () => {
   assert.equal(parseProvenanceUrl('https://example.org'), null);
 });
 
-test('citekey rewrite handles Pandoc, WikiLinks, LaTeX and JSON without touching longer keys', () => {
+test('citekey rewrite handles Pandoc, WikiLinks and LaTeX without touching JSON or longer keys', () => {
   const src = 'See [@smith2020; @lee2019], [[@smith2020]] and @smith2020b. \\citep[p. 4]{lee2019,smith2020} {"citekey":"smith2020"} email@smith2020.org';
   const r = rewriteCitekeyInText(src, 'smith2020', 'smith2020a');
   assert.equal(
     r.text,
-    'See [@smith2020a; @lee2019], [[@smith2020a]] and @smith2020b. \\citep[p. 4]{lee2019,smith2020a} {"citekey":"smith2020a"} email@smith2020.org'
+    'See [@smith2020a; @lee2019], [[@smith2020a]] and @smith2020b. \\citep[p. 4]{lee2019,smith2020a} {"citekey":"smith2020"} email@smith2020.org'
   );
-  assert.equal(r.count, 4);
+  assert.equal(r.count, 3);
+  const nested = '\\citep[\\emph{See}][p. 9]{smith2020 ,  SMITH2020 ,smith2020 extra}';
+  assert.equal(rewriteCitekeyInText(nested, 'smith2020', 'smith2020a').text,
+    '\\citep[\\emph{See}][p. 9]{smith2020a ,  smith2020a ,smith2020 extra}');
 });
 
 test('payload rewrite only returns changed, still-valid JSON entries', () => {
   const payloads = {
     folio_office_stats_lab_v1: JSON.stringify({ body: 'As shown by @smith2020 and \\cite{smith2020}.' }),
+    'folio_office_stats_lab_v1:default': JSON.stringify({ libraryId: 'default',
+      writer: { bodyMarkdown: 'As shown by @smith2020 and \\cite{smith2020}.' } }),
     folio_other: JSON.stringify({ x: 'nothing here' }),
   };
   const { changed, total } = rewriteCitekeyAcrossPayloads(payloads, 'smith2020', 'smith2021');
-  assert.deepEqual(Object.keys(changed), ['folio_office_stats_lab_v1']);
+  assert.deepEqual(Object.keys(changed), ['folio_office_stats_lab_v1:default']);
   assert.equal(total, 2);
-  assert.equal(JSON.parse(changed.folio_office_stats_lab_v1).body, 'As shown by @smith2021 and \\cite{smith2021}.');
+  assert.equal(JSON.parse(changed['folio_office_stats_lab_v1:default']).writer.bodyMarkdown, 'As shown by @smith2021 and \\cite{smith2021}.');
 });
 
 test('semantic colours map onto Synthesis Matrix columns', () => {

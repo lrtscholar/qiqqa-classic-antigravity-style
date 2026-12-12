@@ -25,6 +25,8 @@ export interface OcrPageData {
 
 const MAX_CACHED_PDF_DOCS = 16;
 const pdfDocCache = new Map<string, pdfjsLib.PDFDocumentProxy>();
+const pdfBuffers = new WeakMap<Uint8Array, number>();
+let nextBuffer = 0;
 const activeCanvasRenderTasks = new WeakMap<HTMLCanvasElement, pdfjsLib.RenderTask>();
 
 function touchPdfCache(key: string, doc: pdfjsLib.PDFDocumentProxy) {
@@ -46,6 +48,14 @@ export async function loadPdfDocument(
   cacheKey: string,
   source: { data?: Uint8Array; url?: string; blake3?: string | null; ext?: string; password?: string }
 ): Promise<LoadedPdfHandle> {
+  // An item ID identifies a paper, not a file. Reader, previews, snapshots and
+  // search can all receive different primary bytes for the same paper ID.
+  if (source.data) {
+    if (!pdfBuffers.has(source.data)) pdfBuffers.set(source.data, ++nextBuffer);
+    cacheKey += ':bytes-' + pdfBuffers.get(source.data);
+  } else if (source.url) {
+    cacheKey = JSON.stringify([cacheKey, source.blake3, source.url, source.ext]);
+  }
   let doc = pdfDocCache.get(cacheKey);
   if (!doc) {
     if (source.data) {

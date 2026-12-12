@@ -65,9 +65,9 @@ export function renderShelf3dAndCitationGalaxyTab(
   topBar.className = 's3g-top-bar';
   setHtml(topBar, html`
     <div class="s3g-subtab-group">
-      <button class="s3g-btn ${state.activeSubTab === 'shelf3d' ? 'active' : ''}" data-main-tab="shelf3d">📚 3D Paper Shelf &amp; Cover-Flow</button>
-      <button class="s3g-btn ${state.activeSubTab === 'topo_islands' ? 'active' : ''}" data-main-tab="topo_islands">⛰ Topographic Topic Islands</button>
-      <button class="s3g-btn ${state.activeSubTab === 'citation_galaxy' ? 'active' : ''}" data-main-tab="citation_galaxy">🌌 Citation Galaxy &amp; Litmaps Suite</button>
+      <button class="s3g-btn ${state.activeSubTab === 'shelf3d' ? 'active' : ''}" aria-pressed="${String(state.activeSubTab === 'shelf3d')}" data-main-tab="shelf3d">📚 3D Paper Shelf &amp; Cover-Flow</button>
+      <button class="s3g-btn ${state.activeSubTab === 'topo_islands' ? 'active' : ''}" aria-pressed="${String(state.activeSubTab === 'topo_islands')}" data-main-tab="topo_islands">⛰ Topographic Topic Islands</button>
+      <button class="s3g-btn ${state.activeSubTab === 'citation_galaxy' ? 'active' : ''}" aria-pressed="${String(state.activeSubTab === 'citation_galaxy')}" data-main-tab="citation_galaxy">🌌 Citation Galaxy &amp; Litmaps Suite</button>
     </div>
     <div class="is-015a5e7">
             <button class="s3g-btn" id="s3g-catalog-btn">✦ Feature Catalog</button>
@@ -87,6 +87,7 @@ export function renderShelf3dAndCitationGalaxyTab(
       state.activeSubTab = btn.dataset.mainTab as MainStudioSubTab;
       saveState(state);
       rerenderAll();
+      container.querySelector<HTMLButtonElement>('[data-main-tab][aria-pressed="true"]')?.focus({ preventScroll: true });
     });
   });
 
