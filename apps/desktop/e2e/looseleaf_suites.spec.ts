@@ -1,4 +1,4 @@
-import { boot, expect, runPaletteAction, test } from './fixtures';
+import { audit, boot, expect, expectAccessible, runPaletteAction, test } from './fixtures';
 
 test('Knowledge and Office preserve keyboard focus and apply paper only in Looseleaf', async ({ page, pageErrors }) => {
   await boot(page);
@@ -23,6 +23,17 @@ test('Knowledge and Office preserve keyboard focus and apply paper only in Loose
     if (paper) {
       expect(surface.grain).toBe(!surface.flat);
       expect(surface.suiteType).toBeTruthy();
+      if (suite === '.fks-root') {
+        const selected = root.locator('[data-ank-view][aria-pressed=true]');
+        const colors = () => selected.evaluate((el) => {
+          const css = getComputedStyle(el);
+          return [css.color, css.backgroundColor, css.backgroundImage];
+        });
+        const resting = await colors();
+        await selected.hover();
+        await expect.poll(colors).toEqual(resting);
+        expectAccessible(await audit(page), 'Selected study view on hover');
+      }
     } else {
       expect(surface.suiteType).toBe('');
     }
