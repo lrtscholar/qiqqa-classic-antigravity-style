@@ -7,6 +7,9 @@
 // - the vault copies any value such a save replaces into suite-backups/overwritten-<ms>.json.
 // Once the vault loads (even late) every rule lifts and saves are full snapshots again.
 
+import { localRevisionWrite } from './local_revision_lock';
+import { stableHash } from './import_merge_core';
+import { CLIP_STACK_KEY } from './clip_stack_store';
 import { applyBundleToStore, collectSuiteEntries, type KeyValueStore, type StudioSuitesBundle } from './studio_vault_core';
 
 export type HydrationState = 'pending' | 'ok' | 'timed-out' | 'failed';
@@ -90,7 +93,7 @@ export class SuiteVaultSync {
     return this.finish(first, 'merge-all');
   }
 
-  private finish(outcome: LoadOutcome, mode: 'merge-all' | 'untouched-only'): { state: HydrationState; written: number } {
+  private async finish(outcome: LoadOutcome, mode: 'merge-all' | 'untouched-only'): Promise<{ state: HydrationState; written: number }> {
     if ('error' in outcome) {
       this.hydration = 'failed';
       this.deps.report(
@@ -110,7 +113,29 @@ export class SuiteVaultSync {
       this.keptOverVault = [...this.touched].filter((k) => k in entries && entries[k] !== this.deps.store.getItem(k));
       if (this.keptOverVault.length > 0) this.backUpNextFullSave = true;
     }
-    const applied = applyBundleToStore(this.deps.store, { entries: toApply }, 'merge');
+    // The device copy is durable before the debounced desktop save. A second
+    // window can start from a snapshot taken before that save reached the vault.
+    // Import the first stack under the normal writer. When both versions exist,
+    // keep this device's stack and back up any differing vault copy on flush.
+    const readClip = () => this.deps.store.getItem(CLIP_STACK_KEY);
+    const apply = () => {
+      const device = readClip();
+      if (CLIP_STACK_KEY in toApply && device !== null && device !== toApply[CLIP_STACK_KEY]) {
+        toApply = { ...toApply };
+        delete toApply[CLIP_STACK_KEY];
+        this.backUpNextFullSave = true;
+        this.keptOverVault.push(CLIP_STACK_KEY);
+        if (mode === 'merge-all') {
+          this.deps.inform?.('Kept the clips saved on this device. The next desktop save will back up the different clipboard in the vault.');
+        }
+      }
+      return applyBundleToStore(this.deps.store, { entries: toApply }, 'merge');
+    };
+    const applied = CLIP_STACK_KEY in toApply && typeof window !== 'undefined' ?
+      await localRevisionWrite({
+        name: 'folio-clip-stack', subject: 'the clipboard stack', currentRevision: () => stableHash(readClip()),
+      }, apply, { written: 0, removed: 0, error: 'A different window is editing the clipboard. Reopen Folio to try again.' })
+      : apply();
     if (applied.error) {
       this.hydration = 'failed';
       this.deps.report(
@@ -122,8 +147,8 @@ export class SuiteVaultSync {
     return { state: this.hydration, written: applied.written };
   }
 
-  private finishLate(outcome: LoadOutcome): void {
-    const { state, written } = this.finish(outcome, 'untouched-only');
+  private async finishLate(outcome: LoadOutcome): Promise<void> {
+    const { state, written } = await this.finish(outcome, 'untouched-only');
     if (state !== 'ok') return;
     if (written > 0) {
       this.deps.inform?.(
