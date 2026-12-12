@@ -1,6 +1,7 @@
 // Programmatic knowledge-suite actions used by the rest of the app: literature notes, Anki decks from highlights, quick capture, summary metrics.
 import type { DocRecord, SrsCardItem } from './bridge';
 import { noteSourceUrl } from './reader_clip_events';
+import { activePdfId } from './pdf_file_details';
 import { literaturePrefix, literatureText, refreshLiteratureSource } from './literature_source';
 import { isChapterSource } from './source_metadata';
 import { sourceLocator } from './research_project';
@@ -79,7 +80,7 @@ function updateLiteratureNote(doc: DocRecord, highlights: LiteratureHighlight[] 
             : label.includes('quest')
               ? 'question'
               : 'evidence';
-      const url = h.provUrl || (opts.libraryId ? noteSourceUrl(doc.id, h.page, opts.libraryId) : undefined);
+      const url = h.provUrl || (opts.libraryId ? noteSourceUrl(doc.id, h.page, opts.libraryId, activePdfId(doc)) : undefined);
       hlLines.push(
         `> [!${calloutType}] Highlight (${url ? `[${locator(h.page)} ↗](${url})` : locator(h.page)})${h.semanticLabel ? ` — ${literatureText(h.semanticLabel)}` : ''}\n> "${literatureText(h.text.trim())}"${h.comment ? `\n> *Reader Commentary*: ${literatureText(h.comment.trim())}` : ''}`
       );

@@ -37,10 +37,11 @@ export function readerProvenanceUrl(docId: string, page: number): string {
 
 /** Notes live across libraries. A document ID alone cannot identify their source.
  * Encode parentheses as well, so a Markdown parser cannot truncate the link. */
-export function noteSourceUrl(docId: string, page?: number, libraryId?: string): string {
+export function noteSourceUrl(docId: string, page?: number, libraryId?: string, pdfId?: string): string {
   const query = new URLSearchParams();
   if (page) query.set('page', String(Math.max(1, Math.floor(page))));
   if (libraryId) query.set('library', libraryId);
+  if (page && pdfId) query.set('pdf', pdfId);
   const id = encodeURIComponent(docId).replaceAll('(', '%28').replaceAll(')', '%29');
   return `folio://doc/${id}${query.size ? '?' + query.toString() : ''}`;
 }

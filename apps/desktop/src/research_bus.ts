@@ -1,4 +1,5 @@
 import { localYmd } from './date_local';
+import { activePdfId } from './pdf_file_details';
 // v1.1.0 Unified Reactive Research Graph & Event Bus (DOM / suite glue).
 //
 // Observes the research graph after every persisted change, diffs it (research_bus_core.ts) and
@@ -311,6 +312,7 @@ async function propagate(events: ResearchEvent[], previous: ResearchSnapshot, li
         provUrl: provenanceUrl({
           libraryId,
           docId,
+          pdfId: activePdfId(doc),
           citekey: doc.citekey,
           page: h.page,
           annotationId: h.id,

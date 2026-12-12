@@ -280,9 +280,7 @@ test('a warm Reader and Papers open the new equal-size PDF after a peer promotio
   await promote(peer);
   await expect(layer(page)).toContainText(supplementText, { timeout: 15000 });
   await checkSwap(peer, before);
-  await runPaletteAction(page, 'Research Studio');
-  await page.locator('[data-section-nav=papers]').click();
-  await page.locator('[data-rp-search]').fill(title);
+  await papers(page);
   await page.locator('[data-rp-open]').first().click();
   await expect(layer(page)).toContainText(supplementText, { timeout: 15000 });
   await peer.close();
@@ -301,6 +299,10 @@ for (const jump of [false, true]) {
     await page.locator('#att-p-open').click();
     await expect(layer(page)).toContainText(originalText);
     await underline(page, before.id, 1);
+    const metric = () => page.evaluate((id) =>
+      JSON.parse(localStorage.getItem('folio_synthesis_matrix_v7') || '{}').cells?.[id]?.metric?.value, before.id);
+    await expect.poll(metric).toContain('paper A');
+    const originalMetric = await metric();
     const search = page.locator('#pr-pdf-search');
     await search.fill('Original');
     await search.press('Enter');
@@ -328,6 +330,7 @@ for (const jump of [false, true]) {
     await search.fill('Replaced');
     await search.press('Enter');
     await expect(hits).toContainText(supplementText);
+    expect(await metric()).toBe(originalMetric);
     await peer.close();
     expect(pageErrors).toEqual([]);
   });

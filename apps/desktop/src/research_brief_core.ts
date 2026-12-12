@@ -100,7 +100,7 @@ export function projectMarkdown(view: ProjectReview, settings: BriefExport, libr
     const available = doc && pdfSourceAvailable(doc, { page, pdfId });
     const label = [name, locator, !doc ? 'unavailable' : available ? '' : 'original PDF unavailable',
       isSampleDoc(id) ? 'sample' : ''].filter(Boolean).join(' · ');
-    return settings.links && available ? `[${label}](${noteSourceUrl(id, page, libraryId)})` : label;
+    return settings.links && available ? `[${label}](${noteSourceUrl(id, page, libraryId, pdfId)})` : label;
   }
   const linked = new Set(BRIEF_FIELDS.flatMap((field) => memo[field].trim() ? memo.links?.[field] ?? [] : []));
   const selected = settings.evidence === 'none' ? []

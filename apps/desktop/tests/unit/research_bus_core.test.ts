@@ -43,6 +43,29 @@ test('newly imported documents do not emit a storm of events', () => {
   assert.deepEqual(diffResearchSnapshots({}, next), []);
 });
 
+test('a primary change never retracts or duplicates Matrix lines for archived highlights', () => {
+  const snapshot = (file: string, mark: string, stage = 'Read') => buildResearchSnapshot(
+    [{ ...doc({ reading_stage: stage }), browserStoredPdf: true, browserPdfId: file }],
+    () => ({ highlights: mark ? [{ id: mark, page: 1, text: mark, semanticLabel: 'Evidence', color: '', comment: '' }] : [],
+      boxAnnotations: mark ? [{ id: mark, page: 2, left: 0, top: 0, width: 1, height: 1, text: mark }] : [] }),
+  );
+  const first = snapshot('file-a', 'a');
+  const second = snapshot('file-b', 'b');
+  assert.deepEqual(diffResearchSnapshots(first, second), []);
+  assert.deepEqual(diffResearchSnapshots(second, first), []);
+  assert.deepEqual(diffResearchSnapshots(first, snapshot('file-b', '', 'Review')).map((event) => event.type), ['doc.stage']);
+  const events = diffResearchSnapshots(first, snapshot('file-a', ''));
+  assert.deepEqual(events.map((e) => e.type), ['highlight.removed', 'box.removed']);
+  for (const event of events) {
+    assert.ok('prov' in event);
+    const url = provenanceUrl(event.prov);
+    assert.equal(parseProvenanceUrl(url)?.pdfId, 'file-a');
+    assert.equal(parseProvenanceUrl(url + '&pdf=file-b'), null);
+  }
+  assert.equal(parseProvenanceUrl('folio://doc/d1?pdf=__proto__'), null);
+  assert.equal(parseProvenanceUrl('folio://doc/d1?library=default')?.documentOnly, true);
+});
+
 test('provenance links round-trip page, bounding box and annotation id', () => {
   const url = provenanceUrl({ docId: 'doc 1', citekey: 'k', page: 7, rect: { x: 0.1, y: 0.25, w: 0.5, h: 0.05 }, annotationId: 'h9' });
   assert.match(url, /^folio:\/\/doc\/doc%201\?/);

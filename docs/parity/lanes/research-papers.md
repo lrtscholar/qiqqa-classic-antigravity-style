@@ -283,3 +283,16 @@ checks. Vite retained the existing mixed import and large chunk warnings. Chrome
 all 24 targeted Mateo checks serially on port 45722, including real page-three selection,
 warm and cold jumps, missed events, file recovery after restore, focus, backup rollback
 and simulated desktop validation. No installed executable or full-suite claim.
+
+### Peer-change follow-up on the integrated Studio build
+
+The Arthur profile exposed a further case where Research Bus interpreted hiding the
+original highlight as a deletion and retracted its Matrix entry. File changes now
+start a fresh annotation baseline while retaining bibliography edits. Browser page
+links in the sync journal, notes and brief retain their PDF identity. Document-only
+links still open the paper. A manual draft locator with no verifiable file stays text.
+The peer tests now check the original Matrix line after searching the replacement
+and select the exact Studio command instead of relying on palette ordering.
+
+After fast-forwarding to `ed1ab8f`, the production build, TypeScript, 386 targeted
+unit and guardrail checks and all ten browser-primary Arthur scenarios passed.
