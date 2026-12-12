@@ -1,7 +1,7 @@
 // Feature Atlas (every suite and tool in one searchable list) and global Quick Capture.
 
 import { setToast, state } from './app_state';
-import { localYmd } from './date_local';
+import { captureHomeTask } from './focus_tasks';
 import {
   LEAD_CORE_FEATURE_CATALOG,
   openFeatureAtlasModal,
@@ -10,7 +10,7 @@ import {
 } from './home_library_reader_pro';
 import type { AtlasFeatureItem } from './home_library_reader_pro';
 import { shell } from './app_shell';
-import { loadHomeHubState, saveHomeHubState } from './qiqqa_start';
+import type { ResearchTodoItem } from './qiqqa_start_hub_state';
 import { openResearchSyncPanel } from './research_bus';
 import {
   CPU_AI_LAB_FEATURE_CATALOG,
@@ -149,40 +149,34 @@ export function openFeatureAtlasNow() {
   });
 }
 
-export function appendQuickCaptureToVaultLazy(
+export async function appendQuickCaptureToVaultLazy(
   text: string,
-  kind: Parameters<typeof import('./knowledge_productivity_suites').appendQuickCaptureToVault>[1]
-) {
-  void withSuite('knowledge', (k) => k.appendQuickCaptureToVault(text, kind));
+  kind: Parameters<typeof import('./knowledge_productivity_suites').appendQuickCaptureToVault>[1],
+  homeTask?: ResearchTodoItem,
+): Promise<boolean> {
+  try {
+    const saved = await withSuite('knowledge', (k) => k.appendQuickCaptureToVault(text, kind, homeTask));
+    if (!saved) setToast('Quick Capture could not save to the knowledge suite.');
+    return saved;
+  } catch (error) {
+    setToast(`Quick Capture could not open the knowledge suite. ${String(error)}`);
+    return false;
+  }
 }
 
 export function openQuickCaptureNow() {
   openGlobalQuickCaptureModal({
     docs: state.docs,
-    onSendToObsidian: (md) => {
-      appendQuickCaptureToVaultLazy(md, 'fleeting_note');
+    onSendToObsidian: async (md) => {
+      if (!await appendQuickCaptureToVaultLazy(md, 'fleeting_note')) return false;
       recordResearchActivityPulse(2);
-      setToast('Sent Quick-Capture note into Obsidian Vault (00 Inbox / Fleeting).');
+      return true;
     },
-    onAddTodo: (taskText) => {
-      const hh = loadHomeHubState();
-      const linkedCitekeys = Array.from(taskText.matchAll(/@([a-zA-Z0-9_-]+)/g)).map(
-        (m) => m[1]
-      );
-      hh.todos.unshift({
-        id: `td-${Date.now()}`,
-        text: taskText,
-        done: false,
-        priority: 'medium',
-        milestone: 'Quick Capture',
-        dueDate: '',
-        linkedCitekeys,
-        createdAt: localYmd(),
-      });
-      saveHomeHubState(hh);
-      appendQuickCaptureToVaultLazy(taskText, 'kanban_task');
-      recordResearchActivityPulse(1);
-      if (state.tab === 'start') shell.renderWorkspace();
+    onAddTodo: async (taskText, retryId) => {
+      const result = await captureHomeTask(taskText, (task) =>
+        appendQuickCaptureToVaultLazy(task.text, 'kanban_task', task), retryId);
+      if (result.status !== 'home-failed' && state.tab === 'start') shell.renderWorkspace();
+      return result;
     },
     onToast: setToast,
   });

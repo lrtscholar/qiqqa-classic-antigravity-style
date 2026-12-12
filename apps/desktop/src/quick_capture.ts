@@ -2,7 +2,7 @@
 
 import type { DocRecord } from './bridge';
 import { copyTextReporting } from './copy_text';
-import { readScratchpad, saveScratchpadDraft, type ScratchpadWrite } from './focus_productivity';
+import { readScratchpad, saveScratchpadDraft, withFocusTextLock, type FocusTextWrite } from './focus_productivity';
 import { html, setHtml } from './html_util';
 import { openStudioModal } from './ui_modal';
 
@@ -13,12 +13,24 @@ interface ScratchpadDraft {
 }
 
 let pendingDraft: ScratchpadDraft | undefined;
-let notifyEditor: ((result: ScratchpadWrite) => void) | undefined;
+let notifyEditor: ((result: FocusTextWrite) => void) | undefined;
+let sending = false;
+
+export type CaptureTaskResult =
+  | { status: 'saved' | 'home-failed' | 'home-changed' }
+  | { status: 'board-failed' | 'confirmation-failed'; taskId: string };
+
+function setSending(active: boolean): void {
+  sending = active;
+  document.querySelectorAll<HTMLButtonElement>('#qcm-to-todo, #qcm-to-obsidian').forEach((button) => {
+    button.disabled = active;
+  });
+}
 
 /** Keep the user's original draft even if a requested conflict resolution cannot be committed. */
 function submitDraft(draft: ScratchpadDraft, expected = draft.base, text = draft.text): void {
   pendingDraft = draft;
-  const finish = (result: ScratchpadWrite) => {
+  const finish = (result: FocusTextWrite) => {
     if (pendingDraft !== draft) return;
     if (result.status === 'saved') pendingDraft = undefined;
     notifyEditor?.(result);
@@ -27,11 +39,9 @@ function submitDraft(draft: ScratchpadDraft, expected = draft.base, text = draft
     // A later keystroke or an explicit discard supersedes a queued write.
     if (pendingDraft === draft) finish(saveScratchpadDraft(expected, text));
   };
-  if (navigator.locks) {
-    void navigator.locks.request('folio-focus-scratchpad', commit).catch(() => finish({ status: 'unsaved' }));
-  } else {
-    commit();
-  }
+  void withFocusTextLock('quickScratchpad', commit).then((ok) => {
+    if (!ok) finish({ status: 'unsaved' });
+  });
 }
 
 // ============================================================================
@@ -40,8 +50,8 @@ function submitDraft(draft: ScratchpadDraft, expected = draft.base, text = draft
 
 export function openGlobalQuickCaptureModal(opts: {
   docs: DocRecord[];
-  onSendToObsidian?: (markdown: string) => void;
-  onAddTodo?: (taskText: string) => void;
+  onSendToObsidian: (markdown: string) => Promise<boolean>;
+  onAddTodo: (taskText: string, retryId?: string) => Promise<CaptureTaskResult>;
   onToast: (msg: string) => void;
 }) {
   const existing = document.getElementById('folio-quick-capture-modal');
@@ -65,10 +75,11 @@ export function openGlobalQuickCaptureModal(opts: {
           </select>
         </div>
         <textarea id="qcm-editor" aria-label="Quick research scratchpad" placeholder="What would you like to follow up?"></textarea>
+        <div id="qcm-result" role="status" hidden></div>
         <div class="ff-scratch-row">
           <span id="qcm-wc"></span>
           <div class="ff-scratch-row">
-            <button class="aug-small-btn" id="qcm-to-todo">Add selection or line to Home to-dos</button>
+            <button class="aug-small-btn" id="qcm-to-todo" title="Use the selection or first line as a task">Add to Home and board</button>
             <button class="aug-small-btn primary" id="qcm-to-obsidian">Send to Obsidian vault</button>
             <button class="aug-small-btn" id="qcm-copy">Copy</button>
             <button class="aug-small-btn" id="qcm-done">Done</button>
@@ -146,18 +157,7 @@ export function openGlobalQuickCaptureModal(opts: {
   conflict.querySelector('#qcm-append')!.addEventListener('click', () => resolve(true));
   conflict.querySelector('#qcm-use-draft')!.addEventListener('click', () => resolve(false));
   conflict.querySelector('#qcm-use-saved')!.addEventListener('click', () => {
-    const latest = readScratchpad();
-    if (latest === null) {
-      recovery.hidden = false;
-      return;
-    }
-    if (latest !== reviewed) {
-      showOtherVersion(latest);
-      return;
-    }
-    pendingDraft = undefined;
-    adopt(latest);
-    ed.focus();
+    if (reviewed !== undefined) submitDraft({ base, text: ed.value }, reviewed, reviewed);
   });
   updateWc();
   if (pendingDraft && stored !== null && stored !== base && stored !== ed.value) showOtherVersion(stored);
@@ -173,25 +173,73 @@ export function openGlobalQuickCaptureModal(opts: {
     ed.focus();
   });
 
-  wrap.querySelector('#qcm-to-todo')?.addEventListener('click', () => {
+  setSending(sending);
+  const feedback = wrap.querySelector<HTMLElement>('#qcm-result')!;
+  const report = (message: string) => {
+    feedback.textContent = message;
+    feedback.hidden = false;
+    opts.onToast(message);
+  };
+  const deliver = async (send: () => Promise<void>) => {
+    if (sending) return;
+    setSending(true);
+    feedback.textContent = 'Saving…';
+    feedback.hidden = false;
+    try {
+      await send();
+    } catch (error) {
+      report(`Could not confirm the save. Check the destination before retrying. ${String(error)}`);
+    } finally {
+      setSending(false);
+    }
+  };
+  const toTask = wrap.querySelector<HTMLButtonElement>('#qcm-to-todo')!;
+  const addLabel = toTask.textContent;
+  let retryTask: { line: string; id: string } | undefined;
+  ed.addEventListener('input', () => {
+    retryTask = undefined;
+    toTask.textContent = addLabel;
+    feedback.hidden = true;
+  });
+  toTask.addEventListener('click', () => {
     const selText = ed.value.slice(ed.selectionStart, ed.selectionEnd).trim();
     const line =
-      selText ||
+      retryTask?.line || selText ||
       ed.value
         .split('\n')
         .map((l) => l.replace(/^[-*#\s]+/, '').trim())
         .find(Boolean) ||
       '';
-    if (!line) return;
-    opts.onAddTodo?.(line);
-    opts.onToast(`Added task to Home Research To-Do List: "${line.slice(0, 48)}"`);
+    if (!line) return report('Enter a task or select some text first.');
+    const draft = ed.value;
+    void deliver(async () => {
+      const result = await opts.onAddTodo(line, retryTask?.id);
+      if (result.status === 'board-failed' || result.status === 'confirmation-failed') {
+        if (ed.value === draft) {
+          retryTask = { line, id: result.taskId };
+          toTask.textContent = result.status === 'board-failed' ? 'Retry board copy' : 'Retry confirmation';
+        }
+        return report(result.status === 'board-failed'
+          ? 'Task saved on Home. The board copy failed. Retry to copy only the missing row.'
+          : 'Task saved on Home and on the board. Retry to confirm the same task.');
+      }
+      if (result.status === 'home-failed') return report('Task not saved on Home. Check storage and retry.');
+      retryTask = undefined;
+      toTask.textContent = addLabel;
+      if (result.status === 'home-changed') return report('The Home task changed. Check Home and the board before adding it again.');
+      report(`Added to Home and the board. “${line.slice(0, 48)}”`);
+    });
   });
 
   wrap.querySelector('#qcm-to-obsidian')?.addEventListener('click', () => {
-    if (!ed.value.trim()) return;
-    opts.onSendToObsidian?.(ed.value.trim());
-    opts.onToast('Appended scratchpad note to Obsidian Knowledge Vault.');
-    close();
+    const draft = ed.value;
+    if (!draft.trim()) return report('Enter note text first.');
+    void deliver(async () => {
+      if (!await opts.onSendToObsidian(draft.trim())) return report('Note not saved. Your draft is still here. Retry when storage is available.');
+      report('Saved to the Obsidian vault in 00 Inbox / Fleeting.');
+      // An edit during a lazy module load or a pending conflict still needs its editor.
+      if (wrap.isConnected && ed.value === draft && !pendingDraft) close();
+    });
   });
 
   wrap.querySelector('#qcm-copy')?.addEventListener('click', () => {

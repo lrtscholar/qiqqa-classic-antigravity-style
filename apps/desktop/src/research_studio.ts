@@ -167,8 +167,8 @@ export function mountResearchStudio(container: HTMLElement, options: ResearchStu
       capture: (source, existing, claim) => evidenceEditor(studio, source, existing, claim),
       idea: (input, existing) => ideaEditor(studio, input, existing),
       addTask: (text, ids) => taskEditor(studio, text, ids),
-      focus: (goal) => {
-        if (!options.onFocus(goal)) return;
+      focus: async (goal) => {
+        if (!options.isCurrent() || !await options.onFocus(goal) || !body.isConnected || !options.isCurrent()) return;
         focusOnOpen = true;
         studio.navigate('overview');
       },

@@ -30,7 +30,7 @@ export interface ResearchStudioOptions {
   onNote: (title: string, text: string, source?: 'draft') => void;
   onCard: (doc: DocRecord, front: string, back: string, evidenceId: string) => void;
   onTable: (title: string, rows: string[][]) => void;
-  onFocus: (goal: string) => boolean;
+  onFocus: (goal: string) => Promise<boolean>;
   onRefresh: () => void;
 }
 

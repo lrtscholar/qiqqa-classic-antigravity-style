@@ -299,7 +299,7 @@ test('an unreadable productivity key protects the original goal, scratchpad and 
   saveFocusRun(run);
   assert.equal(finishIfDue(run, start + 25 * 60_000).status, 'completed');
   recordResearchActivityPulse(2, date);
-  assert.equal(saveFocusIntention('Changed'), false);
+  assert.equal(saveFocusIntention('Finish paragraph', 'Changed').status, 'unsaved');
   assert.equal(saveScratchpadDraft('Exact working text', 'New draft').status, 'unsaved');
   assert.equal(data.get(FOCUS_PROD_KEY), original);
   assert.ok(messages.some((m) => m.includes('read unavailable') && m.includes('left untouched')));
@@ -315,10 +315,27 @@ test('a read error on either live text field blocks writes even if setItem would
     const original = JSON.stringify('Preserve this text');
     data.set(key, original);
     failReadFrom = key;
-    if (field === 'sprintIntention') assert.equal(saveFocusIntention('Different text'), false);
+    if (field === 'sprintIntention') assert.equal(saveFocusIntention('Preserve this text', 'Different text').status, 'unsaved');
     else assert.equal(saveScratchpadDraft('Preserve this text', 'Different text').status, 'unsaved');
     assert.equal(data.get(key), original);
   }
+});
+
+test('failed and stale goal edits keep their original base until an explicit resolution', () => {
+  data.set(FOCUS_PROD_KEY, JSON.stringify({ sprintIntention: 'Initial goal' }));
+  failWriteTo = FOCUS_GOAL_KEY;
+  assert.equal(saveFocusIntention('Initial goal', 'Draft').status, 'unsaved');
+  failWriteTo = '';
+  assert.equal(saveFocusIntention('Initial goal', 'Second').status, 'saved');
+  assert.deepEqual(saveFocusIntention('Initial goal', 'Draft!'), { status: 'conflict', current: 'Second' });
+  assert.equal(saveFocusIntention('Second', 'Third').status, 'saved');
+  assert.deepEqual(saveFocusIntention('Second', 'Draft!'), { status: 'conflict', current: 'Third' });
+  assert.deepEqual(saveFocusIntention('Second', 'Second'), { status: 'conflict', current: 'Third' });
+  assert.equal(loadFocusProductivityState().sprintIntention, 'Third');
+  assert.equal(saveFocusIntention('Third', 'Third · Draft!').status, 'saved');
+  assert.equal(loadFocusProductivityState().sprintIntention, 'Third · Draft!');
+  assert.equal(saveFocusIntention('Third · Draft!', '').status, 'saved');
+  assert.deepEqual(saveFocusIntention('Third · Draft!', 'Fourth'), { status: 'conflict', current: '' });
 });
 
 test('a stale scratchpad draft and a stale resolution never overwrite a newer saved version', () => {
@@ -372,7 +389,7 @@ test('two pre-completion snapshots and interleaved text edits yield one durable 
   const b = loadFocusRun();
   const stop = onLocalStoreChange((key) => {
     if (key === FOCUS_SESSIONS_KEY) {
-      saveFocusIntention('Test the mechanism');
+      saveFocusIntention('Legacy goal', 'Test the mechanism');
       saveScratchpadDraft('Legacy draft', 'New draft');
     }
   });
@@ -387,7 +404,7 @@ test('two pre-completion snapshots and interleaved text edits yield one durable 
   assert.equal(loadFocusSessions().days[date].minutes, 25);
   assert.equal(loadFocusSessions().days[date].count, 1);
   saveScratchpadDraft('New draft', '');
-  saveFocusIntention('');
+  saveFocusIntention('Test the mechanism', '');
   assert.equal(loadFocusProductivityState().quickScratchpad, '');
   assert.equal(loadFocusProductivityState().sprintIntention, '');
 });

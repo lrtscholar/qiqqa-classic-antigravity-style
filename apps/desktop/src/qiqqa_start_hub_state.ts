@@ -90,6 +90,8 @@ export interface ResearchTodoItem {
   kanbanStatus?: string;
   /** The board's own priority label (e.g. "Critical"), kept while it agrees with `priority`. */
   notionPriority?: string;
+  /** Retry Quick Capture's board copy with the same row id after a partial save. */
+  quickCaptureBoardPending?: true;
 }
 
 export interface HomeHubPersistedState {
