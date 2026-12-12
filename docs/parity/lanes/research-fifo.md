@@ -14,3 +14,11 @@ Node 22 passed 57 serial tests across `knowledge_purge_drop`, `clip_stack_core`,
 Five targeted `Stack transfer` cases in `e2e/clipboard_knowledge.spec.ts` passed in Chrome on the Mateo profile using Vite development mode at `127.0.0.1:45797`. They exercised a private note and the local item-notes response after reload, actual drag gestures, canceled and refused queue entries, Writer undo and redo, saved Quick Word markers, split notes and a mixed-source board.
 
 The checks used synthetic data, an in-memory clipboard and a simulated local read request. This lane did not run a full typecheck, production build or native executable.
+
+## Round eight, queue format changes
+
+The Stack now keeps the text, format, separator and original clip sources of successful writes in the window that made them. It compares a paste event with those writes, allowing for Windows line endings. Format changes affect the next copy. A matching older paste still receives the original source checks. Only a successful insertion of the current queue item from a confirmed queue write can advance it. Canceling or changing the queue, editing the clip, undoing a deletion or copying a selection cannot turn another write into an automatic queue step.
+
+This is session memory only. No background clipboard reads, image payloads or additional persisted records are used. A bounded list covers up to 16 recent distinct outputs and one million text characters, always keeping the current write. An app restart, another window or an older clipboard history entry outside this list has no corresponding in-memory source snapshot.
+
+All 33 serial Node tests passed across `clip_stack_output`, `clip_stack_core`, `clip_stack_merge` and `vite_layers`. Three Chrome cases passed on the Mateo profile with the development server at `127.0.0.1:45797`. A foreign Obsidian copy stayed protected after switching to bullets. The next clip used bullets. Writer rejected the foreign source after switching to plain text and retained the local reference across undo, redo and reload. A stopped queue and a manual copy of the same clip preserved private note text without advancing. The clipboard was simulated and the local notes request returned no private commentary.

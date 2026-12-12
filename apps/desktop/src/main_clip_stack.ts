@@ -19,10 +19,8 @@ import {
   clipsToRows,
   clipCaptures,
   collectionClips,
-  formatClips,
   paperLabel,
   parseClipStackState,
-  queueCurrent,
   stepQueue,
   clipTimeFromEvent,
   clipTypeFromEvent,
@@ -37,8 +35,9 @@ import {
 import type { ClipStackCtx, ClipTarget } from './clip_stack_list';
 import { openClipPicker } from './clip_stack_picker';
 import { nativeSaveWarning } from './native_close';
-import { captureClip, commitClipStack, getClipStack, clipClosePending, subscribeClipStack, unsavedClips } from './clip_stack_store';
+import { captureClip, commitClipStack, getClipStack, latestClipStack, clipClosePending, subscribeClipStack, unsavedClips } from './clip_stack_store';
 import { copyQueueHead, renderClipStackPane } from './clip_stack_view';
+import { stackOutput, StackOutputs, type StackOutput } from './clip_stack_output';
 import { copyText, onTextCopied, type CopyOrigin } from './copy_text';
 import { readerCopies } from './reader_clip_events';
 import { openStudioModal } from './ui_modal';
@@ -258,10 +257,18 @@ function plural(n: number, w = 'clip'): string {
   return `${n} ${w}${n === 1 ? '' : 's'}`;
 }
 
-/** Puts the whole collection on the system clipboard (Collection Mode). */
-function collectionText(): string {
+const outputs = new StackOutputs();
+
+function collectionOutput() {
   const s = getClipStack();
-  return formatClips(collectionClips(s), s.format, s.separator);
+  return stackOutput(collectionClips(s), s);
+}
+
+function copyCollection(event: ClipboardEvent) {
+  const output = collectionOutput();
+  event.clipboardData!.setData('text/plain', output.text);
+  event.preventDefault();
+  outputs.begin(output)();
 }
 
 // A queued copy is saved on this device before its shared stack write.
@@ -299,12 +306,12 @@ function record(input: ClipInput, via: 'copy' | 'explicit' | 'event', at = Date.
 }
 
 function onCopyEvent(e: ClipboardEvent): void {
+  outputs.replaced();
   const reader = readerCopies.get(e);
   if (reader !== undefined) {
     readerCopies.delete(e);
     if (reader && automaticClipMode() === 'collection' && e.clipboardData) {
-      e.clipboardData.setData('text/plain', collectionText());
-      e.preventDefault();
+      copyCollection(e);
     }
     return;
   }
@@ -323,23 +330,23 @@ function onCopyEvent(e: ClipboardEvent): void {
   const got = record({ ...contextAt(sel.node ?? target), text }, 'copy');
   // A refused copy keeps its normal clipboard text rather than being replaced by the collection.
   if (got === 'queued' && mode === 'collection' && e.clipboardData) {
-    e.clipboardData.setData('text/plain', collectionText());
-    e.preventDefault();
+    copyCollection(e);
   }
 }
 
 function onProgrammaticCopy(text: string, origin: CopyOrigin): void {
   if (origin === 'internal') return;
+  outputs.replaced();
   const mode = automaticClipMode();
   if (!mode) return;
   if (origin === 'reader-captured') {
-    if (mode === 'collection') void writeInternal(collectionText());
+    if (mode === 'collection') void writeInternal(collectionOutput());
     return;
   }
   const ctx = contextAt(document.activeElement);
   if (looksLikeCitation(text)) ctx.contentType = 'citation';
   const got = record({ ...ctx, text }, 'copy');
-  if (got === 'queued' && mode === 'collection') void writeInternal(collectionText());
+  if (got === 'queued' && mode === 'collection') void writeInternal(collectionOutput());
 }
 
 type ReaderClipDetail = { [K in keyof FolioClipDetail]?: unknown };
@@ -422,37 +429,34 @@ export function addSelectionToClipStackNow(): void {
   record({ ...contextAt(sel.node), text: sel.text }, 'explicit');
 }
 
-async function writeInternal(text: string): Promise<boolean> {
-  const res = await copyText(text, undefined, 'internal');
+async function writeInternal(output: StackOutput): Promise<boolean> {
+  const accepted = outputs.begin(output);
+  const res = await copyText(output.text, undefined, 'internal');
+  if (res.ok) accepted();
   if (!res.ok) setToast(`Could not copy to the clipboard: ${res.error}`);
   return res.ok;
 }
 
-/** Identify an exact queued paste before the large-paste shortcut runs. At
+/** Identify a Stack write before the large-paste shortcut runs. At
  * the end of bubbling, respect cancellations and the actual destination. */
 function onPasteEvent(e: ClipboardEvent): void {
   if (e.defaultPrevented || !e.cancelable || !(e.target instanceof Element)) return;
-  const s = getClipStack();
-  const head = queueCurrent(s);
-  if (!head || !s.queue) return;
-  const pasted = e.clipboardData?.getData('text/plain') ?? '';
-  const lines = (text: string) => text.replace(/\r\n?/g, '\n');
-  const formatted = formatClips([head], s.format, s.separator);
-  if (!formatted || lines(pasted) !== lines(formatted)) return;
+  const output = outputs.match(e.clipboardData?.getData('text/plain') ?? '');
+  if (!output) return;
   const target = editableOf(e.target);
   if (!target) return;
   pendingStackPastes.set(e, () => {
     if (e.defaultPrevented) return;
     e.preventDefault();
-    const captured = clipCaptures([head], s.format, formatted, s.separator);
-    if (insertIntoField(formatted, captured, [head], { target, inputType: 'insertFromPaste' }) !== true) return;
-    const current = getClipStack();
-    // A second paste or a manual jump may have advanced the queue already.
-    if (JSON.stringify(current.queue) !== JSON.stringify(s.queue) || queueCurrent(current)?.id !== head.id) return;
+    const { clips, format, text, separator } = output;
+    const captured = clipCaptures(clips, format, text, separator);
+    if (insertIntoField(text, captured, clips, { target, inputType: 'insertFromPaste' }) !== true) return;
+    const current = latestClipStack();
+    if (!outputs.mayAdvance(output, current)) return;
     const next = stepQueue(current, 1);
     void commitClipStack(next, undefined, current).then((saved) => {
       const latest = getClipStack();
-      if (!saved || JSON.stringify(latest.queue) !== JSON.stringify(next.queue)) return;
+      if (!saved || !outputs.isCurrent(output) || JSON.stringify(latest.queue) !== JSON.stringify(next.queue)) return;
       if (latest.queue) void copyQueueHead(clipCtx(), latest);
       else setToast('Paste queue finished: every clip has been pasted.');
     });
@@ -701,8 +705,8 @@ function clipCtx(): ClipStackCtx {
       shell.openDocInReader(docId, (location && location.page) || page || undefined);
       if (location?.rect) flashProvenanceRect({ ...location, pdfId }, libraryId);
     },
-    copy: async (text, success) => {
-      const ok = await writeInternal(text);
+    copy: async (output, success) => {
+      const ok = await writeInternal(output);
       if (ok && success) setToast(success);
       return ok;
     },
@@ -744,8 +748,10 @@ export function installClipStackCapture(): void {
     showedPending = waiting > 0;
   };
   subscribeClipStack(checkRecovery);
+  subscribeClipStack((next) => outputs.observe(next));
   checkRecovery();
   document.addEventListener('copy', onCopyEvent);
+  document.addEventListener('cut', () => outputs.replaced());
   window.addEventListener('paste', onPasteEvent, true);
   window.addEventListener('paste', (event) => pendingStackPastes.get(event)?.());
   window.addEventListener('dragover', onClipDrag);
