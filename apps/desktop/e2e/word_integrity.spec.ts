@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import type { Page } from '@playwright/test';
 import { buildZip, readZip } from '../src/ooxml_zip';
-import { boot, clickToolbarButton, expect, runPaletteAction, test } from './fixtures';
+import { audit, boot, clickToolbarButton, expect, expectAccessible, runPaletteAction, test } from './fixtures';
 
 const word = 'folio_word_doc_v8:default';
 const office = 'folio_office_stats_lab_v1:default';
@@ -9,6 +9,7 @@ const key = 'ye2022stochastic';
 const marker = '[@' + key + ']';
 const other = '[@ahrens2022smart]';
 const draft = (page: Page) => page.evaluate((k) => JSON.parse(localStorage.getItem(k) ?? '{}'), word);
+const savedText = (page: Page, i = 0) => expect.poll(async () => (await draft(page)).blocks?.[i]?.text);
 const field = (page: Page) => page.locator('[data-wblock="0"]').first();
 
 test.beforeEach(async ({ context }) => {
@@ -39,6 +40,25 @@ async function download(page: Page, button = '[data-wact=save-docx]') {
   return new TextDecoder().decode((await readZip(file)).get('word/document.xml'));
 }
 
+function documentFile(texts: string[]) {
+  const data = '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>' +
+    texts.map((text) => '<w:p><w:r><w:t>' + text + '</w:t></w:r></w:p>').join('') + '</w:body></w:document>';
+  return { name: 'Research.docx', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    buffer: Buffer.from(buildZip([{ name: 'word/document.xml', data }])) };
+}
+
+async function openWord(page: Page, texts: string[], match: boolean) {
+  await runPaletteAction(page, 'Open Built-In Word');
+  const picker = page.waitForEvent('filechooser');
+  await page.locator('[data-wact=open-docx]').click();
+  await (await picker).setFiles(documentFile(texts));
+  if (match) await page.locator('[data-ww-resolve]').check();
+  else await expect(page.locator('[data-ww-resolve]')).not.toBeChecked();
+  await page.locator('[data-ww-replace]').click();
+  await expect(field(page)).toHaveValue(texts[0]);
+  await savedText(page).toBe(texts[0]);
+}
+
 async function review(page: Page) {
   const edit = page.locator('[data-ww-edit="0"]').first();
   if (!await edit.isVisible()) await page.locator('[data-ww-toggle]').first().click();
@@ -52,16 +72,22 @@ async function sendToWriter(page: Page) {
   await expect(page.locator('#aos-w-body-ta')).toBeVisible();
 }
 
-async function rename(page: Page, reuse = false) {
+async function changeKey(page: Page, id: string, value: string) {
   await runPaletteAction(page, 'Open Active Research Library');
-  await page.locator('[data-cat-id="doc-fsrs"]').first().click();
+  await page.locator('[data-cat-id="' + id + '"]').first().click();
   const properties = page.locator('[data-dm-tab=properties]');
   if (!await properties.isVisible()) await page.getByTitle(/^Expand Document Inspector/).first().click();
   await properties.click();
   const input = page.locator('#dm-bib-key');
-  await input.fill('Changed2025');
+  await input.fill(value);
   await input.blur();
+  await expect(input).toHaveValue(value);
+}
+
+async function rename(page: Page, reuse = false) {
+  await changeKey(page, 'doc-fsrs', 'Changed2025');
   if (reuse) {
+    const input = page.locator('#dm-bib-key');
     await page.locator('[data-cat-id="doc-asreview"]').first().click();
     await input.fill(key);
     await input.blur();
@@ -73,14 +99,14 @@ async function locatedInCite(page: Page) {
   await start(page);
   await runPaletteAction(page, 'Open Built-In Word');
   await field(page).fill('Before.');
-  await expect.poll(async () => (await draft(page)).blocks[0].text).toBe('Before.');
+  await savedText(page).toBe('Before.');
   await runPaletteAction(page, 'Open Qiqqa InCite Citation Manager');
   await clickToolbarButton(page, '#inc-style-menu');
   await page.getByText('IEEE Transactions ([1] Numeric)', { exact: true }).last().click();
   await page.locator('[data-inc-edit-cluster="doc-fsrs"]').first().click();
   await page.locator('#clus-loc-val').fill('7');
   await page.locator('#clus-apply-btn').click();
-  await expect.poll(async () => (await draft(page)).blocks[0].text).toContain(marker);
+  await savedText(page).toContain(marker);
   await runPaletteAction(page, 'Open Built-In Word');
   await expect(field(page)).toHaveValue('Before. [1, page 7] ' + marker);
 }
@@ -89,7 +115,7 @@ test('a revised paragraph cannot trade a saved InCite source for the new owner o
   await locatedInCite(page);
   const wrapped = '“' + await field(page).inputValue() + '”';
   await field(page).fill(wrapped);
-  await expect.poll(async () => (await draft(page)).blocks[0].text).toBe(wrapped);
+  await savedText(page).toBe(wrapped);
   await rename(page, true);
   await runPaletteAction(page, 'Open Built-In Word');
   await expect(field(page)).toHaveValue(wrapped);
@@ -99,14 +125,14 @@ test('a revised paragraph cannot trade a saved InCite source for the new owner o
   const revised = 'Revised. [1, page 8] ' + marker + ' next.';
   await field(page).press('Control+a');
   await page.keyboard.insertText(revised);
-  await expect.poll(async () => (await draft(page)).blocks[0].text).toBe(revised);
+  await savedText(page).toBe(revised);
   expect((await draft(page)).blocks[0].formatted).toMatchObject([{
     damaged: true, docIds: ['doc-fsrs'], text: '[1, page 8] ' + marker,
   }]);
   await field(page).press('Control+z');
   await expect(field(page)).toHaveValue(wrapped.slice(1));
   await field(page).press('Control+y');
-  await expect.poll(async () => (await draft(page)).blocks[0].text).toBe(revised);
+  await savedText(page).toBe(revised);
   await expect(field(page)).toHaveValue(revised);
   await page.locator('[data-wact=toggle-num]').first().check();
   await page.locator('[data-wact=save-docx]').first().click();
@@ -130,7 +156,7 @@ test('review of a displaced label only replaces the explicitly confirmed text', 
   await locatedInCite(page);
   const text = 'Outcome (n=42) (edited) ' + marker + ' next.';
   await field(page).fill(text);
-  await expect.poll(async () => (await draft(page)).blocks[0].text).toBe(text);
+  await savedText(page).toBe(text);
   await page.reload();
   await expect(page.locator('#sp-btn-research').first()).toBeAttached();
   await runPaletteAction(page, 'Open Built-In Word');
@@ -154,18 +180,8 @@ test('review of a displaced label only replaces the explicitly confirmed text', 
 
 test('a matched DOCX placeholder keeps the saved paper when an inspector edit reassigns its key', async ({ page, pageErrors }) => {
   await start(page);
-  await runPaletteAction(page, 'Open Built-In Word');
   const text = 'Compare {' + key + '}.';
-  const buffer = Buffer.from(buildZip([{ name: 'word/document.xml', data:
-    '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>' +
-    '<w:p><w:r><w:t>' + text + '</w:t></w:r></w:p></w:body></w:document>' }]));
-  const picker = page.waitForEvent('filechooser');
-  await page.locator('[data-wact=open-docx]').click();
-  await (await picker).setFiles({ name: 'Research.docx', buffer,
-    mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' });
-  await page.locator('[data-ww-resolve]').check();
-  await page.locator('[data-ww-replace]').click();
-  await expect(field(page)).toHaveValue(text);
+  await openWord(page, [text], true);
   expect((await draft(page)).blocks[0].formatted?.[0]).toMatchObject({ docIds: ['doc-fsrs'], text: '{' + key + '}' });
   await rename(page, true);
   await runPaletteAction(page, 'Open Qiqqa InCite Citation Manager');
@@ -181,6 +197,155 @@ test('a matched DOCX placeholder keeps the saved paper when an inspector edit re
   const output = await download(page);
   expect(output).toContain('Stochastic Shortest Path');
   expect(output).not.toMatch(/Machine Learning Framework|van de Schoot/i);
+  expect(pageErrors).toEqual([]);
+});
+
+test('an ambiguous Word import still requires an explicit choice after the key becomes unique', async ({ page, pageErrors }) => {
+  await start(page);
+  await changeKey(page, 'doc-asreview', key);
+  const text = 'Compare ' + marker + '.';
+  const group = 'Related [@' + key + '; @ahrens2022smart].';
+  await openWord(page, [text, group], true);
+  const warnings = page.locator('[data-ww-warnings]');
+  await expect(warnings).toContainText('2 to check');
+  const saved = await draft(page);
+  expect(saved.blocks[0].formatted[0].docIds).toEqual(['']);
+  expect(saved.blocks[1].formatted[0].docIds).toEqual(['', 'doc-epub-book']);
+  await rename(page);
+  await runPaletteAction(page, 'Open Built-In Word');
+  await expect(warnings).toContainText('2 to check');
+  await page.locator('[data-wact=save-docx]').first().click();
+  await expect(page.locator('#status-toast')).toContainText('Check @' + key);
+  await warnings.click();
+  await page.locator('[data-ww-review]').first().click();
+  await expect(page.locator('#ww-review')).toContainText('No unique saved source');
+  await expect(page.locator('#ww-review')).toContainText('Machine Learning Framework');
+  await expect(page.locator('[data-ww-choice=original]')).toHaveCount(0);
+  expectAccessible(await audit(page), 'checking a previously ambiguous key');
+  await page.locator('[data-ww-choice=current]').click();
+  await expect(warnings).toContainText('1 to check');
+  await warnings.click();
+  await page.locator('[data-ww-review]').first().click();
+  await page.locator('[data-ww-choice=literal]').click();
+  await expect(warnings).toBeHidden();
+  const output = await download(page);
+  expect(output).toContain(group);
+  expect(output).toContain('Machine Learning Framework');
+  expect(output).not.toMatch(/Stochastic Shortest Path|How to Take Smart Notes/);
+  // Sample library metadata resets on reload. The accepted identity must
+  // still survive that change, and the second group must remain literal.
+  await page.reload();
+  await expect(page.locator('#sp-btn-research').first()).toBeAttached();
+  await runPaletteAction(page, 'Open Built-In Word');
+  expect((await draft(page)).blocks[0].formatted[0].docIds).toEqual(['doc-asreview']);
+  await expect(warnings).toContainText('1 to check');
+  expect(pageErrors).toEqual([]);
+});
+
+test('accepting a formerly ambiguous marker preserves adjacent page prose in the saved and downloaded draft',
+  async ({ page, pageErrors }) => {
+    await start(page);
+    await changeKey(page, 'doc-asreview', key);
+    const original = 'Author @' + key + ' (p. 7) in the appendix.';
+    await openWord(page, [original, 'Also {' + key + '} (p. 8) in the appendix.'], true);
+    await rename(page);
+    await runPaletteAction(page, 'Open Built-In Word');
+    const warnings = page.locator('[data-ww-warnings]');
+    for (const count of [2, 1]) {
+      await expect(warnings).toContainText(count + ' to check');
+      await warnings.click();
+      await page.locator('[data-ww-review]').first().click();
+      await expect(page.locator('#ww-review blockquote')).not.toContainText('(p.');
+      await page.locator('[data-ww-choice=current]').click();
+      await expect(page.locator('#ww-review')).toBeHidden();
+    }
+    await expect(warnings).toBeHidden();
+    await savedText(page).toBe(original);
+    await savedText(page, 1).toBe('Also [ @' + key + ' ] (p. 8) in the appendix.');
+    await page.locator('[data-wact=toggle-num]').first().check();
+    const output = await download(page);
+    expect(output).toContain('Author [1] (p. 7) in the appendix.');
+    expect(output).toContain('Also [1] (p. 8) in the appendix.');
+    expect(output).toContain('Machine Learning Framework');
+    expect(output).not.toContain('Stochastic Shortest Path');
+    expect(pageErrors).toEqual([]);
+  });
+
+test('Writer matches real citations beyond imported paragraph quotes and leaves the example in both DOCX files',
+  async ({ page, pageErrors }) => {
+    await start(page);
+    await runPaletteAction(page, 'Writer Pro');
+    const lines = ['Instructions said “Use the abbreviation', marker + ' in the text.” Then cite ' + other + '.'];
+    await page.locator('#aos-w-docx-in').setInputFiles(documentFile(lines));
+    const body = page.locator('#aos-w-body-ta');
+    await expect(body).toHaveValue(lines.join('\n\n'));
+    await body.press('Control+a');
+    await page.locator('#aos-w-match-docx').click();
+    await expect(page.locator('#status-toast')).toContainText('Matched 1 imported citation.');
+    const source = await page.evaluate((k) => JSON.parse(localStorage.getItem(k)!).writer.bindings, office);
+    expect(source).toMatchObject([{ docId: 'doc-epub-book' }]);
+    const writer = await download(page, '[data-wexp=docx]');
+    await page.locator('#aos-w-push-word').click();
+    await expect(page.locator('[data-ww-count]').first()).toContainText('1 source');
+    const quick = await download(page);
+    for (const output of [writer, quick]) {
+      expect(output).toContain(marker);
+      expect(output).toContain('How to Take Smart Notes');
+      expect(output).not.toContain('Stochastic Shortest Path');
+    }
+    expect(pageErrors).toEqual([]);
+  });
+
+test('Inspector rename preserves unmatched external TeX lists throughout save and download', async ({ page, pageErrors }) => {
+  await start(page);
+  const lines = ['Methods \\cite{' + key + ',ahrens2022smart}.', 'Appendix ' + marker];
+  await openWord(page, lines, false);
+  await rename(page);
+  await runPaletteAction(page, 'Open Built-In Word');
+  await expect(field(page)).toHaveValue(lines[0]);
+  await savedText(page).toBe(lines[0]);
+  await savedText(page, 1).toBe(lines[1]);
+  const output = await download(page);
+  for (const line of lines) expect(output).toContain(line);
+  expect(output).not.toMatch(/Changed2025|References/);
+  expect(pageErrors).toEqual([]);
+});
+
+test('a verbatim environment spans imported blocks through InCite, Inspector and DOCX download', async ({ page, pageErrors }) => {
+  await start(page);
+  const lines = ['\\begin{verbatim}', 'Example {' + key + '} and ' + marker, '\\cite{' + key + ',ahrens2022smart}',
+    '\\end{verbatim}', 'Then cite ' + other + '.'];
+  await openWord(page, lines, true);
+  await expect(page.locator('[data-ww-count]')).toContainText('1 source');
+  expect(await download(page)).toContain(lines[1]);
+  await runPaletteAction(page, 'Open Qiqqa InCite Citation Manager');
+  await clickToolbarButton(page, '#inc-reformat');
+  await expect(page.locator('#status-toast')).toContainText('No changes.');
+  await rename(page);
+  await runPaletteAction(page, 'Open Built-In Word');
+  await page.locator('[data-wact=toggle-num]').first().check();
+  const output = await download(page);
+  for (const line of lines.slice(0, 4)) expect(output).toContain(line);
+  expect(output).toContain('Then cite [1].');
+  expect(output).not.toMatch(/Changed2025|Stochastic Shortest Path/);
+  expect(pageErrors).toEqual([]);
+});
+
+test('inline verbatim quotes and options preserve neighboring citations and standalone placeholders', async ({ page, pageErrors }) => {
+  await start(page);
+  const tag = '{' + key + '}';
+  const example = '\\Verb[showspaces=true]|' + tag + '|, \\texttt ' + tag;
+  await openWord(page, ['Read \\verb|"| before ' + marker + ' and \\verb|"|, then ' + other + '.', example + ' and ' + tag + '.'], true);
+  await expect(page.locator('[data-ww-count]')).toContainText('2 sources');
+  await page.locator('[data-wact=toggle-num]').first().check();
+  const output = await download(page);
+  expect(output).toContain(' before [1] and ');
+  expect(output).toContain('then [2].');
+  await runPaletteAction(page, 'Open Qiqqa InCite Citation Manager');
+  await clickToolbarButton(page, '#inc-reformat');
+  await savedText(page, 1).toContain(marker + '.');
+  expect((await draft(page)).blocks[1].text).toContain(example + ' and ');
+  expect((await draft(page)).blocks[1].formatted).toHaveLength(1);
   expect(pageErrors).toEqual([]);
 });
 
@@ -232,7 +397,8 @@ for (const target of ['direct', 'project', 'picker']) test('a bulleted clip expo
     expect(pageErrors).toEqual([]);
   });
 
-test('temporarily quoting a linked project citation keeps its paper through Writer and a later Quick Word revision',
+for (const multiline of [false, true]) test('temporarily quoting a linked project citation keeps its paper through Writer and Quick Word in ' +
+  (multiline ? 'two paragraphs' : 'one paragraph'),
   async ({ page, pageErrors }) => {
     await start(page);
     await runPaletteAction(page, 'Research Studio · Project draft');
@@ -242,7 +408,7 @@ test('temporarily quoting a linked project citation keeps its paper through Writ
     await page.locator('[data-rw-preview]').click();
     await expect(page.locator('.rs-writing-preview [data-rw-open]')).toHaveCount(1);
     await page.locator('[data-rw-edit]').click();
-    const quoted = '“' + prior + '”';
+    const quoted = '“' + (multiline ? prior.replace('Before. ', 'Before.\n') : prior) + '”';
     await editor.fill(quoted);
     await page.locator('[data-rw-preview]').click();
     await expect(page.locator('.rs-writing-preview [data-rw-open]')).toHaveCount(0);
@@ -254,15 +420,28 @@ test('temporarily quoting a linked project citation keeps its paper through Writ
     await page.locator('#aos-w-push-word').click();
     await expect(page.locator('[data-ww-count]').first()).toContainText('0 sources');
     const paragraph = page.locator('[data-wblock]').last();
-    await expect(paragraph).toHaveValue(quoted);
+    await expect(paragraph).toHaveValue(quoted.split('\n').at(-1)!);
+    const origin = async () => (await draft(page)).blocks?.at(-1)?.formatted?.[0]?.source;
+    await expect.poll(origin).toMatchObject({ docId: 'doc-fsrs', page: 7 });
+    if (multiline) {
+      const opening = page.locator('[data-wblock]').nth(-2);
+      await expect(opening).toHaveValue('“Before.');
+      await opening.press('Control+Home');
+      await opening.press('Delete');
+      await expect(page.locator('[data-ww-warnings]')).toContainText('1 to check');
+    }
     await paragraph.fill('Revised. ' + marker + ' (p. 8) next.');
+    await expect.poll(async () => (await draft(page)).blocks?.at(-1)?.text).toBe('Revised. ' + marker + ' (p. 8) next.');
     await expect(page.locator('[data-ww-warnings]')).toContainText('1 to check');
+    await page.locator('[data-wact=save-docx]').first().click();
+    await expect(page.locator('#status-toast')).toContainText('Check @' + key);
     await page.locator('[data-ww-warnings]').click();
     await page.locator('[data-ww-review]').first().click();
     await expect(page.locator('#ww-review')).toContainText('Stochastic Shortest Path');
     await expect(page.locator('#ww-review')).toContainText('Machine Learning Framework');
     await expect(page.locator('[data-ww-locator]')).toHaveValue('8');
     await page.locator('[data-ww-choice=original]').click();
+    await expect.poll(origin).toMatchObject({ docId: 'doc-fsrs', page: 8 });
     const output = await download(page);
     expect(output).toContain('Stochastic Shortest Path');
     expect(output).not.toContain('Machine Learning Framework');

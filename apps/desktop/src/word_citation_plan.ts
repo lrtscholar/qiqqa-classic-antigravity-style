@@ -1,9 +1,9 @@
 // The editor knows which text came from a source. Build exact UTF-16 ranges
 // here, before those origins disappear in the Rust WordDocumentModel.
 import type { DocRecord, WordBlockDto, WordDocumentModelDto } from './bridge';
-import { locatorValue, writingInlineParts, writingLines, writingLiterals, writingQuotes, WRITER_KEY } from './writing_citations';
+import { locatorValue, texCitationCalls, writingInlineParts, writingLines, writingProtection, WRITER_KEY } from './writing_citations';
 import { isChapterSource } from './source_metadata';
-import { overlaps, sliceCaptures, verifiedCaptures, wordMarkerTokens, type TextRange, type WordCluster } from './writing_ranges';
+import { compactCaptures, overlaps, sliceCaptures, verifiedCaptures, wordMarkerTokens, type TextRange, type WordCluster } from './writing_ranges';
 
 export interface WordCitationSpan extends TextRange {
   block: number;
@@ -50,8 +50,9 @@ function wordProse(block: WordBlockDto) {
   return result + text.slice(cursor);
 }
 
-/** A quotation may span several imported Word paragraphs. Pair its marks
- * only once and slice back into block-relative offsets for all consumers. */
+/** Quotations and verbatim environments can span Word paragraphs. Parse
+ * once and slice the protection back to block offsets. Only a true outer
+ * command start can authorize a TeX rename, never a clipped continuation. */
 export function wordContexts(blocks: WordBlockDto[]) {
   const texts = blocks.map(wordProse);
   const spans: TextRange[] = [];
@@ -64,19 +65,24 @@ export function wordContexts(blocks: WordBlockDto[]) {
     at += text.length + 2;
     return { start, text, captures };
   });
-  const quotes = writingQuotes(texts.join('\n\n'), spans);
+  const body = texts.join('\n\n');
+  const { quotes, commands, literals, opaque, lines } = writingProtection(body, spans);
+  const code = lines.flatMap(({ code, raw, start }) => code && raw ? [{ start, text: raw }] : []);
+  const protectedText = code.length ? compactCaptures(body, [...opaque, ...code].sort((a, b) => a.start - b.start)) : opaque;
+  const commandStarts = new Set(commands.map((c) => c.start));
   return contexts.map(({ start, text, captures }) => ({
-    text, captures, quotes: sliceCaptures(quotes, start, start + text.length),
+    start, text, captures, commandStarts, quotes: sliceCaptures(quotes, start, start + text.length),
+    opaque: sliceCaptures(protectedText, start, start + text.length),
+    literals: sliceCaptures(literals, start, start + text.length),
   }));
 }
 
 function candidates(block: WordBlockDto, placeholders: boolean, context = wordContexts([block])[0]) {
   if (block.kind === 'quote' || block.kind === 'table' || block.generatedList) return [];
   const body = block.text;
-  const { text, captures: captured, quotes } = context;
+  const { text, opaque: captured, literals } = context;
   const inspectPlaceholders = placeholders || Array.isArray(block.formatted) && block.formatted.some((r) => r?.markerOnly);
   const lines = writingLines(text, captured);
-  const literals = writingLiterals(text, captured, lines, quotes);
   const frozen: TextRange[] = [...captured, ...literals];
   const hits: WordSite[] = [];
   for (const { raw, syntax, start, code } of lines) {
@@ -161,7 +167,9 @@ export function importedCitationRanges(block: WordBlockDto): TextRange[] {
   // Scan spellings independently of the Markdown lexer. Removing an external
   // quotation mark, escape, code fence or URL prefix must not opt into matching.
   const marker = /\[[ \t]*@[A-Za-z0-9_:-]+(?:[ \t]*[,;][ \t]*@[A-Za-z0-9_:-]+)*[ \t]*\]|\{@?[A-Za-z0-9_:-]+\}|@[A-Za-z0-9_:-]+/g;
-  return Array.from(block.text.matchAll(marker), (match) => ({ start: match.index!, text: match[0] }));
+  const ranges = Array.from(block.text.matchAll(marker), (match) => ({ start: match.index!, text: match[0] }));
+  const commands = Array.from(texCitationCalls(block.text), ({ start, text }) => ({ start, text }));
+  return commands.length ? compactCaptures(block.text, [...ranges, ...commands].sort((a, b) => a.start - b.start)) : ranges;
 }
 
 /** Persist the document ids at the point of matching. The next opening of a
@@ -173,21 +181,19 @@ export function pinWordReferences(model: WordDocumentModelDto, library: DocRecor
     if (block.formatted !== undefined && !Array.isArray(block.formatted)) continue;
     for (const site of candidates(block, true, contexts[i])) {
       if (site.kind === 'generated' || site.owners?.every((id) => id !== undefined)) continue;
-      const ids = site.keys.map((key) => byKey.get(key.toLowerCase())?.id);
-      if (site.kind === 'placeholder') {
-        // Matching stores the identity now, while conversion remains an
-        // explicit InCite action. An ambiguous key cannot gain an owner
-        // silently just because the library changes after matching.
-        (block.formatted ??= []).push({ start: site.start, text: site.text, keys: site.keys,
-          docIds: [ids[0] ?? ''], markerOnly: true });
-        continue;
-      }
-      if (!site.owners?.some((id) => id !== undefined) && ids.every((id): id is string => !!id)) {
+      // An empty ID is an explicit unresolved owner. Unlike an absent pin,
+      // it cannot be filled in automatically when the collision disappears.
+      // Leave incomplete bare keys alone while the author is typing.
+      const ids = site.keys.map((key) => {
+        const doc = byKey.get(key.toLowerCase());
+        return doc === undefined && site.kind === 'author' && !site.text.startsWith('[') ? undefined : doc?.id ?? '';
+      });
+      if (!site.owners?.some((id) => id !== undefined) && ids.every((id): id is string => id !== undefined)) {
         (block.formatted ??= []).push({ start: site.start, text: site.text, keys: site.keys, docIds: ids, markerOnly: true });
       } else {
         for (const [i, token] of wordMarkerTokens(site).entries()) {
           const id = ids[i];
-          if (id && site.owners?.[i] === undefined) (block.formatted ??= []).push({ ...token, docIds: [id] });
+          if (id !== undefined && site.owners?.[i] === undefined) (block.formatted ??= []).push({ ...token, docIds: [id] });
         }
       }
     }
@@ -220,8 +226,8 @@ export function canFormatWordReference(block: WordBlockDto, start: number, text:
   return candidates(block, false, context).some((site) => site.kind === 'generated' && site.start === start && site.text === text && !site.damaged);
 }
 
-export function insideWordReference(block: WordBlockDto, offset: number) {
-  return candidates(block, false).some((site) => site.start < offset && offset < site.start + site.text.length);
+export function insideWordReference(block: WordBlockDto, offset: number, context?: ReturnType<typeof wordContexts>[number]) {
+  return candidates(block, false, context).some((site) => site.start < offset && offset < site.start + site.text.length);
 }
 
 /** Resolve unambiguous keys in first-use order. The library sort is irrelevant. */

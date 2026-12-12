@@ -18,8 +18,8 @@ import { checkedWriter } from './writing_bindings';
 import { changeRange } from './writing_changes';
 import { countWords as countWordsShared, proseWithMathLabels } from './submission_desk_core';
 import { doiUrl } from './doi_url';
-import { locatedLabel, locatorText, WRITER_KEY, writingCitationGroups, writingCitations, writingInlineParts, writingLines, writingLiterals } from './writing_citations';
-import { exportPassages, verifiedCaptures, type TextRange } from './writing_ranges';
+import { locatedLabel, locatorText, WRITER_KEY, writingCitationGroups, writingCitations, writingInlineParts, writingLines, writingProtection } from './writing_citations';
+import { exportPassages, type TextRange } from './writing_ranges';
 
 // ============================================================================
 // Academic Writer Pro: Templates, Phrasebank, Citations, Diagnostics & Exports
@@ -435,10 +435,8 @@ export function renderRichScholarlyMarkdown(
   captured?: TextRange[],
   abstractCaptured?: TextRange[],
 ): { abstractHtml: SafeHtml; bodyHtml: string; referencesHtml: string; orderedEntries: ResolvedBibEntry[] } {
-  const protectedText = verifiedCaptures(md, captured);
-  const protectedAbstract = verifiedCaptures(abstractText, abstractCaptured);
-  const quotes = writingLiterals(md, protectedText);
-  const abstractQuotes = writingLiterals(abstractText, protectedAbstract);
+  const { opaque: protectedText, literals: quotes, lines } = writingProtection(md, captured);
+  const { opaque: protectedAbstract, literals: abstractQuotes, lines: abstractLines } = writingProtection(abstractText, abstractCaptured);
   const { entries: orderedEntries, order: orderMap } = writerReferenceOrder(md, docs, abstractText, protectedText, protectedAbstract);
   const numbered = orderedEntries.slice();
   if (style === 'apa7' || style === 'amj' || style === 'chicago' || style === 'harvard') {
@@ -491,7 +489,7 @@ export function renderRichScholarlyMarkdown(
 
   // Handle display math blocks $$...$$
   const outBlocks: string[] = [];
-  for (const { raw: line, syntax, code, start } of writingLines(md, protectedText)) {
+  for (const { raw: line, syntax, code, start } of lines) {
     if (code === 'fence') continue;
     if (code === 'content') {
       outBlocks.push(safeHtml`<pre><code>${line}</code></pre>`.toString());
@@ -527,7 +525,7 @@ export function renderRichScholarlyMarkdown(
           )
           .join('');
 
-  const abstractHtml = safeHtml`${writingLines(abstractText, protectedAbstract).map(({ raw, code, start }, i) => safeHtml`${i > 0 && safeHtml`<br>`}${
+  const abstractHtml = safeHtml`${abstractLines.map(({ raw, code, start }, i) => safeHtml`${i > 0 && safeHtml`<br>`}${
     code === 'fence' ? '' : code ? safeHtml`<code>${raw}</code>` : formatLineInline(raw, start, true)}`)}`;
   return { abstractHtml, bodyHtml: outBlocks.join('\n'), referencesHtml, orderedEntries };
 }

@@ -13,7 +13,7 @@ import { renameLiteratureKey } from './literature_source';
 import type { VaultNote } from './knowledge_types';
 import type { WordDocumentModelDto } from './bridge';
 import { matrixLibraryKey, officeLibraryKey } from './studio_vault_core';
-import { commandArguments, WRITER_KEY, writingInlineParts, writingLines, writingQuotes } from './writing_citations';
+import { texCitationCalls, WRITER_KEY, writingInlineParts, writingLines, writingProtection } from './writing_citations';
 import { wordContexts } from './word_citation_plan';
 import { bindingIndex, renamedBindings } from './writing_bindings';
 import { rebaseComments, rebaseTrackedChanges, type TextEdit } from './writing_changes';
@@ -261,10 +261,10 @@ export function rewriteCitationBatch(
   const byStart = bindingIndex(bindings);
   if (!renames.size) return { text, count: 0 };
   const spans = verifiedCaptures(text, captures);
-  const quotes = context?.quotes ?? writingQuotes(text, spans);
-  const lines = writingLines(context?.text ?? text, spans);
-  const commands = commandArguments(context?.text ?? text, spans, quotes, lines);
-  const protectedText = [...spans, ...quotes];
+  const syntax = context ?? writingProtection(text, spans);
+  const lines = 'lines' in syntax ? syntax.lines : writingLines(syntax.text, syntax.opaque);
+  const commandStarts = 'commandStarts' in syntax ? syntax.commandStarts : new Set(syntax.commands.map((c) => c.start));
+  const protectedText = [...spans, ...syntax.quotes];
   let out = '';
   let cursor = 0;
   let count = 0;
@@ -272,8 +272,7 @@ export function rewriteCitationBatch(
     // Authored @ tokens have already passed the inline quote, capture,
     // link and code checks. A quote mark inside code must not suppress
     // a reference outside it. LaTeX arguments need a separate check.
-    if (command !== undefined && overlaps(protectedText, start, end)) return;
-    if (commands.some((arg) => arg.start !== command && arg.start < end && arg.start + arg.text.length > start)) return;
+    if (command !== undefined && (!commandStarts.has((context?.start ?? 0) + command) || overlaps(protectedText, start, end))) return;
     const key = text.slice(start, end);
     const change = renames.get(key.toLowerCase());
     if (!change || key === change.to) return;
@@ -290,9 +289,9 @@ export function rewriteCitationBatch(
     cursor = end;
     count++;
   }
-  for (const { raw, syntax, start, code } of lines) {
-    if (code || /^\s*>/.test(syntax) || !(raw.includes('@') || raw.includes('\\'))) continue;
-    for (const part of writingInlineParts(raw, start, spans, quotes)) {
+  for (const { raw, syntax: line, start, code } of lines) {
+    if (code || /^\s*>/.test(line) || !(raw.includes('@') || raw.includes('\\'))) continue;
+    for (const part of writingInlineParts(raw, start, syntax.opaque, syntax.literals)) {
       if (part.kind === 'citation') {
         for (const token of part.citations ?? []) {
           if (token.supported) change(token.start + 1, token.end);
@@ -300,12 +299,12 @@ export function rewriteCitationBatch(
       } else if (part.kind === 'text' && part.text.includes('\\')) {
         // Allow explicit LaTeX citation commands in manuscripts, never an
         // arbitrary JSON string, command argument, e-mail or linked filename.
-        for (const m of part.text.matchAll(/\\(?:cite[a-zA-Z]*|parencite|textcite|autocite)(?:\[[^\]]*\])*\{([^{}]+)\}/g)) {
+        for (const m of texCitationCalls(part.text)) {
           // Optional arguments may contain their own braces.
-          const offset = part.start + m.index! + m[0].length - m[1].length - 1;
-          for (const item of m[1].matchAll(/[^,]+/g)) {
+          const offset = part.start + m.start + m.text.length - m.keys.length - 1;
+          for (const item of m.keys.matchAll(/[^,]+/g)) {
             const at = offset + item.index! + item[0].search(/\S/);
-            change(at, at + item[0].trim().length, part.start + m.index!);
+            change(at, at + item[0].trim().length, part.start + m.start);
           }
         }
       }

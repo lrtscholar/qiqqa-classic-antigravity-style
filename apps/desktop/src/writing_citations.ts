@@ -1,4 +1,4 @@
-// One pass over the source, before formatting or injecting metadata. Keep absolute UTF-16
+// Parse the source before formatting or injecting metadata. Keep absolute UTF-16
 // offsets so diagnostics, one-key repairs, renames and exports agree with the textarea.
 import { compactCaptures, quotedText, sliceCaptures, verifiedCaptures, type TextRange } from './writing_ranges';
 export interface WritingCitation {
@@ -30,15 +30,25 @@ export interface WritingLine {
 
 export const WRITER_KEY = /^[A-Za-z0-9_:-]+$/;
 
+/** The same spellings that the Inspector can rename must be protected
+ * when an external Word document is imported without citation matching. */
+export function* texCitationCalls(text: string) {
+  for (const m of text.matchAll(/\\(?:cite[a-zA-Z]*|parencite|textcite|autocite)(?:\[[^\]]*\])*\{([^{}]+)\}/g)) {
+    yield { start: m.index!, text: m[0], keys: m[1] };
+  }
+}
+
 /** A standalone {key} is InCite syntax. TeX commands may separate any of
  * their arguments with spaces, comments or a soft break. Read balanced
  * groups in order, without interpreting arbitrary TeX or expanding macros. */
-export function commandArguments(body: string, captured?: TextRange[], quotes?: TextRange[], lines?: WritingLine[]): TextRange[] {
+function scanCommands(
+  body: string, captured: TextRange[] | undefined, quotes: TextRange[], lines: WritingLine[], verbatimOnly = false,
+): TextRange[] {
   if (!body.includes('\\')) return [];
   // A copied or quoted command name, code sample or URL cannot consume
   // an independently authored placeholder in the following prose.
-  const skip = [...(quotes ?? writingQuotes(body, captured, lines))];
-  for (const { raw, start, code } of lines ?? writingLines(body, captured)) {
+  const skip = [...quotes];
+  for (const { raw, start, code } of lines) {
     if (!raw.includes('\\')) continue;
     if (code) { skip.push({ start, text: raw }); continue; }
     for (const part of parseParts(raw, start, captured)) {
@@ -46,7 +56,7 @@ export function commandArguments(body: string, captured?: TextRange[], quotes?: 
     }
   }
   skip.sort((a, b) => a.start - b.start);
-  let cursor = 0;
+  let cursor = 0, verbatimEnd = 0;
   const ranges: TextRange[] = [];
   const command = /\\(?:([A-Za-z@]+)\*?|[\s\S])/g;
   function skipSpace(at: number) {
@@ -66,23 +76,29 @@ export function commandArguments(body: string, captured?: TextRange[], quotes?: 
   }
   for (let m = command.exec(body); m; m = command.exec(body)) {
     if (!m[1]) continue; // Includes an escaped backslash.
-    while (cursor < skip.length && skip[cursor].start + skip[cursor].text.length <= m.index) cursor++;
+    if (verbatimOnly && !/^(?:[vV]erb|begin|lstinline|mintinline)$/.test(m[1])) continue;
+    // A backtick or dollar inside a previous verbatim body cannot start
+    // a Markdown span that hides a later command.
+    while (cursor < skip.length && (skip[cursor].start < verbatimEnd || skip[cursor].start + skip[cursor].text.length <= m.index)) cursor++;
     if (cursor < skip.length && skip[cursor].start < command.lastIndex) continue;
     const limit = /^(?:text(?:tt|it|bf|rm|sf|sc|sl|up|normal)|emph|url|label|ref|cite[pt]?|parencite|autocite|textcite|end|lstinline)$/.test(m[1])
       ? 1 : /^(?:href|frac|textcolor)$/.test(m[1]) ? 2 : Infinity;
     const verb = /^[vV]erb$/.test(m[1]);
-    let args = 0, pos = command.lastIndex;
+    let args = 0, pos = command.lastIndex, completeVerbatim = false;
     while (args < limit) {
       const start = verb ? pos : skipSpace(pos);
       const open = body[start];
       // TeX's inline verbatim form takes a delimiter selected by the
       // author. It must close on this line, even when the example contains
       // literal braces, backslashes or a command that takes more arguments.
-      if (open && !/\s/.test(open) && (verb ||
+      // FancyVerb's \Verb accepts options first. Lowercase \verb can
+      // instead use '[' as its actual delimiter.
+      const optional = m[1] === 'Verb' && open === '[';
+      if (open && !/\s/.test(open) && (verb && !optional ||
           (m[1] === 'lstinline' || m[1] === 'mintinline' && args === 1) && open !== '[' && open !== '{')) {
         pos = start + 1;
         while (pos < body.length && body[pos] !== open && !/[\r\n]/.test(body[pos])) pos++;
-        if (body[pos] === open) pos++;
+        if (body[pos] === open) { pos++; completeVerbatim = true; }
         break;
       }
       if (open !== '[' && open !== '{') break;
@@ -101,28 +117,66 @@ export function commandArguments(body: string, captured?: TextRange[], quotes?: 
         else if (token === close) closes.pop();
       }
       if (closes.length) break;
+      if (m[1] === 'lstinline' && args === 1 || m[1] === 'mintinline' && args === 2) {
+        completeVerbatim = true;
+        break;
+      }
       if (m[1] === 'begin' && args === 1) {
         const environment = body.slice(start, pos);
         if (/^\{(?:[vV]erbatim\*?|lstlisting|minted)\}$/.test(environment)) {
           const closing = '\\end' + environment;
           const finish = body.indexOf(closing, pos);
+          completeVerbatim = finish >= 0;
           pos = finish < 0 ? body.length : finish + closing.length;
           break;
         }
-        if (environment === '{document}') break;
+        if (verbatimOnly || environment === '{document}') break;
       }
     }
-    if (pos > command.lastIndex) ranges.push({ start: m.index, text: body.slice(m.index, pos) });
+    if (pos > command.lastIndex && (!verbatimOnly || completeVerbatim)) {
+      ranges.push({ start: m.index, text: body.slice(m.index, pos) });
+    }
+    if (completeVerbatim) verbatimEnd = pos;
     command.lastIndex = pos;
   }
   return ranges;
 }
 
+/** Pair prose quotes only after masking complete verbatim examples. A
+ * quoted command name with no body cannot eat the closing quotation mark.
+ * Keep the outer command positions so a nested \cite cannot claim a rename. */
+export function writingProtection(body: string, captured?: TextRange[], lines = writingLines(body, captured), paired?: TextRange[]) {
+  let opaque = verifiedCaptures(body, captured);
+  let verbatim: TextRange[] = [];
+  if (/\\(?:[vV]erb|begin|lstinline|mintinline)/.test(body)) {
+    // “\begin{verbatim}” and “\end{verbatim}” can themselves be examples.
+    // Do not turn the prose between two quoted names into a code sample.
+    const names = quoteRanges(body, opaque, lines).filter((q) => /\\(?:begin\s*\{[^}\r\n]+\}|[vV]erb\*?)[ \t]*.$/u.test(q.text));
+    verbatim = scanCommands(body, opaque, names, lines, true);
+    if (verbatim.length) {
+      opaque = compactCaptures(body, [...opaque, ...verbatim].sort((a, b) => a.start - b.start));
+      // A Markdown fence in a verbatim example has no effect on later lines.
+      lines = writingLines(body, opaque);
+    }
+  }
+  const quotes = paired ?? quoteRanges(body, opaque, lines);
+  const outer = scanCommands(body, opaque, quotes, lines);
+  const commands = verbatim.length ? outer.concat(verbatim).sort((a, b) => a.start - b.start) : outer;
+  const literals = commands.length ? compactCaptures(body, [...quotes, ...commands].sort((a, b) => a.start - b.start)) : quotes;
+  return { quotes, commands, literals, opaque, lines };
+}
+
+export function writingQuotes(body: string, captured?: TextRange[], lines?: WritingLine[]) {
+  return writingProtection(body, captured, lines).quotes;
+}
+
+export function commandArguments(body: string, captured?: TextRange[], quotes?: TextRange[], lines?: WritingLine[]) {
+  return writingProtection(body, captured, lines, quotes).commands;
+}
+
 /** Use the same literal spans for the source list, preview and export. */
 export function writingLiterals(body: string, captured?: TextRange[], lines?: WritingLine[], quotes?: TextRange[]) {
-  quotes ??= writingQuotes(body, captured, lines);
-  const commands = commandArguments(body, captured, quotes, lines);
-  return commands.length ? compactCaptures(body, [...quotes, ...commands].sort((a, b) => a.start - b.start)) : quotes;
+  return writingProtection(body, captured, lines, quotes).literals;
 }
 
 /** Parse the end of one authored citation. Studio appends a parenthetical
@@ -227,18 +281,17 @@ function atBoundary(raw: string, at: number): boolean {
 /** Pair quotation marks before splitting a manuscript into renderable lines.
  * Quotes inside copied passages, code, links and math belong to those parts.
  * Keep original offsets including CRLF and UTF-16 surrogate pairs. */
-export function writingQuotes(markdown: string, captured?: TextRange[], lines?: WritingLine[]): TextRange[] {
+function quoteRanges(markdown: string, captured: TextRange[], lines: WritingLine[]): TextRange[] {
   if (!/["'“‘«「『]/.test(markdown)) return [];
-  const spans = verifiedCaptures(markdown, captured);
   let source = '', cursor = 0;
   function mask(start: number, end: number) {
     source += markdown.slice(cursor, start) + ' '.repeat(end - start);
     cursor = end;
   }
-  for (const { raw, start, code } of lines ?? writingLines(markdown, spans)) {
+  for (const { raw, start, code } of lines) {
     if (!/["'“”‘’«»「」『』]/.test(raw)) continue;
     if (code) { mask(start, start + raw.length); continue; }
-    for (const part of parseParts(raw, start, spans)) {
+    for (const part of parseParts(raw, start, captured)) {
       if (part.kind !== 'citation' && part.kind !== 'text') mask(part.start, part.end);
     }
   }
@@ -249,12 +302,14 @@ export function writingQuotes(markdown: string, captured?: TextRange[], lines?: 
 /** Tokenize one non-code line. Escaped mentions, addresses, inline code, links, and
  * formulas are never reparsed as citations, even when a renderer removes their delimiters. */
 export function writingInlineParts(raw: string, offset = 0, captured?: TextRange[], quotes?: TextRange[]): WritingPart[] {
-  const parts = parseParts(raw, offset, captured);
-  if (!raw.includes('@')) return parts;
   if (!quotes) {
     const ranges = captured && sliceCaptures(captured, offset, offset + raw.length);
-    quotes = writingLiterals(raw, ranges).map((q) => ({ ...q, start: offset + q.start }));
+    const syntax = writingProtection(raw, ranges);
+    quotes = syntax.literals.map((q) => ({ ...q, start: offset + q.start }));
+    captured = syntax.opaque.map((q) => ({ ...q, start: offset + q.start }));
   }
+  const parts = parseParts(raw, offset, captured);
+  if (!raw.includes('@')) return parts;
   let q = 0, high = quotes.length;
   while (q < high) {
     const mid = (q + high) >>> 1;
@@ -358,12 +413,10 @@ function parseParts(raw: string, offset: number, captured?: TextRange[]): Writin
 
 export function writingCitationGroups(markdown: string, captured?: TextRange[]): WritingPart[] {
   const groups: WritingPart[] = [];
-  const protectedText = verifiedCaptures(markdown, captured);
-  const lines = writingLines(markdown, protectedText);
-  const quotes = writingLiterals(markdown, protectedText, lines);
+  const { opaque, lines, literals } = writingProtection(markdown, captured);
   for (const { raw, start, code } of lines) {
     if (code || !raw.includes('@')) continue;
-    for (const part of writingInlineParts(raw, start, protectedText, quotes)) {
+    for (const part of writingInlineParts(raw, start, opaque, literals)) {
       if (part.citations) groups.push(part);
     }
   }

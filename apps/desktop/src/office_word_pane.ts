@@ -20,7 +20,7 @@ import { wordWorkspace } from './word_workspace';
 import { mountSources, type WordSourceState } from './word_sources';
 import { reviewWordCitation, type ReviewSite } from './word_review';
 import { WRITER_KEY } from './writing_citations';
-import { setWordText, useWordHistory, verifiedCaptures, watchWritingInput, type WordCluster } from './writing_ranges';
+import { setWordText, useWordHistory, watchWritingInput, type WordCluster } from './writing_ranges';
 import {
   canFormatWordReference, insideWordReference, pinWordReferences, wordCitationPlan, wordMarkerCopy, wordReviewWarning,
   wordContexts, wordWithoutList, wordSourceIndex, type WordCitationPlan,
@@ -131,8 +131,8 @@ export function insertTextIntoWordModelAtCursor(
   // overwrite the selection or rewrite the inside of an existing marker.
   const at = Math.max(0, Math.min(caret.selectionEnd ?? current.length, current.length));
   const inside = (range: { start: number; text: string }) => range.start < at && at < range.start + range.text.length;
-  const quotes = target ? wordContexts(docModel.blocks)[idx].quotes : [];
-  if (insideWordReference(block, at) || verifiedCaptures(current, block.captured).some(inside) || quotes.some(inside)
+  const context = target && wordContexts(docModel.blocks)[idx];
+  if (insideWordReference(block, at, context) || context?.opaque.some(inside) || context?.literals.some(inside)
       || Array.isArray(block.formatted) && block.formatted.some((r) => r && typeof r.text === 'string' && inside(r))) return false;
   const left = current.slice(0, at);
   const right = current.slice(at);
