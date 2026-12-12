@@ -3,6 +3,7 @@
 // feature, hidden option, theme, sidebar control, tag, stage, and paper effortlessly discoverable!
 
 import { html, setHtml } from './html_util';
+import { cycleDialogFocus } from './ui_modal';
 import type { DocRecord } from './bridge';
 import { icon, type IconName } from './icons';
 import { loadLocalJson, saveLocalJson } from './local_store';
@@ -150,7 +151,7 @@ export function openUniversalCommandPalette(opts: {
   let currentMatches: PaletteActionItem[] = [];
 
   setHtml(backdrop, html`
-    <div class="q-cmd-palette-win" role="dialog" aria-label="Universal Command, Option &amp; Paper Finder">
+    <div class="q-cmd-palette-win" role="dialog" aria-modal="true" aria-label="Universal Command, Option &amp; Paper Finder">
       <div class="q-cmd-input-row">
         ${icon('search', 17)}
         <input
@@ -158,7 +159,7 @@ export function openUniversalCommandPalette(opts: {
           aria-label="Search commands, preferences, themes, papers and tags"
           value="${query}"
           placeholder="Search tools, themes, @papers or #tags"
-          aria-controls="qcp-results"
+          role="combobox" aria-expanded="true" aria-autocomplete="list" aria-controls="qcp-results"
           autocomplete="off"
         />
         <span class="q-cmd-kbd-hint">ESC</span>
@@ -172,7 +173,7 @@ export function openUniversalCommandPalette(opts: {
         <button class="q-cmd-chip" data-qcp-pref="split ">${icon('split', 13)} Splits</button>
         <button class="q-cmd-chip" data-qcp-pref="#"># Tags</button>
       </div>
-      <div class="q-cmd-results" id="qcp-results"></div>
+      <div class="q-cmd-results" id="qcp-results" role="listbox" aria-label="Search results"></div>
       <div class="q-cmd-footer">
         <span class="q-cmd-keylist">
           <span><kbd>↑↓</kbd> Move</span><span><kbd>Enter</kbd> Open</span>
@@ -244,14 +245,16 @@ export function openUniversalCommandPalette(opts: {
       chip.setAttribute('aria-pressed', String(active ? chip === active : !chip.dataset.qcpPref));
     }
     if (currentMatches.length === 0) {
-      setHtml(resultsEl, html`<div class="is-7016800">No matching commands, preferences, or papers for "${query}".</div>`);
+      inputEl.removeAttribute('aria-activedescendant');
+      setHtml(resultsEl, html`<div role="option" aria-disabled="true" aria-selected="false" class="is-7016800">No matching commands, preferences, or papers for "${query}".</div>`);
       return;
     }
 
     setHtml(resultsEl, html`${currentMatches.map((it, idx) => html`
       <button
         class="q-cmd-row ${idx === activeIdx ? 'active' : ''}"
-        data-qcp-idx="${idx}"
+        data-qcp-idx="${idx}" id="qcp-row-${idx}" role="option" tabindex="-1"
+        aria-selected="${String(idx === activeIdx)}"
         data-qcp-id="${it.id}"
       >
         <span class="q-cmd-row-icon">${icon(it.iconName, 16)}</span>
@@ -266,8 +269,10 @@ export function openUniversalCommandPalette(opts: {
     resultsEl.querySelectorAll<HTMLButtonElement>('[data-qcp-idx]').forEach((btn) => {
       btn.addEventListener('mouseenter', () => {
         activeIdx = Number(btn.dataset.qcpIdx);
+        inputEl.setAttribute('aria-activedescendant', btn.id);
         resultsEl.querySelectorAll('.q-cmd-row').forEach((el, i) => {
           el.classList.toggle('active', i === activeIdx);
+          el.setAttribute('aria-selected', String(i === activeIdx));
         });
       });
       btn.addEventListener('click', (ev) => {
@@ -280,6 +285,7 @@ export function openUniversalCommandPalette(opts: {
     });
 
     const activeRow = resultsEl.querySelector<HTMLElement>(`[data-qcp-idx="${activeIdx}"]`);
+    if (activeRow) inputEl.setAttribute('aria-activedescendant', activeRow.id);
     activeRow?.scrollIntoView({ block: 'nearest' });
   };
 
@@ -290,6 +296,8 @@ export function openUniversalCommandPalette(opts: {
   };
   backdrop.addEventListener('folio:close-palette', closePalette, { once: true });
   const onEscCapture = (ev: KeyboardEvent) => {
+    if (document.getElementById('cs-picker')) return;
+    cycleDialogFocus(backdrop, ev);
     if (ev.key === 'Escape') {
       ev.preventDefault();
       ev.stopPropagation();
@@ -305,6 +313,7 @@ export function openUniversalCommandPalette(opts: {
   });
 
   inputEl.addEventListener('keydown', (ev) => {
+    if (ev.isComposing) return;
     if (ev.key === 'Escape') {
       ev.preventDefault();
       closePalette();

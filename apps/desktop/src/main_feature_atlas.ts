@@ -10,6 +10,8 @@ import {
 } from './home_library_reader_pro';
 import type { AtlasFeatureItem } from './home_library_reader_pro';
 import { shell } from './app_shell';
+import { buildPaletteActions } from './main_palette';
+import type { PaletteActionItem } from './command_palette';
 import { HOME_HUB_STORAGE_KEY, pendingTaskActivity, retryTaskActivity, type ResearchTodoItem } from './qiqqa_start_hub_state';
 import { openResearchSyncPanel } from './research_bus';
 import {
@@ -21,10 +23,25 @@ import {
 } from './suite_catalogs';
 import { withSuite } from './suite_loader';
 
-function buildCombinedFeatureAtlasItems(): AtlasFeatureItem[] {
-  const out: AtlasFeatureItem[] = [...LEAD_CORE_FEATURE_CATALOG];
+// Share the command palette's launch behavior and suite preferences. Only include
+// navigation actions here. Editing, import and sync commands stay in the palette.
+const tools = new Set([
+  'power:clip-stack', 'power:matrix', 'power:discourse', 'nav:incite', 'nav:brainstorm',
+  'nav:split-studio', 'nav:word', 'nav:sheet', 'nav:ink', 'nav:review', 'nav:settings',
+]);
+
+function buildCombinedFeatureAtlasItems(actions: PaletteActionItem[]): AtlasFeatureItem[] {
+  const out: AtlasFeatureItem[] = actions.map((action) => ({
+    id: action.id,
+    suite: action.id.startsWith('research:') ? 'Research Studio' : 'Workspace tools',
+    title: action.title.replace(/^Research Studio · /, '').replace(/^Open /, ''),
+    detail: action.subtitle,
+    keywords: action.keywords,
+    targetTab: action.id,
+  }));
+  out.push(...LEAD_CORE_FEATURE_CATALOG);
   for (const item of V11_STUDIO_FEATURE_CATALOG) {
-    out.push({ ...item, suite: 'v1.1.0 Studio & Submission' });
+    out.push({ ...item, suite: 'Submission and sync' });
   }
   for (const item of SHELF3D_GALAXY_FEATURE_CATALOG) {
     const targetTab = item.category.includes('Citation')
@@ -34,18 +51,18 @@ function buildCombinedFeatureAtlasItems(): AtlasFeatureItem[] {
         : 'shelf3d';
     out.push({
       id: item.id.toUpperCase(),
-      suite: `3D Shelf & Citation Galaxy · ${item.category}`,
+      suite: `3D Shelf and Galaxy · ${item.category}`,
       title: item.title,
-      detail: `${item.category} — runs locally`,
+      detail: 'Explore your papers locally.',
       targetTab,
     });
   }
   for (const item of CPU_AI_LAB_FEATURE_CATALOG) {
     out.push({
       id: item.id.toUpperCase(),
-      suite: `Local CPU Semantic AI & Copilot · ${item.category}`,
+      suite: `Local AI and Copilot · ${item.category}`,
       title: item.title,
-      detail: `${item.category} — runs on your CPU; optional local Ollama/llama.cpp`,
+      detail: 'Runs on your CPU with optional local model support.',
       targetTab: 'cpu_ai',
     });
   }
@@ -59,7 +76,7 @@ function buildCombinedFeatureAtlasItems(): AtlasFeatureItem[] {
       id: item.id.toUpperCase(),
       suite: `Knowledge Suites · ${item.category}`,
       title: item.title,
-      detail: `${item.category} — Integrated local-first Obsidian / Notion / Anki FSRS-6 workflow`,
+      detail: targetTab === 'notion' ? 'Open database and board tools.' : targetTab === 'anki' ? 'Open study decks.' : 'Open Markdown notes.',
       targetTab,
     });
   }
@@ -75,7 +92,7 @@ function buildCombinedFeatureAtlasItems(): AtlasFeatureItem[] {
       id: item.id.toUpperCase(),
       suite: `Academic Office & Stats · ${item.category}`,
       title: item.title,
-      detail: `${item.category} — writing, statistics, slides and meta-analysis`,
+      detail: `Open ${({ calc: 'Calc', writer: 'Writer Pro', slides: 'Slides', prisma_stats: 'PRISMA and statistics' })[targetTab]}.`,
       targetTab,
     });
   }
@@ -83,9 +100,12 @@ function buildCombinedFeatureAtlasItems(): AtlasFeatureItem[] {
 }
 
 export function openFeatureAtlasNow() {
+  const actions = buildPaletteActions().filter((a) => a.id.startsWith('research:') || tools.has(a.id));
   openFeatureAtlasModal({
-    allFeatures: buildCombinedFeatureAtlasItems(),
+    allFeatures: buildCombinedFeatureAtlasItems(actions),
     onLaunchTarget: (target) => {
+      const command = actions.find((a) => a.id === target);
+      if (command) return command.onExecute({ shiftKey: false, altKey: false });
       switch (target) {
         case 'appearance_drawer':
           shell.openQuickAppearanceDrawerNow();
@@ -99,9 +119,15 @@ export function openFeatureAtlasNow() {
         case 'library':
           shell.openToolMdiTab('library');
           break;
-        case 'reader':
-          shell.openDocInReader(state.selectedDocId || state.docs[0]?.id || '');
+        case 'reader': {
+          const doc = state.docs.find((d) => d.id === state.selectedDocId) ?? state.docs[0];
+          if (doc) shell.openDocInReader(doc.id);
+          else {
+            shell.openToolMdiTab('library');
+            setToast('Add a paper to your library to start reading.');
+          }
           break;
+        }
         case 'journals':
           shell.openToolMdiTab('journals', 'ABDC & Nature/Science Pool', 'journal');
           break;

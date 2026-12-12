@@ -1,11 +1,7 @@
 // Core studio feature catalog and the interactive feature atlas modal.
 
-import { escapeHtml } from './html_util';
-
-// ============================================================================
-// 6. Core Studio Feature Catalog & Interactive 300+ Feature Atlas Modal
-//    STRICT ACCOUNTING RULE: All 24 Looseleaf + 16 Classic themes count as 1 single feature!
-// ============================================================================
+import { html, setHtml } from './html_util';
+import { openStudioModal } from './ui_modal';
 
 export interface AtlasFeatureItem {
   id: string;
@@ -13,15 +9,16 @@ export interface AtlasFeatureItem {
   title: string;
   detail: string;
   targetTab: string;
+  keywords?: string;
 }
 
 export const LEAD_CORE_FEATURE_CATALOG: readonly AtlasFeatureItem[] = [
   // STRICT RULE: ALL 24 Looseleaf + 16 Classic color combinations = 1 SINGLE FEATURE!
   {
     id: 'CORE-01',
-    suite: 'Looseleaf & Themes (Counted as 1)',
-    title: 'Looseleaf Hand-Drawn Theme + 24 Matching Color Combinations (16 Daylight + 8 Nocturnal)',
-    detail: 'All 24 Looseleaf paper/desk/ink/marker palettes + Rule/Pen customizers counted strictly as 1 single feature!',
+    suite: 'Appearance',
+    title: 'Looseleaf paper and pen',
+    detail: 'Choose a theme, paper pattern and pen weight. Switch between daylight and night palettes.',
     targetTab: 'appearance_drawer',
   },
   // Downloaded ABDC (A* & A) + Nature & Science Local Pool (14 distinct features)
@@ -67,96 +64,96 @@ export function openFeatureAtlasModal(opts: {
   allFeatures: AtlasFeatureItem[];
   onLaunchTarget: (targetTab: string) => void;
 }) {
-  document.getElementById('folio-feature-atlas-modal')?.remove();
-  let search = '';
-  let activeSuite = 'ALL';
-  const suites = ['ALL', ...Array.from(new Set(opts.allFeatures.map((f) => f.suite)))];
+  const id = 'folio-feature-atlas-modal';
+  const current = document.getElementById(id);
+  if (current) {
+    current.querySelector<HTMLInputElement>('#fam-search')?.focus();
+    return;
+  }
+  // Group related tools once. Subsections remain searchable and visible on each result.
+  const entries = opts.allFeatures.map((feature) => ({
+    feature,
+    suite: feature.suite.split(' · ')[0],
+    terms: `${feature.title} ${feature.suite} ${feature.detail} ${feature.keywords ?? ''} ${feature.id}`.toLowerCase(),
+  }));
+  const suites = ['All tools', ...new Set(entries.map((e) => e.suite))];
 
-  const wrap = document.createElement('div');
-  wrap.id = 'folio-feature-atlas-modal';
-  wrap.className = 'qiqqa-modal-backdrop';
-
-  const render = () => {
-    const ql = search.trim().toLowerCase();
-    const visible = opts.allFeatures.filter((f) => {
-      if (activeSuite !== 'ALL' && f.suite !== activeSuite) return false;
-      if (
-        ql &&
-        !`${f.id} ${f.suite} ${f.title} ${f.detail}`.toLowerCase().includes(ql)
-      ) {
-        return false;
-      }
-      return true;
-    });
-
-    wrap.innerHTML = `
-      <div class="qiqqa-modal-window qiqqa-modal-card" style="width:min(940px,96vw);max-height:90vh;display:flex;flex-direction:column;">
-        <div class="qiqqa-modal-titlebar">
-          <span>🧭 Folio Studio v2.1.0 — Interactive ${opts.allFeatures.length}-Feature Atlas (All 24 Looseleaf + 16 Classic Themes Counted as 1 Feature!)</span>
-          <button class="aug-small-btn" id="fam-close" aria-label="Close feature atlas" title="Close feature atlas">✕</button>
+  openStudioModal({
+    id,
+    title: 'Feature guide',
+    width: '1040px',
+    render(body, handle) {
+      setHtml(body, html`
+        <div class="fam-bar">
+          <input id="fam-search" type="search" aria-label="Find a tool" autocomplete="off"
+            aria-controls="fam-list" placeholder="Search by tool or task">
+          <select id="fam-picker" aria-label="Section" aria-controls="fam-list">
+            ${suites.map((s) => html`<option>${s}</option>`)}
+          </select>
+          <span id="fam-count" role="status" aria-atomic="true"></span>
         </div>
-        <div style="padding:12px 14px;background:var(--q-surface);color:var(--q-text);display:flex;flex-direction:column;gap:10px;overflow:hidden;flex:1;">
-          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-            <input id="fam-search" value="${escapeHtml(search)}" placeholder="Search ${opts.allFeatures.length} verified research features (e.g., Matryoshka, Dataview, Kanban, Forest Plot, Cloze, ABDC)..." style="flex:1;min-width:240px;padding:6px 10px;font-size:12.5px;" />
-            <span class="q-semantic-pill" style="background:var(--q-light);font-weight:700;">Showing ${visible.length} / ${opts.allFeatures.length} Distinct Features</span>
-          </div>
-          <div style="display:flex;gap:4px;flex-wrap:wrap;">
-            ${suites
-              .map(
-                (s) =>
-                  `<button class="aug-small-btn ${activeSuite === s ? 'primary' : ''}" data-fam-suite="${escapeHtml(s)}" style="font-size:max(11px, calc(10.5px * var(--q-fs, 1)));">${escapeHtml(s)}</button>`
-              )
-              .join('')}
-          </div>
-          <div style="flex:1;overflow-y:auto;border:1px solid var(--q-verydark);border-radius:5px;background:var(--q-verylight);padding:8px;display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:7px;">
-            ${visible
-              .map(
-                (f, idx) => `
-              <div style="padding:8px 10px;background:var(--q-surface);border:1px solid var(--q-verydark);border-radius:5px;display:flex;flex-direction:column;gap:4px;">
-                <div style="display:flex;justify-content:space-between;align-items:center;gap:5px;">
-                  <span style="font-size:max(11px, calc(10px * var(--q-fs, 1)));font-weight:700;color:var(--q-muted);">${idx + 1}. [${escapeHtml(f.id)}] · ${escapeHtml(f.suite)}</span>
-                  <button class="aug-small-btn primary" data-fam-launch="${escapeHtml(f.targetTab)}" style="padding:1px 6px;font-size:max(11px, calc(10px * var(--q-fs, 1)));">Open →</button>
-                </div>
-                <strong style="font-size:12px;line-height:1.3;">${escapeHtml(f.title)}</strong>
-                <div style="font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--q-muted);line-height:1.38;">${escapeHtml(f.detail)}</div>
-              </div>`
-              )
-              .join('')}
-          </div>
+        <div class="fam-pages">
+          <nav class="fam-index" aria-label="Guide sections">
+            ${suites.map((s) => html`<button type="button" data-fam-suite="${s}" aria-controls="fam-list">${s}</button>`)}
+          </nav>
+          <div id="fam-list" role="region" aria-label="Tools"></div>
         </div>
-      </div>
-    `;
-
-    const sEl = wrap.querySelector<HTMLInputElement>('#fam-search');
-    sEl?.addEventListener('input', () => {
-      const pos = sEl.selectionStart ?? sEl.value.length;
-      search = sEl.value;
-      render();
-      const next = wrap.querySelector<HTMLInputElement>('#fam-search');
-      if (next) {
-        next.focus();
-        next.setSelectionRange(pos, pos);
+      `);
+      const input = body.querySelector<HTMLInputElement>('#fam-search')!;
+      const picker = body.querySelector<HTMLSelectElement>('#fam-picker')!;
+      const count = body.querySelector<HTMLElement>('#fam-count')!;
+      const list = body.querySelector<HTMLElement>('#fam-list')!;
+      const sections = body.querySelectorAll<HTMLButtonElement>('[data-fam-suite]');
+      function results() {
+        const query = input.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+        const found = entries.filter((e) => (picker.selectedIndex === 0 || e.suite === picker.value)
+          && query.every((term) => e.terms.includes(term)));
+        count.textContent = `${found.length} ${found.length === 1 ? 'result' : 'results'}`;
+        for (const button of sections) button.setAttribute('aria-pressed', String(button.dataset.famSuite === picker.value));
+        setHtml(list, found.length ? html`${found.map(({ feature: f }) => html`
+          <button type="button" data-fam-launch="${f.targetTab}">
+            <span class="fam-subject">${f.suite}</span>
+            <strong>${f.title}</strong>
+            <span class="fam-detail">${f.detail}</span>
+            <span class="fam-go" aria-hidden="true">→</span>
+          </button>`)}` : html`
+          <div class="fam-empty">
+            <strong>No matching tools</strong>
+            <span>Try fewer words or search all sections.</span>
+            <button class="aug-small-btn" type="button" data-fam-clear>Show all tools</button>
+          </div>`);
+        list.scrollTop = 0;
       }
-    });
-    wrap.querySelectorAll<HTMLButtonElement>('[data-fam-suite]').forEach((b) =>
-      b.addEventListener('click', () => {
-        activeSuite = b.dataset.famSuite!;
-        render();
-      })
-    );
-    wrap.querySelectorAll<HTMLButtonElement>('[data-fam-launch]').forEach((b) =>
-      b.addEventListener('click', () => {
-        const target = b.dataset.famLaunch!;
-        wrap.remove();
-        opts.onLaunchTarget(target);
-      })
-    );
-    wrap.querySelector('#fam-close')?.addEventListener('click', () => wrap.remove());
-  };
-
-  render();
-  wrap.addEventListener('click', (e) => {
-    if (e.target === wrap) wrap.remove();
+      for (const button of sections) button.addEventListener('click', () => {
+        picker.value = button.dataset.famSuite!;
+        results();
+      });
+      picker.addEventListener('change', results);
+      input.addEventListener('input', results);
+      input.addEventListener('keydown', (event) => {
+        if (event.isComposing) return;
+        const first = list.querySelector<HTMLButtonElement>('[data-fam-launch]');
+        if (event.key === 'ArrowDown' && first) {
+          event.preventDefault();
+          first.focus();
+        } else if (event.key === 'Enter' && first && list.childElementCount === 1) {
+          event.preventDefault();
+          first.click();
+        }
+      });
+      list.addEventListener('click', (event) => {
+        const button = (event.target as Element).closest('button');
+        if (button?.hasAttribute('data-fam-clear')) {
+          input.value = '';
+          picker.selectedIndex = 0;
+          results();
+          input.focus();
+        } else if (button?.dataset.famLaunch) {
+          handle.close();
+          opts.onLaunchTarget(button.dataset.famLaunch);
+        }
+      });
+      results();
+    },
   });
-  document.body.appendChild(wrap);
 }

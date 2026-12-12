@@ -5,6 +5,21 @@ import { escapeHtml } from './html_util';
 
 export { escapeHtml };
 
+/** Keep keyboard navigation in the active dialog, including when results or
+ * controls change while it is open. A child dialog owns its own Tab key. */
+export function cycleDialogFocus(wrap: HTMLElement, event: KeyboardEvent): void {
+  if (event.key !== 'Tab' || event.defaultPrevented || !wrap.contains(document.activeElement)) return;
+  const candidates = wrap.querySelectorAll<HTMLElement>(
+    'button, [href], input, select, textarea, [tabindex], [contenteditable=true], summary'
+  );
+  const visible = Array.from(candidates).filter((el) => el.tabIndex >= 0 && !el.matches(':disabled') &&
+    !el.closest('[inert]') && el.getClientRects().length > 0 && getComputedStyle(el).visibility === 'visible');
+  const boundary = event.shiftKey ? visible[0] : visible.at(-1);
+  if (visible.length && document.activeElement !== boundary) return;
+  event.preventDefault();
+  (event.shiftKey ? visible.at(-1) : visible[0])?.focus();
+}
+
 export interface StudioModalHandle {
   root: HTMLElement;
   body: HTMLElement;
@@ -46,26 +61,7 @@ export function openStudioModal(opts: {
       handle.close();
       return;
     }
-    if (e.key === 'Tab') {
-      const focusables = Array.from(
-        wrap.querySelectorAll<HTMLElement>(
-          'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
-        )
-      ).filter((el) => el.offsetParent !== null);
-      if (focusables.length === 0) {
-        e.preventDefault();
-        return;
-      }
-      const first = focusables[0];
-      const last = focusables[focusables.length - 1];
-      if (e.shiftKey && document.activeElement === first) {
-        e.preventDefault();
-        last.focus();
-      } else if (!e.shiftKey && document.activeElement === last) {
-        e.preventDefault();
-        first.focus();
-      }
-    }
+    cycleDialogFocus(wrap, e);
   };
 
   const handle: StudioModalHandle = {

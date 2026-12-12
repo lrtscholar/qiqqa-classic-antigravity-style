@@ -1,6 +1,7 @@
 // Slide-over Quick Appearance, Sidebar & Workspace Preset drawer.
 import { icon } from './icons';
 import { html, setHtml } from './html_util';
+import { cycleDialogFocus } from './ui_modal';
 import { resetAllSidebarLayouts, swapViewSidebars } from './sidebar_layouts';
 import {
   type AppearanceSettings,
@@ -66,7 +67,7 @@ export function openQuickAppearanceDrawer(opts: {
     const a = opts.appearance;
     const activePal = resolveActivePalette(a);
     setHtml(backdrop, html`
-      <div class="q-appearance-drawer" role="dialog" aria-label="Themes, Sidebars &amp; Workspace Customization">
+      <div class="q-appearance-drawer" role="dialog" aria-modal="true" aria-label="Themes, Sidebars &amp; Workspace Customization">
         <div class="q-drawer-header">
           <div class="q-drawer-title">
             ${icon('palette', 16)} Appearance &amp; layout
@@ -380,11 +381,16 @@ export function openQuickAppearanceDrawer(opts: {
     // Closing never keeps an unsaved preview: repaint the saved appearance.
     applyAppearanceSettingsToDom(opts.appearance);
     backdrop.remove();
-    if (trigger?.isConnected) trigger.focus({ preventScroll: true });
+    // Applying a new theme rebuilds the dock along with the original button.
+    const target = trigger?.isConnected ? trigger : trigger?.id ? document.getElementById(trigger.id) : null;
+    target?.focus({ preventScroll: true });
   };
   backdrop.addEventListener('folio:close-appearance', closeDrawer, { once: true });
   const onEscDrawer = (e: KeyboardEvent) => {
+    if (document.getElementById('cs-picker')) return;
+    cycleDialogFocus(backdrop, e);
     if (e.key === 'Escape') {
+      e.preventDefault();
       e.stopPropagation();
       closeDrawer();
     }

@@ -30,6 +30,7 @@ import './styles/research_map.css';
 import './styles/research_papers.css';
 import './styles/research_writing.css';
 import './styles/word_workspace.css';
+import './styles/feature_guide.css';
 import './styles/looseleaf_paper.css';
 import './styles/looseleaf_shell.css';
 import './styles/looseleaf_overlays.css';
