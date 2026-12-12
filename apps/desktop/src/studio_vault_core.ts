@@ -8,6 +8,7 @@
 // export/restore as a single file.
 
 export const STUDIO_BUNDLE_FORMAT = 'folio-studio-suites';
+export const OFFICE_DRAFT_FORMAT = 'folio-office-draft';
 export const STUDIO_BUNDLE_VERSION = 1;
 export const SUITE_KEY_PREFIX = 'folio_';
 

@@ -110,6 +110,6 @@ test('silently dropped writes, removals and recovery copies never acknowledge su
   assert.equal(saveLocal('note', 'replacement', 'note', store), false);
   assert.equal(store.getItem('note'), 'before');
   assert.deepEqual(changes, []);
-  assert.match(messages[0], /verified/);
+  assert.match(messages[0], /verify the saved value/);
   assert.equal(messages.length, 5);
 });

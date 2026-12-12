@@ -8,7 +8,7 @@ import { OFFICE_WRITERS } from './office_store_lock';
 
 const equal = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
-function isWordDocument(data: unknown): data is WordDocumentModelDto {
+export function isWordDocument(data: unknown): data is WordDocumentModelDto {
   const doc = asRecord(data);
   return !!doc && (doc.title === undefined || typeof doc.title === 'string') && Array.isArray(doc.blocks) && doc.blocks.every((block) => {
     if (block?.kind === 'table') {
@@ -19,7 +19,7 @@ function isWordDocument(data: unknown): data is WordDocumentModelDto {
   });
 }
 
-function isWorkbook(data: unknown): data is SpreadsheetWorkbookDto {
+export function isWorkbook(data: unknown): data is SpreadsheetWorkbookDto {
   const book = asRecord(data);
   return !!book && (book.title === undefined || typeof book.title === 'string') && Array.isArray(book.sheets) && book.sheets.length > 0 &&
     book.sheets.every((sheet) => typeof sheet?.name === 'string' && Array.isArray(sheet.cells) &&

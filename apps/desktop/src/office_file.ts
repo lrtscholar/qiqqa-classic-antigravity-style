@@ -6,7 +6,7 @@ import { html, setHtml } from './html_util';
 import { isLocalStoreLocked, preserveUnreadable, readLocal, reportLocalStoreProblem } from './local_store';
 import { nativeSaveWarning } from './native_close';
 import { setOfficeDraftPending, withOfficeLock, writeOfficeRaw, type OfficeWriter } from './office_store_lock';
-import { buildStudioBundle } from './studio_vault_core';
+import { buildStudioBundle, OFFICE_DRAFT_FORMAT } from './studio_vault_core';
 
 type Model<T extends object> = {
   store: OfficeWriter;
@@ -165,7 +165,7 @@ export class OfficeFile<T extends object> {
       const draft = editor.draft!;
       const row = document.createElement('div');
       setHtml(row, html`
-        <span>${draft.issue} Your draft is only in this window.</span>
+        <span>${draft.issue} Your draft is only in this window. Reopen a download with Ctrl+Alt+B.</span>
         <button type="button" class="btn" data-office-retry>Retry save</button>
         <button type="button" class="btn" data-office-download>Download draft</button>
         <button type="button" class="btn" data-office-discard>Discard draft</button>
@@ -178,7 +178,7 @@ export class OfficeFile<T extends object> {
       row.querySelector('[data-office-download]')!.addEventListener('click', async () => {
         try {
           const bundle = await buildStudioBundle({ [this.model.store.key]: draft.text });
-          const bytes = new TextEncoder().encode(JSON.stringify(bundle));
+          const bytes = new TextEncoder().encode(JSON.stringify({ ...bundle, format: OFFICE_DRAFT_FORMAT }));
           triggerBrowserDownload(`${this.model.store.name}-draft.json`, bytes, 'application/json');
         } catch {
           reportLocalStoreProblem('Could not download the draft. Keep this window open and try again.');

@@ -158,6 +158,48 @@ test('a conflicting Word draft survives a remount, downloads intact and needs co
   await discard.click();
   await expect(retry).toHaveCount(0);
   await expect(peer.locator('[data-wblock]').last()).toHaveValue(/Winning text/);
+
+  // Reopen the actual downloaded file. Its target must be the only edited file.
+  expect(bundle.format).toBe('folio-office-draft');
+  await selectClip(peer, 'Independent Vault paragraph');
+  await peer.locator('[data-target=vault]').click();
+  const knowledge = 'folio_knowledge_suites_v1';
+  await expect.poll(() => read(page, knowledge)).toContain('Independent Vault paragraph');
+  await expect(peer.locator('#obs-md-textarea')).toBeVisible();
+  const original = await read(peer, keys.word);
+  const intact = async () => Promise.all([stack, knowledge, keys.calc, keys.writer].map((k) => read(page, k)));
+  const unrelated = await intact();
+  const preview = async (file: object) => {
+    await peer.keyboard.press('Control+Alt+b');
+    await peer.locator('#svm-restore-file').setInputFiles({
+      name: 'word.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(file)),
+    });
+    await expect(peer.locator('#studio-vault-modal')).toContainText('Only the Word document will be replaced');
+  };
+  const confirm = async () => {
+    const ready = peer.waitForEvent('domcontentloaded');
+    await peer.locator('#svm-restore-confirm').click();
+    await ready;
+    await expect(peer.locator('.qiqqa-statusbar')).toBeVisible();
+  };
+  await preview(bundle);
+  await confirm();
+  expect(await read(peer, keys.word)).toBe(bundle.entries[keys.word]);
+  expect(await intact()).toEqual(unrelated);
+
+  await peer.keyboard.press('Control+Alt+b');
+  const previousDownload = peer.waitForEvent('download');
+  await peer.getByRole('button', { name: /Download previous copy of the Word document/ }).click();
+  const oldBytes: Buffer[] = [];
+  for await (const part of await (await previousDownload).createReadStream()) oldBytes.push(part as Buffer);
+  const previous = JSON.parse(Buffer.concat(oldBytes).toString());
+  expect(previous.entries[keys.word]).toBe(original);
+  await peer.keyboard.press('Escape');
+  // Legacy one-file downloads are scoped even with the old wrapper.
+  await preview({ ...previous, format: 'folio-studio-suites' });
+  await confirm();
+  expect(await read(peer, keys.word)).toBe(original);
+  expect(await intact()).toEqual(unrelated);
   expect(pageErrors).toEqual([]);
 });
 
