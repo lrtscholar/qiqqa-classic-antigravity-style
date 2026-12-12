@@ -120,8 +120,7 @@ export function markPdfPages(
     createdAt: localYmd(), ...(style === 'highlight' ? {} : { style }),
   }));
   (extra.highlights ??= []).push(...marks);
-  const [first, ...other] = marks;
-  ctx.onSaveHighlight(displayed, first.text, color, `p.${first.page}`, first.rects, other);
+  ctx.onSaveHighlight(displayed, marks);
   marks.forEach(({ id, page, text, rects }, i) => {
     paintPageHighlightsInPlace(pages[i].sheet, page, ctx, extra, refresh);
     captureReaderCopy(makeReaderClip(displayed, false, text, page, 'quote', {
@@ -244,20 +243,25 @@ export function wireStageLevelInteractions(
       const firstPageNum = pages[0]?.pageNum ?? rs.page;
       const lastPageNum = pages.at(-1)?.pageNum ?? firstPageNum;
       const epubHost = container.querySelector<HTMLElement>('#pr-epub-host');
-      const cfi =
-        isEpub && epubHost
-          ? computeEpubCfiFromSelection(epubHost, sel)?.cfi ?? `ch.${rs.epubChapterIdx + 1}`
-          : pages.length > 1 ? `pp.${firstPageNum}–${lastPageNum}` : `p.${firstPageNum}`;
+      const anchor = isEpub && epubHost ? computeEpubCfiFromSelection(epubHost, sel) : null;
+      const chapter = rs.epubChapterIdx + 1;
+      const cfi = isEpub ? anchor?.cfi ?? `ch.${chapter}`
+        : pages.length > 1 ? `pp.${firstPageNum}–${lastPageNum}` : `p.${firstPageNum}`;
 
       const commitVisualHighlight = (hex: string, semLabel: string, style: PdfMarkupStyle = 'highlight') => {
         const styleField = style === 'highlight' ? {} : { style };
         extra.highlights = extra.highlights ?? [];
         if (isEpub) {
+          if (!anchor || !epubHost?.isConnected || chapter !== rs.epubChapterIdx + 1 ||
+              displayed.content_blake3 !== doc.content_blake3) {
+            return ctx.onToast('Select text inside the current EPUB chapter before highlighting.');
+          }
           const sourceId = newId('hl');
-          extra.highlights.push({
+          const mark = {
             id: sourceId,
-            page: rs.epubChapterIdx + 1,
-            cfi,
+            page: chapter,
+            cfi: anchor.cfi,
+            epubSpineIndex: anchor.spineIndex,
             rects: [],
             color: hex,
             semanticLabel: semLabel,
@@ -266,8 +270,9 @@ export function wireStageLevelInteractions(
             tags: [],
             createdAt: localYmd(),
             ...styleField,
-          });
-          ctx.onSaveHighlight(doc, text, hex, cfi);
+          };
+          extra.highlights.push(mark);
+          ctx.onSaveHighlight(displayed, [mark]);
           captureReaderCopy(makeReaderClip(displayed, true, text, rs.epubChapterIdx + 1, 'quote', {
             sourceLibraryId: ctx.libraryId, highlightColor: hex,
             provenanceUrl: annotationDeepLink(displayed.id, { sourceId, page: rs.epubChapterIdx + 1, bbox: null }, ctx.libraryId),

@@ -6,7 +6,7 @@ import type { LibraryRecord } from './bridge';
 import { shell } from './app_shell';
 import { BROWSER_CATALOG_KEY, browserCatalogUrl, browserDirectory, catalogKey, catalogLibraries, changeBrowserDirectory, parseBrowserDirectory } from './browser_catalog';
 import { announceRestoredCatalog, openBrowserCatalog, requireSettledLibrary, userDocs, withBrowserBackupRows } from './browser_library';
-import { missingBackupRows, restoreStoredReferences, saveStoredDocs } from './browser_library_store';
+import { missingBackupRows, recoverBrowserPins, restoreStoredReferences, saveStoredDocs } from './browser_library_store';
 import { parseBundle, shareBundle, type BundleArchive } from './bundle_archive';
 import { asRecord, isLocalStoreLocked, readLocal, saveLocalJson } from './local_store';
 import { newId } from './new_id';
@@ -193,6 +193,7 @@ export function planUnifiedRestore(raw: unknown, isolated = false): LibraryResto
     if (payload?.storage && payload.storage !== (native ? 'desktop' : 'browser')) {
       throw new Error('This backup belongs to another type of library. Restore it in the original app.');
     }
+    if (!native && payload?.storage === 'browser') recoverBrowserPins(archive.docs, payload.browserPortalFiles);
     if (Array.isArray(payload?.docs) && payload.docs.some((doc) => {
       const id = asRecord(doc)?.library_id;
       return id !== undefined && id !== source;

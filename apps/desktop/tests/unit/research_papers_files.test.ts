@@ -351,3 +351,41 @@ test('Evidence, Writing and brief exports retain a checked printed page as text 
   assert.match(noteText(), /page=1\b/);
   assert.match(draft(), /\[@Study2020\] \(p\. 1\)/);
 });
+
+test('EPUB locators use the loaded spine and retain unresolved chapter numbers without creating a wrong jump', () => {
+  const doc: DocRecord = { ...paper(), doc_kind: 'epub_reflow', citekey: 'Study2020', page_or_spine_cnt: 99 };
+  const project = createResearchProject('Book review');
+  const note: Evidence = {
+    id: 'book-note', docId: doc.id, title: doc.title, text: 'Read chapter nineteen.', claim: 'Findings',
+    kind: 'Reading note', page: 19, locator: 'chapter', checked: true,
+    stance: 'supports', interpretation: '', createdAt: '2026-01-01',
+  };
+  project.evidence = [note];
+  const byId = new Map([[doc.id, doc]]);
+  const exportBrief = () => projectMarkdown(reviewProject(project, [doc]),
+    { ...DEFAULT_BRIEF_EXPORT, evidence: 'checked', links: true }, library).markdown;
+  const noteText = () => evidenceNote(project, project.evidence, byId, library);
+  const draft = () => evidenceMarkdown(note, writingCatalog([doc]));
+  const chapters = Array.from({ length: 3 }, (_, spine_index) =>
+    ({ spine_index, title: 'Chapter', href: '', plain_text: 'Excerpt', cfi_prefix: '' }));
+  doc.epubChapters = chapters;
+  assert.match(pdfPageWarning(doc, note)!, /3 chapters.*Chapter 19/);
+  assert.equal(pdfSourceAvailable(doc, { ...note, page: 3 }), true);
+  for (const cold of [false, true]) {
+    if (cold) {
+      note.epubChapterCount = 3;
+      doc.epubChapters = [];
+    }
+    assert.equal(pdfSourceAvailable(doc, note), false);
+    for (const output of [exportBrief(), noteText(), draft(), evidenceRows(project.evidence, byId)[1][4]]) {
+      assert.match(output, /unresolved chapter/i);
+      assert.match(output, /ch\. 19/);
+      assert.doesNotMatch(output, /page=19|\[@Study2020\]|printed locator|PDF unavailable/i);
+    }
+  }
+  doc.epubChapters = chapters;
+  note.page = 3;
+  assert.match(exportBrief(), /page=3\b/);
+  assert.match(noteText(), /page=3\b/);
+  assert.match(draft(), /\[@Study2020\] \(ch\. 3\)/);
+});

@@ -414,6 +414,7 @@ export function cloneDocTab(docId: string, targetLocation: DockLocation, initial
   const page = initialPage ?? (state.pdfPageByDoc[docId] || 1);
   const rs = createDefaultPdfReaderTabState(state.qConfig.isNovice);
   rs.page = page;
+  if (doc.doc_kind.startsWith('epub')) rs.epubChapterIdx = page - 1;
   rs.leftCollapsed = true;
   rs.rightCollapsed = true;
   state.readerStateByTab[cloneId] = rs;

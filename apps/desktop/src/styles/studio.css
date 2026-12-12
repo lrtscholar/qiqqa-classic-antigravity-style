@@ -1503,6 +1503,15 @@ body,
   min-width: 0;
 }
 
+.split-pane-extra-controls [data-doc-sel] {
+  min-width: 0;
+  min-height: 28px;
+}
+
+#pop-slot .split-pane-extra-controls {
+  flex-basis: 26rem;
+}
+
 .split-popout-btn {
   padding: 3px 8px;
   font-size: max(11px, calc(11px * var(--q-fs, 1)));

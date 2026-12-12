@@ -28,6 +28,7 @@ pub use engine_attachments::{
 };
 pub use engine_desktop_collections::{LibraryModelState, TrashedDocument};
 pub use engine_desktop_docs::CitationExportSnapshot;
+pub use engine_research::ReaderHighlightRef;
 pub use engine_suites::{SuiteBackupInfo, SuiteSnapshotSaveReport};
 pub use engine_word_citations::WordCitationSpan;
 #[cfg(test)]

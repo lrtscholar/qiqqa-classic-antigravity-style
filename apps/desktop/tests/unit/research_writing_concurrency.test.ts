@@ -187,6 +187,22 @@ test('same-cell conflicts keep a recoverable edit and require re-review after an
   assert.equal(matrix().cells[doc.id].objective.value, 'Second');
 });
 
+test('an explicit undo to a suggestion remains a visible conflict when a peer changed the cell', async () => {
+  const first = matrix();
+  const suggestion: MatrixCellData = { ...auto('Needs review'), fillMethod: 'local-model', unverifiedModelAnswer: true };
+  first.cells[doc.id] = { objective: suggestion };
+  assert.equal(await saveSynthesisMatrixState(first), 'saved');
+  first.cells[doc.id].objective = manual('Correction', library);
+  assert.equal(await saveMatrixCell(first, doc.id, 'objective'), 'saved');
+  const peer = matrix();
+  peer.cells[doc.id].objective = manual('Peer text', library);
+  assert.equal(await saveMatrixCell(peer, doc.id, 'objective'), 'saved');
+  first.cells[doc.id].objective = suggestion;
+  assert.equal(await saveMatrixCell(first, doc.id, 'objective'), 'conflict');
+  assert.equal(matrix().cells[doc.id].objective.value, 'Peer text');
+  assert.deepEqual(unresolvedMatrixCells(library)[0].value, suggestion);
+});
+
 test('native Matrix migration copies proven owners only, offers unassigned user entries for review, keeps custom columns and the original', async () => {
   const columns = [...matrix().columns, { id: 'custom', label: 'My question', builtIn: false }];
   const old = JSON.stringify({ columns, cells: { [doc.id]: {

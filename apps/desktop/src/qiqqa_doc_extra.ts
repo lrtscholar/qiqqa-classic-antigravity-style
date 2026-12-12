@@ -14,10 +14,19 @@ export interface NormalizedPageRect {
   height: number;
 }
 
+/** Stable native identity and version. Text and page are not unique keys. */
+export interface ReaderHighlightRef {
+  id: string;
+  anchor_id: string;
+  modified_at_ms: number;
+}
+
 export interface PdfHighlightItem {
   id: string;
   page: number;
   cfi?: string;
+  epubSpineIndex?: number;
+  nativeAnnotation?: ReaderHighlightRef;
   rects: NormalizedPageRect[];
   color: string;
   semanticLabel: string;

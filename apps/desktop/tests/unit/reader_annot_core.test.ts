@@ -21,6 +21,9 @@ import {
   type OutlineNode,
 } from '../../src/reader_annot_core.ts';
 import { parseProvenanceUrl } from '../../src/research_bus_core.ts';
+import {
+  changeMarginNotes, nativeMarginNotes, readerHighlightRef, stageAnnotationChange, updatedHighlightRefs,
+} from '../../src/reader_annotation_changes.ts';
 
 function sampleExtra(): DocExtraUserMeta {
   return {
@@ -35,6 +38,44 @@ function sampleExtra(): DocExtraUserMeta {
     inkStrokes: { 2: [{ color: '#dc2626', width: 2, points: [{ x: 0.1, y: 0.1 }, { x: 0.2, y: 0.15 }] }, { color: '#000', points: [{ x: 0.3, y: 0.3 }] }] },
   };
 }
+
+test('staging a mixed erase or undo leaves live annotations intact until persistence succeeds', () => {
+  const extra = sampleExtra(), before = structuredClone(extra);
+  const keys = ['hl:h2', 'box:b1', 'ink:2:0'];
+  const next = stageAnnotationChange(extra, keys)!;
+  assert.deepEqual(extra, before);
+  assert.equal(next.deletion.count, 3);
+  assert.deepEqual(collectReaderAnnotations(next.staged).map((a) => a.key), ['hl:h1']);
+  assert.equal(stageAnnotationChange(extra, [...keys, 'hl:missing']), undefined);
+  assert.equal(stageAnnotationChange(extra, next.deletion), undefined);
+  assert.deepEqual(extra, before);
+  const undo = stageAnnotationChange(next.staged, next.deletion)!;
+  assert.deepEqual(undo.staged, before);
+  assert.deepEqual(collectReaderAnnotations(next.staged).map((a) => a.key), ['hl:h1']);
+});
+
+test('native receipts require the same IDs, anchors and a newer version of every selected highlight', () => {
+  const first = { id: 'one', anchor_id: 'a', modified_at_ms: 5 }, second = { id: 'two', anchor_id: 'b', modified_at_ms: 4 };
+  const prior = [first, second], a = { ...first, modified_at_ms: 6 }, b = { ...second, modified_at_ms: 6 };
+  assert.deepEqual(readerHighlightRef({ ...first, body_md: 'ignored' }), first);
+  assert.equal(readerHighlightRef({ ...first, modified_at_ms: null }), undefined);
+  assert.equal(readerHighlightRef({ ...first, anchor_id: '' }), undefined);
+  for (const invalid of [true, null, [], [a], [b, b], [a, a], [first, b], [a, { ...b, anchor_id: 'a' }]]) {
+    assert.equal(updatedHighlightRefs(prior, invalid), undefined);
+  }
+  assert.deepEqual(updatedHighlightRefs(prior, [b, a])?.get(first.id), a);
+});
+
+test('deleting one of two identical quotes leaves the other margin note and unrelated personal text', () => {
+  const first = { ...sampleExtra().highlights![0], nativeAnnotation: { id: 'one', anchor_id: 'a', modified_at_ms: 1 } };
+  const second = { ...first, id: 'h2', nativeAnnotation: { id: 'two', anchor_id: 'b', modified_at_ms: 1 } };
+  const notes = nativeMarginNotes([{ id: 'two', text: 'identical' }, { id: 'one', text: 'identical' }]);
+  assert.deepEqual(changeMarginNotes(notes, [first], true), ['identical']);
+  const live = changeMarginNotes(['my own note'], [first, second], false);
+  const next = changeMarginNotes(live, [first], true);
+  assert.deepEqual(next, ['my own note', live[2]]);
+  assert.deepEqual(changeMarginNotes(next, [second], true), ['my own note']);
+});
 
 test('collects highlights, box notes and ink in page order and skips EPUB and one-point strokes', () => {
   const list = collectReaderAnnotations(sampleExtra());

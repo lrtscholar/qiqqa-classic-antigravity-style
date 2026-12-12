@@ -13,6 +13,7 @@ import {
 } from './bridge';
 import { shell } from './app_shell';
 import { activePdfId } from './pdf_file_details';
+import { nativeMarginNotes } from './reader_annotation_changes';
 
 const pendingDetails = new Map<string, Promise<void>>();
 
@@ -28,6 +29,7 @@ export function loadNativeDocumentDetail(docId: string): Promise<void> {
 }
 
 async function readNativeDetail(libraryId: string, docId: string, hash?: string | null) {
+  const priorNotes = state.marginNotes[docId];
   const prior = new Set(state.docs.find((d) => d.id === docId)?.portals.map((p) => p.id));
   const detail = await invokeDesktop<NativeDocDetailPayload>('get_document_detail', { docId });
   if (!detail || libraryId !== state.activeLibraryId) return;
@@ -41,16 +43,17 @@ async function readNativeDetail(libraryId: string, docId: string, hash?: string 
     // Keep the requested chapter and let the open tab offer a retry.
     return;
   }
-  if (detail.annotations && detail.annotations.length > 0) {
+  if (detail.annotations && state.marginNotes[docId] === priorNotes) {
     // Keep prior or unverified pages in the native report, never on the current file.
     const current = detail.annotations.filter(([, { locator }]) => doc.doc_kind === 'pdf'
       ? !!hash && (locator?.kind === 'pdf_region' || locator?.kind === 'pdf_rect') && locator.content_blake3 === hash
       : locator?.kind === 'epub_cfi' && doc.doc_kind.startsWith('epub'));
-    state.marginNotes[docId] = current.map(([ann, anc]) =>
-      anc.quote?.exact
+    state.marginNotes[docId] = nativeMarginNotes(current.map(([ann, anc]) => ({
+      id: ann.id,
+      text: anc.quote?.exact
         ? `"${anc.quote.exact.slice(0, 120)}"${ann.body_md ? ` — ${ann.body_md}` : ''}`
-        : ann.body_md
-    );
+        : ann.body_md,
+    })));
   }
   const smart: DocRecord['portals'] = [];
   if (detail.smart_jumps && detail.smart_jumps.length > 0) {

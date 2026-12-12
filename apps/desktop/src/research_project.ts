@@ -15,6 +15,8 @@ export interface Evidence extends Source {
   locator?: 'page' | 'chapter';
   /** A printed page beyond this file's measured length stays text after reload. */
   pdfPageCount?: number;
+  /** Likewise for a chapter outside the loaded EPUB spine. */
+  epubChapterCount?: number;
   id: string;
   title: string;
   claim: string;
@@ -152,6 +154,7 @@ function isEvidence(input: unknown): input is Evidence {
     && (e.locator === undefined || e.locator === 'page' || e.locator === 'chapter')
     && (e.pdfId === undefined || isId(e.pdfId))
     && (e.pdfPageCount === undefined || (typeof e.pdfPageCount === 'number' && Number.isSafeInteger(e.pdfPageCount) && e.pdfPageCount > 0))
+    && (e.epubChapterCount === undefined || (typeof e.epubChapterCount === 'number' && Number.isSafeInteger(e.epubChapterCount) && e.epubChapterCount > 0))
     && isText(e.stance) && Object.hasOwn(STANCES, e.stance) && typeof e.checked === 'boolean'
     && (e.page === undefined || (typeof e.page === 'number' && Number.isSafeInteger(e.page) && e.page > 0));
 }

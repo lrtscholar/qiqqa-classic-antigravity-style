@@ -5,6 +5,7 @@ import { localYmd } from './date_local';
 
 import { desktopStep, invokeDesktopOrThrow, isTauriRuntime, pickNativeSavePath, triggerBrowserDownload, type DocRecord } from './bridge';
 import { shareBundle } from './bundle_archive';
+import { backupBrowserPins } from './browser_library_store';
 import {
   buildStudioBundle,
   commitSuiteRestore,
@@ -256,6 +257,7 @@ export async function exportUnifiedStudioBackup(ctx: UnifiedBackupCtx): Promise<
   const library = {
     ...shareBundle(source, source.docs, extras),
     storage: isTauriRuntime() ? 'desktop' : 'browser',
+    ...(!isTauriRuntime() && { browserPortalFiles: backupBrowserPins(source.docs) }),
   };
   const studio = await buildStudioBundle(entries);
   const payload = {
@@ -348,7 +350,7 @@ export function openStudioVaultDialog(ctx: UnifiedBackupCtx) {
           ${
             isTauriRuntime()
               ? `Every change is mirrored into the desktop vault (<code>meta.sqlite</code> + portable <code>studio-suites.json</code>), so folder sync and folder backups capture all suites. <strong>${escapeHtml(describeVaultSyncStatus(st))}</strong>.`
-              : 'In browser mode suites live in this browser; export a unified backup to move them.'
+              : 'This private backup includes portal pins. Attach the same PDF after restoring to see its pins again.'
           }
         </p>
         <div class="is-627e422 studio-vault-actions">

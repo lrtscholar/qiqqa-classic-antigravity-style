@@ -321,7 +321,7 @@ export function evidenceEditor(studio: Studio, source?: Source, existing?: Evide
       const locationWarning = () => {
         const doc = displayed && byId.get(displayed.id);
         const pdfId = input?.page ? input.pdfId : displayed?.pdfId;
-        const message = doc && pdfPageWarning(doc, { page: page.valueAsNumber, pdfId, pdfPageCount: existing?.pdfPageCount });
+        const message = doc && pdfPageWarning(doc, { ...existing, page: page.valueAsNumber, pdfId });
         warning.textContent = message ?? '';
         warning.hidden = !message;
       };
@@ -381,11 +381,13 @@ export function evidenceEditor(studio: Studio, source?: Source, existing?: Evide
       }
       const cleanKind = doc && isSampleDoc(doc.id) && !/^sample\b/i.test(kind) ? `Sample · ${kind}` : kind;
       const count = doc && activePdfId(doc) === pdfId ? measuredPdfPages(doc) ?? existing?.pdfPageCount : existing?.pdfPageCount;
+      const chapters = doc?.epubChapters?.length || existing?.epubChapterCount;
       const entry: Evidence = {
         id: existing?.id ?? newId('evidence'), docId, title: doc ? paperTitle(doc) : existing!.title, text,
         kind: cleanKind, page, locator: doc ? (isChapterSource(doc) ? 'chapter' : 'page') : existing?.locator,
         ...(pdfId && { pdfId }),
         ...(page && count && page > count && { pdfPageCount: count }),
+        ...(page && chapters && page > chapters && { epubChapterCount: chapters }),
         claim: field(data, 'claim'), interpretation: field(data, 'interpretation'),
         stance: field(data, 'stance') as Stance, checked: data.has('checked'),
         createdAt: existing?.createdAt ?? new Date().toISOString(),

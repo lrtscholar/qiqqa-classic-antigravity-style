@@ -120,6 +120,16 @@ impl StudioStore {
     }
 
     pub fn list_annotations_for_document(&self, doc_id: &str) -> Result<Vec<(Annotation, Anchor)>> {
+        self.document_annotations(doc_id, false)
+    }
+
+    /// Only the Reader's explicit undo path needs deleted annotations.
+    /// Reports, exports and document detail always use the live view.
+    pub fn document_annotations(
+        &self,
+        doc_id: &str,
+        deleted: bool,
+    ) -> Result<Vec<(Annotation, Anchor)>> {
         let mut stmt = self.conn.prepare(
             "SELECT a.id, a.library_id, a.anchor_id, a.ann_kind, a.color_argb, a.body_md,
                     a.tags_json, a.rating, a.follow_up_ms, a.suppress_in_report,
@@ -127,11 +137,11 @@ impl StudioStore {
                     n.target_id, n.locator_json, n.quote_exact, n.quote_prefix, n.quote_suffix,
                     n.created_at_ms
              FROM annotations a
-             JOIN anchors n ON n.id = a.anchor_id
-             WHERE n.target_id = ?1 AND a.deleted_hlc IS NULL AND n.deleted_hlc IS NULL
+             JOIN anchors n ON n.id = a.anchor_id AND n.library_id = a.library_id
+             WHERE n.target_id = ?1 AND (a.deleted_hlc IS NOT NULL) = ?2 AND n.deleted_hlc IS NULL
              ORDER BY n.page_or_idx ASC, a.created_at_ms ASC",
         )?;
-        let rows = stmt.query_map(params![doc_id], |r| {
+        let rows = stmt.query_map(params![doc_id, deleted], |r| {
             let kind_s: String = r.get(3)?;
             let tags_s: String = r.get(6)?;
             let loc_s: String = r.get(15)?;

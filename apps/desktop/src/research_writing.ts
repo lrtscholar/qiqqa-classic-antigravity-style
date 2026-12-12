@@ -1,6 +1,6 @@
 // A project draft lives in Research Studio. Writer and Notes receive a copy only on request.
 import type { DocRecord } from './bridge';
-import { pdfPageWarning, pdfSourceAvailable } from './pdf_file_details';
+import { locatorIssue, pdfPageWarning, pdfSourceAvailable } from './pdf_file_details';
 import { copyTextReporting } from './copy_text';
 import { downloadBlobFile } from './home_pro_util';
 import { html, setHtml, type SafeHtml } from './html_util';
@@ -93,7 +93,8 @@ function previewLine(line: string, catalog: WritingCatalog, captured: TextRange[
           (inside ? `, ${locator.label}]` : `] (${locator.label})`);
         const pdfId = binding?.page === page ? binding.pdfId : undefined;
         if (locator && !pdfSourceAvailable(doc, { page: locator.page, pdfId })) {
-          pieces.push(line.slice(start, at), html`<span class="rs-writing-problem">${label} · Original PDF unavailable</span>`);
+          const issue = locatorIssue(doc, { page: locator.page, pdfId });
+          pieces.push(line.slice(start, at), html`<span class="rs-writing-problem">${label} · ${issue?.label ?? 'Original PDF unavailable'}</span>`);
           start = end;
           continue;
         }

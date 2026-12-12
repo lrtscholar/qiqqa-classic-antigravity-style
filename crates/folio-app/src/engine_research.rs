@@ -2,7 +2,107 @@
 
 use super::*;
 
+/// Optimistic identity returned to a Reader for one native highlight. Undo
+/// refers to the exact version deleted, even when two passages are identical.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct ReaderHighlightRef {
+    pub id: String,
+    pub anchor_id: String,
+    pub modified_at_ms: i64,
+}
+
+impl From<&Annotation> for ReaderHighlightRef {
+    fn from(mark: &Annotation) -> Self {
+        Self {
+            id: mark.id.clone(),
+            anchor_id: mark.anchor_id.clone(),
+            modified_at_ms: mark.modified_at_ms,
+        }
+    }
+}
+
 impl StudioEngine {
+    /// Keep the store and replay log in step for insert, erase and undo.
+    fn annotation_transaction<T>(
+        &mut self,
+        library_id: &str,
+        save: impl FnOnce(&mut Self) -> Result<(T, Vec<OpPayload>)>,
+    ) -> Result<T> {
+        self.store.begin()?;
+        let saved = (|| {
+            let (result, ops) = save(self)?;
+            let entries = self.op_entries(library_id, ops);
+            self.record_op_entries(&entries)?;
+            self.append_then_commit(&entries)?;
+            Ok(result)
+        })();
+        if saved.is_err() && !self.store.connection().is_autocommit() {
+            self.store.rollback()?;
+        }
+        saved
+    }
+
+    /// A batch is all-or-nothing. Tombstone the annotations, leaving their
+    /// anchors intact for flashcards and other independent references.
+    pub fn set_document_annotations_deleted(
+        &mut self,
+        library_id: &str,
+        doc_id: &str,
+        expected_blake3: &str,
+        marks: &[ReaderHighlightRef],
+        deleted: bool,
+    ) -> Result<Vec<ReaderHighlightRef>> {
+        let changed = || {
+            AppError::InvalidInput(
+                "The highlights or file changed. Reopen the document before editing them.".into(),
+            )
+        };
+        self.annotation_transaction(library_id, |engine| {
+            let doc = engine
+                .store
+                .get_document(doc_id)?
+                .filter(|doc| {
+                    doc.library_id == library_id
+                        && doc.deleted_hlc.is_none()
+                        && doc.content_blake3.as_deref() == Some(expected_blake3)
+                })
+                .ok_or_else(changed)?;
+            let wanted: HashMap<_, _> = marks.iter().map(|mark| (mark.id.as_str(), mark)).collect();
+            if wanted.is_empty() || wanted.len() != marks.len() {
+                return Err(changed());
+            }
+            let mut updates = Vec::with_capacity(marks.len());
+            let mut ops = Vec::with_capacity(marks.len());
+            let now = now_ms();
+            for (mut mark, anchor) in engine.store.document_annotations(doc_id, !deleted)? {
+                let Some(expected) = wanted.get(mark.id.as_str()) else {
+                    continue;
+                };
+                if mark.library_id != library_id
+                    || mark.ann_kind != AnnotationKind::Highlight
+                    || mark.anchor_id != expected.anchor_id
+                    || mark.modified_at_ms != expected.modified_at_ms
+                    || !matches!(
+                        anchor.locator,
+                        AnchorLocator::PdfRegion { .. } | AnchorLocator::EpubCfi { .. }
+                    )
+                    || !anchor.locator.matches_document_file(&doc)
+                {
+                    return Err(changed());
+                }
+                mark.deleted_hlc = deleted.then(|| engine.clock.tick().to_sortable_string());
+                mark.modified_at_ms = now.max(mark.modified_at_ms.saturating_add(1));
+                engine.store.upsert_annotation(&mark)?;
+                updates.push(ReaderHighlightRef::from(&mark));
+                ops.push(OpPayload::UpsertAnnotation(Box::new(mark)));
+            }
+            if updates.len() != marks.len() {
+                return Err(changed());
+            }
+            Ok((updates, ops))
+        })
+    }
+
     /// Creates a highlight/note annotation anchored to PDF region or EPUB CFI, optionally
     /// spawning a 1-click FSRS flashcard permanently linked back to the same `Anchor`.
     #[allow(clippy::too_many_arguments)]
@@ -44,17 +144,6 @@ impl StudioEngine {
             modified_at_ms: now,
             deleted_hlc: None,
         };
-        self.store.upsert_anchor(&anchor)?;
-        self.store.upsert_annotation(&ann)?;
-        self.append_op(
-            library_id,
-            OpPayload::UpsertAnchor(Box::new(anchor.clone())),
-        )?;
-        self.append_op(
-            library_id,
-            OpPayload::UpsertAnnotation(Box::new(ann.clone())),
-        )?;
-
         let card = if let Some(deck_id) = create_flashcard_in_deck {
             let excerpt = quote
                 .as_ref()
@@ -67,12 +156,22 @@ impl StudioEngine {
                 &ann.body_md
             };
             let c = card_from_highlight(deck_id, &anchor.id, prompt, excerpt, target_doc_id);
-            self.store.upsert_srs_card(&c)?;
             Some(c)
         } else {
             None
         };
-        Ok((anchor, ann, card))
+        self.annotation_transaction(library_id, |engine| {
+            engine.store.upsert_anchor(&anchor)?;
+            engine.store.upsert_annotation(&ann)?;
+            if let Some(card) = &card {
+                engine.store.upsert_srs_card(card)?;
+            }
+            let ops = vec![
+                OpPayload::UpsertAnchor(Box::new(anchor.clone())),
+                OpPayload::UpsertAnnotation(Box::new(ann.clone())),
+            ];
+            Ok(((anchor, ann, card), ops))
+        })
     }
 
     /// Creates a Sioyek-inspired synchronized Portal connecting two anchors.

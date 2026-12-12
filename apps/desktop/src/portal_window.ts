@@ -4,8 +4,9 @@
 
 import { html, setHtml } from './html_util';
 import { browserCatalogId } from './browser_catalog';
-import { loadStoredDocs, mergeRestoredDocs, readBrowserPdfSource } from './browser_library_store';
+import { loadStoredDocs, mergeRestoredDocs } from './browser_library_store';
 import { activePdfId, validPdfId } from './pdf_file_details';
+import { CHANGED_READER_PDF, loadSavedReaderPdf, type PdfPasswordLookup } from './saved_reader_pdf';
 import { wordFiles } from './office_word_state';
 import { mountWritingRecovery } from './writing_recovery';
 import {
@@ -13,19 +14,17 @@ import {
   invokeDesktop,
   isTauriRuntime,
   mapNativeDocToRecord,
-  studioCasUrl,
   type CitationNetworkDto,
   type DocRecord,
   type InkNotebookRecord,
   type NativeBootstrapPayload,
-  type NativeDocDetailPayload,
   type NoteRecord,
 } from './bridge';
 import { SEED_DOCUMENTS } from './data';
 import {
   createDefaultSpreadsheet,
 } from './office_panes';
-import { loadPdfDocument, renderPdfPageToCanvas, type LoadedPdfHandle } from './pdf_reader';
+import { renderPdfPageToCanvas, type LoadedPdfHandle } from './pdf_reader';
 import {
   createDefaultSplitWorkspaceState,
   mountSingleWorkspacePane,
@@ -41,10 +40,10 @@ export function isPortalWindowMode(): boolean {
   return view === 'portal' || view === 'pane';
 }
 
-export async function mountTearOffPortalWindow(passwordFor: (id: string, file: string) => string | undefined) {
+export async function mountTearOffPortalWindow(passwordFor: PdfPasswordLookup) {
   const params = new URLSearchParams(window.location.search);
   if (params.get('view') === 'pane') {
-    await mountPopOutPaneWindow(params);
+    await mountPopOutPaneWindow(params, passwordFor);
     return;
   }
 
@@ -64,28 +63,8 @@ export async function mountTearOffPortalWindow(passwordFor: (id: string, file: s
 
   setHtml(root, html`<p role="status">Opening the selected PDF…</p>`);
   let title: string, handle: LoadedPdfHandle;
-  const mismatch = 'The requested PDF is no longer the primary file for this paper.';
   try {
-    let source: Parameters<typeof loadPdfDocument>[1];
-    if (isTauriRuntime()) {
-      const step = await desktopStep<NativeDocDetailPayload | null>(
-        'get_document_detail', { docId }, 'open the portal source', fail,
-      );
-      if (!step.ok) return;
-      const doc = step.value?.document;
-      if (!doc || doc.id !== docId || doc.library_id !== library || doc.doc_kind !== 'pdf' || !doc.content_blake3 ||
-          activePdfId({ doc_kind: doc.doc_kind, content_blake3: doc.content_blake3 }) !== file) return fail(mismatch);
-      title = doc.title;
-      source = { url: studioCasUrl(doc.content_blake3, 'pdf'), blake3: doc.content_blake3, ext: 'pdf' };
-    } else {
-      if (library !== browserCatalogId) return fail('The link does not match the active library.');
-      const stored = await readBrowserPdfSource(docId);
-      if (!stored || activePdfId(stored.saved) !== file) return fail(mismatch);
-      title = stored.saved.title;
-      source = { data: stored.bytes };
-    }
-    source.password = passwordFor(docId, file);
-    handle = await loadPdfDocument(JSON.stringify(['portal', library, docId, file]), source);
+    ({ title, handle } = await loadSavedReaderPdf(library, docId, file, passwordFor));
   } catch (error) {
     return fail(error instanceof Error ? error.message : 'The saved PDF could not be read.');
   }
@@ -147,7 +126,7 @@ export async function mountTearOffPortalWindow(passwordFor: (id: string, file: s
 
 /// Mounts ANY popped-out workspace pane (PDF, EPUB, Word .docx, IronCalc Spreadsheet,
 /// Notes, Stylus Ink, or Citation Map) as a full independent multi-monitor OS window.
-async function mountPopOutPaneWindow(params: URLSearchParams) {
+async function mountPopOutPaneWindow(params: URLSearchParams, passwordFor: PdfPasswordLookup) {
   const root = document.getElementById('app');
   if (!root) return;
 
@@ -214,11 +193,25 @@ async function mountPopOutPaneWindow(params: URLSearchParams) {
     ? rawKind
     : 'doc';
 
+  const requestedDoc = params.get('doc');
+  const page = Number(params.get('page') ?? '1');
+  if (kind === 'doc') {
+    const doc = docs.find((d) => d.id === requestedDoc);
+    if (!doc || !requestedLib || !Number.isSafeInteger(page) || page < 1) {
+      return fail('This link does not identify a saved document and page.');
+    }
+    const file = params.get('file');
+    const current = activePdfId(doc);
+    if (file !== null || current) {
+      if (!validPdfId(file) || current !== file) return fail(CHANGED_READER_PDF);
+      if (!params.has('page')) return fail('This link does not identify a PDF page.');
+    }
+  }
   const pane: SplitPaneConfig = {
     id: 'popout',
     kind,
-    docId: params.get('doc') || docs[0]?.id || '',
-    page: Math.max(1, Number(params.get('page') || '1') || 1),
+    docId: requestedDoc || docs[0]?.id || '',
+    page: Number.isSafeInteger(page) && page > 0 ? page : 1,
     zoom: 1.2,
     noteId: params.get('note') || notes[0]?.id || '',
     notebookId: params.get('notebook') || notebooks[0]?.id || 'nb-default',
@@ -241,12 +234,10 @@ async function mountPopOutPaneWindow(params: URLSearchParams) {
     document.documentElement.dataset.colorScheme = theme === 'dark' ? 'dark' : 'light';
     setHtml(root, html`
       <div class="portal-window-shell">
-        <div class="portal-header">
-          <span>FOLIO STUDIO · POPPED-OUT MONITOR PANE</span>
-          <div class="is-01ef7fc">
-            <span class="is-9432a3f" role="status" data-pane-status>${toastText}</span>
-            <button class="btn" id="pop-theme">${theme === 'qiqqa' ? 'Dark' : 'Qiqqa Blue'}</button>
-          </div>
+        <div class="portal-header portal-reader-header">
+          <span>Folio Studio</span>
+          <span role="status" data-pane-status>${toastText}</span>
+          <button class="btn" id="pop-theme">${theme === 'qiqqa' ? 'Dark' : 'Qiqqa Blue'}</button>
         </div>
         <div id="pop-slot" class="is-f45fb38"></div>
       </div>
@@ -254,11 +245,13 @@ async function mountPopOutPaneWindow(params: URLSearchParams) {
     document.getElementById('pop-theme')?.addEventListener('click', () => {
       theme = theme === 'qiqqa' ? 'dark' : 'qiqqa';
       renderWindow();
+      document.getElementById('pop-theme')?.focus({ preventScroll: true });
     });
     const slot = document.getElementById('pop-slot');
     if (!slot) return;
     const hostCtx: SplitWorkspaceHostCtx = {
       libraryId,
+      passwordFor,
       theme: theme === 'dark' ? 'dark' : 'light',
       touchMode: false,
       docs,

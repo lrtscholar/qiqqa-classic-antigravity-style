@@ -50,6 +50,90 @@ test('Research Studio keeps a cold EPUB chapter jump after a failed detail load 
   expect(pageErrors).toEqual([]);
 });
 
+test('checked EPUB evidence never substitutes the last chapter for an unresolved locator', async ({ page, pageErrors }) => {
+  await mockNativeHydration(page, false, false, true);
+  const evidence = async () => {
+    await runPaletteAction(page, 'Research Studio');
+    await page.locator('[data-section-nav=evidence]').click();
+  };
+  await boot(page);
+  await evidence();
+  await page.locator('[data-add-evidence]').click();
+  const form = page.locator('#rs-editor form');
+  await form.locator('[name=paper]').selectOption('current-native-paper');
+  await form.locator('[name=text]').fill('My original chapter number');
+  await form.locator('[name=page]').fill('19');
+  await form.locator('[name=checked]').check();
+  await form.getByRole('button', { name: 'Save evidence' }).click();
+  await page.evaluate(() => { window.__folioHydrationTest.bookReady = true; });
+  await page.locator('[data-act=source]').click();
+  await expect(page.getByRole('alert').filter({ hasText: 'Chapter 19' })).toContainText('3 chapters');
+  await expect(page.getByText('Distinctive paragraph in part 3', { exact: true })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Open EPUB at chapter 1' }).click();
+  await expect(page.getByText('Distinctive paragraph in part 1', { exact: true }).first()).toBeVisible();
+  await evidence();
+  const note = page.locator('[data-evidence]');
+  await expect(note).toContainText('Chapter 19 cannot be opened');
+  await expect(note.locator('[data-act=source], [data-act=card]')).toHaveCount(0);
+  await note.locator('[data-act=edit]').click();
+  await expect(form.locator('[name=page]')).toHaveValue('19');
+  await expect(form.locator('[data-printed-page]')).toContainText('3 chapters');
+  await form.getByRole('button', { name: 'Save changes' }).click();
+  await expect(form).toHaveCount(0);
+  await page.reload();
+  await expect(page.locator('#status-toast')).toContainText('Vault hydrated');
+  await evidence();
+  await expect(note).toContainText('Chapter 19 cannot be opened');
+  await expect(note).toContainText('Source checked');
+  await expect(note.locator('[data-act=source], [data-act=card]')).toHaveCount(0);
+  await note.locator('[data-act=edit]').click();
+  await form.locator('[name=page]').fill('3');
+  await expect(form.locator('[data-printed-page]')).toBeHidden();
+  await expect(form.locator('[name=checked]')).not.toBeChecked();
+  await form.getByRole('button', { name: 'Save changes' }).click();
+  await page.evaluate(() => { window.__folioHydrationTest.bookReady = true; });
+  await note.locator('[data-act=source]').click();
+  await expect(page.getByText('Distinctive paragraph in part 3', { exact: true }).first()).toBeVisible();
+  expect(pageErrors).toEqual([]);
+});
+
+test('EPUB popup and toolbar pass distinct zero-based spine indexes and intact CFIs to the vault', async ({ page, pageErrors }) => {
+  await mockNativeHydration(page, false, false, true);
+  await boot(page);
+  await page.evaluate(() => { window.__folioHydrationTest.bookReady = true; });
+  await runPaletteAction(page, 'Open Active Research Library');
+  await page.locator('[data-cat-open]').first().click();
+  const chapter = page.locator('#pr-epub-ch-sel');
+  const saved = () => page.evaluate(() => JSON.parse(sessionStorage.getItem('book-annotations') || '[]'));
+  for (const index of [2, 0]) {
+    await chapter.selectOption(String(index));
+    const paragraph = page.locator('#pr-epub-host p[data-para-idx="0"]');
+    await expect(paragraph).toHaveText('Distinctive paragraph in part ' + (index + 1));
+    await paragraph.evaluate((p, index) => {
+      const node = p.firstChild!;
+      const range = document.createRange();
+      range.setStart(node, 12);
+      range.setEnd(node, 31);
+      const sel = getSelection()!;
+      sel.removeAllRanges();
+      sel.addRange(range);
+      if (index === 2) {
+        const rect = range.getBoundingClientRect();
+        p.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, clientX: rect.left + 1, clientY: rect.top + 2 }));
+      }
+    }, index);
+    if (index === 2) await page.locator('.aug-menu-item').filter({ hasText: 'Highlight:' }).first().click();
+    else await page.locator('#pr-tool-hl').press('Enter');
+    await expect.poll(saved).toHaveLength(index === 2 ? 1 : 2);
+    expect((await saved()).at(-1)).toMatchObject({
+      libraryId: 'library-a', docId: 'current-native-paper', page: index, expectedBlake3: 'b'.repeat(64),
+      quote: 'paragraph in part ' + (index + 1), epubCfi: `epubcfi(/6/${(index + 1) * 2}!/4/2,/1:12,/1:31)`, quads: [],
+    });
+    await expect(paragraph.locator('mark')).toHaveText('paragraph in part ' + (index + 1));
+  }
+  expect(pageErrors).toEqual([]);
+});
+
 async function previewTestBundle(page: Page) {
   await clickToolbarButton(page, '#sp-btn-libraries');
   await page.getByText('Open / Build a Bundle Library (.qiqqa-bundle)', { exact: true }).click();

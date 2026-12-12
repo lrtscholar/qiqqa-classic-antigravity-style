@@ -1,6 +1,6 @@
 // Reader tool modes (hand/select/highlight/box/ink/camera), the floating sub-toolbar and zoom/fit actions.
 import { newId } from './new_id';
-import type { EpubTypographyState } from './epub_reader';
+import { computeEpubCfiFromSelection, type EpubTypographyState } from './epub_reader';
 import { hexToRgba, openPopupBelowButton, QIQQA_HIGHLIGHT_COLOURS, type PdfHighlightItem } from './qiqqa_widgets';
 import { drawPageInkOverlayInSheet } from './qiqqa_reader_boxes';
 import { applySafeEpubHighlights } from './qiqqa_reader_epub';
@@ -30,10 +30,18 @@ export function commitActiveSelectionHighlightIfPresent(rv: ReaderSession): bool
 
   const activeCol = getActiveHighlightColor(rs);
   if (isEpub) {
+    const epubEl = container.querySelector<HTMLElement>('#pr-epub-host');
+    const anchor = epubEl && computeEpubCfiFromSelection(epubEl, sel);
+    if (!anchor) {
+      ctx.onToast('Select text inside the current EPUB chapter before highlighting.');
+      return false;
+    }
     const chNum = rs.epubChapterIdx + 1;
     const newHl: PdfHighlightItem = {
       id: newId('hl'),
       page: chNum,
+      cfi: anchor.cfi,
+      epubSpineIndex: anchor.spineIndex,
       rects: [],
       color: activeCol.hex,
       semanticLabel: activeCol.label,
@@ -44,10 +52,8 @@ export function commitActiveSelectionHighlightIfPresent(rv: ReaderSession): bool
     };
     extra.highlights = extra.highlights ?? [];
     extra.highlights.push(newHl);
-    ctx.onSaveHighlight(doc, rawTxt, activeCol.hex, `ch.${chNum}`);
-    ctx.onMutateDoc(doc);
+    ctx.onSaveHighlight(doc, [newHl]);
     sel.removeAllRanges();
-    const epubEl = container.querySelector<HTMLElement>('#pr-epub-host');
     if (epubEl) {
       applySafeEpubHighlights(epubEl, [newHl], chNum, ctx, extra, () => refreshRightMetadataInPlace(rv));
     }

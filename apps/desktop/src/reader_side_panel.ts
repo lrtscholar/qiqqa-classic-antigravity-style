@@ -14,11 +14,9 @@ import {
   annotationFacets,
   annotationsToNoteMarkdown,
   collectReaderAnnotations,
-  deleteAnnotationsWithUndo,
   emptyAnnotFilter,
   filterReaderAnnotations,
   toggleFacet,
-  undoAnnotationDeletion,
   type ReaderAnnot,
   type ReaderAnnotKind,
 } from './reader_annot_core';
@@ -360,22 +358,23 @@ function renderAnnotationsTab(rv: ReaderSession, panel: HTMLElement): void {
       ctx.onToast
     );
   });
-  panel.querySelector('#rsp-delete')?.addEventListener('click', () => {
+  panel.querySelector('#rsp-delete')?.addEventListener('click', async () => {
     if (!selected.length) return;
     if (!window.confirm(`Delete ${selected.length} annotation${selected.length === 1 ? '' : 's'}? You can undo this from the sidebar.`)) return;
-    const del = deleteAnnotationsWithUndo(extra, selected.map((a) => a.key));
+    const del = await ctx.onChangeAnnotations(selected.map((a) => a.key));
+    if (!del) return;
     st.selected = [];
     st.lastDeletion = { ...del, docId: doc.id };
-    ctx.onMutateDoc(doc);
     ctx.onToast(`Deleted ${del.count} annotation${del.count === 1 ? '' : 's'}. Press Undo delete in the sidebar to put ${del.count === 1 ? 'it' : 'them'} back.`);
     ctx.onRerender();
   });
-  panel.querySelector('#rsp-undo-delete')?.addEventListener('click', () => {
+  panel.querySelector('#rsp-undo-delete')?.addEventListener('click', async () => {
     const del = st.lastDeletion;
     if (!del || del.docId !== doc.id) return;
+    const restored = await ctx.onChangeAnnotations(del);
+    if (!restored) return;
     st.lastDeletion = null;
-    const n = undoAnnotationDeletion(extra, del);
-    ctx.onMutateDoc(doc);
+    const n = restored.count;
     ctx.onToast(`Restored ${n} annotation${n === 1 ? '' : 's'}.`);
     ctx.onRerender();
   });

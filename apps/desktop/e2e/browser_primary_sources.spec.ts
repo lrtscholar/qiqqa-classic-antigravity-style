@@ -1,8 +1,9 @@
 import type { Page } from '@playwright/test';
+import { readFile } from 'node:fs/promises';
 import { audit, AUDIT_SCRIPT, boot, clickToolbarButton, expect, expectAccessible, test } from './fixtures';
 import { pdfWithText } from './native_library_fixture';
 import {
-  details, inspect, layer, nativePdfPair, original, originalText, otherWindow, papers, promote, saved, setup,
+  details, file, inspect, layer, nativePdfPair, original, originalText, otherWindow, papers, promote, saved, setup,
   supplement, supplementText, underline,
 } from './browser_primary_fixture';
 
@@ -65,6 +66,71 @@ async function sendMetric(page: Page) {
   await page.locator('.aug-menu-item').filter({ hasText: 'Key Quantitative Metric' }).click();
   await expect(page.locator('#status-toast')).toContainText('Saved selection');
   await page.evaluate(() => getSelection()?.removeAllRanges());
+}
+
+for (const model of [false, true]) {
+  test('Matrix undo restores ' + (model ? 'an unsupported model answer and its review gate' : 'a Reader quote and its PDF'),
+    async ({ page, pageErrors }) => {
+      await setup(page);
+      const { id, fileId } = await saved(page);
+      if (model) {
+        await page.evaluate((id) => localStorage.setItem('folio_synthesis_matrix_v7', JSON.stringify({
+          columns: [{ id: 'metric', label: 'Key Metric & Finding', builtIn: true }],
+          cells: { [id]: { metric: { value: 'Unmatched model text', verified: false, autoExtracted: true,
+            fillMethod: 'local-model', unverifiedModelAnswer: true } } },
+        })), id);
+      } else {
+        await open(page);
+        await sendMetric(page);
+      }
+      const before = await metric(page, id);
+      const review = async () => {
+        await papers(page);
+        await page.locator('[data-rp-section=matrix]').click();
+      };
+      await review();
+      await page.locator('[data-rp-matrix]').click();
+      const cell = page.locator(`[data-sm-doc="${id}"][data-sm-col=metric]`);
+      const verify = page.locator(`[data-sm-ver-doc="${id}"][data-sm-ver-col=metric]`);
+      await expect(cell).toHaveValue(before.value);
+      await cell.press('Control+End');
+      await cell.press('Space');
+      await expect(verify).toHaveText('Verify');
+      await cell.press('Control+z');
+      await expect(cell).toHaveValue(before.value);
+      await cell.press('Control+Shift+z');
+      await expect(cell).toHaveValue(before.value + ' ');
+      await expect.poll(() => metric(page, id)).toMatchObject({ value: before.value + ' ', verified: false });
+      await cell.press('Control+z');
+      await expect.poll(() => metric(page, id)).toEqual(before);
+      await expect(page.locator('[data-sm-save]')).toBeEmpty();
+      await page.reload();
+      await loaded(page);
+      await review();
+      const card = page.locator('.rs-papers-source').filter({ hasText: before.value });
+      if (model) {
+        await expect(card).toContainText('Matrix suggestion · Local model answer');
+        await expect(card.locator('[data-rp-capture]')).toHaveCount(0);
+        await page.locator('[data-rp-matrix]').click();
+        await cell.fill(before.value + ' revised');
+        await expect.poll(() => metric(page, id)).toMatchObject({ revisedModelAnswer: true, verified: false });
+        await page.reload();
+        await loaded(page);
+        await review();
+        await expect(card).toContainText('revised');
+        await expect(card.locator('[data-rp-capture]')).toHaveCount(0);
+        await page.locator('[data-rp-matrix]').click();
+        await verify.click();
+        await expect.poll(() => metric(page, id)).toMatchObject({ revisedModelAnswer: true, verified: true });
+        await review();
+        await expect(card).toContainText('Verified matrix · Local model answer');
+        await expect(card.locator('[data-rp-capture]')).toBeVisible();
+      } else {
+        await expect(card.locator('[data-rp-page="1"]')).toHaveAttribute('data-rp-file', fileId);
+        await expect(card.locator('[data-rp-origin=saved] .rs-papers-passage')).toHaveText(originalText);
+      }
+      expect(pageErrors).toEqual([]);
+    });
 }
 
 for (const model of [false, true]) {
@@ -216,6 +282,23 @@ test('a cold Reader reports an out-of-range source instead of substituting a pag
 const start = 'First result.';
 const end = 'Second finding.';
 const report = Buffer.from(pdfWithText(`Exclude this. ${start}\f${end} More unselected words.`));
+test('Copy with Citation keeps both page numbers on a selection spanning a page break', async ({ page, pageErrors }) => {
+  await setup(page, supplement, report);
+  await open(page, start);
+  await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', { value: {
+    writeText: async (text: string) => sessionStorage.setItem('copied-citation', text),
+  } }));
+  await select(page, start, end, 2);
+  await popup(page);
+  await page.locator('.aug-menu-item').filter({ hasText: 'Copy with Citation' }).click();
+  await expect(page.locator('#status-toast')).toContainText('pp. 1–2');
+  const text = await page.evaluate(() => sessionStorage.getItem('copied-citation'));
+  expect(text).toContain(start);
+  expect(text).toContain(end);
+  expect(text).toContain('pp. 1–2');
+  expect(pageErrors).toEqual([]);
+});
+
 for (const native of [false, true]) {
   test('a partial selection across a page break saves only the text and rectangles on each ' +
     (native ? 'native' : 'browser') + ' page', async ({ page, pageErrors }) => {
@@ -286,6 +369,112 @@ for (const native of [false, true]) {
     expect(pageErrors).toEqual([]);
   });
 }
+
+const changes = (page: Page) => page.evaluate(() => JSON.parse(sessionStorage.getItem('annotation-changes') || '[]'));
+const removed = (page: Page) => page.evaluate(() => JSON.parse(sessionStorage.getItem('deleted-marks') || '[]'));
+
+async function nativeUnderlines(page: Page, held = false) {
+  const { id, hashA } = await nativePdfPair(page, report);
+  await boot(page);
+  await loaded(page, true);
+  await inspect(page);
+  await open(page, start);
+  if (held) await page.evaluate(() => sessionStorage.setItem('hold-insert', 'yes'));
+  await select(page, start, end, 2);
+  await popup(page);
+  await page.locator('.aug-popup-menu').getByRole('button', { name: 'Underline', exact: true }).click();
+  await expect(page.locator('[data-pdf-hl-layer="1"] .pdf-mark-underline')).toBeVisible();
+  if (!held) await expect.poll(async () => (await details(page, id))?.highlights).toMatchObject([
+    { nativeAnnotation: { id: 'mark-0', anchor_id: 'anchor-0' } },
+    { nativeAnnotation: { id: 'mark-1', anchor_id: 'anchor-1' } },
+  ]);
+  return { id, hashA };
+}
+
+test('native eraser waits for inserts and removes only the first page from the report', async ({ page, pageErrors }) => {
+  const { id, hashA } = await nativeUnderlines(page, true);
+  await clickToolbarButton(page, '#pr-tool-hl');
+  await page.locator('#pr-hl-eraser').click();
+  const first = page.locator('[data-pdf-hl-layer="1"] .pdf-mark-underline');
+  await first.click();
+  await expect(first).toBeVisible();
+  expect(await changes(page)).toEqual([]);
+  await page.evaluate(() => window.dispatchEvent(new Event('finish-insert')));
+  await expect(first).toHaveCount(0);
+  await expect(page.locator('#status-toast')).toContainText(/Erased highlight|highlight removed/);
+  expect(await changes(page)).toMatchObject([{
+    libraryId: 'library-native', docId: id, expectedBlake3: hashA, deleted: true,
+    marks: [{ id: 'mark-0', anchor_id: 'anchor-0', modified_at_ms: 1 }],
+  }]);
+  expect(await removed(page)).toEqual(['mark-0']);
+  expect((await details(page, id)).highlights).toMatchObject([{ page: 2, text: end, nativeAnnotation: { id: 'mark-1' } }]);
+  await page.reload();
+  await loaded(page, true);
+  await papers(page);
+  await page.locator('[data-rp-section=annotations]').click();
+  await expect(page.locator('.rs-papers-passage')).toHaveText([end]);
+  expect(pageErrors).toEqual([]);
+});
+
+test('native erase rolls the report back if document details cannot be saved', async ({ page, pageErrors }) => {
+  const { id } = await nativeUnderlines(page);
+  await page.evaluate((id) => {
+    const write = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (key === 'folio_qiqqa_doc_extra_v5' && JSON.parse(value)[id]?.highlights?.length === 1) {
+        throw new DOMException('Storage is full', 'QuotaExceededError');
+      }
+      return write.call(this, key, value);
+    };
+  }, id);
+  await clickToolbarButton(page, '#pr-tool-hl');
+  await page.locator('#pr-hl-eraser').click();
+  const first = page.locator('[data-pdf-hl-layer="1"] .pdf-mark-underline');
+  await first.click();
+  await expect.poll(() => changes(page)).toMatchObject([{ deleted: true }, { deleted: false }]);
+  expect(await removed(page)).toEqual([]);
+  await expect(first).toBeVisible();
+  expect((await details(page, id)).highlights).toMatchObject([
+    { nativeAnnotation: { id: 'mark-0', modified_at_ms: 3 } }, { nativeAnnotation: { id: 'mark-1', modified_at_ms: 1 } },
+  ]);
+  expect(pageErrors).toEqual([]);
+});
+
+test('a refused native erase preserves the visible selection and a later sidebar undo restores exact IDs', async ({ page, pageErrors }) => {
+  const { id } = await nativeUnderlines(page);
+  await page.reload();
+  await loaded(page, true);
+  await inspect(page);
+  await open(page, start);
+  const first = page.locator('[data-pdf-hl-layer="1"] .pdf-mark-underline');
+  await page.evaluate(() => sessionStorage.setItem('reject-erase', 'yes'));
+  await first.click({ force: true });
+  await page.locator('#hlp-comment').fill('My unfinished annotation note');
+  await page.locator('#hlp-del').click();
+  await expect(page.locator('#status-toast')).toContainText('Vault refused annotation change');
+  await expect(first).toBeVisible();
+  await expect(page.locator('#hlp-comment')).toHaveValue('My unfinished annotation note');
+  await page.locator('#hlp-save').click();
+  expect((await details(page, id)).highlights).toHaveLength(2);
+  await page.evaluate(() => sessionStorage.removeItem('reject-erase'));
+  if (!await page.locator('#rsp-host').isVisible()) await page.locator('#pr-toggle-left').click();
+  await page.locator('#rsp-tab-annotations').click();
+  for (const box of await page.locator('[data-rsp-sel]').all()) await box.check();
+  page.once('dialog', (dialog) => dialog.accept());
+  await page.locator('#rsp-delete').click();
+  await expect(page.locator('#rsp-undo-delete')).toBeVisible();
+  expect(await removed(page)).toEqual(['mark-0', 'mark-1']);
+  expect((await details(page, id)).highlights).toEqual([]);
+  await page.locator('#rsp-undo-delete').click();
+  await expect(page.locator('[data-rsp-sel]')).toHaveCount(2);
+  expect(await removed(page)).toEqual([]);
+  expect((await details(page, id)).highlights).toMatchObject([
+    { nativeAnnotation: { id: 'mark-0', modified_at_ms: 3 }, comment: 'My unfinished annotation note' },
+    { nativeAnnotation: { id: 'mark-1', modified_at_ms: 3 } },
+  ]);
+  expect(await changes(page)).toMatchObject([{ deleted: true }, { deleted: false }]);
+  expect(pageErrors).toEqual([]);
+});
 
 const caption = 'Figure 2. Results by treatment group.';
 const illustrated = Buffer.from(pdfWithText('See Figure 2 for results.\f' + caption));
@@ -393,6 +582,75 @@ async function previewFigure(page: Page) {
   await page.keyboard.press('Alt+Enter');
   await expect(page.locator('#reader-portal-pop')).toContainText(caption);
   return page.locator('[data-rp-pin]');
+}
+
+for (const archived of [false, true]) {
+  test('a private backup reconnects ' + (archived ? 'an archived' : 'an active') +
+    ' portal only to its original PDF', async ({ page, browser, pageErrors }) => {
+    await setup(page, supplement, illustrated);
+    const { id, fileId } = await saved(page);
+    await (await previewFigure(page)).click();
+    await expect(page.locator('#status-toast')).toContainText('Pinned Figure 2');
+    if (archived) {
+      await inspect(page);
+      await promote(page);
+      await expect(page.locator('#status-toast')).toContainText('now the primary file');
+    }
+    const snapshot = async (owner: Page) => {
+      await owner.keyboard.press('Control+Alt+b');
+      const [download] = await Promise.all([owner.waitForEvent('download'), owner.locator('#svm-export').click()]);
+      const text = await readFile((await download.path())!, 'utf8');
+      await owner.keyboard.press('Escape');
+      return text;
+    };
+    const text = await snapshot(page);
+    const backup = JSON.parse(text).library;
+    const [pin] = backup.browserPortalFiles[id][fileId];
+    expect(pin).toMatchObject({ id: expect.any(String), pdfId: fileId, sourcePage: 1, page: 2, caption });
+    expect(backup.docs[0].portals).toEqual([]);
+    expect(text).not.toContain('localPdfBytes');
+    const fresh = await browser.newPage({ baseURL: new URL(page.url()).origin, serviceWorkers: 'block' });
+    try {
+      fresh.on('pageerror', (error) => pageErrors.push(error.message));
+      await fresh.route(/^https?:\/\/(?!127\.0\.0\.1|localhost)/, (route) => route.abort('internetdisconnected'));
+      await boot(fresh);
+      await fresh.keyboard.press('Control+Alt+b');
+      await fresh.locator('#svm-restore-file').setInputFiles({
+        name: 'backup.json', mimeType: 'application/json', buffer: Buffer.from(text),
+      });
+      await Promise.all([fresh.waitForEvent('load'), fresh.locator('#svm-restore-confirm').click()]);
+      await loaded(fresh);
+      expect(JSON.parse(await snapshot(fresh)).library.browserPortalFiles[id][fileId]).toEqual([pin]);
+      await inspect(fresh);
+      const [picker] = await Promise.all([fresh.waitForEvent('filechooser'), fresh.locator('#att-add').click()]);
+      const match = file('renamed.pdf', illustrated);
+      await picker.setFiles(archived ? [file('original.pdf', supplement), match] : [match]);
+      await expect(fresh.locator('#status-toast')).toContainText('Added');
+      if (archived) {
+        await open(fresh, supplementText);
+        await showPins(fresh);
+        await expect(fresh.locator('[data-portal-idx]')).toHaveCount(0);
+        await inspect(fresh);
+        await promote(fresh);
+        await expect(fresh.locator('#status-toast')).toContainText('now the primary file');
+      }
+      await open(fresh, 'Figure 2');
+      await showPins(fresh);
+      await expect(fresh.locator('[data-portal-caption]')).toHaveText(caption);
+      await fresh.locator('#pr-jump-portal').click();
+      await expect(fresh.locator('#pr-page-input')).toHaveValue('2');
+      await fresh.reload();
+      await loaded(fresh);
+      await inspect(fresh);
+      await open(fresh, 'Figure 2');
+      await showPins(fresh);
+      await expect(fresh.locator('[data-portal-idx]')).toHaveText('Figure 2');
+      await expect(fresh.locator('[data-portal-caption]')).toHaveText(caption);
+      expect(pageErrors).toEqual([]);
+    } finally {
+      await fresh.close();
+    }
+  });
 }
 
 test('a portal preview cannot write to a replacement PDF after a missed peer update', async ({ page, pageErrors }) => {
@@ -507,4 +765,85 @@ for (const native of [false, true]) {
     }
     expect(pageErrors).toEqual([]);
   });
+}
+
+for (const native of [false, true]) {
+  test((native ? 'desktop' : 'browser') + ' Reader pop-out follows the saved file and actual page count',
+    async ({ page, pageErrors }) => {
+      const third = 'Page three of the original report.';
+      const primary = Buffer.from(pdfWithText(start + '\f' + end + '\f' + third));
+      let id: string, fileId: string;
+      if (native) {
+        ({ id, pdfId: fileId } = await nativePdfPair(page, primary));
+        await boot(page);
+        await loaded(page, true);
+        await inspect(page);
+      } else {
+        await page.context().addInitScript(AUDIT_SCRIPT);
+        await page.context().route(/^https?:\/\/(?!127\.0\.0\.1|localhost)/, (route) => route.abort('internetdisconnected'));
+        await setup(page, supplement, primary);
+        ({ id, fileId } = await saved(page));
+      }
+      await open(page, start);
+      await page.locator('#pr-root-focus').press('End');
+      await expect(page.locator('#pr-stage [data-pdf-text-layer="3"]')).toContainText(third);
+      await expect(page.locator('#pr-stage [data-pdf-text-layer="3"] span').first()).toBeInViewport();
+      await expect(page.locator('#pr-page-input')).toHaveValue('3');
+      await clickToolbarButton(page, '#pr-btn-split');
+      const button = page.locator('.aug-menu-item').filter({ hasText: 'Pop Out Reader' });
+      let pane: Page;
+      if (native) {
+        await button.click();
+        const args = await page.evaluate(() => JSON.parse(sessionStorage.getItem('reader-window')!));
+        expect(args).toMatchObject({ kind: 'doc', libraryId: 'library-native', docId: id, fileId, page: 3 });
+        const params = new URLSearchParams({
+          view: 'pane', kind: args.kind, lib: args.libraryId, doc: args.docId, file: args.fileId, page: String(args.page),
+        });
+        pane = page;
+        await pane.goto('/?' + params);
+      } else {
+        const opened = page.waitForEvent('popup');
+        await button.click();
+        pane = await opened;
+        pane.on('pageerror', (error) => pageErrors.push(error.message));
+      }
+      const link = new URL(pane.url());
+      expect(link.searchParams.get('file')).toBe(fileId);
+      expect(link.searchParams.get('doc')).toBe(id);
+      if (!native) expect(link.searchParams.get('folioLibrary')).toBe(link.searchParams.get('lib'));
+      await expect(pane.locator('[data-pdf-text]')).toContainText(third);
+      await expect(pane.locator('[data-pdf-canvas]')).toBeVisible();
+      await expect(pane.locator('[data-dpagelbl]')).toHaveText('p.3/3');
+      await expect(pane.locator('[data-dnext]')).toBeDisabled();
+      await pane.locator('[data-dprev]').click();
+      await expect(pane.locator('[data-pdf-text]')).toContainText(end);
+      await expect(pane.locator('[data-dprev]')).toBeFocused();
+      await pane.locator('[data-dnext]').click();
+      await expect(pane.locator('[data-pdf-text]')).toContainText(third);
+      await expect(pane.locator('[data-dprev]')).toBeFocused();
+      await pane.setViewportSize({ width: 400, height: 640 });
+      expectAccessible(await audit(pane), 'Reader pop-out');
+      for (const [key, value, message] of [
+        ['file', 'another', 'no longer the primary file'], ['file', '', 'no longer the primary file'],
+        ['lib', 'wrong', 'Could not open this pane'], ['doc', 'wrong', 'Could not open this pane'],
+        ['page', '19', 'Page 19 is outside this PDF'], ['page', '1.5', 'Could not open this pane'],
+      ]) {
+        const stale = new URL(link);
+        if (value) stale.searchParams.set(key, value);
+        else stale.searchParams.delete(key);
+        await pane.goto(stale.toString());
+        await expect(pane.getByRole('alert')).toContainText(message);
+        await expect(pane.locator('[data-pdf-canvas]')).toHaveCount(0);
+      }
+      if (!native) {
+        await inspect(page);
+        await promote(page);
+        await expect(page.locator('#status-toast')).toContainText('now the primary file');
+        await pane.goto(link.toString());
+        await expect(pane.getByRole('alert')).toContainText('no longer the primary file');
+        await expect(pane.locator('[data-pdf-canvas]')).toHaveCount(0);
+        await pane.close();
+      }
+      expect(pageErrors).toEqual([]);
+    });
 }

@@ -57,6 +57,7 @@ function combined(
   return {
     value, verified: (!cell?.value || cell.verified) && entries.every((e) => e.verified) && members.every((m) => m.verified !== false),
     autoExtracted: false, authoredSpans: spans,
+    ...(cell?.revisedModelAnswer && { revisedModelAnswer: true }),
     ...(spans.length && { citationLibraryId: libraryId }),
     ...(entries.length && { entries }),
     ...(members.length && { contributors: members }),
@@ -117,6 +118,7 @@ export function retractHighlight(cell: MatrixCellData, mark: MarkId, libraryId: 
   else delete next.contributors;
   if (!retained.length && entries.length === 1 && next.value === entries[0].value) {
     delete next.entries;
+    delete next.revisedModelAnswer;
     Object.assign(next, entries[0]);
   } else if (retained.length || entries.length) {
     next.verified = matrixParts(next).every((part) => part.verified);
@@ -128,7 +130,10 @@ export function retractHighlight(cell: MatrixCellData, mark: MarkId, libraryId: 
  * a deduplicated line. Any remaining prose has no inferred page or origin. */
 export function matrixParts(cell: MatrixCellData): MatrixEntry[] {
   const members = contributorsOf(cell);
-  if (!cell.entries && !members.length) return [cell];
+  const proseEntry = (value: string): MatrixEntry => cell.revisedModelAnswer
+    ? { value, verified: cell.verified, autoExtracted: true, fillMethod: 'local-model', unverifiedModelAnswer: true }
+    : { value, verified: cell.verified, autoExtracted: false };
+  if (!cell.entries && !members.length) return [cell.revisedModelAnswer ? proseEntry(cell.value) : cell];
   const parts: { start: number; end: number; entry: MatrixEntry }[] = [];
   const add = (entry: MatrixEntry) => {
     const span = entrySpan(cell.value, entry.value);
@@ -148,10 +153,12 @@ export function matrixParts(cell: MatrixCellData): MatrixEntry[] {
   let cursor = 0;
   const prose = (end: number) => {
     const value = cell.value.slice(cursor, end).replace(/^\n|\n$/g, '');
-    if (value.trim()) result.push({ value, verified: cell.verified, autoExtracted: false });
+    if (value.trim()) result.push(proseEntry(value));
   };
   for (const { start, end, entry } of parts) {
-    if (cursor < start) prose(start);
+    // The list marker introduced by appendLine belongs to the following
+    // source. It isn't prose and must never become its own capture.
+    if (cursor < start) prose(start >= 2 && cell.value.slice(start - 2, start) === '• ' ? start - 2 : start);
     result.push(entry);
     cursor = Math.max(cursor, end);
   }

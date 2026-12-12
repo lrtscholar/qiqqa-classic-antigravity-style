@@ -53,7 +53,9 @@ export function noteSourceUrl(docId: string, page?: number, libraryId?: string, 
 }
 
 /** Short author-year label such as "Ye et al., 2022" for a clip. */
-export function clipCitationLabel(clip: Pick<ReaderClip, 'authors' | 'year' | 'page'>): string {
+export function clipCitationLabel(
+  clip: Pick<ReaderClip, 'authors' | 'year' | 'page' | 'pageEnd'> & { origin?: ReaderClip['origin'] },
+): string {
   const names = clip.authors
     .split(/;|\band\b|&/)
     .map((s) => s.trim())
@@ -67,7 +69,10 @@ export function clipCitationLabel(clip: Pick<ReaderClip, 'authors' | 'year' | 'p
         : names.length === 2
           ? `${surname(names[0])} & ${surname(names[1])}`
           : `${surname(names[0])} et al.`;
-  return `${who}, ${clip.year ?? 'n.d.'}, p. ${clip.page}`;
+  const { page, pageEnd } = clip;
+  const range = pageEnd !== undefined && Number.isSafeInteger(pageEnd) && pageEnd > page;
+  const unit = clip.origin === 'EPUB' ? 'ch.' : range ? 'pp.' : 'p.';
+  return `${who}, ${clip.year ?? 'n.d.'}, ${unit} ${range ? `${page}–${pageEnd}` : page}`;
 }
 
 /** Dispatches a clip. Returns true when a listener (e.g. the Clipboard Manager) took it via preventDefault(). */

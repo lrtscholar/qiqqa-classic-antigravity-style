@@ -38,9 +38,9 @@ export function cleanupStageObservers(container: HTMLElement) {
   }
 }
 
-/** A cold source jump can arrive before the PDF page tree has loaded. Never
- * substitute the last page for a printed number outside the file. */
-export function showMissingPdfPage(container: HTMLElement, ctx: QiqqaReaderCtx) {
+/** A source jump can precede loading the PDF page tree or EPUB spine.
+ * Never substitute the last page or chapter for the requested location. */
+export function showMissingReaderLocation(container: HTMLElement, ctx: QiqqaReaderCtx) {
   const target = evidenceTarget(ctx.libraryId, ctx.doc);
   const message = pdfPageWarning(ctx.doc, { page: ctx.rState.page, pdfId: target.pdfId });
   if (!message) return false;
@@ -51,9 +51,10 @@ export function showMissingPdfPage(container: HTMLElement, ctx: QiqqaReaderCtx) 
   const open = document.createElement('button');
   open.type = 'button';
   open.className = 'aug-small-btn';
-  open.textContent = 'Open PDF at page 1';
+  open.textContent = ctx.doc.doc_kind.startsWith('epub') ? 'Open EPUB at chapter 1' : 'Open PDF at page 1';
   open.addEventListener('click', () => {
     ctx.rState.page = 1;
+    ctx.rState.epubChapterIdx = 0;
     ctx.rState.visitedHistory = [1];
     ctx.rState.visitedCursor = 0;
     ctx.onRerender();
@@ -89,7 +90,7 @@ export function mountPdfStream(rv: ReaderSession) {
       if (revision) {
         rs.browserPdfPages = handle.numPages;
         recordPdfPages(doc, handle.numPages);
-        if (showMissingPdfPage(container, ctx)) return;
+        if (showMissingReaderLocation(container, ctx)) return;
         rs.page = Math.max(1, rs.page);
         rs.secondaryPage = Math.min(handle.numPages, Math.max(1, rs.secondaryPage));
         const page = container.querySelector<HTMLInputElement>('#pr-page-input');

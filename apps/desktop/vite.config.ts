@@ -65,10 +65,10 @@ export default defineConfig({
             ['shell-reader', ['qiqqa_reader', 'qiqqa_reader_deep_ocr', 'qiqqa_reader_scale', 'qiqqa_reader_fit', 'qiqqa_reader_stage', 'qiqqa_reader_highlights', 'qiqqa_reader_boxes', 'qiqqa_reader_interactions', 'qiqqa_reader_epub',
               'qiqqa_reader_types', 'qiqqa_reader_nav', 'qiqqa_reader_search', 'qiqqa_reader_ocr', 'qiqqa_reader_loader', 'qiqqa_reader_tools',
               'qiqqa_reader_menus', 'qiqqa_reader_sidebar', 'qiqqa_reader_layout', 'qiqqa_reader_keyboard', 'split_workspace', 'portal_window',
-              'split_workspace_state', 'split_pane_doc', 'split_pane_note', 'split_pane_ink', 'split_pane_citnet',
+              'split_workspace_state', 'split_pane_doc', 'split_pane_note', 'split_pane_ink', 'split_pane_citnet', 'saved_reader_pdf',
               'reader_copy', 'reader_callout', 'reader_portals', 'reader_crop', 'reader_sync_scroll', 'reader_tts', 'reader_pdf_extras',
               'reader_equation', 'split_presets_core',
-              'reader_annot_core', 'reader_annot_pdf_core', 'reader_annot_paint', 'reader_annot_io', 'reader_side_styles', 'reader_side_panel',
+              'reader_annot_core', 'reader_annotation_changes', 'reader_annot_pdf_core', 'reader_annot_paint', 'reader_annot_io', 'reader_side_styles', 'reader_side_panel',
               'reader_side_pages', 'reader_side_refs', 'reader_refs_core', 'reader_translate', 'reader_retraction_banner']],
             ['shell-journals', [
               'journal_alerts', 'journal_alerts_view', 'journal_alerts_wiring', 'journal_catalog', 'journal_pool_state',

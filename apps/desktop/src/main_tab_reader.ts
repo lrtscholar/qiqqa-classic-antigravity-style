@@ -7,6 +7,7 @@ import { newId } from './new_id';
 import { recordResearchActivityPulse } from './home_library_reader_pro';
 import { shell } from './app_shell';
 import { openResearchStudio } from './main_research';
+import { changeReaderAnnotations } from './main_reader_annotations';
 import { activePdfId, pdfRevision } from './pdf_file_details';
 import type { DockTab } from './qiqqa_dock_layout';
 import { openAnnotationReportOptionsModal, openSpeedReadModal } from './qiqqa_incite_sniffer_config';
@@ -29,8 +30,7 @@ export function renderQiqqaReaderTab(container: HTMLElement, tab: DockTab) {
   }
   const rs = state.readerStateByTab[tab.id];
   if (isTauriRuntime() && state.usingNativeVaultDocs && doc.doc_kind.startsWith('epub') && !doc.epubChapters?.length) {
-    // The reader clamps chapter indices to loaded content. Wait for real chapters,
-    // preserving a jump directly from evidence on the first open.
+    // Wait for the actual spine before resolving a jump from Evidence.
     setHtml(container, html`<p role="status">Loading chapters for ${doc.title}…</p>`);
     const status = container.firstElementChild;
     const showFailure = () => {
@@ -101,14 +101,15 @@ export function renderQiqqaReaderTab(container: HTMLElement, tab: DockTab) {
       rs.activePortalIdx = doc.portals.length - 1;
       return true;
     },
-    onSaveHighlight: (d, quote, colorHex, loc, rects, otherPages) => {
+    onChangeAnnotations: (change) => changeReaderAnnotations(libraryId, displayed, change),
+    onSaveHighlight: (d, marks) => {
       const current = state.docs.find((row) => row.id === d.id);
       if (!current || libraryId !== state.activeLibraryId || current.content_blake3 !== displayed.content_blake3 ||
           pdfRevision(libraryId, current) !== pdfRevision(libraryId, displayed)) {
         setToast('The file changed. Reopen the paper before highlighting.');
         return;
       }
-      void shell.saveHighlightAndNote(displayed, quote, colorHex, loc, rects, otherPages).catch((error) =>
+      void shell.saveHighlightAndNote(displayed, marks).catch((error) =>
         setToast(`Could not save the highlight. ${String(error)}`));
     },
     onCreateFlashcard: (d, front, back) => void shell.createFlashcardFromExcerpt(d, front, back),
@@ -187,7 +188,12 @@ export function renderQiqqaReaderTab(container: HTMLElement, tab: DockTab) {
         setToast(`Opened side-by-side split with ${target.toUpperCase()}.`);
       }
     },
-    onPopOutFloating: (d, page) => void shell.popOutDocFloating(d, page),
+    onPopOutFloating: (d, page) => {
+      if (state.activeLibraryId !== libraryId || pdfRevision(libraryId, displayed) !== pdfRevision(libraryId, d)) {
+        return setToast('This paper changed. Reopen it before opening a new window.');
+      }
+      void shell.popOutDocFloating(d, page);
+    },
     onPopOutPortal: (d, page) => void shell.popOutPortalWindow(d, page),
     onOpenOtherDoc: (docId) => shell.openDocInReader(docId),
     onLinkTwoDocs: (fromId, toId) => {
