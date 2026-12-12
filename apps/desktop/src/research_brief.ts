@@ -59,7 +59,7 @@ function editBrief(studio: Studio, target?: BriefField) {
     },
     afterSave: () => {
       studio.options.onToast('Saved the project brief.');
-      studio.refresh();
+      studio.refresh(target ? `[data-edit-point="${target}"]` : '[data-edit-brief]');
     },
   });
 }
@@ -310,7 +310,7 @@ function mountExport(host: HTMLElement, studio: Studio, review: ProjectReview) {
     try {
       const result = projectMarkdown(review, settings, options.libraryId);
       if (csl) {
-        const items = referenceItems(result.refs, urls.checked);
+        const items = referenceItems(result.refs, urls.checked, options.getExtra);
         const omitted = result.refs.length - items.length;
         status.textContent = `${plural(items.length, 'reference')}${omitted ? ` · ${omitted} omitted` : ''}`;
         privacy.textContent = items.length || result.refs.length

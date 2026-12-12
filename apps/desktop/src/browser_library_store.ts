@@ -202,6 +202,31 @@ export async function loadStoredDocs(): Promise<{ docs: StoredDoc[]; skipped: nu
   return { docs, skipped: all.length - docs.length };
 }
 
+/** Capture other saved state synchronously while this read transaction still
+ * excludes catalog writers. A partial library is never a successful backup. */
+export async function withStoredSnapshot<T>(capture: (docs: StoredDoc[]) => T): Promise<T> {
+  const db = await openDb();
+  const tx = db.transaction(DOCS, 'readonly');
+  const rows = tx.objectStore(DOCS).getAll();
+  let snapshot: T;
+  let failure: unknown;
+  rows.onsuccess = () => {
+    try {
+      if (!rows.result.every(isStoredDoc)) throw new Error('The saved library contains an unreadable paper.');
+      snapshot = capture(rows.result);
+    } catch (error) {
+      failure = error;
+      tx.abort();
+    }
+  };
+  try {
+    await done(tx);
+  } catch (error) {
+    throw failure ?? error;
+  }
+  return snapshot!;
+}
+
 /** An ID can also appear in a different catalog or in an independently edited
  * copy of a file. Refuse ambiguous matches before restoring its annotations. */
 export function missingBackupRows(

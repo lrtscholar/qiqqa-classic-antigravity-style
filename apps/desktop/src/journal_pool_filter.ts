@@ -16,6 +16,29 @@ import { addWordScores, itemsMatching, poolOrders, readyPoolIndex, relevanceKey,
 // Pure In-Memory (< 1ms, Zero Network Calls!) Local Pool Filter Engine
 // ============================================================================
 
+/** Read state can be large and edited in place. Compare the actual strings
+ * to keep search and the saved-view counters in sync without serializing
+ * histories or allocating several Sets on every keystroke. */
+interface WatchList {
+  snapshot: readonly string[];
+  lower: readonly string[];
+  keys: ReadonlySet<string>;
+}
+const listCache = new WeakMap<string[], WatchList>();
+
+export function journalList(items: string[]): WatchList {
+  const known = listCache.get(items);
+  if (known && known.snapshot.length === items.length) {
+    let i = 0;
+    while (i < items.length && items[i] === known.snapshot[i]) i++;
+    if (i === items.length) return known;
+  }
+  const lower = items.map((value) => value.toLowerCase()).filter(Boolean);
+  const next = { snapshot: items.slice(), lower, keys: new Set(lower) };
+  listCache.set(items, next);
+  return next;
+}
+
 export interface LibraryFacts {
   dois: Set<string>;
   terms: Set<string>;
@@ -155,11 +178,11 @@ export function filterDownloadedPoolSync(
     }
   }
 
-  const dismissedSet = new Set(st.dismissedDois.map((d) => d.toLowerCase()));
-  const readSet = new Set(st.readDois.map((d) => d.toLowerCase()));
-  const starSet = new Set(st.starredDois.map((d) => d.toLowerCase()));
+  const dismissedSet = journalList(st.dismissedDois).keys;
+  const readSet = journalList(st.readDois).keys;
+  const starSet = journalList(st.starredDois).keys;
   const { dois: libDois, terms: libTerms } = libraryFacts(docs);
-  const watchedLower = st.watchedAuthors.map((a) => a.toLowerCase()).filter(Boolean);
+  const watchedLower = journalList(st.watchedAuthors).lower;
 
   // Parse simple Boolean/exclude query tokens (`-exclude`, `OR`, space-separated terms)
   const rawParts = activeQuery.toLowerCase().split(/\s+/).filter(Boolean);
@@ -171,7 +194,7 @@ export function filterDownloadedPoolSync(
   const pool = st.localPool;
   const needsText = posTerms.length > 0 || excludeTerms.length > 0 || sortBy === 'relevance';
   // The word index answers text terms. Until its idle-time build has run, a search falls back to
-  // a plain substring scan (a few ms once), never to building the index on the keystroke.
+  // a boundary-aware text scan, never to building the index on the keystroke.
   const index = needsText ? readyPoolIndex(pool) : null;
   const termBits = (t: string): Uint8Array => (index ? itemsMatching(index, t) : scanMatches(pool, t));
   const excludeBits = excludeTerms.map(termBits);

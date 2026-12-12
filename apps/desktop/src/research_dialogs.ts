@@ -19,6 +19,9 @@ type Commit = (save: () => boolean | Promise<boolean>, done?: () => void) => Pro
 
 interface FormOptions {
   title: string;
+  /** Preview-only forms can dismiss without throwing away authored text. */
+  previewOnly?: boolean;
+  initiallyChanged?: boolean;
   body: SafeHtml;
   save: string;
   render?: (form: HTMLFormElement, commit: Commit) => void;
@@ -30,8 +33,9 @@ interface FormOptions {
 export function studioForm(studio: Studio, opts: FormOptions): void {
   if (document.getElementById('rs-editor')) return;
   let saving = false;
-  let changed = false;
+  let changed = !!opts.initiallyChanged;
   let closed = false;
+  let showUnsaved: (() => void) | undefined;
   let unlisten: (() => void) | undefined;
   const guard = (event: BeforeUnloadEvent) => {
     if (saving || changed) {
@@ -42,7 +46,12 @@ export function studioForm(studio: Studio, opts: FormOptions): void {
   window.addEventListener('beforeunload', guard);
   openStudioModal({
     id: 'rs-editor', title: opts.title, width: '570px',
-    canClose: () => !saving,
+    canClose: () => {
+      if (saving) return false;
+      if (!changed || opts.previewOnly) return true;
+      showUnsaved?.();
+      return false;
+    },
     onClose: () => {
       closed = true;
       window.removeEventListener('beforeunload', guard);
@@ -63,7 +72,19 @@ export function studioForm(studio: Studio, opts: FormOptions): void {
         </div>
       </form>`);
       const form = body.querySelector('form')!;
-      form.querySelector('[data-cancel]')!.addEventListener('click', modal.close);
+      const cancel = form.querySelector<HTMLButtonElement>('[data-cancel]')!;
+      if (changed) cancel.textContent = 'Discard changes';
+      cancel.addEventListener('click', () => {
+        if (saving) return;
+        changed = false;
+        modal.close();
+      });
+      showUnsaved = () => {
+        formError(form, 'Unsaved changes. Save your work, or choose Discard changes to close without saving.');
+        const error = form.querySelector<HTMLElement>('[data-rs-error]')!;
+        error.tabIndex = -1;
+        error.focus();
+      };
       const progress = form.querySelector<HTMLParagraphElement>('[data-saving]')!;
       const commit: Commit = async (save, done) => {
         if (saving || closed) return;
@@ -94,10 +115,18 @@ export function studioForm(studio: Studio, opts: FormOptions): void {
           return;
         }
         if (!form.isConnected) return;
+        changed = false;
         modal.close();
         done?.();
       };
-      form.addEventListener('input', () => { changed = true; });
+      const markDirty = (event: Event) => {
+        const field = event.target as HTMLElement;
+        if (opts.previewOnly || field.matches('[data-find-entry],[data-only-linked]')) return;
+        changed = true;
+        cancel.textContent = 'Discard changes';
+      };
+      form.addEventListener('input', markDirty);
+      form.addEventListener('change', markDirty);
       form.addEventListener('submit', (event) => {
         event.preventDefault();
         if (saving) return;
@@ -110,7 +139,7 @@ export function studioForm(studio: Studio, opts: FormOptions): void {
           const off = await getCurrentWindow().onCloseRequested((event) => {
             if (closed || (!changed && !saving)) return;
             event.preventDefault();
-            if (!saving) formError(form, 'Save or cancel these edits before closing Folio.');
+            if (!saving) formError(form, 'Save or discard these edits before closing Folio.');
           });
           if (closed) off();
           else unlisten = off;
@@ -201,7 +230,7 @@ export function layoutEditor(studio: Studio, root: HTMLElement): void {
       ${name === 'navigation' && html`<span aria-hidden="true" class="rs-nav-sample"></span>`}${label}
     </label>`;
   studioForm(studio, {
-    title: 'Customize Research Studio', save: 'Apply layout',
+    title: 'Customize Research Studio', save: 'Apply layout', previewOnly: true,
     body: html`<fieldset><legend>Navigation</legend><div class="rs-choice-row">
       ${choice('navigation', 'tabs', 'Top tabs')}${choice('navigation', 'sidebar', 'Left sidebar')}
     </div><small>The sidebar switches to tabs in narrow windows.</small></fieldset>
@@ -263,6 +292,7 @@ export function evidenceEditor(studio: Studio, source?: Source, existing?: Evide
   const choices = studio.paperDocs.length ? studio.paperDocs : studio.options.docs;
   const title = knownDoc ? paperTitle(knownDoc) : existing?.title;
   const kind = input?.kind || 'Reading note';
+  let rechecked = false;
   studioForm(studio, {
     title: existing ? 'Edit evidence' : 'Add evidence', save: existing ? 'Save changes' : 'Save evidence',
     body: html`
@@ -281,8 +311,22 @@ export function evidenceEditor(studio: Studio, source?: Source, existing?: Evide
       <label>Claim to examine<input name="claim" list="rs-claim-options" value="${existing?.claim ?? claim ?? ''}" placeholder="Choose an existing claim or write a new one"></label>
       <datalist id="rs-claim-options">${claims.map((c) => html`<option value="${c}"></option>`)}</datalist>
       <label>My interpretation<textarea name="interpretation" rows="3" placeholder="Why does this matter? What limits the finding?">${existing?.interpretation ?? ''}</textarea></label>
-      <label class="rs-check"><input type="checkbox" name="checked" ${existing?.checked ? 'checked' : ''}> I checked this against the source</label>`,
+      <label class="rs-check"><input type="checkbox" name="checked" ${existing?.checked ? 'checked' : ''}> I checked this against the source</label>
+      <small role="status" data-check-reset hidden>The source details changed. Check them again before marking this entry verified.</small>`,
     render: (form) => {
+      const verified = form.querySelector<HTMLInputElement>('[name=checked]')!;
+      const status = form.querySelector<HTMLElement>('[data-check-reset]')!;
+      const reset = () => {
+        if (verified.checked) status.hidden = false;
+        verified.checked = false;
+        rechecked = false;
+      };
+      verified.addEventListener('change', () => {
+        rechecked = verified.checked;
+        if (rechecked) status.hidden = true;
+      });
+      form.querySelectorAll('[name=text], [name=page], #rs-evidence-search')
+        .forEach((field) => field.addEventListener('input', reset));
       if (title) return;
       const select = form.querySelector<HTMLSelectElement>('[name=paper]')!;
       const search = form.querySelector<HTMLInputElement>('#rs-evidence-search')!;
@@ -290,6 +334,7 @@ export function evidenceEditor(studio: Studio, source?: Source, existing?: Evide
         form.querySelector('[data-locator]')!.textContent = isChapterSource(byId.get(select.value)) ? 'Chapter (optional)' : 'Page (optional)';
       };
       select.addEventListener('change', updateLocator);
+      select.addEventListener('change', reset);
       const filter = () => {
         const term = search.value.trim().toLocaleLowerCase();
         const results = term ? studio.options.docs.filter((doc) =>
@@ -322,7 +367,7 @@ export function evidenceEditor(studio: Studio, source?: Source, existing?: Evide
         createdAt: existing?.createdAt ?? new Date().toISOString(),
       };
       const required = doc ? [docId] : [];
-      if (!await studio.save(saveEvidencePatch(studio.project, entry), required)) {
+      if (!await studio.save(saveEvidencePatch(studio.project, entry, rechecked), required)) {
         formError(form, studio.options.isCurrent(required)
           ? 'Could not save this evidence. Check that the source is still in this library. Your changes are still here.'
           : 'The source is no longer available in this library. Restore it or copy your changes before closing.');

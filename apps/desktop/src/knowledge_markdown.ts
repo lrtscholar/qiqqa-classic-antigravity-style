@@ -27,6 +27,17 @@ function renderKatexSafe(latex: string, displayMode: boolean): string {
 
 // --- Full Academic Markdown + Callouts + WikiLinks + Transclusion + KaTeX Renderer ---
 
+// Decode one layer only. The result is still plain text and must pass
+// through the HTML escaper, including in a generated source-link label.
+function entityText(name: string): string {
+  return name === 'amp' ? '&' : name === 'lt' ? '<' : '>';
+}
+
+function sourceLabel(text: string): string {
+  return text.replace(/\\([\x21-\x2f\x3a-\x40\x5b-\x60\x7b-\x7e])|&(lt|gt|amp);/g,
+    (_match, escaped: string, entity: string) => escaped || entityText(entity));
+}
+
 function renderInlineAcademicMarkdown(
   rawLine: string,
   vaultNotes: VaultNote[],
@@ -52,12 +63,12 @@ function renderInlineAcademicMarkdown(
   // Read escapes, code, source links and math in source order. An escaped
   // price or a price in prose cannot swallow an intervening source link.
   let text = rawLine.replace(/\u0000/g, '').replace(
-    /\\([\\$@`*_[\]<>()])|``([^`\n]+)``|`([^`]+)`|\[((?:\\.|[^\]\\])+)\]\((folio:\/\/doc\/[^)\s]+)\)|\$(?!\s)((?:\\\$|[^$\n])+?)(?<![\s\\])\$(?!\d)/g,
-    (_m, literal: string, doubleCode: string, code: string, label: string, url: string, math: string) => {
-      if (literal) return putToken(escapeHtml(literal));
+    /\\([\x21-\x2f\x3a-\x40\x5b-\x60\x7b-\x7e])|``([^`\n]+)``|`([^`]+)`|\[((?:\\.|[^\]\\])+)\]\((folio:\/\/doc\/[^)\s]+)\)|\$(?!\s)((?:\\\$|[^$\n])+?)(?<![\s\\])\$(?!\d)|&(lt|gt|amp);/g,
+    (_m, literal: string, doubleCode: string, code: string, label: string, url: string, math: string, entity: string) => {
+      if (literal || entity) return putToken(escapeHtml(literal || entityText(entity)));
       if (code || doubleCode) return putToken(`<code class="is-5d465b2">${escapeHtml(doubleCode || code)}</code>`);
       if (url) return putToken(html`<a class="fks-citekey-link folio-prov-link" href="#"
-        data-folio-prov="${url}" data-folio-owner="${noteLibraryId ?? ''}" title="Open the source at this location">${label.replace(/\\([\\[\]$])/g, '$1')}</a>`.toString());
+        data-folio-prov="${url}" data-folio-owner="${noteLibraryId ?? ''}" title="Open the source at this location">${sourceLabel(label)}</a>`.toString());
       return putToken(renderKatexSafe(math, false));
     }
   );

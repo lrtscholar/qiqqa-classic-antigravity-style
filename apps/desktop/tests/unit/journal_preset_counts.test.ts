@@ -84,3 +84,25 @@ test('the relevance order built with the pool matches sorting the packed keys on
   assert.deepEqual(Array.from(o.relevance), expected);
   assert.deepEqual(Array.from(o.relevanceKey), keys);
 });
+
+test('same-length replacements in DOI histories and author watches refresh counts without serializing the histories', () => {
+  const st = state();
+  const count = presetNewCounter(FIELDS);
+  const docs: DocRecord[] = [];
+  st.dismissedDois = ['10.1/a'];
+  // A render must not convert a potentially very long history to JSON.
+  Object.defineProperty(st.dismissedDois, 'toJSON', { value: () => assert.fail('serialized dismissal history') });
+  const first = count(st, docs, SINCE);
+  assert.deepEqual(first, { j: 1, k: 1 });
+  assert.equal(count(st, docs, SINCE), first);
+  st.dismissedDois[0] = '10.1/B';
+  assert.deepEqual(count(st, docs, SINCE), { j: 1, k: 2 });
+  for (const list of [st.readDois, st.starredDois, st.watchedAuthors]) {
+    list.push('original');
+    const prior = count(st, docs, SINCE);
+    list[0] = 'replaced';
+    const current = count(st, docs, SINCE);
+    assert.notEqual(current, prior);
+    assert.equal(count(st, docs, SINCE), current);
+  }
+});
