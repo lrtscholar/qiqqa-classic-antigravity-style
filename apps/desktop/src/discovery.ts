@@ -205,7 +205,7 @@ export function renderLiveExpeditionHtml(
           (t, i) => `
         <div class="is-1169661 portal-figure-card">
           <div class="is-bdcedc4">
-            RUST c-TF-IDF CLUSTER #${i + 1} · ${t.doc_indices.length} DOCS
+            Theme ${i + 1} · ${t.doc_indices.length} papers at last run
           </div>
           <div class="is-9619132">
             ${escapeHtml(t.label || `Theme ${i + 1}`)}
@@ -234,7 +234,7 @@ export function renderLiveExpeditionHtml(
           ${
             docs.length === 0
               ? 'Add papers to this library, then press <strong>Recompute Themes &amp; YAKE AutoTags</strong>.'
-              : `Press <strong>Recompute Themes &amp; YAKE AutoTags</strong> to cluster the ${docs.length} paper(s) in this library. Themes come only from that run; nothing is shown until it succeeds.`
+              : `Press <strong>Recompute Themes &amp; YAKE AutoTags</strong> to analyze up to the first 1,000 papers in this library.`
           }
         </div>
       </div>`;
@@ -268,7 +268,7 @@ export function renderLiveExpeditionHtml(
               .join('')}
           </div>
           <div class="is-49cd092">
-            <input id="input-whitelist-term" class="is-dae59b7 search-input" placeholder="Add whitelist keyword..." />
+            <input id="input-whitelist-term" aria-label="Term to always include" class="is-dae59b7 search-input" placeholder="Add whitelist keyword..." />
             <button class="btn" id="btn-add-whitelist">Add</button>
           </div>
         </div>
@@ -284,7 +284,7 @@ export function renderLiveExpeditionHtml(
               .join('')}
           </div>
           <div class="is-49cd092">
-            <input id="input-blacklist-term" class="is-dae59b7 search-input" placeholder="Suppress noisy term..." />
+            <input id="input-blacklist-term" aria-label="Term to ignore" class="is-dae59b7 search-input" placeholder="Suppress noisy term..." />
             <button class="btn" id="btn-add-blacklist">Suppress</button>
           </div>
         </div>

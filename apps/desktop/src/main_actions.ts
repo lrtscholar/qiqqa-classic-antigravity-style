@@ -1,3 +1,4 @@
+import { beginExpedition } from './qiqqa_expedition_core';
 // Library and document actions behind the shell's buttons and menus: create/import/export, DOI enrichment, annotation reports, flashcards, read-aloud and expeditions.
 import { openReferenceLookup } from './main_metadata_lookup';
 import { changeBrowserDirectory, catalogLibraries } from './browser_catalog';
@@ -615,30 +616,51 @@ export function dropDocsIntoBrainstorm(docs: DocRecord[]) {
   void persistCanvasToVault();
 }
 
-export async function refreshExpeditionFromRust(numThemes: number) {
-  state.expeditionState.numThemes = numThemes;
-  if (isTauriRuntime()) {
+export async function refreshExpeditionFromRust(numThemes: number, updateTags = true) {
+  const owner = state.expeditionState;
+  if (!isTauriRuntime()) {
+    setToast('Expedition runs in the desktop app. No themes or tags changed.');
+    return;
+  }
+  if (!updateTags && (owner.busy || state.liveExpedition)) return;
+  if (owner.busy === 'update') {
+    setToast('Expedition is already updating automatic tags. Wait for it to finish before refreshing.');
+    return;
+  }
+  const libraryId = state.activeLibraryId;
+  const current = beginExpedition(state);
+  owner.busy = updateTags ? 'update' : 'preview';
+  owner.numThemes = numThemes;
+  if (updateTags) setToast('Finding themes and updating automatic tags locally…');
+  try {
     const exp = await desktopStep<ExpeditionDto>(
       'run_expedition_and_autotags',
       {
-        libraryId: state.activeLibraryId,
+        libraryId,
         numThemes,
         whitelist: state.autoTagRules.whitelist,
         blacklist: state.autoTagRules.blacklist,
-        persistTags: true,
+        persistTags: updateTags,
       },
       'run Expedition',
-      setToast
+      message => { if (current()) setToast(message); }
     );
-    if (!exp.ok) return;
+    if (!current() || !exp.ok) return;
     state.liveExpedition = exp.value;
-    await shell.hydrateFromNativeDesktop(true);
-    setToast(`Expedition found ${exp.value.themes.length} themes and updated automatic tags on ${exp.value.tags_updated} papers.`);
-    shell.renderWorkspace();
-    return;
+    owner.collapsedTopics = {};
+    owner.expandedMoreTopics = {};
+    if (updateTags) {
+      const refreshed = await shell.hydrateFromNativeDesktop(true, libraryId, true);
+      if (!current()) return;
+      const { themes, doc_order, tags_updated } = exp.value;
+      setToast(`Expedition found ${themes.length} themes across ${doc_order.length} papers. ${tags_updated} automatic tag writes.${refreshed ? '' : ' Reload the library to see updated tags.'}`);
+    }
+    // A late preview must not replace an editor the user opened while it was running.
+    if (updateTags || (state.tab === 'review' && state.reviewSubtab === 'expedition') ||
+        document.querySelector('.exp-workspace')) shell.renderWorkspace();
+  } finally {
+    if (current()) owner.busy = undefined;
   }
-  setToast('Expedition runs in the desktop app; nothing was computed in this browser preview.');
-  shell.renderWorkspace();
 }
 
 export function stopTimers() {

@@ -105,6 +105,7 @@ export function renderQiqqaInCiteTab(container: HTMLElement) {
 }
 
 export function renderQiqqaExpeditionTab(container: HTMLElement) {
+  const owner = state.expeditionState;
   renderQiqqaExpeditionView(container, {
     libraryTitle:
       state.libraries.find((l) => l.id === state.activeLibraryId)?.title ?? 'Research Library',
@@ -117,8 +118,8 @@ export function renderQiqqaExpeditionTab(container: HTMLElement) {
 
     onRerender: () => shell.renderWorkspace(),
     onRefreshExpedition: (numThemes) => void shell.refreshExpeditionFromRust(numThemes),
-    onRefreshAutoTags: () => void shell.refreshExpeditionFromRust(state.expeditionState.numThemes),
     onSaveAutoTagRules: (rules) => {
+      if (owner !== state.expeditionState) return setToast('Library changed. Reopen AutoTag rules to apply changes.');
       state.autoTagRules = rules;
       void shell.refreshExpeditionFromRust(state.expeditionState.numThemes);
     },
@@ -128,6 +129,10 @@ export function renderQiqqaExpeditionTab(container: HTMLElement) {
     onAutoFindBibtex: (doc) => void shell.handleEnrichDoi(doc),
     onOpenAnnotationReport: (doc) => void shell.handleGenerateAnnotationReport([doc]),
     onShowTopicInBrainstorm: (_idx, label, docs) => {
+      if (owner !== state.expeditionState || docs.some(doc => !state.docs.includes(doc))) {
+        setToast('The library changed. Reopen this theme to add papers to Brainstorm.');
+        return;
+      }
       const hubId = `exp-hub-${Date.now()}`;
       state.canvasNodes.push({
         id: hubId,

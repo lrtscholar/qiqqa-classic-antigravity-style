@@ -7,14 +7,12 @@ import {
   desktopStep,
   invokeDesktop,
   invokeDesktopOrThrow,
-  invokeDesktopReporting,
   isTauriRuntime,
   pickNativeSavePath,
   triggerBrowserDownload,
 } from './bridge';
 import type {
   CitationNetworkDto,
-  ExpeditionDto,
   ScreeningDoc,
   ScreeningQueueDto,
 } from './bridge';
@@ -65,17 +63,7 @@ export async function refreshReviewTabFromRust() {
       if (state.tab === 'review') shell.renderWorkspace();
     }
   } else if (state.reviewSubtab === 'expedition') {
-    const exp = await invokeDesktopReporting<ExpeditionDto>('run_expedition_and_autotags', {
-      libraryId: state.activeLibraryId,
-      whitelist: state.autoTagRules.whitelist,
-      blacklist: state.autoTagRules.blacklist,
-      numThemes: 3,
-      persistTags: false,
-    }, setToast);
-    if (exp) {
-      state.liveExpedition = exp;
-      if (state.tab === 'review') shell.renderWorkspace();
-    }
+    await shell.refreshExpeditionFromRust(state.expeditionState.numThemes, false);
   }
 }
 
@@ -516,25 +504,8 @@ export function renderReviewView(container: HTMLElement) {
     shell.renderApp();
   });
 
-  document.getElementById('btn-run-expedition-rust')?.addEventListener('click', async () => {
-    if (!isTauriRuntime()) {
-      setToast('Real Rust Spherical K-Means c-TF-IDF + YAKE AutoTags run inside Tauri Desktop');
-      return;
-    }
-    setToast('Computing c-TF-IDF Expedition clusters & persisting YAKE AutoTags...');
-    const exp = await invokeDesktopReporting<ExpeditionDto>('run_expedition_and_autotags', {
-      libraryId: state.activeLibraryId,
-      whitelist: state.autoTagRules.whitelist,
-      blacklist: state.autoTagRules.blacklist,
-      numThemes: 3,
-      persistTags: true,
-    }, setToast);
-    if (exp) {
-      state.liveExpedition = exp;
-      await shell.hydrateFromNativeDesktop(true);
-      setToast(`Found ${exp.themes.length} themes and updated the automatic tags on ${exp.tags_updated} papers.`);
-      shell.renderWorkspace();
-    }
+  document.getElementById('btn-run-expedition-rust')?.addEventListener('click', () => {
+    void shell.refreshExpeditionFromRust(state.expeditionState.numThemes);
   });
 
   document.getElementById('btn-add-whitelist')?.addEventListener('click', () => {
