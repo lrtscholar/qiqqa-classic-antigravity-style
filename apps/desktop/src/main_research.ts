@@ -7,7 +7,7 @@ import { browserLibraryStatus, browserSourcesAvailable, refreshBrowserSources, s
 import { setFocusGoal } from './focus_panel';
 import { html, setHtml } from './html_util';
 import { clearPendingEvidence, evidenceTarget, setPendingEvidence } from './reader_evidence';
-import { pdfSourceAvailable, UNAVAILABLE_PDF } from './pdf_file_details';
+import { pdfPageWarning, pdfSourceAvailable, UNAVAILABLE_PDF } from './pdf_file_details';
 import { loadResearchLayout, type ResearchSection, type Source } from './research_project';
 import type { CitationBinding, TextRange } from './writing_ranges';
 import type { ResearchTool, VerifyDraft } from './research_shared';
@@ -170,7 +170,7 @@ function jumpToPaper(libraryId: string, id: string, page?: number, quote?: strin
     setToast('That paper is unavailable in the current library.');
     return;
   }
-  if (!pdfSourceAvailable(doc, { page, pdfId })) return setToast(UNAVAILABLE_PDF);
+  if (!pdfSourceAvailable(doc, { page, pdfId })) return setToast(pdfPageWarning(doc, { page, pdfId }) ?? UNAVAILABLE_PDF);
   const target = evidenceTarget(libraryId, doc);
   if (page && quote && doc.doc_kind === 'pdf') setPendingEvidence(target, page, quote);
   else clearPendingEvidence(target);

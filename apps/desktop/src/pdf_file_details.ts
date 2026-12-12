@@ -32,13 +32,39 @@ export function pdfRevision(libraryId: string, doc: DocRecord): string | undefin
   if (id) return JSON.stringify([libraryId, doc.id, id, doc.browserPdfRevision]);
 }
 
+type PdfSource = { page?: number; pdfId?: string; pdfPageCount?: number };
+const measurements = new WeakMap<DocRecord, { revision: string; count: number }>();
+
+/** Parser measurements are not catalog metadata. A replacement invalidates
+ * them even when it reuses the same mutable document object. */
+export function recordPdfPages(doc: DocRecord, count: number) {
+  const revision = pdfRevision('', doc);
+  if (revision && Number.isSafeInteger(count) && count > 0) measurements.set(doc, { revision, count });
+}
+
+export function measuredPdfPages(doc: DocRecord) {
+  const known = measurements.get(doc);
+  return known && known.revision === pdfRevision('', doc) ? known.count : undefined;
+}
+
 /** A legacy untagged page belongs to the original, never a newly promoted PDF. */
-export function pdfSourceAvailable(doc: DocRecord, source: { page?: number; pdfId?: string }): boolean {
+function samePdf(doc: DocRecord, source: PdfSource): boolean {
   if (!source.page && !source.pdfId) return true;
   const active = activePdfId(doc);
   if (source.pdfId) return source.pdfId === active;
   if (doc.doc_kind === 'pdf' && doc.content_blake3 && !doc.browserStoredPdf) return false;
   return !active || active === ORIGINAL_PDF;
+}
+
+export function pdfPageWarning(doc: DocRecord, source: PdfSource): string | undefined {
+  if (doc.doc_kind !== 'pdf' || !source.page || !samePdf(doc, source)) return;
+  const count = measuredPdfPages(doc) ?? source.pdfPageCount;
+  if (!count || !Number.isSafeInteger(count) || count < 1 || source.page <= count) return;
+  return `This PDF has ${count} ${count === 1 ? 'page' : 'pages'}. Page ${source.page} is a printed locator only, with no PDF jump.`;
+}
+
+export function pdfSourceAvailable(doc: DocRecord, source: PdfSource): boolean {
+  return samePdf(doc, source) && !pdfPageWarning(doc, source);
 }
 
 export const UNAVAILABLE_PDF = 'This source belongs to a different PDF. Make the original file primary to open it.';

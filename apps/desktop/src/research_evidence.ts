@@ -1,6 +1,6 @@
 import { studioForm } from './research_dialogs';
 import { isChapterSource } from './source_metadata';
-import { pdfSourceAvailable, UNAVAILABLE_PDF } from './pdf_file_details';
+import { pdfPageWarning, pdfSourceAvailable, UNAVAILABLE_PDF } from './pdf_file_details';
 import { html, setHtml, type SafeHtml } from './html_util';
 import { icon } from './icons';
 import { latestClipStack } from './clip_stack_store';
@@ -25,7 +25,8 @@ export function evidenceRows(entries: Evidence[], byId: Map<string, DocRecord>):
       const doc = byId.get(e.docId);
       const location = sourceLocator(e.page, isChapterSource(doc) || e.locator === 'chapter');
       return [e.claim, STANCES[e.stance], doc ? paperTitle(doc) : e.title, doc?.citekey ?? '',
-        doc && !pdfSourceAvailable(doc, e) ? `${location} · original PDF unavailable` : location,
+        doc && pdfPageWarning(doc, e) ? `${location} · printed locator` :
+          doc && !pdfSourceAvailable(doc, e) ? `${location} · original PDF unavailable` : location,
         e.kind, e.text, e.interpretation, e.checked ? 'Yes' : 'No', e.docId].map(safeCell);
     }),
   ];
@@ -38,7 +39,7 @@ export function evidenceNote(project: ResearchProject, entries: Evidence[], byId
     for (const e of items) {
       const doc = byId.get(e.docId);
       const source = doc && pdfSourceAvailable(doc, e) ? sourceLink(doc, e.page, libraryId)
-        : `${e.title}${e.page ? `, ${sourceLocator(e.page, e.locator === 'chapter')}` : ''} (${doc ? 'original PDF unavailable' : 'source unavailable'})`;
+        : `${e.title}${e.page ? `, ${sourceLocator(e.page, e.locator === 'chapter')}` : ''} (${doc && pdfPageWarning(doc, e) ? 'printed locator' : doc ? 'original PDF unavailable' : 'source unavailable'})`;
       parts.push(`**${STANCES[e.stance]}** · ${source} · ${e.kind} · ${e.checked ? 'Checked' : 'Needs checking'}`);
       parts.push(e.text.split('\n').map((line) => `> ${line}`).join('\n'));
       if (e.interpretation) parts.push(`My interpretation — ${e.interpretation}`);
@@ -105,7 +106,7 @@ function evidenceCard(e: Evidence, studio: Studio): SafeHtml {
     <div class="rs-passage">${e.text}</div>
     ${e.interpretation && html`<p class="rs-response"><strong>My interpretation</strong> ${e.interpretation}</p>`}
     <div class="rs-entry-source">${available ? html`<button class="rs-link" data-act="source" title="${title}">${icon('book', 15)}${title}</button>`
-      : html`<span>${title} · ${doc ? UNAVAILABLE_PDF : 'Source unavailable in this library'}</span>`}</div>
+      : html`<span>${title} · ${doc ? pdfPageWarning(doc, e) ?? UNAVAILABLE_PDF : 'Source unavailable in this library'}</span>`}</div>
     <div class="rs-actions">
       <button class="rs-button" data-act="edit">Edit</button>
       ${available && html`<button class="rs-button" data-act="card">${icon('cards', 15)} Make flashcard</button>`}
