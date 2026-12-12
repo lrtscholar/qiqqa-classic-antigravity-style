@@ -2,7 +2,7 @@
 // Clean-sheet <2ms fzy-style subsequence + word-boundary + MRU scorer making every Qiqqa & Studio
 // feature, hidden option, theme, sidebar control, tag, stage, and paper effortlessly discoverable!
 
-import { escapeHtml, html, setHtml } from './html_util';
+import { html, setHtml } from './html_util';
 import type { DocRecord } from './bridge';
 import { icon, type IconName } from './icons';
 import { loadLocalJson, saveLocalJson } from './local_store';
@@ -97,9 +97,11 @@ export function openUniversalCommandPalette(opts: {
 }) {
   const existing = document.getElementById('qiqqa-command-palette-backdrop');
   if (existing) {
-    existing.remove();
+    // Use the same close path as Escape so the old key handler is removed.
+    existing.dispatchEvent(new Event('folio:close-palette'));
     return;
   }
+  const trigger = document.activeElement instanceof HTMLElement ? document.activeElement : null;
 
   const mru = loadMruIds();
   const mruBoost = new Map<string, number>();
@@ -155,24 +157,28 @@ export function openUniversalCommandPalette(opts: {
           id="qcp-input"
           aria-label="Search commands, preferences, themes, papers and tags"
           value="${query}"
-          placeholder="Type any command, preference, theme, @paper, or #tag… (e.g. 'split', 'sepia', 'swap sidebar', 'matrix', 'crossref')"
+          placeholder="Search tools, themes, @papers or #tags"
+          aria-controls="qcp-results"
           autocomplete="off"
         />
         <span class="q-cmd-kbd-hint">ESC</span>
       </div>
       <div class="q-cmd-prefix-strip">
-        <span><strong>Tip:</strong></span>
+        <span class="q-cmd-filter-label">Search in</span>
         <button class="q-cmd-chip" data-qcp-pref="">All</button>
         <button class="q-cmd-chip" data-qcp-pref="@">@ Papers</button>
-        <button class="q-cmd-chip" data-qcp-pref="theme ">🎨 Themes</button>
-        <button class="q-cmd-chip" data-qcp-pref="sidebar ">◫ Sidebars</button>
-        <button class="q-cmd-chip" data-qcp-pref="split ">⊞ Splits</button>
+        <button class="q-cmd-chip" data-qcp-pref="theme ">${icon('palette', 13)} Themes</button>
+        <button class="q-cmd-chip" data-qcp-pref="sidebar ">${icon('dock_left', 13)} Sidebars</button>
+        <button class="q-cmd-chip" data-qcp-pref="split ">${icon('split', 13)} Splits</button>
         <button class="q-cmd-chip" data-qcp-pref="#"># Tags</button>
       </div>
       <div class="q-cmd-results" id="qcp-results"></div>
       <div class="q-cmd-footer">
-        <span><kbd>↑↓</kbd> Navigate · <kbd>Enter</kbd> Run / Open · <kbd>Shift+Enter</kbd> Open Paper in Right Split · <kbd>Alt+Enter</kbd> Cite Paper</span>
-        <span id="qcp-count"></span>
+        <span class="q-cmd-keylist">
+          <span><kbd>↑↓</kbd> Move</span><span><kbd>Enter</kbd> Open</span>
+          <span><kbd>Shift+Enter</kbd> Split paper</span><span><kbd>Alt+Enter</kbd> Cite</span>
+        </span>
+        <span id="qcp-count" role="status"></span>
       </div>
     </div>
   `);
@@ -229,29 +235,33 @@ export function openUniversalCommandPalette(opts: {
 
   const paintResults = () => {
     computeMatches();
-    countEl.textContent = `${currentMatches.length} result(s)`;
+    const n = currentMatches.length;
+    countEl.textContent = `${n} ${n === 1 ? 'result' : 'results'}`;
+    const prefix = query.trimStart().toLowerCase();
+    const chips = Array.from(backdrop.querySelectorAll<HTMLButtonElement>('[data-qcp-pref]'));
+    const active = chips.find(chip => chip.dataset.qcpPref && prefix.startsWith(chip.dataset.qcpPref));
+    for (const chip of chips) {
+      chip.setAttribute('aria-pressed', String(active ? chip === active : !chip.dataset.qcpPref));
+    }
     if (currentMatches.length === 0) {
       setHtml(resultsEl, html`<div class="is-7016800">No matching commands, preferences, or papers for "${query}".</div>`);
       return;
     }
 
-    resultsEl.innerHTML = currentMatches
-      .map(
-        (it, idx) => `
-        <button
-          class="q-cmd-row ${idx === activeIdx ? 'active' : ''}"
-          data-qcp-idx="${idx}"
-          data-qcp-id="${escapeHtml(it.id)}"
-        >
-          <span class="q-cmd-row-icon">${icon(it.iconName, 16)}</span>
-          <span class="q-cmd-row-main">
-            <span class="q-cmd-row-title">${escapeHtml(it.title)}</span>
-            <span class="q-cmd-row-sub">${escapeHtml(it.category)} · ${escapeHtml(it.subtitle)}</span>
-          </span>
-          ${it.shortcut ? `<span class="q-cmd-row-kbd">${escapeHtml(it.shortcut)}</span>` : ''}
-        </button>`
-      )
-      .join('');
+    setHtml(resultsEl, html`${currentMatches.map((it, idx) => html`
+      <button
+        class="q-cmd-row ${idx === activeIdx ? 'active' : ''}"
+        data-qcp-idx="${idx}"
+        data-qcp-id="${it.id}"
+      >
+        <span class="q-cmd-row-icon">${icon(it.iconName, 16)}</span>
+        <span class="q-cmd-row-main">
+          <span class="q-cmd-row-title">${it.title}</span>
+          <span class="q-cmd-row-sub">${it.category} · ${it.subtitle}</span>
+        </span>
+        ${it.shortcut ? html`<span class="q-cmd-row-kbd">${it.shortcut}</span>` : ''}
+      </button>
+    `)}`);
 
     resultsEl.querySelectorAll<HTMLButtonElement>('[data-qcp-idx]').forEach((btn) => {
       btn.addEventListener('mouseenter', () => {
@@ -276,7 +286,9 @@ export function openUniversalCommandPalette(opts: {
   const closePalette = () => {
     window.removeEventListener('keydown', onEscCapture, true);
     backdrop.remove();
+    if (trigger?.isConnected) trigger.focus({ preventScroll: true });
   };
+  backdrop.addEventListener('folio:close-palette', closePalette, { once: true });
   const onEscCapture = (ev: KeyboardEvent) => {
     if (ev.key === 'Escape') {
       ev.preventDefault();

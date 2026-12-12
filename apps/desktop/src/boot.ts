@@ -32,6 +32,11 @@ import './styles/research_writing.css';
 import './styles/word_workspace.css';
 import './styles/looseleaf_paper.css';
 import './styles/looseleaf_shell.css';
+import './styles/looseleaf_overlays.css';
+import './styles/looseleaf_settings.css';
+import './styles/looseleaf_library.css';
+import './styles/looseleaf_studio.css';
+import './styles/looseleaf_suites.css';
 import { reportLocalStoreProblem } from './local_store';
 import { hydrateSuitesFromNativeVault, installSuiteAutosave } from './studio_vault';
 
