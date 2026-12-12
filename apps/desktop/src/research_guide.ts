@@ -43,6 +43,9 @@ export function openProjectGuide(studio: Studio) {
   const goal = previous?.library === options.libraryId && previous.project === project.id ? previous.goal : 'read';
   const guide = openStudioModal({
     id: 'rs-guide', title: 'Project guide', width: '748px',
+    onClose: () => {
+      if (!options.isCurrent()) document.querySelector<HTMLButtonElement>('.rs-root [data-guide]')?.focus();
+    },
     render: (body, modal) => {
       body.classList.add('rs-guide');
       themeStudioModal(body, studio.layout);
@@ -96,5 +99,7 @@ export function openProjectGuide(studio: Studio) {
       display(goal);
     },
   });
-  guide.body.querySelector<HTMLButtonElement>('[data-goal][aria-pressed=true]')?.focus({ preventScroll: true });
+  const goalButton = guide.body.querySelector<HTMLButtonElement>('[data-goal][aria-pressed=true]');
+  goalButton?.focus();
+  goalButton?.scrollIntoView({ block: 'nearest' });
 }

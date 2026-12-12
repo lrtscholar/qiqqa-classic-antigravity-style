@@ -26,3 +26,10 @@ The [GOV.UK task list](https://design-system.service.gov.uk/components/task-list
 - Choose a paper opens an unfiltered library for that visit. Returning to Papers through the ordinary tab still restores filters. Escape from the decision editor returns to Edit brief.
 - A completed No claim or Needs checking list stays empty, with bulk actions disabled and a route to All evidence. The Guide offers one brief review per goal after checks are complete.
 - Updated `research_shared.ts`, `research_guide*.ts`, `research_dashboard.ts`, `research_studio.ts`, `research_papers.ts`, `research_brief.ts` and `research_evidence.ts`. Added unit and browser regression cases. The production build and 31 targeted unit checks passed. The five Guide cases ran under all ten Chrome personas, all 50 passed. A second independent review is pending.
+
+## Round 2 fixes
+
+- Kept the source and search term along with the role or review filter after editing evidence. Completing an assignment never substitutes another paper for an export. An empty result disables all three bulk actions and offers Clear all filters.
+- Restored focus to the current Guide trigger after a catalog reload. Reopening a goal and jumping to unavailable sources now scroll the focused control into view. Pending local saves give a neutral project change message.
+- Updated `research_evidence.ts`, `research_guide.ts`, `research_brief.ts`, `research_studio.ts` and `research_shared.ts`. Extended `research_guide.spec.ts` for the five cases and made `research_studio.spec.ts` select All evidence explicitly before requesting a CSV of a newly assigned note.
+- Node 22 production build, 30 selected unit checks and 30 Guide and Studio cases across Arthur and Mateo passed. This pass used Chrome with disposable storage. Screen reader and native WebView verification remain open. Independent round 3 pending.

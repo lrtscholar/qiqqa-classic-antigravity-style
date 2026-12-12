@@ -21,12 +21,18 @@ export type StudioStart = 'unchecked' | 'unassigned' | 'export' | 'decision' | '
 export function canFollowStep(studio: Studio, shown: ResearchProject, restore: string) {
   const { options } = studio;
   if (!options.isCurrent()) {
-    options.onToast('The library changed. Reopen Research Studio to continue.');
+    // A peer import may have replaced both the workspace and its opener.
+    // Never repaint the current catalog with a detached Studio snapshot.
+    const current = document.querySelector<HTMLElement>(`.rs-root ${restore}`)
+      ?? document.querySelector<HTMLElement>('.rs-root [data-guide]');
+    current?.focus();
+    options.onToast(current ? 'The library changed. Review the updated project and try again.'
+      : 'The library changed. Reopen Research Studio to continue.');
     return false;
   }
   const live = activeProject(researchLibrary(options.libraryId));
   if (live.id === shown.id && live.updatedAt === shown.updatedAt && JSON.stringify(live) === JSON.stringify(shown)) return true;
-  options.onToast('The project changed in another window. Review the latest steps before continuing.');
+  options.onToast('The project changed. Review the latest steps before continuing.');
   studio.refresh(restore);
   return false;
 }

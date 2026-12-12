@@ -170,3 +170,119 @@ test('stale dashboard and edited draft cannot offer steps for different project 
   await peer.close();
   expect(pageErrors).toEqual([]);
 });
+
+test('guide refinements never widen an export after checking or assigning the last match', async ({ page, pageErrors }) => {
+  await boot(page);
+  await clickToolbarButton(page, '#sp-btn-research');
+  await section(page, 'evidence');
+  let secondTitle = '';
+  for (const [index, text] of ['Study population', 'Protocol amendment'].entries()) {
+    await page.locator('[data-add-evidence]').click();
+    const papers = editor(page).locator('[name=paper]');
+    if (index === 0) secondTitle = (await papers.locator('option').nth(2).innerText()).split(' (')[0];
+    else await editor(page).locator('#rs-evidence-search').fill(secondTitle);
+    await papers.selectOption({ index: 1 });
+    await editor(page).locator('[name=text]').fill(text);
+    await save(page);
+  }
+  for (const kind of ['unchecked', 'unassigned']) {
+    await page.locator('[data-guide]').click();
+    await page.locator('[data-goal=compare]').click();
+    await page.locator(`[data-guide-step=${kind}]`).click();
+    const source = page.locator('.rs-evidence-tools [data-source]');
+    const query = page.locator('.rs-evidence-tools [data-query]');
+    if (kind === 'unchecked') await query.fill('Protocol');
+    else await source.selectOption({ index: 1 });
+    const selected = await source.inputValue();
+    await expect(page.locator('[data-evidence]')).toHaveCount(1);
+    await page.locator('[data-act=edit]').click();
+    if (kind === 'unchecked') await editor(page).locator('[name=checked]').check();
+    else await editor(page).locator('[name=claim]').fill('Population');
+    await save(page);
+    await expect(source).toHaveValue(selected);
+    await expect(query).toHaveValue(kind === 'unchecked' ? 'Protocol' : '');
+    await expect(page.locator('[data-evidence]')).toHaveCount(0);
+    for (const attr of ['csv', 'to-note', 'to-calc']) await expect(page.locator(`[data-${attr}]`)).toBeDisabled();
+    await page.locator('[data-clear-filters]').click();
+    await expect(page.locator('[data-filter=all]')).toBeFocused();
+    await expect(page.locator('[data-evidence]')).toHaveCount(2);
+  }
+  expect(pageErrors).toEqual([]);
+});
+
+test('a short viewport reveals the selected goal and the unavailable source', async ({ page, pageErrors }) => {
+  await page.addInitScript(() => {
+    const project = {
+      id: 'short', title: 'A long title '.repeat(7), question: '', archived: false, paperIds: ['absent'],
+      draft: '', wordTarget: 500, updatedAt: '', ideas: [], reviews: [],
+      evidence: [{
+        id: 'one', docId: 'absent', kind: 'Reading note', text: 'Check the record',
+        claim: '', title: 'Unavailable book', interpretation: '', stance: 'context', checked: false, createdAt: '',
+      }],
+    };
+    localStorage.setItem('folio_research_projects_v1', JSON.stringify({ version: 1, libraries: [{
+      libraryId: 'default', activeId: project.id, projects: [project],
+    }] }));
+  });
+  await boot(page);
+  await runPaletteAction(page, 'Research Studio · Project guide');
+  const goal = page.locator('[data-goal=recall]');
+  await goal.click();
+  await page.keyboard.press('Escape');
+  await page.setViewportSize({ width: 320, height: 320 });
+  await page.locator('[data-guide]').click();
+  await expect(goal).toBeFocused();
+  await expect(goal).toBeInViewport({ ratio: .98 });
+  await page.setViewportSize({ width: 1024, height: 576 });
+  await page.locator('[data-guide-missing]').click();
+  const lens = page.locator('[data-lens]');
+  await expect(lens).toHaveValue('missing');
+  await expect(lens).toBeFocused();
+  await expect(lens).toBeInViewport({ ratio: .98 });
+  await expect(page.locator('[data-check-list] h4')).toBeInViewport();
+  expect(pageErrors).toEqual([]);
+});
+
+test('a new catalog while the guide is open restores the live trigger instead of a stale editor', async ({ page, pageErrors }) => {
+  await boot(page);
+  await runPaletteAction(page, 'Research Studio · Project guide');
+  const peer = await page.context().newPage();
+  peer.on('pageerror', (e) => pageErrors.push(e.message));
+  await peer.route(/^https?:\/\/(?!127\.0\.0\.1|localhost)/, (route) => route.abort('internetdisconnected'));
+  await boot(peer);
+  const original = await page.locator('[data-guide]').elementHandle();
+  await peer.locator('#hidden-file-picker').setInputFiles({
+    name: 'guide.bib', mimeType: 'text/plain', buffer: Buffer.from('@article{guideRef, title={Guide test only}, author={Example, Alice}, year={2001}}'),
+  });
+  await expect(peer.locator('#status-toast')).toContainText('Imported 1 reference');
+  await expect.poll(() => original.evaluate((el) => el.isConnected)).toBe(false);
+  await page.locator('[data-guide-step=question]').click();
+  await expect(editor(page)).toHaveCount(0);
+  await expect(page.locator('[data-guide]')).toBeFocused();
+  await page.keyboard.press('Enter');
+  await page.locator('[data-guide-step=question]').click();
+  await expect(editor(page)).toBeVisible();
+  await peer.close();
+  expect(pageErrors).toEqual([]);
+});
+
+test('a local draft that saves during the guide refreshes the step without blaming a peer', async ({ page, pageErrors }) => {
+  await boot(page);
+  await runPaletteAction(page, 'Research Studio · Project draft');
+  await page.evaluate(() => new Promise<void>((resolve, reject) => {
+    void navigator.locks.request('folio-research-projects', () => new Promise<void>((release) => {
+      window.addEventListener('resume-test-writer', () => release(), { once: true });
+      resolve();
+    })).catch(reject);
+  }));
+  await page.locator('.rs-writing-editor').fill('Draft written by this window');
+  await page.locator('[data-guide]').click();
+  await page.locator('[data-goal=write]').click();
+  await page.evaluate(() => window.dispatchEvent(new Event('resume-test-writer')));
+  await expect.poll(() => saved(page)).toContain('Draft written by this window');
+  await page.locator('[data-guide-step=review]').click();
+  await expect(page.locator('#status-toast')).toContainText('The project changed. Review the latest steps');
+  await expect(page.locator('[data-guide]')).toBeFocused();
+  await expect(page.locator('.rs-writing-editor')).toHaveValue('Draft written by this window');
+  expect(pageErrors).toEqual([]);
+});
