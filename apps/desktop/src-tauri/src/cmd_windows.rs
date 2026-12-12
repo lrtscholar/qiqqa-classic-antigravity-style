@@ -4,7 +4,8 @@ use super::*;
 
 /// Opens a tear-off multi-window / multi-monitor Sioyek Portal or side-by-side Reader window.
 #[tauri::command]
-pub(crate) fn open_portal_window(
+// Constructing a WebView2 window on the synchronous command thread can deadlock Windows.
+pub(crate) async fn open_portal_window(
     app: tauri::AppHandle,
     portal_id: String,
     title: String,
@@ -46,7 +47,8 @@ pub(crate) fn open_portal_window(
 /// or Citation Map) into an independent multi-monitor OS window (`portal_*` capability).
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn open_workspace_pane_window(
+// Constructing a WebView2 window on the synchronous command thread can deadlock Windows.
+pub(crate) async fn open_workspace_pane_window(
     app: tauri::AppHandle,
     pane_id: String,
     kind: String,
