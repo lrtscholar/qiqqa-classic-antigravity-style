@@ -340,7 +340,7 @@ async function pasteHead(page: Page, selector: string, cancel?: 'paste' | 'befor
   }, cancel);
 }
 
-test('Stack transfer: a foreign FIFO passage and mixed drop keep an ordinary note private after reload', async ({ page, pageErrors }) => {
+for (const changed of [false, true]) test(`Stack transfer: foreign FIFO passage and mixed drop keep an ordinary note private after reload (format change ${changed})`, async ({ page, pageErrors }) => {
   await boot(page);
   await runPaletteAction(page, 'Open Markdown Research Notes');
   await page.locator('#obs-empty-new').click();
@@ -349,10 +349,13 @@ test('Stack transfer: a foreign FIFO passage and mixed drop keep an ordinary not
   await prepareTransfer(page, 'obsidian');
   await page.locator('#cs-queue').click();
   await expect.poll(() => fakeClipboard(page)).toContain('Foreign Smith excerpt');
+  const copied = await fakeClipboard(page);
+  if (changed) await page.locator('#cs-format').selectOption('bulleted');
   await note.press('Control+End');
   await pasteHead(page, '#obs-md-textarea');
-  await expect(note).toHaveValue(/Private commentary.*Foreign Smith excerpt/);
+  await expect(note).toHaveValue('Private commentary' + copied);
   await expect.poll(() => fakeClipboard(page)).toContain('Local Ye excerpt');
+  if (changed) expect(await fakeClipboard(page)).toMatch(/^- /);
   await page.locator('.cs-grip').first().dragTo(note);
   await expect(note).toHaveValue(/Local Ye excerpt/);
   await expect.poll(async () => (await notes(page))[0].body).toContain('Local Ye excerpt');
@@ -368,7 +371,7 @@ test('Stack transfer: a foreign FIFO passage and mixed drop keep an ordinary not
   expect(pageErrors).toEqual([]);
 });
 
-test('Stack transfer: canceled FIFO paste holds the head and successful Writer edits preserve ownership after reload', async ({ page, pageErrors }) => {
+for (const changed of [false, true]) test(`Stack transfer: canceled FIFO paste and Writer ownership after reload (format change ${changed})`, async ({ page, pageErrors }) => {
   await boot(page);
   await runPaletteAction(page, 'Writer Pro');
   const body = page.locator('#aos-w-body-ta');
@@ -376,6 +379,7 @@ test('Stack transfer: canceled FIFO paste holds the head and successful Writer e
   await prepareTransfer(page, 'bulleted');
   await page.locator('#cs-queue').click();
   await expect.poll(() => fakeClipboard(page)).toContain('Foreign Smith excerpt');
+  if (changed) await page.locator('#cs-format').selectOption('plain');
   await body.press('Control+End');
   await pasteHead(page, '#aos-w-body-ta');
   await expect(page.locator('#status-toast')).toContainText('Check the original library');
@@ -383,8 +387,10 @@ test('Stack transfer: canceled FIFO paste holds the head and successful Writer e
   expect((await stack(page)).queue.index).toBe(0);
   await page.locator('.cs-grip').first().dragTo(body);
   await expect(body).toHaveValue('My draft. ');
+  if (changed) await page.locator('#cs-format').selectOption('bulleted');
   await page.locator('#cs-q-next').click();
   await expect.poll(() => fakeClipboard(page)).toContain('Local Ye excerpt');
+  if (changed) await page.locator('#cs-format').selectOption('plain');
   await body.press('Control+End');
   for (const cancel of ['paste', 'beforeinput'] as const) {
     await pasteHead(page, '#aos-w-body-ta', cancel);
@@ -407,6 +413,7 @@ test('Stack transfer: canceled FIFO paste holds the head and successful Writer e
   await runPaletteAction(page, 'Writer Pro');
   await expect(body).toHaveValue(first.bodyMarkdown);
   await select(page, 'Local Ye excerpt');
+  if (changed) await page.locator('#cs-format').selectOption('bulleted');
   await page.locator('.cs-card').filter({ hasText: 'Local Ye excerpt' }).locator('.cs-grip').dragTo(body);
   await expect.poll(async () => (await writer()).bindings?.length).toBe(2);
   expect((await writer()).bindings.every((b: { docId: string }) => b.docId === 'doc-fsrs')).toBe(true);
@@ -485,6 +492,42 @@ test('Stack transfer: real mixed canvas drag exposes only the scoped local paper
   await runPaletteAction(page, 'Open Markdown Research Notes');
   await expect(page.locator('[aria-label="Open the source paper"]')).toHaveCount(1);
   await expect(page.locator('[data-cnode-id="' + nodes[0].id + '"] [data-fks-open-doc]')).toHaveCount(0);
+  expect(pageErrors).toEqual([]);
+});
+
+test('Stack transfer: stopped FIFO and manually copied clips keep their original scope without stepping a queue', async ({ page, pageErrors }) => {
+  await boot(page);
+  await runPaletteAction(page, 'Open Markdown Research Notes');
+  await page.locator('#obs-empty-new').click();
+  const note = page.locator('#obs-md-textarea');
+  await note.fill('Private text.');
+  await prepareTransfer(page, 'obsidian');
+  await page.locator('#cs-queue').click();
+  await expect.poll(() => fakeClipboard(page)).toContain('Foreign Smith excerpt');
+  const first = await fakeClipboard(page);
+  await page.locator('#cs-q-stop').click();
+  await expect.poll(async () => (await stack(page)).queue).toBeNull();
+  await page.locator('#cs-format').selectOption('plain');
+  await note.press('Control+End');
+  await pasteHead(page, '#obs-md-textarea');
+  await expect(note).toHaveValue('Private text.' + first);
+  expect((await stack(page)).queue).toBeNull();
+
+  await page.locator('#cs-format').selectOption('obsidian');
+  await page.locator('#cs-queue').click();
+  await expect.poll(async () => (await stack(page)).queue?.index).toBe(0);
+  await select(page, 'Foreign Smith excerpt');
+  await page.locator('#cs-to-system').click();
+  await expect(page.locator('#status-toast')).toContainText('Copied 1 clip');
+  await note.press('Control+End');
+  await pasteHead(page, '#obs-md-textarea');
+  await expect(note).toHaveValue('Private text.' + first + first);
+  await expect.poll(async () => (await notes(page))[0].body).toBe(await note.inputValue());
+  expect((await stack(page)).queue.index).toBe(0);
+  await installLocalNotesRequest(page);
+  await page.reload();
+  await expect(page.locator('.qiqqa-statusbar')).toBeVisible();
+  expect(await linkedNotes(page)).toEqual([]);
   expect(pageErrors).toEqual([]);
 });
 

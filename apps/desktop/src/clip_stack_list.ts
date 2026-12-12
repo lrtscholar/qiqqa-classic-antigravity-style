@@ -18,7 +18,7 @@ export interface ClipStackCtx {
   /** Opens the source paper at the clip's page. */
   onJump(clip: Clip): void;
   /** Writes text to the system clipboard; resolves true only if the clipboard accepted it. */
-  copy(text: string, success: string): Promise<boolean>;
+  copy(output: import('./clip_stack_output').StackOutput, success: string): Promise<boolean>;
   /** Inserts at the caret of the last text field used outside the clipboard views. */
   insertAtCursor(text: string, captured?: import('./writing_ranges').TextRange[], clips?: Clip[]): boolean | 'blocked';
   /** A short name for that field ("Notes editor"), or null when there is none. */

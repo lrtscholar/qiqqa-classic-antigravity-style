@@ -32,6 +32,7 @@ import {
 } from './clip_stack_core';
 import { captureChoices, changeClipCapture } from './clip_stack_settings';
 import { TYPE_BADGE, renderClipList, type ClipStackCtx } from './clip_stack_list';
+import { stackOutput } from './clip_stack_output';
 import { canUndoClipStack, commitClipStack, discardUnsavedClip, getClipStack, latestClipStack,
   retryUnsavedClip, subscribeClipStack, undoClipStack, unsavedClips } from './clip_stack_store';
 import { html, setHtml } from './html_util';
@@ -78,7 +79,7 @@ export async function copyQueueHead(ctx: ClipStackCtx, state: ClipStackState): P
   const head = queueCurrent(state);
   if (!head || !state.queue) return;
   await ctx.copy(
-    formatClips([head], state.format, state.separator),
+    stackOutput([head], state, true),
     `Paste queue: clip ${state.queue.index + 1} of ${state.queue.ids.length} is on the clipboard`
   );
 }
@@ -245,7 +246,7 @@ export function renderClipStackPane(container: HTMLElement, ctx: ClipStackCtx): 
         ui.anchor = anchor;
         render();
       },
-      onCopyOne: (c) => void ctx.copy(formatClips([c], s.format, s.separator), 'Copied the clip'),
+      onCopyOne: (c) => void ctx.copy(stackOutput([c], s), 'Copied the clip'),
       onTogglePin: (c) => commitClipStack(updateClip(s, c.id, { pinned: !c.pinned }), undefined, s),
       onEdit: (id) => {
         if (ui.edit?.busy) return;
@@ -519,7 +520,7 @@ function wire(
   const n = toPaste.length;
   const plural = `${n} clip${n === 1 ? '' : 's'}`;
   $('cs-to-system')?.addEventListener('click', () => {
-    void ctx.copy(formatted, `Copied ${plural} to the system clipboard. Paste with Ctrl+V in Word, Notepad, email or a browser.`);
+    void ctx.copy(stackOutput(toPaste, s), `Copied ${plural} to the system clipboard. Paste with Ctrl+V in Word, Notepad, email or a browser.`);
   });
   $('cs-to-cursor')?.addEventListener('click', () => {
     const where = ctx.cursorLabel();
