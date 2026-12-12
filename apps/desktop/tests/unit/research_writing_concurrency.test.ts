@@ -270,7 +270,7 @@ test('a switched library cancels queued literature notes and a title or excerpt 
 });
 
 test('a literature note links its highlight callout title, with a chapter for an EPUB and owner for earlier links', async () => {
-  const book = { ...doc, doc_kind: 'epub' as const };
+  const book = { ...doc, doc_kind: 'epub_reflow' as const };
   const { noteId } = (await createOrUpdateLiteratureNoteForDoc(book, [
     { text: 'A passage', page: 3 }, { text: 'Another', page: 4, provUrl: noteSourceUrl(book.id, 4) },
   ], { libraryId: library }))!;
