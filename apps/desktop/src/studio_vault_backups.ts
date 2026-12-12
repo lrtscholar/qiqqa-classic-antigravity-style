@@ -50,6 +50,8 @@ export interface SuiteBackupsCtx {
   /** Saves the restored suites to the vault; resolves false (already reported) on failure. */
   flush: (changedKeys: string[]) => Promise<boolean>;
   preserve?: Preserve;
+  beginRestore: () => boolean;
+  endRestore: () => void;
   rerender: () => void;
 }
 
@@ -235,16 +237,18 @@ export function renderSuiteBackups(host: HTMLElement, ctx: SuiteBackupsCtx): voi
   }
   host.querySelector<HTMLButtonElement>('[data-svm-confirm]')?.addEventListener('click', async (e) => {
     const file = pendingFile;
-    if (!file) return;
-    const btn = e.currentTarget as HTMLButtonElement;
-    btn.disabled = true;
+    if (!file || !ctx.beginRestore()) return;
+    (e.currentTarget as HTMLButtonElement).textContent = 'Restoring…';
     const conflict = restoreConflict(pendingSuites);
     const res = conflict
       ? { ok: false as const, message: conflict }
-      : await restoreSuiteBackup(file, { read: readFromVault, preserve: ctx.preserve, flush: ctx.flush, store: localStorage });
+      : await restoreSuiteBackup(file, { read: readFromVault, preserve: ctx.preserve, flush: ctx.flush, store: localStorage })
+        .catch(() => ({ ok: false as const, message: 'Restore stopped. Review your saved work before retrying.' }));
     pendingFile = null;
     pendingSuites = undefined;
     if (!res.ok) {
+      ctx.endRestore();
+      focusAfterRender = { opener: file };
       ctx.onToast(res.message);
       ctx.rerender();
       return;

@@ -205,16 +205,19 @@ test('a clip highlights its own primary reader when another page bears the same 
   expect(pageErrors).toEqual([]);
 });
 
-test('a failed opt-out remains private after reload and can be saved again', async ({ page, pageErrors }) => {
+for (const refusal of ['quota', 'silent']) test(`a failed opt-out remains private after reload and can be saved again (${refusal})`, async ({ page, pageErrors }) => {
   await boot(page);
   await stack(page);
-  await page.evaluate(() => {
+  await page.evaluate((mode) => {
     const set = Storage.prototype.setItem;
     Storage.prototype.setItem = function (key, value) {
-      if (key === 'folio_clip_stack_v1') throw new DOMException('Stack write refused', 'QuotaExceededError');
+      if (key === 'folio_clip_stack_v1') {
+        if (mode === 'silent') return;
+        throw new DOMException('Stack write refused', 'QuotaExceededError');
+      }
       set.call(this, key, value);
     };
-  });
+  }, refusal);
   await page.locator('#cs-capture').press('Space');
   const retry = page.locator('[data-cs-retry-setting="captureAll"]');
   await expect(retry).toBeVisible();
@@ -361,5 +364,82 @@ test('equations and table rows are distinct even with the same display text', as
   await expect(page.locator('.qiqqa-statusbar')).toBeVisible();
   const texts = (await saved(page)).clips.map((c: { text: string }) => c.text);
   expect(texts.sort()).toEqual(['x_1', 'X_1', 'A B\tC', 'A\tB C', 'A\tB C\t', 'A\nB C'].sort());
+  expect(pageErrors).toEqual([]);
+});
+
+test('a silent storage refusal keeps an exact retry and acknowledges only durable clips', async ({ page, pageErrors }) => {
+  await boot(page);
+  await stack(page);
+  for (const refuse of ['folio_clip_pending/', 'folio_clip_stack_v1']) {
+    const text = 'Preserve precisely \n  ' + refuse;
+    const accepted = await page.evaluate(({ text, refuse }) => {
+      const set = Storage.prototype.setItem;
+      Storage.prototype.setItem = function (key, value) {
+        if (key.startsWith(refuse)) return;
+        set.call(this, key, value);
+      };
+      window.addEventListener('allow-clip', () => { Storage.prototype.setItem = set; }, { once: true });
+      return !window.dispatchEvent(new CustomEvent('folio:clip', {
+        detail: { text, contentType: 'equation' }, cancelable: true,
+      }));
+    }, { text, refuse });
+    const durable = refuse === 'folio_clip_stack_v1';
+    expect(accepted).toBe(durable);
+    const retry = page.locator('[data-cs-retry]');
+    await expect(retry).toBeEnabled();
+    expect(await pending(page)).toBe(durable ? 1 : 0);
+    await page.evaluate(() => window.dispatchEvent(new Event('allow-clip')));
+    if (durable) {
+      await page.reload();
+      await expect(page.locator('.qiqqa-statusbar')).toBeVisible();
+      if (!await page.locator('.cs-pane').isVisible()) await stack(page);
+    }
+    await retry.click();
+    await expect(retry).toHaveCount(0);
+    await expect.poll(() => pending(page)).toBe(0);
+    expect((await saved(page)).clips.filter((c: { text: string }) => c.text === text)).toHaveLength(1);
+  }
+  expect(pageErrors).toEqual([]);
+});
+
+test('a desktop restore locks Cancel and Escape during the read and releases them on failure', async ({ page, pageErrors }) => {
+  await boot(page);
+  await page.evaluate(() => {
+    Object.assign(window, {
+      __TAURI_INTERNALS__: {
+        invoke: async (name: string) => {
+          if (name === 'list_suite_backups') return [{
+            file_name: 'clips.json', path: 'clips.json', kind: 'overwritten', saved_at_ms: 1,
+            keys: ['folio_clip_stack_v1'], error: null,
+          }];
+          if (name === 'read_suite_backup') {
+            document.body.dataset.readingBackup = 'yes';
+            await new Promise<void>((resolve) => window.addEventListener('deny-read', () => resolve(), { once: true }));
+            throw new Error('Simulated desktop read refusal');
+          }
+          throw new Error('Unexpected desktop call ' + name);
+        },
+      },
+    });
+  });
+  await page.keyboard.press('Control+Alt+b');
+  const modal = page.locator('#studio-vault-modal');
+  await modal.locator('[data-svm-backup]').click();
+  await modal.locator('[data-svm-confirm]').click();
+  await expect(page.locator('body')).toHaveAttribute('data-reading-backup', 'yes');
+  try {
+    await expect(modal.locator('[data-svm-confirm]')).toBeDisabled();
+    await expect(modal.locator('[data-svm-cancel]')).toBeDisabled();
+    await expect(modal.locator('[data-close-modal]')).toBeDisabled();
+    await page.keyboard.press('Escape');
+    await expect(modal.locator('[data-svm-confirm]')).toBeVisible();
+  } finally { await page.evaluate(() => window.dispatchEvent(new Event('deny-read'))); }
+  await expect(modal.locator('[data-svm-backup]')).toBeFocused();
+  await expect(modal.locator('[data-close-modal]')).toBeEnabled();
+  await modal.locator('[data-svm-backup]').click();
+  await modal.locator('[data-svm-cancel]').click();
+  await expect(modal.locator('[data-svm-confirm]')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(modal).toHaveCount(0);
   expect(pageErrors).toEqual([]);
 });

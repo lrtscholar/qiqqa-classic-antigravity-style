@@ -336,11 +336,28 @@ export function openStudioVaultDialog(ctx: UnifiedBackupCtx) {
         </table>
         <section id="svm-backups" aria-label="Suite backups kept by the vault"></section>`;
 
+      // File imports and desktop backups share one confirmation boundary.
+      // Keep Close, Escape, Cancel and other actions in sync through slow reads.
+      const beginRestore = () => {
+        if (restoring || !body.isConnected) return false;
+        restoring = true;
+        selection++;
+        handle.root.setAttribute('aria-busy', 'true');
+        for (const control of handle.root.querySelectorAll<HTMLInputElement | HTMLButtonElement>('button, input')) control.disabled = true;
+        return true;
+      };
+      const endRestore = () => {
+        restoring = false;
+        handle.root.removeAttribute('aria-busy');
+        handle.root.querySelector<HTMLButtonElement>('[data-close-modal]')!.disabled = false;
+      };
       const backupsHost = body.querySelector<HTMLElement>('#svm-backups');
       if (backupsHost) {
         renderSuiteBackups(backupsHost, {
           onToast: ctx.onToast,
-          rerender: () => handle.rerender(),
+          beginRestore,
+          endRestore,
+          rerender: () => { if (!restoring && body.isConnected) handle.rerender(); },
           preserve: preserveLocalBeforeRestore,
           flush: async (keys) => {
             for (const k of keys) getVaultSync().markChanged(k);
@@ -353,7 +370,7 @@ export function openStudioVaultDialog(ctx: UnifiedBackupCtx) {
       body.querySelector('#svm-flush')?.addEventListener('click', async () => {
         const ok = await flushSuitesToNativeVault();
         ctx.onToast(ok ? 'All suites saved to the desktop vault' : 'Vault save failed');
-        handle.rerender();
+        if (!restoring && body.isConnected) handle.rerender();
       });
       body.querySelector<HTMLInputElement>('#svm-restore-file')?.addEventListener('change', async (e) => {
         const f = (e.target as HTMLInputElement).files?.[0];
@@ -380,10 +397,7 @@ export function openStudioVaultDialog(ctx: UnifiedBackupCtx) {
         handle.rerender();
       });
       body.querySelector('#svm-restore-confirm')?.addEventListener('click', async () => {
-        if (!pendingRestore || restoring) return;
-        restoring = true;
-        selection++;
-        for (const control of handle.root.querySelectorAll<HTMLInputElement | HTMLButtonElement>('button, input')) control.disabled = true;
+        if (!pendingRestore || !beginRestore()) return;
         const conflict = restoreConflict(pendingSuites);
         const outcome = conflict
           ? { ok: false as const, message: conflict }
@@ -391,8 +405,7 @@ export function openStudioVaultDialog(ctx: UnifiedBackupCtx) {
             ok: false as const, message: 'Restore stopped. Check your data and export a backup before retrying.',
           }));
         if (!outcome.ok) {
-          restoring = false;
-          handle.root.querySelector<HTMLButtonElement>('[data-close-modal]')!.disabled = false;
+          endRestore();
           pendingSuites = undefined;
           restoreErrors = [outcome.message];
           pendingRestore = null;

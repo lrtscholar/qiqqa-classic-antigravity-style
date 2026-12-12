@@ -69,6 +69,13 @@ export function onLocalStoreProblem(cb: (message: string) => void): () => void {
   return () => listeners.delete(cb);
 }
 
+// Some storage implementations acknowledge a write without retaining the value.
+// Check the exact bytes before notifying listeners or releasing recovery data.
+function writeAndVerify(storage: StorageLike, key: string, text: string): void {
+  storage.setItem(key, text);
+  if (storage.getItem(key) !== text) throw new Error('the saved value could not be verified');
+}
+
 /**
  * Writes `text` under `key`. Returns false, and tells the listeners in plain words, when the
  * write failed or the key is locked because its stored data could not be read.
@@ -84,7 +91,7 @@ export function saveLocal(key: string, text: string, what: string, storage: Stor
     return false;
   }
   try {
-    storage.setItem(key, text);
+    writeAndVerify(storage, key, text);
     changed(key);
     return true;
   } catch (err) {
@@ -100,7 +107,7 @@ export function saveLocal(key: string, text: string, what: string, storage: Stor
 export function tryWriteLocal(key: string, text: string, storage: StorageLike | null = defaultStorage()): boolean {
   if (lockedKeys.has(key) || !storage) return false;
   try {
-    storage.setItem(key, text);
+    writeAndVerify(storage, key, text);
     changed(key);
     return true;
   } catch {
@@ -144,7 +151,7 @@ export function preserveUnreadable(
   if (seen && seen.raw === raw) return seen.result;
   const recoveryKey = `${key}__unreadable_${now}`;
   try {
-    storage!.setItem(recoveryKey, raw);
+    writeAndVerify(storage!, recoveryKey, raw);
     changed(recoveryKey);
     notify(
       `Could not read the saved ${what}, so the starting content is shown. A copy of the unreadable data is kept under "${recoveryKey}"; restore a Vault backup to get it back.`
@@ -209,6 +216,7 @@ export function removeLocal(key: string, what: string, storage: StorageLike | nu
   }
   try {
     storage?.removeItem?.(key);
+    if (storage?.getItem(key) !== null) throw new Error('the removal could not be verified');
     changed(key);
     return true;
   } catch (err) {

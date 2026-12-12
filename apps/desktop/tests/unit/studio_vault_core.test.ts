@@ -89,3 +89,24 @@ test('restoreSuiteEntries removes suites added since the snapshot', () => {
   assert.deepEqual(collectSuiteEntries(s), snap);
   assert.equal(s.getItem('unrelated'), 'keep');
 });
+
+test('silent restore failures roll back earlier changes and report incomplete recovery', () => {
+  const first = 'folio_knowledge_suites_v1';
+  const second = 'folio_office_stats_lab_v1';
+  for (const refuse of ['write', 'remove', 'rollback']) {
+    const store = new MemoryKeyValueStore();
+    store.setItem(first, 'old');
+    store.setItem(second, 'keep');
+    const set = store.setItem.bind(store);
+    store.setItem = (key, raw) => {
+      if (key !== second && !(key === first && raw === 'old' && refuse === 'rollback')) set(key, raw);
+    };
+    if (refuse === 'remove') store.removeItem = () => {};
+    const entries = refuse === 'remove' ? { [first]: 'new' } : { [first]: 'new', [second]: 'replaced' };
+    const result = applyBundleToStore(store, { entries }, 'replace');
+    assert.match(result.error ?? '', /could not be/);
+    assert.equal(result.rollbackIncomplete, refuse === 'rollback');
+    assert.equal(store.getItem(first), refuse === 'rollback' ? 'new' : 'old');
+    assert.equal(store.getItem(second), 'keep');
+  }
+});
