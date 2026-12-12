@@ -205,10 +205,14 @@ export function studioCards(): SrsCardItem[] {
 
 /** A project export always creates a new note. Never append to an unrelated
  * active note or leave a failed write in the shared knowledge cache. */
-export function createResearchNote(title: string, markdown: string): boolean {
+export function createResearchNote(title: string, markdown: string, libraryId?: string, source?: 'draft'): boolean {
   const st = loadSuiteState();
   const before = st.obsidian;
   const note = newVaultNote(title.trim().slice(0, 120) || 'Research note', markdown);
+  if (libraryId) {
+    note.citationLibraryId = libraryId;
+    note.citationSource = source ?? 'snapshot';
+  }
   st.obsidian = { ...before, notes: [note, ...before.notes], activeNoteId: note.id };
   if (!saveSuiteState(st)) {
     st.obsidian = before;

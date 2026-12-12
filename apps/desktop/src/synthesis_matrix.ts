@@ -52,6 +52,8 @@ export interface MatrixCellData {
   value: string;
   verified: boolean;
   autoExtracted: boolean;
+  /** The user edited this cell. Imported text and synced highlights stay verbatim. */
+  authored?: boolean;
   /** Sentence in the paper the value came from (custom-column fills). */
   sourceQuote?: string;
   sourcePage?: number;
@@ -587,6 +589,7 @@ export function renderSynthesisMatrixTab(
           value: ta.value,
           verified: true,
           autoExtracted: false,
+          authored: true,
         };
         saveSynthesisMatrixState(st);
         const statusSpan = ta.parentElement?.querySelector<HTMLElement>('[data-sm-status]');

@@ -1,13 +1,13 @@
 // Classic Qiqqa Library tab: wires the library screen to import, edit, tag, export and sync actions.
 
-import { getSelectedDoc, saveWordDocToStorage, saveWorkbookToStorage, setToast, state } from './app_state';
+import { getSelectedDoc, saveWorkbookToStorage, setToast, state } from './app_state';
 import { openBibliographyForDocs, openManuscriptScanNow } from './main_cite';
 import { shell } from './app_shell';
 import { openResearchStudio } from './main_research';
 import { handleImportBibRis, openIdentifierLookupNow } from './main_actions';
 import { applyMergeNow, deleteDocsNow, exportRenamedFilesNow, removeDocTags } from './main_library_actions';
 import { refreshReviewTabFromRust } from './main_study_views';
-import { createDefaultSpreadsheet, createDefaultWordDocument } from './office_panes';
+import { createDefaultSpreadsheet } from './office_panes';
 import { openAutoTagBlackWhiteListModal } from './qiqqa_discovery_modules';
 import { openAnnotationReportOptionsModal } from './qiqqa_incite_sniffer_config';
 import { renderQiqqaLibraryScreen } from './qiqqa_library';
@@ -140,8 +140,7 @@ export function renderQiqqaLibraryTab(container: HTMLElement) {
     onExportBibtex: () => void shell.handleExportBibOrRis('bib'),
     onExportRis: () => void shell.handleExportBibOrRis('ris'),
     onExportWordDocx: () => {
-      state.wordDoc = createDefaultWordDocument(state.docs);
-      saveWordDocToStorage(state.wordDoc);
+      // Opening Word must never replace this library's current draft with the sample.
       shell.openToolMdiTab('word');
     },
     onExportCitationMatrixExcel: () => {

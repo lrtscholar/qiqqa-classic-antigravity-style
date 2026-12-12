@@ -26,7 +26,7 @@ export interface ResearchStudioOptions {
   onTool: (tool: ResearchTool) => void;
   onToast: (message: string) => void;
   onWriter: (text: string) => void;
-  onNote: (title: string, text: string) => void;
+  onNote: (title: string, text: string, source?: 'draft') => void;
   onCard: (doc: DocRecord, front: string, back: string, evidenceId: string) => void;
   onTable: (title: string, rows: string[][]) => void;
   onFocus: (goal: string) => boolean;

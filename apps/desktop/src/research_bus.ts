@@ -16,7 +16,8 @@ import {
   parseProvenanceUrl,
   provenanceUrl,
   removeBulletFromCell,
-  rewriteCitekeyAcrossPayloads,
+  citationStores,
+  renameSuiteCitations,
   type Provenance,
   type ResearchEvent,
   type ResearchSnapshot,
@@ -24,10 +25,9 @@ import {
 } from './research_bus_core';
 import { projectWrite } from './research_store_lock';
 import { renameProjectCitations, unambiguousChanges } from './research_renames';
-import { collectSuiteEntries } from './studio_vault_core';
 import { getLoadedSuite, withSuite } from './suite_loader';
 import { escapeHtml, openStudioModal } from './ui_modal';
-import { asRecord, loadLocalJson, saveLocal, saveLocalJson } from './local_store';
+import { asRecord, editSavedLocalRecord, loadLocalJson, saveLocalJson } from './local_store';
 
 const BUS_KEY = 'folio_research_bus_v1';
 
@@ -40,7 +40,7 @@ export interface ResearchSyncRules {
   matrix: boolean;
   /** Turn every new highlight into an FSRS cloze card. */
   anki: boolean;
-  /** Rewrite @citekey references across notes, manuscripts, slides, decks and matrices on rename. */
+  /** Follow verified key changes only in documents tied to this library. */
   citekeyRewrite: boolean;
 }
 
@@ -108,7 +108,7 @@ export interface ResearchBusCtx {
     highlights?: { id: string; page: number; text: string; semanticLabel: string; color: string; comment: string; rects?: { left: number; top: number; width: number; height: number }[] }[];
   };
   /** Rewrites citekeys inside the shell's in-memory documents (Quick Word, manuscript, notes). */
-  rewriteInMemoryCitekey: (from: string, to: string) => number;
+  rewriteInMemoryCitekey: (from: string, to: string, libraryId: string) => number;
   onNewSrsCards: (cards: SrsCardItem[]) => void;
   /** Re-renders visible suite panes so Notion/Dataview/Galaxy/Writer reflect the change. */
   onRefreshVisibleSuites: () => void;
@@ -194,12 +194,18 @@ async function propagate(events: ResearchEvent[], previous: ResearchSnapshot, li
     if (ev.type !== 'doc.citekey') continue;
     const targets: string[] = [];
     if (eligible.has(ev.docId)) {
-      const { changed, total } = rewriteCitekeyAcrossPayloads(collectSuiteEntries(localStorage), ev.from, ev.to, libraryId);
-      for (const [k, v] of Object.entries(changed)) saveLocal(k, v, `the renamed citekey @${ev.to}`);
-      const mem = ctx.rewriteInMemoryCitekey(ev.from, ev.to);
-      getLoadedSuite('knowledge')?.invalidateKnowledgeSuiteCache();
-      getLoadedSuite('shelf3d')?.invalidateShelf3dCache();
-      if (total + mem > 0) targets.push(`${total + mem} reference(s) in notes, manuscripts, slides, decks & matrix`);
+      const stores = citationStores(libraryId);
+      for (const key of Object.values(stores)) {
+        let count = 0;
+        const saved = editSavedLocalRecord(key, `the renamed citekey @${ev.to}`, (raw) => {
+          count = renameSuiteCitations(raw, key, libraryId, ev);
+          return count > 0;
+        });
+        if (!saved || !count) continue;
+        if (key === stores.notes) getLoadedSuite('knowledge')?.invalidateKnowledgeSuiteCache();
+        targets.push(key === stores.notes ? 'Notes' : key === stores.office ? 'Office' : 'Synthesis Matrix');
+      }
+      if (ctx.rewriteInMemoryCitekey(ev.from, ev.to, libraryId)) targets.push('Manuscripts');
     }
     needsSuiteRefresh = true;
     journal.push({ ts: Date.now(), summary: `@${ev.from} → @${ev.to}`, targets: targets.length ? targets : ['Library'] });
@@ -270,7 +276,8 @@ async function propagate(events: ResearchEvent[], previous: ResearchSnapshot, li
       const doc = docById.get(docId);
       if (!doc) continue;
       const k = await withSuite('knowledge', (m) => m);
-      const exists = k.hasLiteratureNoteForDoc(doc);
+      if (ctx.getLibraryId() !== libraryId) return;
+      const exists = k.hasLiteratureNoteForDoc(doc, libraryId);
       const hasNewHighlight = events.some((e) => e.type === 'highlight.added' && e.prov.docId === docId);
       if (!exists && !(rules.litNotesCreate && hasNewHighlight)) continue;
       if (exists && !rules.litNotesUpdate) continue;
@@ -288,7 +295,7 @@ async function propagate(events: ResearchEvent[], previous: ResearchSnapshot, li
           rect: h.rects?.[0] ? { x: h.rects[0].left ?? 0, y: h.rects[0].top ?? 0, w: h.rects[0].width ?? 0, h: h.rects[0].height ?? 0 } : undefined,
         }),
       }));
-      const r = k.createOrUpdateLiteratureNoteForDoc(doc, hls, { silent: true });
+      const r = k.createOrUpdateLiteratureNoteForDoc(doc, hls, { silent: true, libraryId });
       journal.push({ ts: Date.now(), summary: `@${doc.citekey}: literature note ${exists ? 'refreshed' : 'created'}`, targets: [`Obsidian · ${r.title}`] });
     }
   }
@@ -384,7 +391,7 @@ export function openResearchSyncPanel() {
           ${rule('litNotesCreate', 'Create a literature note on a paper’s first highlight', 'Off by default so the vault only grows when you ask.')}
           ${rule('matrix', 'Route coloured highlights into the Synthesis Matrix', 'Methodology → Method, Dataset/Code → Data, Result/Evidence/Key Claim → Finding, Critique → Limitations.')}
           ${rule('anki', 'Turn each new highlight into an FSRS cloze card', 'Off by default; cards land in the Anki deck with a page reference.')}
-          ${rule('citekeyRewrite', 'Rewrite @citekeys everywhere on rename', 'Notes, Writer Pro manuscripts, slides, Quick Word, matrices and decks follow a renamed citekey.')}
+          ${rule('citekeyRewrite', 'Keep citations up to date in this library', 'Update clear matches in projects, linked notes, manuscripts, slides and edited matrix cells. Leave older files with no source library untouched.')}
           <p class="is-b9ea2cd">Notion @Paper relations, Dataview queries, Citation Galaxy nodes and Writer Pro bibliographies read papers live, so tags, stages and citekeys update there automatically.</p>
         </fieldset>
         <h3 class="is-a1128c3">Recent propagation (${b.journal.length})</h3>

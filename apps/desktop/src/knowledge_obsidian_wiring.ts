@@ -118,7 +118,7 @@ export function wireObsidianVaultControls({
     const doc = ctx.docs.find((d) => d.id === litDocPicker.value);
     if (!doc) return;
     const hls = ctx.getDocHighlights ? ctx.getDocHighlights(doc.id) : undefined;
-    const res = createOrUpdateLiteratureNoteForDoc(doc, hls);
+    const res = createOrUpdateLiteratureNoteForDoc(doc, hls, { libraryId: ctx.libraryId });
     ctx.onToast(`Synced Literature Note: ${res.title}`);
   });
 
