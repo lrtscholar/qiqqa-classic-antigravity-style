@@ -128,21 +128,24 @@ async function offerWriterAppend(markdown: string, libraryId: string, docs: DocR
           modal.close();
           shell.openOfficeStatsLabNow('writer');
         });
-        body.querySelector('[data-append]')!.addEventListener('click', () => {
+        const append = body.querySelector<HTMLButtonElement>('[data-append]')!;
+        append.addEventListener('click', async () => {
           const error = body.querySelector<HTMLElement>('[data-error]')!;
+          if (append.disabled) return;
+          append.disabled = true;
+          append.textContent = 'Appending…';
           try {
-            const current = isCurrent() && office.getWriterProSnapshot(docs, libraryId);
-            if (!current || current.bodyMarkdown !== snapshot.bodyMarkdown || current.title !== snapshot.title || current.isSample !== snapshot.isSample) {
-              error.textContent = 'The manuscript changed. Cancel and open this dialog again to check the latest version.';
-              error.hidden = false;
-              return;
-            }
-            office.appendToWriterProManuscript(docs, markdown, libraryId);
-          } catch {
-            error.textContent = 'Could not save the Writer manuscript. Your project draft is still available.';
+            await office.appendToWriterProManuscript(docs, markdown, libraryId, {
+              expected: snapshot, isCurrent: () => body.isConnected && isCurrent(),
+            });
+          } catch (reason) {
+            error.textContent = reason instanceof Error ? reason.message : 'Could not save the Writer manuscript. Your project draft is still available.';
             error.hidden = false;
+            append.disabled = false;
+            append.textContent = 'Append draft';
             return;
           }
+          if (!body.isConnected || !isCurrent()) return;
           modal.close();
           shell.openOfficeStatsLabNow('writer');
           setToast(`Appended the draft to “${title}”.`);

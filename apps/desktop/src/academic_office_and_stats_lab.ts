@@ -21,7 +21,7 @@
 import { renderCalcSubSuite } from './office_calc';
 import { renderSlidesSubSuite, stopRehearsalTimer } from './office_impress';
 import { renderPrismaStatsSubSuite } from './office_prisma';
-import { chooseOfficeFile, createDefaultState, loadState, previousOfficeFile, saveState, setCurrentSampleContent } from './office_state';
+import { chooseOfficeFile, createDefaultState, editorState, previousOfficeFile, saveState, setCurrentSampleContent } from './office_state';
 import { html, setHtml } from './html_util';
 import { ensureOfficeStatsStyles } from './office_styles';
 import { escapeHtml } from './office_util';
@@ -51,7 +51,7 @@ export function renderAcademicOfficeAndStatsLabTab(
 ): void {
   ensureOfficeStatsStyles();
   if (!ctx.isCurrent()) return;
-  let state: ReturnType<typeof loadState>;
+  let state: ReturnType<typeof editorState>;
   try {
     const previous = previousOfficeFile(ctx.libraryId);
     if (previous) {
@@ -69,8 +69,10 @@ export function renderAcademicOfficeAndStatsLabTab(
           <p data-office-choice-error role="alert"></p>
         </div>
       </section></div>`);
-      const choose = (copy: boolean) => {
-        if (!ctx.isCurrent() || !chooseOfficeFile(ctx.docs, ctx.libraryId, previous.raw, copy)) {
+      const choose = async (copy: boolean) => {
+        const saved = await chooseOfficeFile(ctx.docs, ctx.libraryId, previous.raw, copy, ctx.isCurrent);
+        if (!ctx.isCurrent()) return;
+        if (!saved) {
           container.querySelector('[data-office-choice-error]')!.textContent =
             'The library or file changed, or the copy could not be saved. Reopen Office to review it again.';
           return;
@@ -81,16 +83,13 @@ export function renderAcademicOfficeAndStatsLabTab(
       container.querySelector('[data-office-new]')!.addEventListener('click', () => choose(false));
       return;
     }
-    state = loadState(ctx.docs, ctx.libraryId);
+    state = editorState(ctx.docs, ctx.libraryId);
   } catch (error) {
     setHtml(container, html`<p role="alert">${error instanceof Error ? error.message : 'Could not open the Office file.'}</p>`);
     return;
   }
   setCurrentSampleContent(state.sampleContent);
-  if (initialSubSuite) {
-    state.activeSubSuite = initialSubSuite;
-    saveState(state);
-  }
+  if (initialSubSuite) state.activeSubSuite = initialSubSuite;
 
   let catalogOpen = false;
   let catalogQuery = '';

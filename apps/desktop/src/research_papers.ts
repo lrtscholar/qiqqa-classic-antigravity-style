@@ -11,6 +11,7 @@ import {
 import { inspectPaper, paperDetailHtml, type PaperSection } from './research_papers_detail';
 
 export interface ResearchPapersOptions {
+  libraryId: string;
   /** Active library, with trashed or hidden papers already removed by the shell. */
   docs: DocRecord[];
   /** Called only for visible papers in Annotations. */
@@ -210,7 +211,7 @@ export function mountResearchPapers(host: HTMLElement, options: ResearchPapersOp
       detail.replaceChildren();
       return;
     }
-    const matrix = view.section === 'matrix' ? loadSynthesisMatrixState() : undefined;
+    const matrix = view.section === 'matrix' ? loadSynthesisMatrixState(options.libraryId) : undefined;
     setHtml(detail, paperDetailHtml({
       sheets: papers.map((paper) => inspectPaper(
         paper, view.section === 'annotations' ? options.getExtra(paper.entry.doc) : undefined, matrix

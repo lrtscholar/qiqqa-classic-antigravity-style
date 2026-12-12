@@ -41,6 +41,7 @@ export function renderQiqqaReaderTab(container: HTMLElement, tab: DockTab) {
   }
 
   renderQiqqaReaderView(container, {
+    libraryId: state.activeLibraryId,
     doc,
     allDocs: state.docs,
     rState: rs,

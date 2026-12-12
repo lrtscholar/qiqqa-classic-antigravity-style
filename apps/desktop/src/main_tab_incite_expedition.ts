@@ -44,7 +44,7 @@ export function renderQiqqaInCiteTab(container: HTMLElement) {
     },
     onInsertCitationIntoWord: (formatted, keys) =>
       shell.insertCitationIntoManuscriptAndWord(formatted, keys),
-    onAppendBibliographyToWord: () => {
+    onAppendBibliographyToWord: async () => {
       void refreshRustCslBibliography();
       const bibLines =
         state.rustCslBibLines.length > 0
@@ -52,19 +52,21 @@ export function renderQiqqaInCiteTab(container: HTMLElement) {
           : state.docs.map(
               (d) => `${d.authors_display} (${d.year ?? 'n.d.'}). ${d.title}. ${d.venue}.`
             );
-      state.wordDoc.blocks.push({ kind: 'heading', level: 2, text: 'References' });
+      const copy = structuredClone(state.wordDoc);
+      copy.blocks.push({ kind: 'heading', level: 2, text: 'References' });
       for (const line of bibLines) {
-        state.wordDoc.blocks.push({ kind: 'paragraph', text: line });
+        copy.blocks.push({ kind: 'paragraph', text: line });
       }
-      saveWordDocToStorage(state.wordDoc);
+      if (!await saveWordDocToStorage(copy)) return;
       shell.openToolMdiTab('word', undefined, 'word', 'top-right');
       setToast(`Appended ${bibLines.length} formatted CSL references into built-in Word (.docx).`);
     },
-    onReformatManuscript: () => {
+    onReformatManuscript: async () => {
       // Qiqqa Manual Ch. 9 "Wave the Magic Wand": format {CiteKey} placeholders while keeping [@CiteKey] tokens intact for re-styling!
       let replacedCount = 0;
       const citedDocIndices = new Set<number>();
-      for (const blk of state.wordDoc.blocks) {
+      const copy = structuredClone(state.wordDoc);
+      for (const blk of copy.blocks) {
         if ('text' in blk) {
           blk.text = blk.text.replace(/\{@?([a-zA-Z0-9_:-]+)\}/g, (full, key) => {
             const docIdx = state.docs.findIndex(
@@ -99,7 +101,7 @@ export function renderQiqqaInCiteTab(container: HTMLElement) {
           );
         }
       }
-      saveWordDocToStorage(state.wordDoc);
+      if (!await saveWordDocToStorage(copy)) return;
       void refreshRustCslBibliography();
       setToast(
         `Waved the Magic Wand (${state.cslStyle.toUpperCase()} CSL 1.0.2)${replacedCount > 0 ? ` — formatted ${replacedCount} {CiteKey} placeholder(s)` : ` — updated ${citedDocIndices.size} in-text citation(s)`}!`

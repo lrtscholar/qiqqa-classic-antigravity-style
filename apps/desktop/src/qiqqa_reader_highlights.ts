@@ -76,8 +76,8 @@ export function paintPageHighlightsInPlace(
           paintPageHighlightsInPlace(sheet, pageNum, ctx, extra, refreshRightMetadataInPlace);
           refreshRightMetadataInPlace();
         },
-        onSendMatrixSlot: (colId, colName) => {
-          setSynthesisCellValue(ctx.doc.id, colId, `[p.${hl.page}] ${hl.text}`, true);
+        onSendMatrixSlot: async (colId, colName) => {
+          if (await setSynthesisCellValue(ctx.doc.id, colId, `[p.${hl.page}] ${hl.text}`, true, ctx.libraryId) !== 'saved') return;
           ctx.onToast(`Saved passage to Synthesis Matrix → "${colName}" (✓ Verified)`);
         },
         onMakeCard: () =>
@@ -140,12 +140,12 @@ export function openHighlightInspectorPopover(
     <input id="hlp-tags" value="${hl.tags.join('; ')}" placeholder="Annotation tags (semicolon-separated)..." style="width:100%;padding:4px 6px;border:1px solid var(--q-veryverydark);border-radius:3px;font-size:max(11px, calc(11px * var(--q-fs, 1)));margin-bottom:6px;" />
     <div style="display:flex;align-items:center;gap:4px;margin-bottom:7px;">
       <select id="hlp-matrix-col" style="flex:1;font-size:max(11px, calc(11px * var(--q-fs, 1)));padding:3px 5px;border:1px solid var(--q-veryverydark);border-radius:3px;">
-        <option value="col_objective">Matrix: Research Objective</option>
-        <option value="col_method">Matrix: Methodology / Design</option>
-        <option value="col_dataset">Matrix: Dataset / Sample</option>
-        <option value="col_findings">Matrix: Key Quantitative Metric</option>
-        <option value="col_limits">Matrix: Limitations &amp; Risks</option>
-        <option value="col_code">Matrix: Code / Open Artifacts</option>
+        <option value="objective">Matrix: Research Objective</option>
+        <option value="methodology">Matrix: Methodology / Design</option>
+        <option value="dataset">Matrix: Dataset / Sample</option>
+        <option value="metric">Matrix: Key Quantitative Metric</option>
+        <option value="limitations">Matrix: Limitations &amp; Risks</option>
+        <option value="artifacts">Matrix: Code / Open Artifacts</option>
       </select>
       <button class="aug-small-btn" id="hlp-send-matrix" title="Send highlighted quote directly into this Synthesis Matrix column">→ Matrix</button>
     </div>

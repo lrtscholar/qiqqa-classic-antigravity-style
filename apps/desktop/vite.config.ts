@@ -52,6 +52,7 @@ export default defineConfig({
               'journal_alerts', 'journal_alerts_view', 'journal_alerts_wiring', 'research_power_tools', 'home_library_reader_pro', 'suite_catalogs',
               'journal_catalog', 'journal_pool_state', 'journal_pool_filter', 'journal_pool_sync', 'journal_pool_export', 'journal_saved_views',
               'local_revision_lock',
+              'writing_store_lock', 'matrix_store',
               'synthesis_matrix', 'matrix_column_fill', 'citation_refs_core', 'citation_refs', 'cpu_lab_model', 'cpu_lab_state', 'cpu_lab_prompts', 'discourse_ledger', 'bib_linter', 'reading_queue',
               'home_pro_util', 'focus_soundscape', 'focus_productivity', 'quick_capture', 'library_pro', 'reader_pro_inspector', 'feature_atlas',
               'focus_clock', 'focus_music', 'writing_citations', 'research_project', 'source_metadata', 'bundle_archive', 'research_store_lock', 'research_renames', 'submission_desk_core',

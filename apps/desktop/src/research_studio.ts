@@ -55,7 +55,7 @@ function mountWriter(host: HTMLElement, studio: Studio, key: string) {
     studio.navigate('writing');
   });
   mountResearchWriting(host.querySelector<HTMLElement>('[data-workspace]')!, {
-    projectId: key, title: project.title, question: project.question,
+    libraryId: options.libraryId, projectId: key, title: project.title, question: project.question,
     draft: saved?.patch.draft ?? project.draft, wordTarget: saved?.patch.wordTarget ?? project.wordTarget,
     docs: options.docs, paperIds: project.paperIds, evidence: project.evidence, savePending: !!saved,
     onSave: async (draft, wordTarget) => {
@@ -232,7 +232,7 @@ export function mountResearchStudio(container: HTMLElement, options: ResearchStu
         break;
       case 'papers':
         mountResearchPapers(body, {
-          projectId: key, docs: options.docs, getExtra: options.getExtra,
+          libraryId: options.libraryId, projectId: key, docs: options.docs, getExtra: options.getExtra,
           paperIds: [...project.paperIds], question: project.question, initialDocId: docId,
           onOpen: options.onOpen, onCapture: studio.capture, onToast: options.onToast,
           onCompareMatrix: () => options.onTool('matrix'), onOpenLibrary: () => options.onTool('library'),

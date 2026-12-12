@@ -27,7 +27,11 @@ import { projectWrite } from './research_store_lock';
 import { renameProjectCitations, unambiguousChanges } from './research_renames';
 import { getLoadedSuite, withSuite } from './suite_loader';
 import { escapeHtml, openStudioModal } from './ui_modal';
-import { asRecord, editSavedLocalRecord, loadLocalJson, saveLocalJson } from './local_store';
+import { asRecord, loadLocalJson, saveLocalJson } from './local_store';
+import { editKnowledgeRecord } from './knowledge_store_lock';
+import { editWritingRecord } from './writing_store_lock';
+import { sourceLocator } from './research_project';
+import { isChapterSource } from './source_metadata';
 
 const BUS_KEY = 'folio_research_bus_v1';
 
@@ -108,7 +112,7 @@ export interface ResearchBusCtx {
     highlights?: { id: string; page: number; text: string; semanticLabel: string; color: string; comment: string; rects?: { left: number; top: number; width: number; height: number }[] }[];
   };
   /** Rewrites citekeys inside the shell's in-memory documents (Quick Word, manuscript, notes). */
-  rewriteInMemoryCitekey: (from: string, to: string, libraryId: string) => number;
+  rewriteInMemoryCitekey: (from: string, to: string, libraryId: string) => number | Promise<number>;
   onNewSrsCards: (cards: SrsCardItem[]) => void;
   /** Re-renders visible suite panes so Notion/Dataview/Galaxy/Writer reflect the change. */
   onRefreshVisibleSuites: () => void;
@@ -145,8 +149,9 @@ export function installResearchBus(ctx: ResearchBusCtx) {
     if (!a) return;
     e.preventDefault();
     e.stopPropagation();
-    const prov = parseProvenanceUrl(a.dataset.folioProv || '');
+    const prov = parseProvenanceUrl(a.dataset.folioProv || '', a.dataset.folioOwner);
     if (prov) ctx.onOpenProvenance(prov);
+    else ctx.onToast('This source link is incomplete. Check it in the note editor.');
   });
 }
 
@@ -179,6 +184,7 @@ async function propagate(events: ResearchEvent[], previous: ResearchSnapshot, li
   const rules = bus.rules;
   const docs = ctx.getDocs();
   const docById = new Map(docs.map((d) => [d.id, d]));
+  const location = (prov: Provenance) => sourceLocator(prov.page, isChapterSource(docById.get(prov.docId)));
   const journal: JournalEntry[] = [];
   let needsSuiteRefresh = false;
 
@@ -197,15 +203,22 @@ async function propagate(events: ResearchEvent[], previous: ResearchSnapshot, li
       const stores = citationStores(libraryId);
       for (const key of Object.values(stores)) {
         let count = 0;
-        const saved = editSavedLocalRecord(key, `the renamed citekey @${ev.to}`, (raw) => {
+        const edit = (raw: Record<string, unknown>) => {
+          if (ctx.getLibraryId() !== libraryId) return false;
           count = renameSuiteCitations(raw, key, libraryId, ev);
           return count > 0;
-        });
+        };
+        const subject = `the renamed citekey @${ev.to}`;
+        const saved = key === stores.notes
+          ? await editKnowledgeRecord(subject, edit)
+          : await editWritingRecord(key, subject, edit);
+        if (ctx.getLibraryId() !== libraryId) return;
         if (!saved || !count) continue;
         if (key === stores.notes) getLoadedSuite('knowledge')?.invalidateKnowledgeSuiteCache();
         targets.push(key === stores.notes ? 'Notes' : key === stores.office ? 'Office' : 'Synthesis Matrix');
       }
-      if (ctx.rewriteInMemoryCitekey(ev.from, ev.to, libraryId)) targets.push('Manuscripts');
+      if (await ctx.rewriteInMemoryCitekey(ev.from, ev.to, libraryId)) targets.push('Manuscripts');
+      if (ctx.getLibraryId() !== libraryId) return;
     }
     needsSuiteRefresh = true;
     journal.push({ ts: Date.now(), summary: `@${ev.from} → @${ev.to}`, targets: targets.length ? targets : ['Library'] });
@@ -235,21 +248,23 @@ async function propagate(events: ResearchEvent[], previous: ResearchSnapshot, li
     if (ev.type === 'highlight.added' && rules.matrix) {
       const col = matrixColumnForLabel(ev.label);
       if (col && ev.text.trim()) {
-        setSynthesisCellValue(ev.prov.docId, col, `${ev.text.trim()} (p. ${ev.prov.page})`, true);
-        targets.push(`Synthesis Matrix · ${col}`);
+        const result = await setSynthesisCellValue(ev.prov.docId, col, `${ev.text.trim()} (${location(ev.prov)})`, true, libraryId);
+        if (ctx.getLibraryId() !== libraryId) return;
+        if (result === 'saved') targets.push(`Synthesis Matrix · ${col}`);
       }
     }
     if (ev.type === 'highlight.removed' && rules.matrix) {
       const col = matrixColumnForLabel(ev.label);
       if (col) {
-        const st = loadSynthesisMatrixState();
+        const st = loadSynthesisMatrixState(libraryId);
         const cell = st.cells[ev.prov.docId]?.[col];
         if (cell) {
-          const nextVal = removeBulletFromCell(cell.value, `${ev.text.trim()} (p. ${ev.prov.page})`);
+          const nextVal = removeBulletFromCell(cell.value, `${ev.text.trim()} (${location(ev.prov)})`);
           if (nextVal !== cell.value) {
             st.cells[ev.prov.docId][col] = { ...cell, value: nextVal };
-            saveSynthesisMatrixState(st);
-            targets.push(`Synthesis Matrix · ${col}`);
+            const result = await saveSynthesisMatrixState(st);
+            if (ctx.getLibraryId() !== libraryId) return;
+            if (result === 'saved') targets.push(`Synthesis Matrix · ${col}`);
           }
         }
       }
@@ -267,7 +282,8 @@ async function propagate(events: ResearchEvent[], previous: ResearchSnapshot, li
       }
     }
     if (targets.length && ev.type !== 'doc.citekey') {
-      journal.push({ ts: Date.now(), summary: describeEvent(ev), targets, prov: 'prov' in ev ? ev.prov : undefined });
+      journal.push({ ts: Date.now(), summary: describeEvent(ev, 'prov' in ev ? location(ev.prov) : ''), targets,
+        prov: 'prov' in ev ? { ...ev.prov, libraryId } : undefined });
     }
   }
 
@@ -288,6 +304,7 @@ async function propagate(events: ResearchEvent[], previous: ResearchSnapshot, li
         semanticLabel: h.semanticLabel,
         comment: h.comment,
         provUrl: provenanceUrl({
+          libraryId,
           docId,
           citekey: doc.citekey,
           page: h.page,
@@ -327,18 +344,18 @@ async function propagate(events: ResearchEvent[], previous: ResearchSnapshot, li
   if (needsSuiteRefresh || journal.length) ctx.onRefreshVisibleSuites();
 }
 
-function describeEvent(ev: ResearchEvent): string {
+function describeEvent(ev: ResearchEvent, location: string): string {
   switch (ev.type) {
     case 'highlight.added':
-      return `@${ev.prov.citekey} p.${ev.prov.page}: “${ev.text.slice(0, 48)}${ev.text.length > 48 ? '…' : ''}”`;
+      return `@${ev.prov.citekey} ${location}: “${ev.text.slice(0, 48)}${ev.text.length > 48 ? '…' : ''}”`;
     case 'highlight.removed':
-      return `@${ev.prov.citekey} p.${ev.prov.page}: highlight removed`;
+      return `@${ev.prov.citekey} ${location}: highlight removed`;
     case 'highlight.edited':
-      return `@${ev.prov.citekey} p.${ev.prov.page}: highlight edited`;
+      return `@${ev.prov.citekey} ${location}: highlight edited`;
     case 'box.added':
-      return `@${ev.prov.citekey} p.${ev.prov.page}: box note added`;
+      return `@${ev.prov.citekey} ${location}: box note added`;
     case 'box.removed':
-      return `@${ev.prov.citekey} p.${ev.prov.page}: box note removed`;
+      return `@${ev.prov.citekey} ${location}: box note removed`;
     case 'doc.tags':
       return `@${ev.citekey}: tags changed`;
     case 'doc.stage':

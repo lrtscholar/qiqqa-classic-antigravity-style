@@ -512,9 +512,10 @@ export async function insertCitationIntoManuscriptAndWord(formatted: string, cit
   const keyTokens = citekeys.map((k) => `@${k}`).join(' ');
   state.manuscriptBody += ` ${keyTokens}`;
   const inlineCitationText = `${formatted} ${citekeys.map((k) => `[@${k}]`).join(' ')}`;
-  insertTextIntoWordModelAtCursor(state.wordDoc, inlineCitationText);
-  saveWordDocToStorage(state.wordDoc);
-  const copied = await copyText(formatted);
+  const copy = structuredClone(state.wordDoc);
+  insertTextIntoWordModelAtCursor(copy, inlineCitationText);
+  const [saved, copied] = await Promise.all([saveWordDocToStorage(copy), copyText(formatted)]);
+  if (!saved) return;
   setToast(
     copied.ok
       ? `Inserted ${formatted} into Word (.docx) & Typst manuscript (and copied to clipboard)`

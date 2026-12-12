@@ -12,6 +12,13 @@ export const STUDIO_BUNDLE_VERSION = 1;
 export const SUITE_KEY_PREFIX = 'folio_';
 export const LEGACY_OFFICE_KEY = 'folio_office_stats_lab_v1';
 export const LEGACY_WORD_KEY = 'folio_word_doc_v8';
+export const BASE_MATRIX_KEY = 'folio_synthesis_matrix_v7';
+
+/** Keep the original browser default. Named browser libraries and native
+ * UUID libraries each have their own file, including the first native one. */
+export function matrixLibraryKey(libraryId: string): string {
+  return libraryId === 'default' ? BASE_MATRIX_KEY : ownedOfficeKey(BASE_MATRIX_KEY, libraryId);
+}
 
 /** Always qualify the default library too. The unsuffixed Office file predates
  * ownership and may only be copied after the user chooses its destination. */
@@ -304,7 +311,7 @@ export interface SuiteInventoryRow {
 export function summarizeSuiteEntries(entries: Record<string, string>): SuiteInventoryRow[] {
   return Object.entries(entries)
     .map(([key, value]) => {
-      const base = [LEGACY_OFFICE_KEY, LEGACY_WORD_KEY].find((prefix) => key.startsWith(prefix + ':'));
+      const base = [LEGACY_OFFICE_KEY, LEGACY_WORD_KEY, BASE_MATRIX_KEY].find((prefix) => key.startsWith(prefix + ':'));
       const reg = SUITE_REGISTRY.find((r) => r.key === (base ?? key));
       return {
         key,

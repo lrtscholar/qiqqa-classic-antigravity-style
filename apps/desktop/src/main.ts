@@ -232,9 +232,14 @@ if (isPortalWindowMode()) {
       }
     },
     onOpenProvenance: (prov) => {
-      const doc = state.docs.find((d) => d.id === prov.docId || (prov.citekey && d.citekey === prov.citekey));
+      if (prov.libraryId && (prov.libraryId !== state.activeLibraryId || researchCatalogStatus() !== 'ready')) {
+        const owner = state.libraries.find((library) => library.id === prov.libraryId)?.title;
+        setToast(owner ? `Open “${owner}” to follow this source link.` : 'This source belongs to another library. Open the original library to follow it.');
+        return;
+      }
+      const doc = state.docs.find((d) => prov.docId ? d.id === prov.docId : prov.citekey && d.citekey === prov.citekey);
       if (!doc) {
-        setToast(`Source paper @${prov.citekey ?? prov.docId} is not in this library`);
+        setToast(`Source paper ${prov.citekey ? '@' + prov.citekey : prov.docId} is not in this library`);
         return;
       }
       openDocInReader(doc.id, prov.page);

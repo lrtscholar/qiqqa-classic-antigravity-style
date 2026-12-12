@@ -112,7 +112,13 @@ export function previousWordDocument() {
 }
 
 export function saveWordDocToStorage(doc: WordDocumentModelDto) {
-  return words.save(state.activeLibraryId, doc);
+  const libraryId = state.activeLibraryId;
+  const docs = state.docs;
+  const replacing = doc !== words.open(libraryId, docs).doc;
+  const current = () => libraryId === state.activeLibraryId && docs === state.docs;
+  // A keystroke belongs in its original library even if navigation has since
+  // continued. Transfers require that the active destination is still open.
+  return words.save(libraryId, doc, replacing ? current : undefined).then((saved) => saved && current());
 }
 
 function loadSavedWorkbook(docs: DocRecord[]): SpreadsheetWorkbookDto {

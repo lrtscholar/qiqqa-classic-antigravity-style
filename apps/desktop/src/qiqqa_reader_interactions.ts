@@ -326,16 +326,16 @@ export function wireStageLevelInteractions(
         {
           label: 'Send Selection → Matrix (Key Quantitative Metric)',
           iconName: 'sheet',
-          onClick: () => {
-            setSynthesisCellValue(doc.id, 'col_findings', `[${cfi}] ${text}`, true);
+          onClick: async () => {
+            if (await setSynthesisCellValue(doc.id, 'metric', `[${cfi}] ${text}`, true, ctx.libraryId) !== 'saved') return;
             ctx.onToast('Saved selection to Synthesis Matrix → Key Quantitative Metric (✓ Verified)');
           },
         },
         {
           label: 'Send Selection → Matrix (Methodology)',
           iconName: 'sheet',
-          onClick: () => {
-            setSynthesisCellValue(doc.id, 'col_method', `[${cfi}] ${text}`, true);
+          onClick: async () => {
+            if (await setSynthesisCellValue(doc.id, 'methodology', `[${cfi}] ${text}`, true, ctx.libraryId) !== 'saved') return;
             ctx.onToast('Saved selection to Synthesis Matrix → Methodology (✓ Verified)');
           },
         },
