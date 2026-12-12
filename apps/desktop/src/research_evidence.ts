@@ -3,7 +3,7 @@ import { isChapterSource } from './source_metadata';
 import { pdfSourceAvailable, UNAVAILABLE_PDF } from './pdf_file_details';
 import { html, setHtml, type SafeHtml } from './html_util';
 import { icon } from './icons';
-import { getClipStack } from './clip_stack_store';
+import { latestClipStack } from './clip_stack_store';
 import { openStudioModal } from './ui_modal';
 import { downloadBlobFile } from './home_pro_util';
 import { groupEvidence, sourceLocator, STANCES, uniqueSourceCount, verbatimText, type Evidence, type ResearchProject } from './research_project';
@@ -59,7 +59,7 @@ export function claimQuestions(entries: Evidence[]): string[] {
 }
 
 function chooseClip(studio: Studio): void {
-  const clips = getClipStack().clips.filter((clip) => clip.sourceLibraryId === studio.options.libraryId &&
+  const clips = latestClipStack().clips.filter((clip) => clip.sourceLibraryId === studio.options.libraryId &&
     clip.sourceDocId && studio.byId.has(clip.sourceDocId) && clip.text.trim());
   const available = (clip: typeof clips[number]) => pdfSourceAvailable(studio.byId.get(clip.sourceDocId!)!,
     { pdfId: clip.sourcePdfId, page: clip.page ?? undefined });

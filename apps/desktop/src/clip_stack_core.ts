@@ -416,6 +416,7 @@ function fillProvenance(into: Clip, from: Clip): Clip {
 
 function changedSince(cur: Clip, snap: Clip): boolean {
   return (
+    cur.text !== snap.text ||
     cur.pinned !== snap.pinned ||
     cur.note !== snap.note ||
     cur.tags.join('\u0000') !== snap.tags.join('\u0000') ||
@@ -476,7 +477,8 @@ export function revertClipChange(now: ClipStackState, change: ClipChange): Rever
     const twinIdx = now.dedupe
       ? clips.findIndex((x) => !keptMergedIds.has(x.id) && dedupeKey(x) === key)
       : -1;
-    if (twinIdx < 0) {
+    // Two distinct notes cannot be folded into one without losing work.
+    if (twinIdx < 0 || (c.note && clips[twinIdx].note && c.note !== clips[twinIdx].note)) {
       back.push(c);
       continue;
     }
