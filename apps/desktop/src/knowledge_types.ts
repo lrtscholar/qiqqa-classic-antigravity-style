@@ -59,6 +59,10 @@ export interface VaultNote {
   body: string;
   createdAt: string;
   updatedAt: string;
+  /** Clipboard provenance. A paper identifier is local to one library. */
+  citationLibraryId?: string;
+  citationSource?: 'literature' | 'snapshot';
+  capturedPapers?: { libraryId?: string; docId: string | null; citekey: string }[];
   /** Id of the same note in the desktop SQLite store (kept in step so graph backlinks work). */
   nativeId?: string;
   /** For a note imported from Zotero: hash of the values it was imported with (see import_merge_core). */

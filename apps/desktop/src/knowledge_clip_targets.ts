@@ -9,6 +9,7 @@ import type { VaultNote } from './knowledge_types';
 import { todayIsoDate, uid } from './knowledge_util';
 
 export interface ClipPaperRef {
+  libraryId?: string;
   docId: string | null;
   citekey: string;
   title: string;
@@ -22,29 +23,34 @@ const INBOX_FOLDER = '00 Inbox / Fleeting';
  * "Clipped excerpts" heading in that paper's literature note (created if missing); clips from
  * several papers become a new excerpt-collection note in the inbox.
  */
-export function appendClipsToVault(markdown: string, papers: ClipPaperRef[], clipCount: number): { noteTitle: string; created: boolean } {
-  const state = loadSuiteState();
+export function appendClipsToVault(
+  markdown: string, papers: ClipPaperRef[], clipCount: number, libraryId?: string,
+): { noteTitle: string; created: boolean } | null {
+  const state = structuredClone(loadSuiteState());
   const now = new Date().toISOString();
   const day = todayIsoDate();
-  const single = papers.length === 1 && (papers[0].docId || papers[0].citekey) ? papers[0] : null;
+  const single = libraryId && papers.length === 1 && papers[0].libraryId === libraryId &&
+    papers[0].docId ? papers[0] : null;
   const section = `## Clipped excerpts — ${day} (${clipCount})\n\n${markdown.trim()}\n`;
 
   if (single) {
-    const key = single.citekey.toLowerCase();
-    const existing = state.obsidian.notes.find(
-      (n) => (single.docId && n.frontmatter.docId === single.docId) || (key && (n.frontmatter.citekey || '').toLowerCase() === key)
-    );
+    // A pre-ownership note or a reused citekey is never a safe append target.
+    const matches = state.obsidian.notes.filter((n) =>
+      n.citationLibraryId === libraryId && n.citationSource === 'literature' && n.frontmatter.docId === single.docId);
+    const existing = matches.length === 1 ? matches[0] : null;
     if (existing) {
       existing.body = `${existing.body.replace(/\s+$/, '')}\n\n${section}`;
       existing.updatedAt = now;
       state.obsidian.activeNoteId = existing.id;
-      saveSuiteState(state);
+      if (!saveSuiteState(state, { publishAfterSave: true })) return null;
       refreshActiveMountIfConnected();
       return { noteTitle: existing.title, created: false };
     }
     const shortTitle = single.title.length > 58 ? `${single.title.slice(0, 55)}...` : single.title;
     const note: VaultNote = {
       id: uid('litnote'),
+      citationLibraryId: libraryId,
+      citationSource: 'literature',
       title: `LitNote — @${single.citekey || 'untitled'}${shortTitle ? `: ${shortTitle}` : ''}`,
       folder: LIT_FOLDER,
       pinned: false,
@@ -62,14 +68,17 @@ export function appendClipsToVault(markdown: string, papers: ClipPaperRef[], cli
     if (!state.obsidian.folders.includes(LIT_FOLDER)) state.obsidian.folders.push(LIT_FOLDER);
     state.obsidian.notes.unshift(note);
     state.obsidian.activeNoteId = note.id;
-    saveSuiteState(state);
+    if (!saveSuiteState(state, { publishAfterSave: true })) return null;
     refreshActiveMountIfConnected();
     return { noteTitle: note.title, created: true };
   }
 
-  const keys = papers.map((p) => p.citekey).filter(Boolean);
+  const keys = libraryId ? papers.map((p) => p.citekey).filter(Boolean) : [];
   const note: VaultNote = {
     id: uid('excerpts'),
+    citationLibraryId: libraryId,
+    citationSource: 'snapshot',
+    capturedPapers: papers.map((p) => ({ libraryId: p.libraryId, docId: p.docId, citekey: p.citekey })),
     title: `Excerpt collection — ${day} (${clipCount} clips)`,
     folder: INBOX_FOLDER,
     pinned: false,
@@ -81,7 +90,7 @@ export function appendClipsToVault(markdown: string, papers: ClipPaperRef[], cli
   if (!state.obsidian.folders.includes(INBOX_FOLDER)) state.obsidian.folders.push(INBOX_FOLDER);
   state.obsidian.notes.unshift(note);
   state.obsidian.activeNoteId = note.id;
-  saveSuiteState(state);
+  if (!saveSuiteState(state, { publishAfterSave: true })) return null;
   refreshActiveMountIfConnected();
   return { noteTitle: note.title, created: true };
 }
@@ -106,18 +115,19 @@ export function listNotionRowTargets(): NotionRowTarget[] {
  * Returns the row title, or null when the database no longer exists.
  */
 export function appendClipsToNotionRow(dbId: string, rowId: string | null, markdown: string, newTitle: string): string | null {
-  const state = loadSuiteState();
+  const state = structuredClone(loadSuiteState());
   const db = state.notion.databases.find((d) => d.id === dbId);
   if (!db) return null;
   const block = `### Clipped excerpts — ${todayIsoDate()}\n\n${markdown.trim()}`;
   let row = rowId ? db.rows.find((r) => r.id === rowId) : undefined;
+  if (rowId && !row) return null;
   if (!row) {
     row = { id: uid('dbrow'), cells: { title: newTitle }, notesMd: '', checklist: [], createdAt: new Date().toISOString() };
     db.rows.unshift(row);
   }
   row.notesMd = row.notesMd.trim() ? `${row.notesMd.replace(/\s+$/, '')}\n\n${block}` : block;
   state.notion.activeDbId = db.id;
-  saveSuiteState(state);
+  if (!saveSuiteState(state, { publishAfterSave: true })) return null;
   refreshActiveMountIfConnected();
   return String(row.cells.title ?? '') || 'Untitled row';
 }
@@ -135,8 +145,8 @@ export interface ClipCardSource {
  * already contains {{c1::…}} is kept; otherwise the longest content word is masked. Equations
  * become basic cards (front: the citation context, back: the equation).
  */
-export function addClipClozeCards(clips: ClipCardSource[]): { count: number; deck: string } {
-  const state = loadSuiteState();
+export function addClipClozeCards(clips: ClipCardSource[]): { count: number; deck: string } | null {
+  const state = structuredClone(loadSuiteState());
   const keys = Array.from(new Set(clips.map((c) => c.citekey).filter(Boolean)));
   const deck = keys.length === 1 ? `Clipboard::${keys[0]}` : 'Clipboard::Mixed';
   const now = Date.now();
@@ -167,8 +177,8 @@ export function addClipClozeCards(clips: ClipCardSource[]): { count: number; dec
     count++;
   }
   if (count === 0) return { count, deck };
+  if (!saveSuiteState(state, { publishAfterSave: true })) return null;
   getActiveMountCtx()?.onMutateSrsCards?.([...state.anki.cards]);
-  saveSuiteState(state);
   refreshActiveMountIfConnected();
   return { count, deck };
 }

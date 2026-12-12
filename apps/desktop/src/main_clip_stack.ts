@@ -397,11 +397,11 @@ function markdownToWordBlocks(md: string, format: string): WordBlockDto[] {
 }
 
 function papersOf(clips: Clip[]) {
-  const seen = new Map<string, { docId: string | null; citekey: string; title: string }>();
+  const seen = new Map<string, { libraryId?: string; docId: string | null; citekey: string; title: string }>();
   for (const c of clips) {
     const k = clipPaperKey(c);
     if (!k || seen.has(k)) continue;
-    seen.set(k, { docId: c.sourceDocId, citekey: c.citekey, title: c.title });
+    seen.set(k, { libraryId: c.sourceLibraryId, docId: c.sourceDocId, citekey: c.citekey, title: c.title });
   }
   return [...seen.values()];
 }
@@ -439,11 +439,11 @@ function chooseNotionRow(clips: Clip[], formatted: string): void {
           const rowId = body.querySelector<HTMLSelectElement>('#cs-n-row')?.value || null;
           const title = body.querySelector<HTMLInputElement>('#cs-n-title')?.value.trim() || defaultTitle;
           const row = k.appendClipsToNotionRow(db.dbId, rowId, formatted, title);
-          handle.close();
           if (row === null) {
-            setToast('That database no longer exists.');
+            setToast('Memo not saved. Check the database, row and available storage, then try again.');
             return;
           }
+          handle.close();
           setToast(`Appended ${plural(clips.length)} to the memo of "${row}" in ${db.dbName}.`);
           shell.openKnowledgeSuiteNow('notion', 'top-right');
         });
@@ -460,7 +460,11 @@ const TARGETS: ClipTarget[] = [
     title: 'One paper: append to its literature note. Several papers: a new excerpt-collection note.',
     run: (clips, formatted) =>
       withSuite('knowledge', (k) => {
-        const res = k.appendClipsToVault(formatted, papersOf(clips), clips.length);
+        const papers = papersOf(clips);
+        const linked = papers.length > 0 && papers.every((p) => p.docId && p.libraryId === state.activeLibraryId &&
+          state.docs.filter((d) => d.id === p.docId && (!p.citekey || d.citekey.toLowerCase() === p.citekey.toLowerCase())).length === 1);
+        const res = k.appendClipsToVault(formatted, papers, clips.length, linked ? state.activeLibraryId : undefined);
+        if (res === null) return setToast('Note not saved. Your clips remain in the stack. Check storage and retry.');
         setToast(`${res.created ? 'Created' : 'Appended to'} "${res.noteTitle}" in the Obsidian vault.`);
         shell.openKnowledgeSuiteNow('obsidian', 'top-right');
       }).then(() => undefined),
@@ -506,8 +510,13 @@ const TARGETS: ClipTarget[] = [
     run: (clips) =>
       withSuite('knowledge', (k) => {
         const res = k.addClipClozeCards(
-          clips.map((c) => ({ text: c.text, citekey: c.citekey, page: c.page, contentType: c.contentType, docId: c.sourceDocId }))
+          clips.map((c) => ({
+            text: c.text, citekey: c.citekey, page: c.page, contentType: c.contentType,
+            docId: c.sourceLibraryId === state.activeLibraryId && state.docs.filter((d) => d.id === c.sourceDocId).length === 1
+              ? c.sourceDocId : null,
+          }))
         );
+        if (res === null) return setToast('Flashcards not saved. Your clips remain in the stack. Check storage and retry.');
         setToast(res.count ? `Created ${plural(res.count, 'card')} in ${res.deck}.` : 'No cards created: the clips are empty.');
         if (res.count) shell.openKnowledgeSuiteNow('anki', 'top-right');
       }).then(() => undefined),
