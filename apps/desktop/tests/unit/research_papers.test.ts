@@ -185,10 +185,10 @@ test('saved matrix cells retain status and real page references, omitting remove
     ['Objective', 'Matrix suggestion', undefined, false],
     ['Note', 'Matrix suggestion', undefined, false],
     ['Method', 'Verified matrix', 4, false],
-    ['Finding', 'Matrix suggestion', undefined, true],
+    ['Finding', 'Matrix suggestion · Local model answer', undefined, true],
     ['Manual', 'Unchecked matrix', undefined, false],
   ]);
-  assert.equal(result[2].quote, 'Text');
+  assert.deepEqual(result[2].quote, { docId: 'a', text: 'Text', page: 4, kind: 'Saved matrix text · page 4 text' });
   assert.deepEqual(savedMatrixCells(docs[1], saved), []);
   assert.deepEqual(saved, before);
 });
@@ -244,4 +244,51 @@ test('side-by-side matrix aligns columns and blocks unsupported model answers fr
     { docId: 'b', kind: 'Verified matrix', text: 'Manual check' },
     { docId: 'b', kind: 'Matrix suggestion', text: 'Suggestion' },
   ]);
+});
+
+test('matrix answers and saved passages register separate captures with their own origins', () => {
+  const [match] = matchPapers(entries, '', members);
+  const saved = matrix(['Findings', 'Notes', 'Summary', 'Unsupported'], {
+    a: {
+      Findings: cell('A paraphrased answer', {
+        fillMethod: 'local-model', sourceQuote: 'Original <text>', sourceKind: 'highlight p. 4', sourcePage: 4,
+      }),
+      Notes: cell('Checked later', {
+        verified: true, fillMethod: 'local-model', sourceQuote: 'My notes', sourceKind: 'your notes', sourcePage: 1,
+      }),
+      Summary: cell('Same text', {
+        fillMethod: 'sentence-match', sourceQuote: 'Same text', sourceKind: 'abstract', sourcePage: 1,
+      }),
+      Unsupported: cell('Not grounded', {
+        unverifiedModelAnswer: true, sourceQuote: 'Rejected passage', sourceKind: 'highlight p. 2', sourcePage: 2,
+      }),
+    },
+  });
+  const { captures, markup } = render([inspectPaper(match, undefined, saved)], 'matrix');
+  assert.deepEqual(captures, [
+    { docId: 'a', kind: 'Matrix suggestion · Local model answer', page: 4, text: 'A paraphrased answer' },
+    { docId: 'a', kind: 'Saved matrix text · highlight p. 4', page: 4, text: 'Original <text>' },
+    { docId: 'a', kind: 'Verified matrix · Local model answer', text: 'Checked later' },
+    { docId: 'a', kind: 'Saved matrix text · your notes', text: 'My notes' },
+    { docId: 'a', kind: 'Matrix suggestion', text: 'Same text' },
+    { docId: 'a', kind: 'Saved matrix text · abstract', text: 'Same text' },
+  ]);
+  assert.match(markup, /Original &lt;text&gt;/);
+  assert.doesNotMatch(markup, /Rejected passage/);
+  assert.equal(markup.match(/Capture saved text/g)?.length, 3);
+});
+
+test('EPUB highlights and saved matrix sources identify chapters, including the stored origin label', () => {
+  for (const kind of ['epub_reflow', 'epub_fixed'] as const) {
+    const [match] = matchPapers(indexPapers([paper('book', { doc_kind: kind })]), '', new Set());
+    const saved = matrix(['Quote'], {
+      book: { Quote: cell('Answer', { sourceQuote: 'Text', sourceKind: 'highlight p. 3', sourcePage: 3 }) },
+    });
+    const sheet = inspectPaper(match, extra({ highlights: [highlight(5, 'Text')] }), saved);
+    const display = render([sheet], 'matrix');
+    assert.match(display.markup, /Open chapter 3/);
+    assert.doesNotMatch(display.markup, /p\. 3/);
+    assert.deepEqual(display.captures[1], { docId: 'book', kind: 'Saved matrix text · highlight chapter 3', page: 3, text: 'Text' });
+    assert.match(render([sheet], 'annotations').markup, /Open chapter 5/);
+  }
 });

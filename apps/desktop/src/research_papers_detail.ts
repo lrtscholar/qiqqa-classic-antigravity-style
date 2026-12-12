@@ -77,23 +77,33 @@ function paperHeading(sheet: PaperSheet, options: DetailOptions): SafeHtml {
   </article>`;
 }
 
-function sourceCard(source: PaperSource, register: DetailOptions['register'], cell?: PaperMatrixCell): SafeHtml {
+function sourceCard(sheet: PaperSheet, source: PaperSource, register: DetailOptions['register'], cell?: PaperMatrixCell): SafeHtml {
   const action = cell?.unsupported ? undefined : register(source);
+  const unit = sheet.entry.doc.doc_kind.startsWith('epub') ? 'chapter' : 'p.';
   return html`<article class="rs-papers-source">
     <div class="rs-papers-source-label">
       <strong>${source.kind}</strong>
       ${cell?.sourceKind && html`<span>${cell.sourceKind}</span>`}
     </div>
-    <p class="rs-papers-passage">${source.text}</p>
-    ${cell?.quote && cell.quote !== source.text && html`
-      <details><summary>Saved source text</summary><p class="rs-papers-passage">${cell.quote}</p></details>`}
-    ${cell?.unsupported && html`<p class="rs-papers-muted">The model could not match a quote. Check this answer in the matrix before using it.</p>`}
-    <div class="rs-papers-actions">
-      ${source.page && html`<button type="button" class="rs-button" data-rp-open="${source.docId}" data-rp-page="${source.page}">Open p. ${source.page}</button>`}
-      ${action !== undefined && html`
-        <button type="button" class="rs-button" data-rp-capture="${action}"
-          title="Capture this source or the passage selected in it">${icon('quote', 15)} Capture</button>`}
+    <div data-rp-origin="${cell ? 'answer' : 'source'}">
+      <p class="rs-papers-passage">${source.text}</p>
+      ${cell?.unsupported && html`<p class="rs-papers-muted">The model could not match a quote. Check this answer in the matrix before using it.</p>`}
+      <div class="rs-papers-actions">
+        ${source.page && html`<button type="button" class="rs-button" data-rp-open="${source.docId}" data-rp-page="${source.page}">Open ${unit} ${source.page}</button>`}
+        ${action !== undefined && html`
+          <button type="button" class="rs-button" data-rp-capture="${action}"
+            title="Capture this text or the passage selected in it">${icon('quote', 15)} ${cell?.quote ? 'Capture answer' : 'Capture'}</button>`}
+      </div>
     </div>
+    ${cell?.quote && html`
+      <details data-rp-origin="saved">
+        <summary>Saved source text</summary>
+        <p class="rs-papers-passage">${cell.quote.text}</p>
+        <div class="rs-papers-actions">
+          <button type="button" class="rs-button" data-rp-capture="${register(cell.quote)}"
+            title="Capture this saved text or the passage selected in it">${icon('quote', 15)} Capture saved text</button>
+        </div>
+      </details>`}
   </article>`;
 }
 
@@ -102,7 +112,7 @@ function overview(sheet: PaperSheet, register: DetailOptions['register']): SafeH
   const abstract = paperAbstract(doc);
   return html`<div class="rs-papers-overview">
     ${abstract
-      ? sourceCard(paperSource(doc, abstract, isSampleDoc(doc.id) ? 'Summary' : 'Abstract'), register)
+      ? sourceCard(sheet, paperSource(doc, abstract, isSampleDoc(doc.id) ? 'Summary' : 'Abstract'), register)
       : html`<p class="rs-papers-empty">No abstract saved for this paper.</p>`}
     ${tags.length > 0 && html`<div class="rs-papers-tags"><strong>Tags</strong><span>${tags.join(' · ')}</span></div>`}
     ${doc.doi && html`<div class="rs-papers-tags"><strong>DOI</strong><span>${doc.doi}</span></div>`}
@@ -156,7 +166,7 @@ function annotations(options: DetailOptions): SafeHtml {
     <div class="rs-papers-pair">
       ${options.sheets.map((sheet) => sourceColumn(options, sheet, html`<div>
         ${sheet.annotations.length > start
-          ? sheet.annotations.slice(start, start + SOURCES_PER_PAGE).map((source) => sourceCard(source, options.register))
+          ? sheet.annotations.slice(start, start + SOURCES_PER_PAGE).map((source) => sourceCard(sheet, source, options.register))
           : html`<p class="rs-papers-empty">${sheet.annotations.length ? 'No more annotations.' : 'No notes or highlights saved for this paper.'}</p>`}
       </div>`))}
     </div>`;
@@ -178,7 +188,7 @@ function matrixCells(options: DetailOptions): SafeHtml {
         ${options.sheets.map((sheet) => {
           const cell = sheet.matrix.get(columnId);
           return sourceColumn(options, sheet, cell
-            ? sourceCard(cell.source, options.register, cell)
+            ? sourceCard(sheet, cell.source, options.register, cell)
             : html`<p class="rs-papers-empty">No saved value for this paper.</p>`);
         })}
       </div>`)}
