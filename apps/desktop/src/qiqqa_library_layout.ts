@@ -171,7 +171,7 @@ export function renderLibraryCatalogHtml({
   f: LibraryFilterState;
   missingBibCount: number;
   rows: { doc: DocRecord; score: number; origIdx: number; }[];
-  sel: DocRecord;
+  sel: DocRecord | null;
   smartCols: SmartLibraryCollection[];
 }): string {
   const show = Object.fromEntries(view.columns.map((c) => [c, true])) as Partial<Record<LibraryViewPrefs['columns'][number], boolean>>;
