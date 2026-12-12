@@ -32,4 +32,25 @@ The [GOV.UK task list](https://design-system.service.gov.uk/components/task-list
 - Kept the source and search term along with the role or review filter after editing evidence. Completing an assignment never substitutes another paper for an export. An empty result disables all three bulk actions and offers Clear all filters.
 - Restored focus to the current Guide trigger after a catalog reload. Reopening a goal and jumping to unavailable sources now scroll the focused control into view. Pending local saves give a neutral project change message.
 - Updated `research_evidence.ts`, `research_guide.ts`, `research_brief.ts`, `research_studio.ts` and `research_shared.ts`. Extended `research_guide.spec.ts` for the five cases and made `research_studio.spec.ts` select All evidence explicitly before requesting a CSV of a newly assigned note.
-- Node 22 production build, 30 selected unit checks and 30 Guide and Studio cases across Arthur and Mateo passed. This pass used Chrome with disposable storage. Screen reader and native WebView verification remain open. Independent round 3 pending.
+- Node 22 production build, 30 selected unit checks and 30 Guide and Studio cases across Arthur and Mateo passed. This pass used Chrome with disposable storage. The [round 3 review](judge-research-guide-r3.md) found five further issues.
+
+## Round 3 fixes
+
+| Finding | Resolution |
+| --- | --- |
+| 1. A peer switches projects during an edit | Done. Evidence and brief saves still update the project that opened the form. Studio names the saved project, keeps the peer’s selection and focuses a project chooser before showing any other project’s tools. Opening a project is an explicit action. A stale choice cannot restore a project archived elsewhere. |
+| 2. Follow-up links | Done. Studio checks the displayed project before choosing a claim, inspecting a paper or opening an editor. Review and export use the same project identity, including during catalog redraws. A change within the same project refreshes the view and returns focus to a live control. The original overview shortcuts keep their focus behavior. |
+| 3. Entries and exports | Done. The Entries view keeps each project’s filter, source, query and page size in this window. Activating the current view has no effect. Returning from Claim map, Timeline, another project or an edit preserves the selection. A removed source stays visible with zero results. Notes, Calc and CSV remain disabled with no matches. Studio checks the selection and sources again before delivery, including inside the Notes write lock. |
+| 4. Project papers | Done. The reading queue opens a fresh Project scope without a previous search, comparison or sort. Browse papers opens the library. Ordinary Papers tab visits restore the last view. |
+| 5. Filtered questions | Done. Each Entries prompt and its paper links use the same filtered claim group. Pagination indicates when a prompt includes further matching entries. The Claim map labels the scope of its whole-claim actions. |
+
+Commit `8d3473a` updates `research_studio.ts`, `research_project.ts`, `research_shared.ts`, `research_dialogs.ts`, `styles/research_studio.css` and the Guide, Dashboard, Papers, Evidence, Map, Brief, Atlas, Charts, Topics, Ideas and Practice handlers. Timeline keeps its own selection. No new persisted keys, dependencies, network requests, library mutations or changes to PDF ownership.
+
+### Verification and limits
+
+- Windows, Node 22.24.0, TypeScript and production Vite build passed. The core bundle measured 496,032 bytes. All 55 shipped npm packages passed the license check.
+- `tests/unit/research_studio.test.ts` adds checks for inactive-project edits, unchanged timestamps, intersecting filters and delayed transfers. The 76 targeted Node checks passed, including HTML and layer checks.
+- The final serial Node run passed all 1,245 unit tests. An earlier repeat missed three Journal Radar timing thresholds. All five timing checks passed in isolation and on the final run without changes to Journal Radar.
+- `e2e/research_guide_handoffs.spec.ts` adds 16 workflows. All 32 serial Chrome runs across Mateo and Arthur passed. These exercise two-window edits and navigation, a peer import and archive, a delayed Notes write, actual CSV and Notes contents, a 360-pixel-wide chooser, keyboard focus, contrast and escaped project titles.
+- All 96 existing Chrome runs for Guide, Studio, Brief, Timeline, Editor, Papers, Catalog, Topics and Writing passed. The targeted total was 128 passes across the two profiles.
+- Checks used disposable browser storage and a loopback preview. This pass did not include the full end-to-end suite, a native WebView, a screen reader or an independent re-review.
