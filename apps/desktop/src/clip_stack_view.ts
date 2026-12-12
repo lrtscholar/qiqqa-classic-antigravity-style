@@ -75,11 +75,18 @@ export function pasteSet(state: ClipStackState, selected: Set<string>): { clips:
   return { clips: [], source: 'none' };
 }
 
+// Serialize the user gesture through confirmation, including a slow permission
+// prompt. Do not hold the Stack writer while waiting on the clipboard.
+export function queueAction(ctx: ClipStackCtx, run: () => Promise<void>) {
+  const job = navigator.locks?.request ? navigator.locks.request('folio-queue-copy', run) : run();
+  void job.catch(() => ctx.onToast('Could not verify this queue action. Check Clipboard Stack and try again.'));
+}
+
 export async function copyQueueHead(ctx: ClipStackCtx, state: ClipStackState): Promise<void> {
   const head = queueCurrent(state);
   if (!head || !state.queue) return;
   await ctx.copy(
-    stackOutput([head], state, true),
+    stackOutput([head], { ...state, format: state.queue.receipt?.format ?? state.format }, true),
     `Paste queue: clip ${state.queue.index + 1} of ${state.queue.ids.length} is on the clipboard`
   );
 }
@@ -170,7 +177,8 @@ export function renderClipStackPane(container: HTMLElement, ctx: ClipStackCtx): 
           ? html`<div class="cs-queue" role="status">
               <span><b>Paste queue</b> · clip ${s.queue.index + 1} of ${s.queue.ids.length}. ${s.queue.receipt?.confirmed
                 ? 'Pasting the queued copy in Folio advances it. For other apps press Next after each paste.'
-                : 'Copy not confirmed. Restart the queue to copy again or use Next to advance manually.'}</span>
+                : 'Copy not confirmed. Retry this clip or stop the queue.'}</span>
+              ${s.queue.receipt && !s.queue.receipt.confirmed && html`<button class="aug-small-btn" id="cs-q-retry">Retry copy</button>`}
               <button class="aug-small-btn" id="cs-q-prev" ${s.queue.index === 0 ? 'disabled' : ''}>◀ Previous</button>
               <button class="aug-small-btn primary" id="cs-q-next">${s.queue.index + 1 >= s.queue.ids.length ? 'Finish' : 'Next ▶'}</button>
               <button class="aug-small-btn" id="cs-q-stop">Stop</button>
@@ -545,24 +553,20 @@ function wire(
       }
     });
   }
-  $('cs-queue')?.addEventListener('click', () => {
-    const next = prepareQueue(startQueue(getClipStack(), toPaste.map((c) => c.id)));
-    commitClipStack(next);
-    void copyQueueHead(ctx, next);
+  const changeQueue = (draft: ClipStackState, stop = false) => queueAction(ctx, async () => {
+    if (!stop && s.queue?.receipt?.prior) {
+      return ctx.onToast('The last copy is unconfirmed. Retry it or stop the queue first.');
+    }
+    const next = prepareQueue(draft, s);
+    if (!await commitClipStack(next, undefined, s)) {
+      return ctx.onToast('Could not save the queue. The clipboard is unchanged. Check storage and retry.');
+    }
+    if (next.queue) await copyQueueHead(ctx, next);
+    else ctx.onToast(stop ? 'Paste queue stopped.' : 'Paste queue finished.');
   });
-  $('cs-q-next')?.addEventListener('click', () => {
-    const next = prepareQueue(stepQueue(getClipStack(), 1));
-    commitClipStack(next);
-    if (next.queue) void copyQueueHead(ctx, next);
-    else ctx.onToast('Paste queue finished.');
-  });
-  $('cs-q-prev')?.addEventListener('click', () => {
-    const next = prepareQueue(stepQueue(getClipStack(), -1));
-    commitClipStack(next);
-    void copyQueueHead(ctx, next);
-  });
-  $('cs-q-stop')?.addEventListener('click', () => {
-    commitClipStack({ ...getClipStack(), queue: null });
-    ctx.onToast('Paste queue stopped.');
-  });
+  $('cs-queue')?.addEventListener('click', () => changeQueue(startQueue(s, toPaste.map((c) => c.id))));
+  $('cs-q-next')?.addEventListener('click', () => changeQueue(stepQueue(s, 1)));
+  $('cs-q-prev')?.addEventListener('click', () => changeQueue(stepQueue(s, -1)));
+  $('cs-q-retry')?.addEventListener('click', () => queueAction(ctx, () => copyQueueHead(ctx, s)));
+  $('cs-q-stop')?.addEventListener('click', () => changeQueue({ ...s, queue: null }, true));
 }
