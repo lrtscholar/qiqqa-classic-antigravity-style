@@ -7,7 +7,7 @@
 // the next start.
 
 import type { CanvasBoardEdge, CanvasBoardNode, NoteRecord, SrsCardItem } from './bridge';
-import { getActiveMountCtx, loadSuiteState, refreshActiveMountIfConnected, refreshActiveMountUnlessEditing, saveSuiteState } from './knowledge_state';
+import { getActiveMountCtx, loadSuiteState, refreshActiveMountIfConnected, refreshActiveMountUnlessEditing, saveSuiteState, withKnowledgeWrite } from './knowledge_state';
 import type {
   JsonCanvasBoard,
   JsonCanvasNode,
@@ -37,7 +37,7 @@ function notifyCards(st: PersistedKnowledgeSuitesState): void {
 }
 
 /** A stale pane or a presentation error must never turn a durable insert into a failed transfer. */
-function showSavedTransfer(cards?: PersistedKnowledgeSuitesState): void {
+export function showSavedTransfer(cards?: PersistedKnowledgeSuitesState): void {
   try {
     if (cards) notifyCards(cards);
     refreshActiveMountUnlessEditing();
@@ -237,21 +237,23 @@ export function createResearchNote(title: string, markdown: string, libraryId?: 
 
 /**
  * Appends Markdown to the note open in the vault, or to a new note with the given title when no
- * note is open. Returns the title of the note that received the text.
+ * note is open. A title acknowledges the durable change. Null means the transfer failed.
  */
-export function appendToActiveVaultNote(markdown: string, fallbackTitle: string): string {
-  const st = loadSuiteState();
-  let note = st.obsidian.notes.find((n) => n.id === st.obsidian.activeNoteId);
-  if (!note) {
-    note = newVaultNote(fallbackTitle, `# ${fallbackTitle}\n`);
-    st.obsidian.notes.unshift(note);
-    st.obsidian.activeNoteId = note.id;
-  }
-  note.body = `${note.body.replace(/\s+$/, '')}\n\n${markdown.trim()}\n`;
-  note.updatedAt = new Date().toISOString();
-  saveSuiteState(st);
-  refreshActiveMountIfConnected();
-  return note.title;
+export function appendToActiveVaultNote(markdown: string, fallbackTitle: string): Promise<string | null> {
+  return withKnowledgeWrite(() => {
+    const st = loadSuiteState();
+    let note = st.obsidian.notes.find((n) => n.id === st.obsidian.activeNoteId);
+    if (!note) {
+      note = newVaultNote(fallbackTitle, `# ${fallbackTitle}\n`);
+      st.obsidian.notes.unshift(note);
+      st.obsidian.activeNoteId = note.id;
+    }
+    note.body = `${note.body.replace(/\s+$/, '')}\n\n${markdown.trim()}\n`;
+    note.updatedAt = new Date().toISOString();
+    if (!saveSuiteState(st)) return null;
+    showSavedTransfer();
+    return note.title;
+  }, null);
 }
 
 /** Vault notes in the shape the split-workspace note pane uses. */

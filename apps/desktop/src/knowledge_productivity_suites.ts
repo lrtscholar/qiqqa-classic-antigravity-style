@@ -14,6 +14,8 @@ import { renderNotionSubSuite } from './knowledge_notion';
 import { renderObsidianSubSuite } from './knowledge_obsidian';
 import {
   STORAGE_KEY,
+  commitFieldEdit,
+  failedFieldEdits,
   failedNoteEdits,
   invalidateKnowledgeSuiteCache,
   loadSuiteState,
@@ -21,6 +23,7 @@ import {
   retryNoteEdit,
   saveSuiteState,
   setActiveMount,
+  watchFieldRecovery,
   watchNoteRecovery,
   withKnowledgeWrite,
 } from './knowledge_state';
@@ -216,6 +219,37 @@ function bindNoteRecovery(container: HTMLElement, ctx: KnowledgeSuiteCtx): void 
   });
 }
 
+function bindFieldRecovery(container: HTMLElement): void {
+  const host = container.querySelector<HTMLElement>('#fks-field-recovery')!;
+  watchFieldRecovery(() => {
+    const edits = failedFieldEdits();
+    host.hidden = edits.length === 0;
+    setHtml(host, html`${edits.map(({ editor, status, reviewed, text }) => html`
+      <section>
+        <span role="status">${editor.dbId === null ? 'Note' : 'Board'} ${editor.field} · ${status === 'conflict'
+          ? 'This field changed elsewhere. Review both versions.'
+          : status === 'removed' ? 'This record is no longer available. Copy your draft before closing.'
+            : 'Edit not saved. Check storage and retry.'}</span>
+        <label>Your ${editor.field}<textarea readonly data-field-draft>${text}</textarea></label>
+        ${status === 'conflict' ? html`
+          <label>Saved ${editor.field}<textarea readonly data-field-saved>${reviewed}</textarea></label>
+          <button class="fks-btn" data-field-choice="both">Keep both</button>
+          <button class="fks-btn" data-field-choice="mine">Use my draft</button>
+          <button class="fks-btn" data-field-choice="saved">Use saved version</button>` : html`
+          <button class="fks-btn" data-field-choice="retry">Retry save</button>
+          ${status === 'removed' && html`<button class="fks-btn" data-field-choice="discard">Discard draft</button>`}`}
+      </section>`)}`);
+    host.querySelectorAll('section').forEach((section, index) => {
+      section.querySelectorAll<HTMLButtonElement>('[data-field-choice]').forEach((button) => {
+        button.addEventListener('click', () => {
+          const choice = button.dataset.fieldChoice as Parameters<typeof commitFieldEdit>[1];
+          void commitFieldEdit(edits[index], choice);
+        });
+      });
+    });
+  });
+}
+
 export function renderKnowledgeProductivitySuiteTab(
   container: HTMLElement,
   ctx: KnowledgeSuiteCtx,
@@ -273,6 +307,7 @@ export function renderKnowledgeProductivitySuiteTab(
         </div>
       </header>
       <aside id="fks-note-recovery" hidden></aside>
+      <aside id="fks-field-recovery" hidden></aside>
 
       <!-- Active Sub-Suite Body -->
       <div class="fks-body" id="fks-subsuite-host"></div>
@@ -294,6 +329,7 @@ export function renderKnowledgeProductivitySuiteTab(
 
   bindQuickCapture(container, ctx);
   bindNoteRecovery(container, ctx);
+  bindFieldRecovery(container);
 
   container.querySelector('#fks-open-catalog')?.addEventListener('click', openFeatureCatalogModal);
 
@@ -338,6 +374,21 @@ export function renderKnowledgeProductivitySuiteTab(
   // Mount Active Sub-Suite
   const subHost = container.querySelector<HTMLElement>('#fks-subsuite-host');
   if (!subHost) return;
+
+  // The live preview recreates its callouts on each input. Delegate once to the
+  // stable suite host so an edited claim can be promoted without a full redraw.
+  subHost.addEventListener('click', async (event) => {
+    const btn = (event.target as Element).closest<HTMLButtonElement>('[data-fks-promote-anki]');
+    const raw = btn?.dataset.fksPromoteAnki;
+    if (!btn || !raw || btn.disabled) return;
+    btn.disabled = true;
+    try {
+      const saved = await captureKnowledgeItem(raw, 'anki_card');
+      ctx.onToast(saved ? 'Promoted callout to Anki Studio.' : 'Flashcard not saved. Retry when storage is available.');
+    } finally {
+      btn.disabled = false;
+    }
+  });
 
   if (state.activeSubSuite === 'obsidian') {
     renderObsidianSubSuite(subHost, state, ctx, rerender);
