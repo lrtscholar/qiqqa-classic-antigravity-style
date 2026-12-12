@@ -1,5 +1,5 @@
 import { protectClipRestore } from './clip_stack_restore';
-import { html } from './html_util';
+import { html, setHtml } from './html_util';
 import { pendingOfficeWork } from './office_store_lock';
 import {
   draftEntries, draftSection, keepPreviousDraft, labFiles, parseOfficeDraft,
@@ -326,7 +326,7 @@ function draftNotice(draft: OfficeDraft, saved?: string) {
     <p>Your library and other suites stay unchanged. Folio will reload.
       ${saved === undefined ? '' : isTauriRuntime()
         ? 'The desktop vault will keep a copy of the current file.'
-        : 'This browser keeps the last replaced file here for download.'}</p>`.toString();
+        : 'This browser keeps the last replaced file here for download.'}</p>`;
 }
 
 export function openStudioVaultDialog(ctx: UnifiedBackupCtx) {
@@ -371,10 +371,7 @@ export function openStudioVaultDialog(ctx: UnifiedBackupCtx) {
         ${
           pendingRestore
             ? `<div role="alert" class="is-7f3f4b1">
-                ${pendingDraft ? draftNotice(pendingDraft, pendingSuites?.[pendingDraft.writer.key]) : `
-                Backup from <strong>${escapeHtml(new Date(pendingRestore.saved_at_ms).toLocaleString())}</strong> holds
-                <strong>${Object.keys(pendingRestore.entries).length}</strong> suite payloads${pendingRestore.sha256 ? ' (checksum verified)' : ' (no checksum supplied)'}.
-                Restoring replaces current suite data${isTauriRuntime() ? ' (the desktop vault keeps a backup copy of what it replaces)' : ''}${pendingLibrary ? ' and re-mounts the backed-up library references' : ''}, then reloads the window. Restoring cannot turn clipboard capture on.`}
+                <div id="svm-restore-notice"></div>
                 <div class="is-69c229b">
                   <button class="aug-small-btn primary" id="svm-restore-confirm">Restore now</button>
                   <button class="aug-small-btn" id="svm-restore-cancel">Cancel</button>
@@ -397,6 +394,15 @@ export function openStudioVaultDialog(ctx: UnifiedBackupCtx) {
         </table>
         <section id="svm-backups" aria-label="Suite backups kept by the vault"></section>`;
 
+      const notice = body.querySelector('#svm-restore-notice');
+      if (notice && pendingRestore) {
+        setHtml(notice, pendingDraft
+          ? draftNotice(pendingDraft, pendingSuites?.[pendingDraft.writer.key])
+          : html`Backup from <strong>${new Date(pendingRestore.saved_at_ms).toLocaleString()}</strong> holds
+              <strong>${Object.keys(pendingRestore.entries).length}</strong> suite payloads${pendingRestore.sha256 ? ' (checksum verified)' : ' (no checksum supplied)'}.
+              Restoring replaces current suite data${isTauriRuntime() ? ' (the desktop vault keeps a backup copy of what it replaces)' : ''}${pendingLibrary ? ' and re-mounts the backed-up library references' : ''},
+              then reloads the window. Restoring cannot turn clipboard capture on.`);
+      }
       const part = body.querySelector<HTMLSelectElement>('#svm-office-part');
       if (pendingDraft && part) part.value = draftSection(pendingDraft, pendingSuites?.[pendingDraft.writer.key]) ?? '';
       for (const button of body.querySelectorAll<HTMLButtonElement>('[data-svm-previous]')) {
