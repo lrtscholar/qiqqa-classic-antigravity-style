@@ -1,3 +1,4 @@
+import type { Page } from '@playwright/test';
 import { audit, boot, expect, expectAccessible, runPaletteAction, test } from './fixtures';
 import { checkColumnAlignment } from './library_table_checks';
 
@@ -70,6 +71,96 @@ test('Zotero-familiar layout: three panes, item pane, tag selector and switching
   if (await page.locator('#lm-ask-confirm').isVisible().catch(() => false)) await page.locator('#lm-confirm-cancel').click();
   await expect(page.locator('[data-zotero-layout]')).toHaveCount(0);
   await expect(page.locator('#lc-listview')).toContainText('Sensemaking');
+  expect(pageErrors).toEqual([]);
+});
+
+async function openRelatedPair(page: Page) {
+  await boot(page);
+  await page.locator('#hidden-file-picker').setInputFiles([{ name: 'refs.bib', mimeType: 'text/plain', buffer: Buffer.from(BIB) }]);
+  await expect(page.locator('#status-toast')).toContainText('Imported 2 references', { timeout: 10000 });
+  await runPaletteAction(page, 'Open Active Research Library');
+  await runPaletteAction(page, 'Library layout: switch to Zotero-familiar');
+  await page.locator('#lm-confirm-cancel').click();
+  const first = page.locator('tr[data-cat-id]', { hasText: 'Sensemaking' });
+  const second = page.locator('tr[data-cat-id]', { hasText: 'A Primer on Decision Making' });
+  await first.click();
+  return { first, second, zone: page.locator('#lc-catalog-zone') };
+}
+
+test('Related links select the visible paper in both directions and respect active filters', async ({ page, pageErrors }) => {
+  const { first, second, zone } = await openRelatedPair(page);
+  const pane = page.locator('#zl-item-pane');
+  await pane.locator('#zl-add-rel').click();
+  await page.locator('[data-rel-pick]', { hasText: 'A Primer on Decision Making' }).click();
+  const link = pane.locator('[data-zl-rel]', { hasText: 'A Primer on Decision Making' });
+  await link.click();
+  await expect(zone).toBeFocused();
+  await expect(second).toHaveAttribute('aria-selected', 'true');
+  await expect(first).toHaveAttribute('aria-selected', 'false');
+  await expect(pane.locator('.zl-pane-title')).toContainText('A Primer on Decision Making');
+  await pane.locator('[data-zl-rel]', { hasText: 'Sensemaking' }).press('Enter');
+  await expect(first).toHaveAttribute('aria-selected', 'true');
+  await expect(second).toHaveAttribute('aria-selected', 'false');
+  await expect(pane.locator('.zl-pane-title')).toContainText('Sensemaking');
+
+  await pane.locator('#zl-add-tag').fill('Reading list');
+  await pane.locator('#zl-add-tag-form button[type="submit"]').click();
+  const filter = page.locator('[data-zl-tag="Reading list"]');
+  await filter.click();
+  await expect(second).toHaveCount(0);
+  await link.click();
+  await expect(page.locator('#status-toast')).toContainText('outside this view');
+  await expect(first).toHaveAttribute('aria-selected', 'true');
+  await expect(filter).toHaveAttribute('aria-pressed', 'true');
+  await filter.click();
+  await link.click();
+  await expect(second).toHaveAttribute('aria-selected', 'true');
+  expect(pageErrors).toEqual([]);
+});
+
+test('pending batch edits never touch live records after a selection or layout change', async ({ page, pageErrors }) => {
+  const { first, second, zone } = await openRelatedPair(page);
+  const prepare = async () => {
+    await second.click({ modifiers: ['Control'] });
+    await zone.press('Control+e');
+    await expect(page.locator('#be-apply')).toContainText('2 papers');
+    await page.locator('#be-add').fill('Stale batch');
+    await page.locator('#be-ff').selectOption('title');
+    await page.locator('#be-find').fill('a');
+    await page.locator('#be-repl').fill('X');
+  };
+  const applyStale = async () => {
+    await page.locator('#be-apply').click();
+    await expect(page.locator('#status-toast')).toContainText('The selected papers changed');
+    // Rebuild from the live records so a changed value cannot hide behind a stale DOM.
+    if (await page.locator('[data-zotero-layout]').count()) {
+      await page.locator('[data-lm-scope="library"]').click();
+    } else {
+      await zone.press('Control+a');
+    }
+    await expect(page.locator('#lc-listview')).toContainText('Sensemaking');
+    await expect(page.locator('#lc-listview')).toContainText('A Primer on Decision Making');
+  };
+
+  await prepare();
+  await first.dispatchEvent('click');
+  await applyStale();
+  await expect(page.locator('[data-zl-tag="Stale batch"]')).toHaveCount(0);
+  await first.click();
+  await prepare();
+  await page.evaluate(() => {
+    const key = 'folio_library_layout_v1';
+    const prefs = JSON.parse(localStorage.getItem(key) ?? '{}');
+    localStorage.setItem(key, JSON.stringify({ ...prefs, layout: 'folio' }));
+    document.querySelector<HTMLElement>('[data-lm-scope="unfiled"]')!.click();
+  });
+  await expect(page.locator('[data-zotero-layout]')).toHaveCount(0);
+  await applyStale();
+  // A Classic toolbar trigger must survive opening and closing the dialog.
+  const editChecked = page.locator('#lc-batch-edit-button');
+  await editChecked.click();
+  await page.locator('#be-cancel').click();
+  await expect(editChecked).toBeVisible();
   expect(pageErrors).toEqual([]);
 });
 
