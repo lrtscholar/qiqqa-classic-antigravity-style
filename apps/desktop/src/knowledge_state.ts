@@ -37,7 +37,8 @@ export function loadSuiteState(): PersistedKnowledgeSuitesState {
   return cachedSuiteState = view;
 }
 
-function readSuiteState(): PersistedKnowledgeSuitesState | null {
+/** Read a chooser's options without replacing an active editor's draft. */
+export function readSuiteState(): PersistedKnowledgeSuitesState | null {
   const fallback = createDefaultState();
   try {
     const raw = readLocal(STORAGE_KEY, undefined, 'Obsidian, Notion and Anki data');

@@ -152,11 +152,16 @@ export function mountNoteSplitPane(
       else ctx.notes.unshift(saved);
       pane.noteId = saved.id;
       draft.saving = draft.failed = false;
-      draft.base = saved;
+      draft.base = { ...saved };
       if (draft.version === version) drafts.delete(key);
       else {
+        // A title-only save can incorporate a peer's paragraph. If the user
+        // kept typing meanwhile, they never saw that paragraph. Compare their
+        // next save to the version they saw and offer a copy on conflict.
         if (draft.title === title) draft.title = saved.title;
+        else if (saved.title !== title.trim()) draft.base.title = title;
         if (draft.markdown === markdown) draft.markdown = saved.markdown_cache;
+        else if (saved.markdown_cache !== markdown) draft.base.markdown_cache = markdown;
       }
       draft.refresh(draft);
       ctx.onToast(draft.version === version ? `Saved "${saved.title}" in the vault.` : 'Earlier version saved. Newer edits are still in this pane.');

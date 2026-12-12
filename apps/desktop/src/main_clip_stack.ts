@@ -9,6 +9,7 @@ import { parseProvenanceUrl } from './research_bus_core';
 import { saveWordDocToStorage, setToast, state } from './app_state';
 import type { DocRecord } from './bridge';
 import { clipWordBlocks } from './word_transfer';
+import { sourceVerifier } from './browser_library';
 import { activePdfId, pdfSourceAvailable, UNAVAILABLE_PDF, validPdfId } from './pdf_file_details';
 import { insertWritingText } from './writing_history';
 import { bindCitations, citationScope } from './writing_bindings';
@@ -417,14 +418,31 @@ function onPasteEvent(e: ClipboardEvent): void {
 // ---------------------------------------------------------------------------------------------
 
 
-function papersOf(clips: Clip[]) {
-  const seen = new Map<string, { libraryId?: string; docId: string | null; citekey: string; title: string }>();
-  for (const c of clips) {
-    const k = JSON.stringify([c.sourceLibraryId, c.sourceDocId, c.citekey]);
-    if ((!c.sourceDocId && !c.citekey) || seen.has(k)) continue;
-    seen.set(k, { libraryId: c.sourceLibraryId, docId: c.sourceDocId, citekey: c.citekey, title: c.title });
+// Decide ownership for each item before grouping. A private observation or a
+// mismatched key must not inherit the other clips' literature note or deck.
+function clipSources(clips: Clip[]) {
+  const libraryId = state.activeLibraryId;
+  const ids = new Set(clips.map((c) => c.sourceDocId));
+  const rows = state.docs.filter((d) => ids.has(d.id));
+  const unique = new Map<string, (typeof rows)[number] | undefined>();
+  for (const d of rows) unique.set(d.id, unique.has(d.id) ? undefined : d);
+  const keys = new Set(clips.map((c) => c.citekey.toLowerCase()).filter(Boolean));
+  const counts = new Map<string, number>();
+  for (const d of state.docs) {
+    const key = d.citekey.toLowerCase();
+    if (keys.has(key)) counts.set(key, (counts.get(key) ?? 0) + 1);
   }
-  return [...seen.values()];
+  const owned = clips.map((c) => {
+    const doc = c.sourceDocId && c.sourceLibraryId === libraryId && unique.get(c.sourceDocId);
+    const key = c.citekey.toLowerCase();
+    return doc && (!key || (counts.get(key) === 1 && key === doc.citekey.toLowerCase())) &&
+      pdfSourceAvailable(doc, { pdfId: c.sourcePdfId, page: c.page ?? undefined }) ? doc : undefined;
+  });
+  const papers = clips.map((c, i) => ({
+    libraryId: c.sourceLibraryId, docId: owned[i]?.id ?? null, citekey: c.citekey, title: c.title,
+  }));
+  const linked = owned.flatMap((doc) => doc ? [[doc.id, doc] as const] : []);
+  return { libraryId, papers, owned, verify: sourceVerifier(new Map(linked)) };
 }
 
 function chooseNotionRow(clips: Clip[], formatted: string): void {
@@ -510,18 +528,16 @@ const TARGETS: ClipTarget[] = [
   {
     id: 'vault',
     label: '💎 Obsidian note',
-    title: 'One paper: append to its literature note. Several papers: a new excerpt-collection note.',
+    title: 'Append to one verified paper’s literature note. Mixed or unknown sources go to an excerpt collection.',
     run: (clips, formatted, format) => {
-      const libraryId = state.activeLibraryId;
-      const papers = papersOf(clips);
-      const captured = clipCaptures(clips, format, formatted, getClipStack().separator);
-      const linked = papers.length > 0 && papers.every((p) => p.libraryId === libraryId && p.docId &&
-        state.docs.filter((doc) => doc.id === p.docId &&
-          (!p.citekey || doc.citekey.toLowerCase() === p.citekey.toLowerCase())).length === 1);
+      const { libraryId, papers, owned, verify } = clipSources(clips);
+      const linked = owned.every(Boolean);
+      const safe = clips.map((c, i) => owned[i] ? c : { ...c, sourceLibraryId: undefined });
+      const captured = clipCaptures(safe, format, formatted, getClipStack().separator);
       return withSuite('knowledge', async (k) => {
         if (libraryId !== state.activeLibraryId) return;
-        const res = await k.appendClipsToVault(formatted, papers, clips.length, linked ? libraryId : undefined, captured);
-        if (res === null) return setToast('Note not saved. Your clips remain in the stack. Check storage and retry.');
+        const res = await k.appendClipsToVault(formatted, papers, clips.length, linked ? libraryId : undefined, captured, verify);
+        if (res === null) return setToast('Note not saved. Check the source papers and storage, then retry. Your clips remain in the stack.');
         setToast(`${res.created ? 'Created' : 'Appended to'} "${res.noteTitle}" in the Obsidian vault.`);
         if (libraryId === state.activeLibraryId) shell.openKnowledgeSuiteNow('obsidian', 'top-right');
       }).then(() => undefined);
@@ -575,19 +591,19 @@ const TARGETS: ClipTarget[] = [
     id: 'anki',
     label: '🃏 Anki cloze',
     title: 'One cloze card per clip in deck Clipboard::<citekey>',
-    run: (clips) =>
-      withSuite('knowledge', async (k) => {
+    run: (clips) => {
+      const { owned, verify, libraryId } = clipSources(clips);
+      return withSuite('knowledge', async (k) => {
         const res = await k.addClipClozeCards(
-          clips.map((c) => ({
-            text: c.text, citekey: c.citekey, page: c.page, contentType: c.contentType,
-            docId: c.sourceLibraryId === state.activeLibraryId && state.docs.filter((d) => d.id === c.sourceDocId).length === 1
-              ? c.sourceDocId : null,
-          }))
+          clips.map((c, i) => ({
+            text: c.text, citekey: c.citekey, page: c.page, contentType: c.contentType, docId: owned[i]?.id ?? null,
+          })), verify,
         );
-        if (res === null) return setToast('Flashcards not saved. Your clips remain in the stack. Check storage and retry.');
+        if (res === null) return setToast('Flashcards not saved. Check the source papers and storage, then retry. Your clips remain in the stack.');
         setToast(res.count ? `Created ${plural(res.count, 'card')} in ${res.deck}.` : 'No cards created: the clips are empty.');
-        if (res.count) shell.openKnowledgeSuiteNow('anki', 'top-right');
-      }).then(() => undefined),
+        if (res.count && libraryId === state.activeLibraryId) shell.openKnowledgeSuiteNow('anki', 'top-right');
+      }).then(() => undefined);
+    },
   },
 ];
 

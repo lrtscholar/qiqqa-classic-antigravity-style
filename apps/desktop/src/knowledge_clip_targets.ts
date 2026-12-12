@@ -4,7 +4,7 @@
 
 import type { SrsCardItem } from './bridge';
 import { clozeifySentence } from './knowledge_actions';
-import { loadSuiteState, saveSuiteState, withKnowledgeWrite } from './knowledge_state';
+import { loadSuiteState, readSuiteState, saveSuiteState, withKnowledgeWrite } from './knowledge_state';
 import { showSavedTransfer } from './knowledge_legacy_bridge';
 import type { VaultNote } from './knowledge_types';
 import { noteSourceUrl } from './reader_clip_events';
@@ -19,19 +19,21 @@ export interface ClipPaperRef {
   title: string;
 }
 
+type VerifyClips = (commit: () => boolean) => Promise<boolean>;
+
 const LIT_FOLDER = '10 Literature Notes';
 const INBOX_FOLDER = '00 Inbox / Fleeting';
 
 /** Stage changes on the private transaction snapshot. No UI, card count or activity
  * callback is published for an unavailable destination or an unsuccessful write. */
-function transfer<T>(stage: () => T | null, cards = false): Promise<T | null> {
+function transfer<T>(stage: () => T | null, cards = false, verify?: VerifyClips): Promise<T | null> {
   return withKnowledgeWrite(() => {
     const result = stage();
     const state = loadSuiteState();
     if (result === null || !saveSuiteState(state)) return null;
     showSavedTransfer(cards ? state : undefined);
     return result;
-  }, null);
+  }, null, verify);
 }
 
 /**
@@ -39,13 +41,21 @@ function transfer<T>(stage: () => T | null, cards = false): Promise<T | null> {
  * "Clipped excerpts" heading in that paper's literature note (created if missing); clips from
  * several papers become a new excerpt-collection note in the inbox.
  */
-export function appendClipsToVault(markdown: string, papers: ClipPaperRef[], clipCount: number, libraryId?: string, captured?: TextRange[]) {
+export function appendClipsToVault(markdown: string, sources: ClipPaperRef[], clipCount: number, libraryId?: string,
+  captured?: TextRange[], verify?: VerifyClips) {
+  if (libraryId && sources.some((p) => !p.docId || (p.libraryId && p.libraryId !== libraryId))) libraryId = undefined;
+  const unique = new Map<string, ClipPaperRef>();
+  for (const source of sources) {
+    const key = JSON.stringify([source.libraryId ?? libraryId, source.docId, libraryId ? '' : source.citekey]);
+    if (!unique.get(key)?.citekey) unique.set(key, source);
+  }
+  const papers = [...unique.values()];
   const single = papers.length === 1 && papers[0];
   const source = single && single.docId && libraryId && (!single.libraryId || single.libraryId === libraryId)
     ? { docId: single.docId, libraryId, citekey: single.citekey } : undefined;
   const spans: TextRange[] = [];
   const text = capturedNoteMarkdown(markdown, captured, source, spans);
-  return transfer(() => stageVaultClips(text, papers, clipCount, libraryId, spans));
+  return transfer(() => stageVaultClips(text, papers, clipCount, libraryId, spans), false, verify);
 }
 
 function stageVaultClips(markdown: string, papers: ClipPaperRef[], clipCount: number, libraryId: string | undefined, spans: TextRange[]) {
@@ -65,8 +75,10 @@ function stageVaultClips(markdown: string, papers: ClipPaperRef[], clipCount: nu
   };
 
   if (single) {
-    const existing = libraryId && single.docId && state.obsidian.notes.find((n) =>
-      n.citationLibraryId === libraryId && n.citationSource === 'literature' && n.frontmatter.docId === single.docId);
+    const matches = state.obsidian.notes.filter((n) =>
+      n.citationLibraryId === libraryId && n.citationSource === 'literature' && n.frontmatter?.docId === single.docId);
+    if (matches.length > 1) return null;
+    const existing = matches[0];
     if (existing) {
       existing.body += '\n\n' + section;
       keepQuoteOrigins(existing);
@@ -110,7 +122,7 @@ function stageVaultClips(markdown: string, papers: ClipPaperRef[], clipCount: nu
     return { noteTitle: note.title, created: true };
   }
 
-  const keys = papers.map((p) => p.citekey).filter(Boolean);
+  const keys = libraryId ? papers.map((p) => p.citekey).filter(Boolean) : [];
   const note: VaultNote = {
     id: uid('excerpts'),
     citationLibraryId: libraryId,
@@ -124,6 +136,7 @@ function stageVaultClips(markdown: string, papers: ClipPaperRef[], clipCount: nu
     createdAt: now,
     updatedAt: now,
   };
+  keepQuoteOrigins(note);
   if (!state.obsidian.folders.includes(INBOX_FOLDER)) state.obsidian.folders.push(INBOX_FOLDER);
   state.obsidian.notes.unshift(note);
   state.obsidian.activeNoteId = note.id;
@@ -138,7 +151,7 @@ export interface NotionRowTarget {
 
 /** Databases and their rows, for the "Notion row memo" chooser. */
 export function listNotionRowTargets(): NotionRowTarget[] {
-  return loadSuiteState().notion.databases.map((db) => ({
+  return (readSuiteState()?.notion.databases ?? []).map((db) => ({
     dbId: db.id,
     dbName: db.name,
     rows: db.rows.map((r) => ({ id: r.id, title: String(r.cells.title ?? '').trim() || 'Untitled row' })),
@@ -155,16 +168,19 @@ export function appendClipsToNotionRow(dbId: string, rowId: string | null, markd
 
 function stageRowClips(dbId: string, rowId: string | null, markdown: string, newTitle: string) {
   const state = loadSuiteState();
-  const db = state.notion.databases.find((d) => d.id === dbId);
-  if (!db) return null;
+  const matches = state.notion.databases.filter((d) => d.id === dbId);
+  if (matches.length !== 1) return null;
+  const db = matches[0];
   const block = `### Clipped excerpts — ${todayIsoDate()}\n\n${markdown.trim()}`;
-  let row = rowId ? db.rows.find((r) => r.id === rowId) : undefined;
-  if (rowId && !row) return null;
+  const targets = rowId === null ? [] : db.rows.filter((r) => r.id === rowId);
+  if (rowId !== null && targets.length !== 1) return null;
+  let row = targets[0];
   if (!row) {
     row = { id: uid('dbrow'), cells: { title: newTitle }, notesMd: '', checklist: [], createdAt: new Date().toISOString() };
     db.rows.unshift(row);
   }
-  row.notesMd = row.notesMd.trim() ? `${row.notesMd.replace(/\s+$/, '')}\n\n${block}` : block;
+  if (typeof row.notesMd !== 'string') return null;
+  row.notesMd += row.notesMd ? `\n\n${block}` : block;
   state.notion.activeDbId = db.id;
   return String(row.cells.title ?? '') || 'Untitled row';
 }
@@ -182,15 +198,17 @@ export interface ClipCardSource {
  * already contains {{c1::…}} is kept; otherwise the longest content word is masked. Equations
  * become basic cards (front: the citation context, back: the equation).
  */
-export function addClipClozeCards(clips: ClipCardSource[]) {
+export function addClipClozeCards(clips: ClipCardSource[], verify?: VerifyClips) {
   if (!clips.some((c) => c.text.trim())) return Promise.resolve({ count: 0, deck: '' });
-  return transfer(() => stageCards(clips), true);
+  return transfer(() => stageCards(clips), true, verify);
 }
 
 function stageCards(clips: ClipCardSource[]) {
   const state = loadSuiteState();
-  const keys = Array.from(new Set(clips.map((c) => c.citekey).filter(Boolean)));
-  const deck = keys.length === 1 ? `Clipboard::${keys[0]}` : 'Clipboard::Mixed';
+  const first = clips[0];
+  const onePaper = first.docId && first.citekey && clips.every((c) =>
+    c.docId === first.docId && c.citekey.toLowerCase() === first.citekey.toLowerCase());
+  const deck = onePaper ? `Clipboard::${first.citekey}` : 'Clipboard::Mixed';
   const now = Date.now();
   let count = 0;
   for (const c of clips) {
