@@ -91,7 +91,8 @@ export const fakeClipboard = (page: Page) => page.evaluate(() => navigator.clipb
 
 export async function prepareTransfer(page: Page, format: string) {
   await capture(page, 'Foreign Smith excerpt', 'ye2022stochastic', 'peer-B');
-  await capture(page, 'Local Ye excerpt');
+  // A literal citation inside the quote must remain distinct from its verified source.
+  await capture(page, 'Local Ye excerpt with literal [@ahrens2022smart]');
   await select(page, 'Foreign Smith excerpt', 'Local Ye excerpt');
   await page.locator('#cs-format').selectOption(format);
   await expect.poll(async () => (await stack(page)).format).toBe(format);

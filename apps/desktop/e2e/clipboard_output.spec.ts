@@ -333,13 +333,25 @@ test('Stack output serializes a manual peer without Web Locks and keeps verified
     await writer.press('Control+End');
     await pasteHead(page, '#aos-w-body-ta');
     await writer.blur();
+    if (!count) {
+      // The integrated Writer refuses an unverifiable source, even when the
+      // other library uses an identical document ID and citekey.
+      await expect(page.locator('#status-toast')).toContainText('Check the original library');
+      await expect(writer).toHaveValue('Research draft. ');
+    }
     await expect.poll(() => page.evaluate(() => {
-      const saved = JSON.parse(localStorage.getItem('folio_office_stats_lab_v1')!).writer;
-      return [saved.passages?.length, saved.passages?.filter((p: { tag?: unknown }) => p.tag).length];
-    })).toEqual([count + 1, count]);
+      const saved = JSON.parse(localStorage.getItem('folio_office_stats_lab_v1:default')!).writer;
+      // Studio keeps literal spans separate from verified paper bindings.
+      const literal = saved.captured?.map((span: { text: string }) => span.text).join('') ?? '';
+      return {
+        foreign: saved.bodyMarkdown.includes('Foreign Smith excerpt') || literal.includes('Foreign Smith excerpt'),
+        local: literal.includes('Local Ye excerpt with literal [@ahrens2022smart]'),
+        sources: saved.bindings?.map((binding: { docId: string }) => binding.docId) ?? [],
+      };
+    })).toEqual({ foreign: false, local: count === 1, sources: count ? ['doc-fsrs'] : [] });
     await expect(page.locator('.aos-root')).toContainText(count + ' cited');
     expect((await stack(page)).queue?.index).toBe(1);
   }
-  await expect(writer).toHaveValue(/Foreign Smith excerpt[\s\S]*Local Ye excerpt/);
+  await expect(writer).toHaveValue(/^Research draft\. [\s\S]*Local Ye excerpt/);
   expect(pageErrors).toEqual([]);
 });
