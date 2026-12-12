@@ -58,6 +58,11 @@ export function catalogThemes(run: ExpeditionDto | null, docs: readonly Pick<Doc
   });
 }
 
+/** Reader, the theme index and Brainstorm must name the same group alike. */
+export function expeditionTitle(theme: ExpeditionDto['themes'][number], index: number): string {
+  return theme.label.trim() || theme.top_terms.slice(0, 5).map(([term]) => term).join(', ') || `Theme ${index + 1}`;
+}
+
 export function expeditionLinks(themes: ExpeditionDto['themes'], selected: number) {
   const memberships: number[] = [];
   const shared = new Map<number, number[]>();

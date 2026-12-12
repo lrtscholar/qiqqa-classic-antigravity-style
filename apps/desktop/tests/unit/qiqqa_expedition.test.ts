@@ -7,6 +7,7 @@ import {
   createDefaultQiqqaExpeditionState,
   expeditionLinks,
   expeditionPayload,
+  expeditionTitle,
   normalizeAutoTagRules,
 } from '../../src/qiqqa_expedition_core';
 
@@ -82,6 +83,13 @@ test('the desktop payload normalizes prior exclusions before writes and previews
     assert.deepEqual(expeditionPayload('active Library', 13, cleaned, persistTags), payload);
   }
   assert.deepEqual(rules, before);
+});
+
+test('the stored theme title takes precedence over the term list, including for topic links', () => {
+  const topic = { ...run.themes[0], label: 'Trust and recovery', top_terms: [['reliability', 3] as [string, number]] };
+  assert.equal(expeditionTitle(topic, 2), 'Trust and recovery');
+  assert.equal(expeditionTitle({ ...topic, label: ' ' }, 2), 'reliability');
+  assert.equal(expeditionTitle({ ...topic, label: '', top_terms: [] }, 2), 'Theme 3');
 });
 
 test('Reader shows actual memberships beyond five themes and links only to matching papers', () => {
