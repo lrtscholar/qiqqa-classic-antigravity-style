@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
 import { audit, boot, clickToolbarButton, expect, expectAccessible, runPaletteAction, test } from './fixtures';
-import { mockNativeHydration } from './native_library_fixture';
+import { mockNativeHydration, observeNativeClose } from './native_library_fixture';
 
 const first = 'Folio browser fixture alpha';
 const other = 'Independent browser fixture beta';
@@ -188,47 +188,14 @@ test('the desktop close request is intercepted while typing a reading note and r
   await mockNativeHydration(page);
   await boot(page);
   await showTagEditor(page, 'Different current study');
-  // Observe the real Tauri window API through the simulated bridge.
-  await page.evaluate(() => {
-    type Handler = (event: { id: number; event: string }) => void;
-    const tauri = (window as unknown as { __TAURI_INTERNALS__: {
-      transformCallback: (cb: Handler) => number;
-      invoke: (command: string, args: { event?: string; handler?: number }) => Promise<unknown>;
-    } }).__TAURI_INTERNALS__;
-    const transform = tauri.transformCallback, invoke = tauri.invoke;
-    const handlers = new Map<number, Handler>();
-    const state = { listening: false, destroyed: false, request: () => {} };
-    Object.assign(window, { noteClose: state });
-    if (!('__TAURI_EVENT_PLUGIN_INTERNALS__' in window)) {
-      Object.assign(window, { __TAURI_EVENT_PLUGIN_INTERNALS__: {
-        unregisterListener: (_event: string, id: number) => handlers.delete(id),
-      } });
-    }
-    tauri.transformCallback = (callback) => {
-      const id = transform(callback);
-      handlers.set(id, callback);
-      return id;
-    };
-    tauri.invoke = (command, args) => {
-      if (command === 'plugin:event|listen' && args.event === 'tauri://close-requested') {
-        const id = args.handler!;
-        state.listening = true;
-        state.request = () => handlers.get(id)!({ id, event: 'tauri://close-requested' });
-      }
-      if (command === 'plugin:event|unlisten' && args.event === 'tauri://close-requested') state.listening = false;
-      if (command === 'plugin:window|destroy') state.destroyed = true;
-      return invoke(command, args);
-    };
-  });
-  type CloseTest = Window & { noteClose: { listening: boolean; destroyed: boolean; request: () => void } };
-  const listening = () => page.evaluate(() => (window as CloseTest).noteClose.listening);
+  const { listening, request, destroyed } = await observeNativeClose(page);
   const note = page.getByLabel('Personal review comments');
   await note.fill(readingNote);
   expect(await canClose(page)).toBe(false);
   await expect.poll(listening).toBe(true);
-  await page.evaluate(() => (window as CloseTest).noteClose.request());
+  await request();
   await expect(page.locator('#status-toast')).toContainText('Save your reading note');
-  expect(await page.evaluate(() => (window as CloseTest).noteClose.destroyed)).toBe(false);
+  expect(await destroyed()).toBe(false);
   await expect(note).toHaveValue(readingNote);
   await note.press('Tab');
   await expect.poll(() => readDetails(page, 'current-native-paper')).toMatchObject({ comments: readingNote });
@@ -243,7 +210,7 @@ test('the desktop close request is intercepted while typing a reading note and r
     await note.press('Tab');
     await expect(page.locator('#status-toast')).toContainText('the storage area is full');
     expect(await canClose(page)).toBe(false);
-    await page.evaluate(() => (window as CloseTest).noteClose.request());
+    await request();
     await expect(recovery.getByLabel('Unsaved reading note')).toHaveValue(draft);
     expectAccessible(await audit(page), 'Unsaved reading note');
     if (action === 'retry') await recovery.getByRole('button', { name: 'Retry save' }).click();

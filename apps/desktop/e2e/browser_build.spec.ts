@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
 import { audit, boot, expect, expectAccessible, runPaletteAction, test } from './fixtures';
-import { mockNativeHydration, mockNativePdfProtocol, pdfWithText } from './native_library_fixture';
+import { crossrefWork, mockNativeHydration, mockNativePdfProtocol, pdfWithText } from './native_library_fixture';
 
 test('browser build keeps imported PDFs across reloads and fills details from Crossref and OpenAlex', async ({ page, pageErrors, externalRequests }) => {
   void externalRequests;

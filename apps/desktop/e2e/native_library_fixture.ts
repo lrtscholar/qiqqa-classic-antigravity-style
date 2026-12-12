@@ -30,7 +30,7 @@ export function pdfWithText(text: string): number[] {
   return Array.from(out, (c) => c.charCodeAt(0));
 }
 
-const crossrefWork = {
+export const crossrefWork = {
   status: 'ok',
   message: {
     DOI: '10.2307/2393553',
@@ -259,4 +259,47 @@ export async function mockNativeHydration(page: Page, large = false, remoteCatal
       },
     });
   }, { pdf, large, remoteCatalogDetails, book });
+}
+
+/** Observe close registration and trigger the Tauri API without closing a real window. */
+export async function observeNativeClose(page: Page) {
+  // Observe the real Tauri window API through the simulated bridge.
+  await page.evaluate(() => {
+    type Handler = (event: { id: number; event: string }) => void;
+    const tauri = (window as unknown as { __TAURI_INTERNALS__: {
+      transformCallback: (cb: Handler) => number;
+      invoke: (command: string, args: { event?: string; handler?: number }) => Promise<unknown>;
+    } }).__TAURI_INTERNALS__;
+    const transform = tauri.transformCallback, invoke = tauri.invoke;
+    const handlers = new Map<number, Handler>();
+    const state = { listening: false, destroyed: false, request: () => {} };
+    Object.assign(window, { noteClose: state });
+    if (!('__TAURI_EVENT_PLUGIN_INTERNALS__' in window)) {
+      Object.assign(window, { __TAURI_EVENT_PLUGIN_INTERNALS__: {
+        unregisterListener: (_event: string, id: number) => handlers.delete(id),
+      } });
+    }
+    tauri.transformCallback = (callback) => {
+      const id = transform(callback);
+      handlers.set(id, callback);
+      return id;
+    };
+    tauri.invoke = (command, args) => {
+      if (command === 'plugin:event|listen' && args.event === 'tauri://close-requested') {
+        const id = args.handler!;
+        state.listening = true;
+        state.request = () => handlers.get(id)!({ id, event: 'tauri://close-requested' });
+      }
+      if (command === 'plugin:event|unlisten' && args.event === 'tauri://close-requested') state.listening = false;
+      if (command === 'plugin:window|destroy') state.destroyed = true;
+      return invoke(command, args);
+    };
+  });
+  type CloseTest = Window & { noteClose: { listening: boolean; destroyed: boolean; request: () => void } };
+  const listening = () => page.evaluate(() => (window as CloseTest).noteClose.listening);
+  return {
+    listening,
+    request: () => page.evaluate(() => (window as CloseTest).noteClose.request()),
+    destroyed: () => page.evaluate(() => (window as CloseTest).noteClose.destroyed),
+  };
 }
