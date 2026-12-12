@@ -4,12 +4,17 @@ import type { DocRecord, WordDocumentModelDto } from '../../src/bridge.ts';
 import { pinWordReferences, wordCitationPlan, wordMarkerCopy, wordWithList } from '../../src/word_citation_plan.ts';
 import { reformatWordReferences, wordFormattingReview } from '../../src/word_citations.ts';
 import { importedWordDraft } from '../../src/word_import.ts';
-import { clipInputEvent, setWordText, watchWritingInput, type WritingOrigins } from '../../src/writing_ranges.ts';
+import { clipInputEvent, replaceWriterBody, setWordText, watchWritingInput, type WritingOrigins } from '../../src/writing_ranges.ts';
 import { keepClusterLabel } from '../../src/qiqqa_incite_state.ts';
 import { changedParts, writingProposal } from '../../src/writing_versions.ts';
 import { reviewedWord } from '../../src/word_review.ts';
 import { buildQuickWordFile } from '../../src/word_browser.ts';
 import { renameWordBatch } from '../../src/research_bus_core.ts';
+import { readZip } from '../../src/ooxml_zip.ts';
+import { matchImportedKeys, readDocxFile } from '../../src/office_docx.ts';
+import { createDefaultState } from '../../src/office_state.ts';
+import { writingCatalog } from '../../src/research_writing_core.ts';
+import { bindWriter } from '../../src/writing_bindings.ts';
 
 const papers = [
   { id: 'a', citekey: 'Ann', authors_display: 'Ann, P.', year: 2022 },
@@ -196,6 +201,101 @@ test('select-all replacement releases all of a source capture including a shared
   assert.deepEqual(wordCitationPlan(model(next, block), papers).cited, [papers[0]]);
   change(next.length, next.length, text, 'historyUndo');
   assert.deepEqual(block.captured, original);
+});
+
+test('a moved literal keeps the review or import decision through undo, redo and numbered export', async () => {
+  const collision = { ...papers[0], id: 'c', title: 'New owner' };
+  const changed = [{ ...papers[0], citekey: 'Changed' }, papers[1], collision];
+  for (const match of [true, false]) for (const spelling of [marker, '@Ann', '[@Ann, p. 4]', '{Ann}', '{@Ann}']) {
+    const example = 'Use ' + spelling + ' as an example.';
+    const live = 'Compare [@Ben] for details.';
+    const prior = example + ' ' + live, next = live + ' ' + example;
+    let doc = importedWordDraft(model(''), model(prior), false, match);
+    pinWordReferences(doc, [...papers, collision]);
+    if (match) {
+      const plan = wordCitationPlan(doc, changed, true);
+      assert.deepEqual(plan.issues, ['Ann']);
+      doc = reviewedWord(doc, plan.unresolved[0], changed, 'literal', true)!;
+    }
+    const block = doc.blocks[0];
+    assert.ok(block.kind === 'paragraph');
+    const change = edited(block);
+    for (const [text, type] of [[next, 'insertText'], [prior, 'historyUndo'], [next, 'historyRedo']]) {
+      change(0, block.text.length, text, type);
+      pinWordReferences(doc, changed);
+      const plan = wordCitationPlan(doc, changed, true);
+      assert.deepEqual(plan.issues, []);
+      assert.deepEqual(plan.cited, match ? [papers[1]] : []);
+      assert.deepEqual(block.formatted?.flatMap((ref) => ref.docIds) ?? [], match ? ['b'] : []);
+      for (const span of block.captured!) assert.equal(span.start, text.indexOf(span.text));
+      assert.equal(block.captured!.length, match ? 1 : 2);
+      assert.equal(renameWordBatch(doc, [{ from: 'Ann', to: 'Other', docId: 'c' }]), 0);
+      const zipped = await readZip(buildQuickWordFile(doc, plan, true));
+      const output = new TextDecoder().decode(zipped.get('word/document.xml'));
+      assert.ok(output.includes(match ? text.replace('[@Ben]', '[1]') : text));
+      assert.ok(!output.includes('New owner'));
+    }
+  }
+});
+
+test('a live twin and a literal exchange places even when the diff trims their shared opening or ending', () => {
+  const changed = [{ ...papers[0], citekey: 'Changed' }, { ...papers[1], citekey: 'Ann' }];
+  for (const [example, live] of [['Use [@Ann].', 'Cite [@Ann].'], ['Use [@Ann] as text.', 'Use [@Ann] as evidence.']]) {
+    for (const reverse of [false, true]) for (const input of [false, true]) {
+      const pair = [example + ' ' + live, live + ' ' + example];
+      const [prior, next] = reverse ? pair.reverse() : pair;
+      const doc = model(prior, { captured: [{ start: prior.indexOf(example) + example.indexOf(marker), text: marker }] });
+      pinWordReferences(doc, papers);
+      const block = doc.blocks[0];
+      assert.ok(block.kind === 'paragraph');
+      if (input) edited(block)(0, prior.length, next, 'insertText');
+      else setWordText(block, next);
+      pinWordReferences(doc, changed);
+      assert.deepEqual(block.captured, [{ start: next.indexOf(example) + example.indexOf(marker), text: marker }]);
+      const plan = wordCitationPlan(doc, changed);
+      assert.deepEqual(plan.unresolved.map((s) => [s.start, s.owners]), [[next.indexOf(live) + live.indexOf(marker), ['a']]]);
+      assert.deepEqual(plan.cited, []);
+      assert.throws(() => buildQuickWordFile(doc, plan, true));
+    }
+  }
+});
+
+test('duplicate literal examples remain protected without hiding the unrelated live citation', () => {
+  for (const next of ['New [@Ann]. New [@Ann]. See [@Ben].', 'One [@Ann]. See [@Ben].']) {
+    const prior = 'Use [@Ann]. Use [@Ann]. See [@Ben].';
+    const doc = model(prior, { captured: [{ start: prior.indexOf(marker), text: marker }, { start: prior.lastIndexOf(marker), text: marker }] });
+    pinWordReferences(doc, papers);
+    const block = doc.blocks[0];
+    assert.ok(block.kind === 'paragraph');
+    edited(block)(0, prior.length, next, 'insertText');
+    pinWordReferences(doc, papers);
+    assert.deepEqual(wordCitationPlan(doc, papers).cited, [papers[1]]);
+    assert.deepEqual(block.formatted?.map((pin) => pin.docIds), [['b']]);
+    edited(block)(0, next.length, 'Replaced with [@Ben].', 'insertText');
+    assert.equal(block.captured, undefined);
+  }
+});
+
+test('Writer keeps moved DOCX markers selectable while an already matched twin keeps its paper', async () => {
+  const changed = [{ ...papers[0], citekey: 'Changed' }, { ...papers[1], citekey: 'Ann' }];
+  for (const match of [true, false]) for (const reverse of [true, false]) {
+    for (const spelling of [marker, '[@Ann, p. 4]', '[@Ann] (p. 4)', '@Ann']) {
+      const example = 'Use ' + spelling + ' as text.', live = 'Use ' + marker + ' as evidence.';
+      const pair = [example + ' ' + live, live + ' ' + example];
+      const [before, after] = reverse ? pair.reverse() : pair;
+      const data = await readDocxFile(buildQuickWordFile(model(before)));
+      const writer = { ...createDefaultState(papers).writer, bodyMarkdown: data.markdown, captured: data.captured };
+      if (match) {
+        const start = before.indexOf(live);
+        assert.equal(matchImportedKeys(writer, papers, start, start + live.length), 1);
+        bindWriter(writer, writingCatalog(papers, 'library'), true);
+      }
+      replaceWriterBody(writer, after);
+      bindWriter(writer, writingCatalog(changed, 'library'), true);
+      assert.deepEqual(writer.bindings?.map((b) => [b.start, b.docId]) ?? [], match ? [[after.indexOf(live) + live.indexOf('@'), 'a']] : []);
+      assert.equal(matchImportedKeys(writer, changed, 0, after.length), match ? 1 : 2);
+    }
+  }
 });
 
 test('a colon after a revised bare key preserves saved and unresolved owners through undo and redo', () => {
