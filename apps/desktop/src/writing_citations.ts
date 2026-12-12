@@ -68,12 +68,23 @@ export function commandArguments(body: string, captured?: TextRange[], quotes?: 
     if (!m[1]) continue; // Includes an escaped backslash.
     while (cursor < skip.length && skip[cursor].start + skip[cursor].text.length <= m.index) cursor++;
     if (cursor < skip.length && skip[cursor].start < command.lastIndex) continue;
-    const limit = /^(?:text(?:tt|it|bf|rm|sf|sc|sl|up|normal)|emph|url|label|ref|cite[pt]?|parencite|autocite|textcite)$/.test(m[1])
+    const limit = /^(?:text(?:tt|it|bf|rm|sf|sc|sl|up|normal)|emph|url|label|ref|cite[pt]?|parencite|autocite|textcite|end|lstinline)$/.test(m[1])
       ? 1 : /^(?:href|frac|textcolor)$/.test(m[1]) ? 2 : Infinity;
+    const verb = /^[vV]erb$/.test(m[1]);
     let args = 0, pos = command.lastIndex;
     while (args < limit) {
-      const start = skipSpace(pos);
+      const start = verb ? pos : skipSpace(pos);
       const open = body[start];
+      // TeX's inline verbatim form takes a delimiter selected by the
+      // author. It must close on this line, even when the example contains
+      // literal braces, backslashes or a command that takes more arguments.
+      if (open && !/\s/.test(open) && (verb ||
+          (m[1] === 'lstinline' || m[1] === 'mintinline' && args === 1) && open !== '[' && open !== '{')) {
+        pos = start + 1;
+        while (pos < body.length && body[pos] !== open && !/[\r\n]/.test(body[pos])) pos++;
+        if (body[pos] === open) pos++;
+        break;
+      }
       if (open !== '[' && open !== '{') break;
       if (open === '{') args++;
       const closes = [open === '[' ? ']' : '}'];
@@ -83,11 +94,23 @@ export function commandArguments(body: string, captured?: TextRange[], quotes?: 
         const close = closes.at(-1);
         if (token === '\n' && /^[ \t]*\r?\n/.test(body.slice(pos))) break;
         if (token === '\\' && pos < body.length) pos++;
-        else if (token === '{') closes.push('}');
+        else if (token === '%' && !/^(?:href|url)$/.test(m[1])) {
+          while (pos < body.length && body[pos] !== '\n') pos++;
+        } else if (token === '{') closes.push('}');
         else if (token === '[' && close === ']') closes.push(']');
         else if (token === close) closes.pop();
       }
       if (closes.length) break;
+      if (m[1] === 'begin' && args === 1) {
+        const environment = body.slice(start, pos);
+        if (/^\{(?:[vV]erbatim\*?|lstlisting|minted)\}$/.test(environment)) {
+          const closing = '\\end' + environment;
+          const finish = body.indexOf(closing, pos);
+          pos = finish < 0 ? body.length : finish + closing.length;
+          break;
+        }
+        if (environment === '{document}') break;
+      }
     }
     if (pos > command.lastIndex) ranges.push({ start: m.index, text: body.slice(m.index, pos) });
     command.lastIndex = pos;

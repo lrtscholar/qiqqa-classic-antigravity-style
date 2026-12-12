@@ -277,6 +277,19 @@ test('a command name in pasted evidence, code or a quotation cannot hide the nex
   assert.equal((doc.blocks[0] as { text: string }).text, body.replaceAll(tag, '[1] ' + marker));
 });
 
+test('delimited TeX examples and comments keep literal placeholders without hiding neighboring prose', () => {
+  const tag = '{' + key + '}';
+  for (const example of ['\\verb|' + tag + '|', '\\verb*+' + tag + '+', '\\verb%' + tag + '%', '\\lstinline[language=TeX]!' + tag + '!',
+    '\\mintinline{tex}|' + tag + '|', '\\begin{verbatim}\nExample ' + tag + '\n\\end{verbatim}',
+    '\\texttt{result % the closing brace is a comment }\n' + tag + '\n}']) {
+    const doc = model(example + ' then ' + tag);
+    pinWordReferences(doc, docs);
+    assert.equal(doc.blocks[0].formatted?.length, 1, example);
+    assert.equal(reformatWordReferences(doc, docs, 'ieee'), 1);
+    assert.equal((doc.blocks[0] as { text: string }).text, example + ' then [1] ' + marker);
+  }
+});
+
 for (const pageEnd of [2, 5]) test('a page-two clip keeps one editable locator in all Word handoffs, end=' + pageEnd, async () => {
   const clip = addClip(createClipStackState(), {
     text: 'Compare ' + marker + ' as printed.', sourceDocId: first.id, sourceLibraryId: 'default',
