@@ -26,3 +26,17 @@ Conflicting edits remain in memory in the current window. A normal close warns w
 - Production Chrome passed 38/38 checks serially on `127.0.0.1:45778`, with Mateo and Arthur. This includes five existing Writer, Calc, reviewer, meta-analysis and Gioia checks per profile from `e2e/office_review.spec.ts`.
 - `e2e/clipboard_office.spec.ts` covers two-window edits with and without Web Locks and storage events, simultaneous exports, pinned clips, refused transfers, remounts, keyboard recovery, a mocked desktop calculation and both Library downloads.
 - All browser checks use disposable Chrome profiles on localhost with synthetic passages. No system clipboard or user library was used. A native multi-window Office run and platform-specific downloads remain unverified.
+
+## Round six, Office attribution and plain Word text
+
+Finding 4 and the Word portion of finding 5 were reproduced with a foreign capture carrying the active library's document ID and key. In Writer Pro that key credited a local author. A later Sniffer rename also changed the quote, an email address and a longer key. In Word, plain joined values such as `> 5 mg/L` and `- 3.15` lost the signs.
+
+- Word and Writer Pro now distinguish quoted text from the source label generated for it. A label stays linked only while its library, unique document and unique key agree. Editing the label retires its old link. Edits around it, appends from other windows and confirmed key changes preserve the link. Plain joined text reaches Word as a paragraph with its original characters and line breaks.
+- The same rules apply to the Stack pane and picker, Writer preview, installed styles, DOCX, FODT, Typst, Markdown, LaTeX, Writer to Word, Word's CSL preview and InCite's used-paper filter. Native Word saves containing protected text format only verified citations on a detached copy. The draft keeps the original tags. A note or memo caret that cannot retain source scope directs unverified citation-like content to the Obsidian note or Notion row action. Ordinary prose can still be inserted.
+- Older documents without saved origins cannot identify the original library of an ordinary unquoted, typed key. Quoted passages remain literal. An invalid range or changed tag falls back to text. This round did not attempt to reconstruct provenance lost in earlier versions.
+
+### Focused verification
+
+Node 22 typecheck and the production build passed on Windows. Shell core was 479.63 kB. All 93 serial checks passed across `office_clip_citations`, `clipboard_office`, `office_v2_parity`, `research_bus_core`, `clip_stack_core`, `vite_layers`, `html_safety`, `desktop_calls` and `fix_round1_f3`. The 13 new cases include a same-text replacement during a peer append, a reused key and real archive inspection.
+
+Production Chrome passed 10/10 serial checks across the two profiles, including both reruns after using the overflow menu for InCite, on `127.0.0.1:45786` with Mateo and Arthur. `e2e/office_clip_citations.spec.ts` checks the Sniffer workflow, exact saved text after reload, downloads, caret handling and the native save payload. Profiles and papers were synthetic. The system clipboard was stubbed. Desktop IPC for Word save was simulated, so this run did not verify a native DOCX file on disk.
