@@ -88,7 +88,7 @@ export function renderTodoSyncBar(st: TodoSyncState, linked: number): SafeHtml {
     return html`
       <div class="q-todo-sync">
         ${st.pausedReason && html`<span class="q-todo-sync-warn" role="status">${st.pausedReason}</span>`}
-        <button class="aug-small-btn" id="sp-todo-sync-on" title="Keep these to-dos and a Kanban board in the Notion suite in step, both ways">↔ Sync with Notion board</button>
+        <button class="aug-small-btn" id="sp-todo-sync-on" title="Keep these to-dos and a Kanban board in the Notion suite in step, both ways">${st.restoreReview ? 'Review and resume sync' : '↔ Sync with Notion board'}</button>
         ${renderConflicts(st)} ${renderRemoved(st)}
       </div>`;
   }

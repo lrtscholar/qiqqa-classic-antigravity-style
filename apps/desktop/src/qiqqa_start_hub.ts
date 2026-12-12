@@ -1,7 +1,7 @@
 // Modular 12-column Home Hub grid: card rendering, Focus Sprint timer and card wiring.
 
 import { bindHomeDraft } from './home_quick_drafts';
-import { bindTaskTransfers } from './home_task_transfer';
+import { bindTaskTransfers, openRestoredSync } from './home_task_transfer';
 import { openExternal } from './open_external';
 import { localYmd } from './date_local';
 import { newId } from './new_id';
@@ -376,7 +376,10 @@ export function renderHomeHubGrid(
   );
 
   // Notion board sync bindings
-  host.querySelector('#sp-todo-sync-on')?.addEventListener('click', () => void runTodoSync({ enable: true }));
+  host.querySelector('#sp-todo-sync-on')?.addEventListener('click', () => {
+    if (loadHomeHubState().todoSync.restoreReview) void openRestoredSync(ctx);
+    else void runTodoSync({ enable: true });
+  });
   host.querySelector('#sp-todo-sync-now')?.addEventListener('click', () => void runTodoSync());
   host.querySelector('#sp-todo-sync-off')?.addEventListener('click', async () => {
     if (!await stopTodoSync()) return;
@@ -388,8 +391,10 @@ export function renderHomeHubGrid(
   });
   host.querySelectorAll<HTMLButtonElement>('[data-restore-separate]').forEach((button) =>
     button.addEventListener('click', async () => {
-      if (await restoreSeparateTask(button.dataset.restoreSeparate!)) await runTodoSync({ enable: true });
-      else ctx.onToast('Could not restore this task separately. Check the latest copy before trying again.');
+      if (await restoreSeparateTask(button.dataset.restoreSeparate!)) {
+        if (loadHomeHubState().todoSync.restoreReview) await openRestoredSync(ctx);
+        else await runTodoSync({ enable: true });
+      } else ctx.onToast('Could not restore this task separately. Check the latest copy before trying again.');
       ctx.onRerender();
     })
   );

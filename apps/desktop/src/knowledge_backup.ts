@@ -1,14 +1,17 @@
 // A backup always reads the latest confirmed record under the writer used by
 // Home and Knowledge. The displayed editor may be several revisions behind.
 import { html, setHtml } from './html_util';
+import { MAX_KEPT_COPIES } from './home_todo_sync';
+import { resetStudySession } from './knowledge_anki_ui_state';
 import { createDefaultState } from './knowledge_seed';
 import { parseKnowledgeSnapshot } from './knowledge_snapshot';
 import { invalidateKnowledgeSuiteCache } from './knowledge_state';
-import { KNOWLEDGE_KEY, withHomeKnowledgeWrite } from './knowledge_store_lock';
+import { HOME_HUB_STORAGE_KEY as HOME, KNOWLEDGE_KEY, LEGACY_HOME_HUB_KEY as LEGACY, withHomeKnowledgeWrite } from './knowledge_store_lock';
 import type { KnowledgeSuiteCtx, PersistedKnowledgeSuitesState } from './knowledge_types';
 import { todayIsoDate, triggerTextDownload } from './knowledge_util';
 import { isLocalStoreLocked, localKeysWithPrefix, readLocal, removeLocal, saveLocal } from './local_store';
 import { newId } from './new_id';
+import type { HomeHubPersistedState } from './qiqqa_start_hub_state';
 import { openStudioModal } from './ui_modal';
 
 export const BEFORE_RESTORE = 'folio_knowledge_before_restore_v1';
@@ -42,10 +45,42 @@ export function confirmedKnowledge(): Promise<Snapshot | Failed> {
 
 interface Review {
   current: Snapshot;
+  home: ReturnType<typeof reviewHome>;
   previous: string | null;
   incoming: string;
   replacement: PersistedKnowledgeSuitesState;
   fromRecovery: boolean;
+}
+
+// A restore must not migrate, normalize or trim any part of Home. Keep the
+// original document, including custom fields and the entire Removed list.
+function reviewHome() {
+  const raw = readLocal(HOME, undefined, 'Home');
+  const legacy = raw === null ? readLocal(LEGACY, undefined, 'older Home settings') : null;
+  if (isLocalStoreLocked(HOME) || (raw === null && isLocalStoreLocked(LEGACY))) {
+    throw new Error('Could not check Home sync. Check local storage and retry.');
+  }
+  const saved = JSON.parse(raw ?? legacy ?? '{}') as Partial<HomeHubPersistedState>;
+  const sync = saved?.todoSync;
+  if (!saved || typeof saved !== 'object' || Array.isArray(saved)
+    || (saved.todos !== undefined && !Array.isArray(saved.todos))
+    || (sync !== undefined && (!sync || typeof sync !== 'object' || Array.isArray(sync)
+      || (sync.tombstones !== undefined && !Array.isArray(sync.tombstones))))) {
+    throw new Error('Could not check Home tasks. Review Home before restoring Knowledge.');
+  }
+  const connected = !!(sync?.enabled || sync?.restoreReview || sync?.lastSyncAt
+    || Object.keys(sync?.base ?? {}).length || sync?.tombstones?.length);
+  const pause = connected ? JSON.stringify({
+    ...saved, homeRevision: newId('home'),
+    todoSync: { ...sync, enabled: false, restoreReview: true,
+      pausedReason: 'Sync paused after a Knowledge restore. Review the restored board before resuming.' },
+  }) : undefined;
+  return { raw, legacy, pause, tasks: saved.todos?.length ?? 0, copies: sync?.tombstones?.length ?? 0 };
+}
+
+function sameHome(home: Review['home'], expected = home.raw): boolean {
+  return readLocal(HOME, undefined, 'Home') === expected && !isLocalStoreLocked(HOME)
+    && (expected !== null || (readLocal(LEGACY, undefined, 'older Home settings') === home.legacy && !isLocalStoreLocked(LEGACY)));
 }
 
 /** No file argument means the last pre-restore copy on this device. */
@@ -57,12 +92,12 @@ export function reviewKnowledgeRestore(file?: string): Promise<Review | Failed> 
       const incoming = file ?? previous;
       if (incoming === null) return { error: 'There is no saved copy from before the last restore.' };
       const replacement = parseKnowledgeSnapshot(incoming);
-      return { current: readSnapshot(), previous, incoming, replacement, fromRecovery: file === undefined };
+      return { current: readSnapshot(), home: reviewHome(), previous, incoming, replacement, fromRecovery: file === undefined };
     } catch (error) { return { error: describe(error) }; }
   }, unavailable);
 }
 
-type Result = 'changed' | 'copy-failed' | 'failed' | 'saved';
+type Result = 'changed' | 'copy-failed' | 'pause-failed' | 'failed' | 'saved';
 
 /** Recheck the actual bytes as well as their revision. Some legacy writers
  * have no revision. Even the recovery slot is part of the reviewed decision. */
@@ -71,7 +106,8 @@ export function replaceKnowledge(review: Review): Promise<Result> {
     const current = () => readLocal(KNOWLEDGE_KEY, undefined, subject);
     const previous = () => readLocal(BEFORE_RESTORE, undefined, copyName);
     const locked = () => isLocalStoreLocked(KNOWLEDGE_KEY) || isLocalStoreLocked(BEFORE_RESTORE);
-    if (current() !== review.current.raw || previous() !== review.previous || locked()) return 'changed';
+    const { home } = review;
+    if (current() !== review.current.raw || previous() !== review.previous || !sameHome(home) || locked()) return 'changed';
     let before: Snapshot;
     let replacement: PersistedKnowledgeSuitesState;
     try {
@@ -80,24 +116,40 @@ export function replaceKnowledge(review: Review): Promise<Result> {
     } catch { return 'failed'; }
     if (before.raw !== review.current.raw) return 'changed';
     replacement.knowledgeRevision = newId('knowledge');
+    replacement.knowledgeRestoreId = replacement.knowledgeRevision;
     delete replacement.knowledgeReceipt;
     const after = JSON.stringify(replacement);
     const copy = before.raw ?? JSON.stringify(before.state);
-    if (current() !== before.raw || previous() !== review.previous || locked()) return 'changed';
+    if (current() !== before.raw || previous() !== review.previous || !sameHome(home) || locked()) return 'changed';
     if (!saveLocal(BEFORE_RESTORE, copy, copyName) || previous() !== copy || locked()) return 'copy-failed';
-    const rollback = () => {
+    const rollback = (paused = false) => {
+      if (paused && home.pause && sameHome(home, home.pause) && current() === before.raw && !locked()) {
+        if (home.raw === null) removeLocal(HOME, 'the temporary Home sync pause');
+        else saveLocal(HOME, home.raw, 'the previous Home sync setting');
+      }
       if (previous() !== copy || locked()) return;
       if (review.previous === null) removeLocal(BEFORE_RESTORE, copyName);
       else saveLocal(BEFORE_RESTORE, review.previous, copyName);
     };
-    if (current() !== before.raw || locked()) {
+    if (current() !== before.raw || !sameHome(home) || locked()) {
       rollback();
       return 'changed';
     }
+    // Publish the pause first, under the same writer. A waiting sync in
+    // another window must see it before it can read the replacement board.
+    if (home.pause && !saveLocal(HOME, home.pause, 'the Home sync pause')) {
+      rollback(true);
+      return 'pause-failed';
+    }
+    if (current() !== before.raw || previous() !== copy || !sameHome(home, home.pause) || locked()) {
+      rollback(true);
+      return 'changed';
+    }
     if (!saveLocal(KNOWLEDGE_KEY, after, 'the restored Knowledge backup')) {
-      rollback();
+      rollback(true);
       return 'failed';
     }
+    resetStudySession();
     invalidateKnowledgeSuiteCache();
     return 'saved';
   }, 'failed');
@@ -137,6 +189,10 @@ async function reviewFile(ctx: KnowledgeSuiteCtx, rerender: () => void, file?: s
         <table aria-label="Replacement counts"><thead><tr><th>Content</th><th>Saved now</th><th>After restore</th></tr></thead>
           <tbody>${before.map(([name, total], i) => html`<tr><th scope="row">${name}</th><td>${total}</td><td>${after[i][1]}</td></tr>`)}</tbody>
         </table>
+        ${review.home.pause && html`<p><strong>Home sync will pause.</strong> All ${review.home.tasks} Home tasks and
+          ${review.home.copies} recovery copies stay on this device. Review Research To-Dos on Home before resuming sync.
+          Missing board rows will not delete Home tasks or displace any of the ${MAX_KEPT_COPIES} most recent removals.</p>`}
+        <p>Restoring also clears Undo Last Rating.</p>
         <p>Folio will keep one copy of your current data on this device. Use “Before last restore” in Knowledge to recover it.</p>
         ${review.previous !== null && html`<p>This replaces the existing recovery copy.
           <button class="aug-small-btn" data-save-previous>Download existing copy</button></p>`}
@@ -154,7 +210,8 @@ async function reviewFile(ctx: KnowledgeSuiteCtx, rerender: () => void, file?: s
           busy = false;
           dialog.close();
           ctx.onMutateSrsCards?.([...review.replacement.anki.cards]);
-          ctx.onToast('Restored Knowledge. A copy of your previous data is available on this device.');
+          ctx.onToast(review.home.pause ? 'Restored Knowledge. Sync is paused. Review Research To-Dos on Home to resume.'
+            : 'Restored Knowledge. A copy of your previous data is available on this device.');
           rerender();
           return;
         }
@@ -166,11 +223,12 @@ async function reviewFile(ctx: KnowledgeSuiteCtx, rerender: () => void, file?: s
             return ctx.onToast(`Restore stopped. ${latest.error}`);
           }
           review = latest;
-          warning = 'Knowledge changed since your last review. Check the latest counts before replacing anything.';
+          warning = 'Knowledge or Home changed since your last review. Check the latest counts before replacing anything.';
         } else {
           warning = status === 'copy-failed'
             ? 'Could not save a recovery copy. Free space on this device and retry. Saved Knowledge is unchanged.'
-            : 'Restore failed. Check local storage and retry. Saved Knowledge is unchanged.';
+            : status === 'pause-failed' ? 'Could not pause Home sync. Check storage and retry. Saved Knowledge is unchanged.'
+              : 'Restore failed. Check local storage and retry. Saved Knowledge is unchanged.';
         }
         busy = false;
         dialog.rerender();

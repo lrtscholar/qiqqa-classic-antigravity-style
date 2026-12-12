@@ -6,6 +6,8 @@ import { editSavedLocalRecord, readLocal } from './local_store';
 import { newId } from './new_id';
 
 export const KNOWLEDGE_KEY = 'folio_knowledge_suites_v1';
+export const HOME_HUB_STORAGE_KEY = 'folio_home_hub_v10';
+export const LEGACY_HOME_HUB_KEY = 'folio_home_hub_v7';
 
 function storedRevision(raw: string | null, field: string, receipt = false): string | undefined {
   if (!raw) return;
@@ -25,7 +27,7 @@ export function knowledgeRevision(): string | undefined {
 }
 
 export function homeKnowledgeRevision(
-  homeRaw = readLocal('folio_home_hub_v10', undefined, 'Home'),
+  homeRaw = readLocal(HOME_HUB_STORAGE_KEY, undefined, 'Home'),
   knowledgeRaw = readLocal(KNOWLEDGE_KEY, undefined, 'the knowledge suite'),
 ): string | undefined {
   const home = storedRevision(homeRaw, 'homeRevision');

@@ -2,8 +2,8 @@
 // pure home_todo_sync.ts). Sync runs after Home renders and whenever the Notion suite saves, and
 // only while the user has it switched on.
 
-import { onLocalStoreChange } from './local_store';
-import { withHomeKnowledgeWrite } from './knowledge_store_lock';
+import { isLocalStoreLocked, onLocalStoreChange, readLocal } from './local_store';
+import { HOME_HUB_STORAGE_KEY, KNOWLEDGE_KEY, withHomeKnowledgeWrite } from './knowledge_store_lock';
 import { localYmd } from './date_local';
 import { stableHash } from './import_merge_core';
 import { newId } from './new_id';
@@ -24,13 +24,12 @@ import {
   todoFields,
   todoFromRow,
   type TodoSyncFields,
+  type TodoSyncResult,
   type TodoTombstone,
 } from './home_todo_sync';
 import type { ResearchDatabase } from './knowledge_types';
 import { loadHomeHubState, persistHomeChanges, saveHomeHubState, type HomeHubPersistedState } from './qiqqa_start_hub_state';
 import { loadSuite } from './suite_loader';
-
-const KNOWLEDGE_KEY = 'folio_knowledge_suites_v1';
 
 interface SyncHooks {
   /** Re-renders Home if it is still on screen. */
@@ -52,6 +51,18 @@ export function bindTodoSyncHooks(h: SyncHooks): void {
     listening = true;
     onLocalStoreChange((key) => {
       if (key === KNOWLEDGE_KEY && !running) scheduleTodoSync();
+    });
+    if (typeof window !== 'undefined') window.addEventListener('storage', (event) => {
+      if (event.key !== HOME_HUB_STORAGE_KEY || !hooks?.isShown()) return;
+      const paused = (raw: string | null) => {
+        try { return JSON.parse(raw ?? '{}')?.todoSync?.restoreReview === true; }
+        catch { return false; }
+      };
+      if (paused(event.oldValue) === paused(event.newValue)) return;
+      const focused = document.activeElement;
+      if (focused?.matches('input, textarea, select, [contenteditable]')) {
+        focused.addEventListener('blur', () => { if (hooks?.isShown()) hooks.rerender(); }, { once: true });
+      } else hooks.rerender();
     });
   }
 }
@@ -206,7 +217,7 @@ export function restoreSeparateTask(id: string): Promise<boolean> {
     if (!copy?.pendingRestore || !copy.restoreConflict || !copy.row || !task) return false;
     task.id = copy.id = copy.row.id = newId('td');
     delete copy.restoreConflict;
-    hub.todoSync.pausedReason = '';
+    if (!hub.todoSync.restoreReview) hub.todoSync.pausedReason = '';
     return saveHomeHubState(hub);
   }, false);
 }
@@ -219,7 +230,11 @@ export async function runTodoSync(opts: { enable?: boolean } = {}): Promise<void
   }
   running = true;
   try {
-    if (!loadHomeHubState().todoSync.enabled && !opts.enable) return;
+    const sync = loadHomeHubState().todoSync;
+    if (!sync.enabled && !opts.enable) {
+      if (sync.restoreReview && hooks?.isShown()) hooks.rerender();
+      return;
+    }
     let board: TodoBoardApi;
     try {
       board = await loadBoard();
@@ -242,11 +257,109 @@ export async function runTodoSync(opts: { enable?: boolean } = {}): Promise<void
   }
 }
 
-function syncNow(board: TodoBoardApi, opts: { enable?: boolean }) {
+export interface BoardRestoreReview {
+  home: string;
+  knowledge: string | null;
+  board: string;
+  newOnHome: string[];
+  newOnBoard: string[];
+  differences: { id: string; title: string; field: keyof TodoSyncFields; home: string; board: string }[];
+}
+type ReviewResult = BoardRestoreReview | ResumeResult | 'pending';
+interface ReviewChoice { shown?: BoardRestoreReview; useBoard: boolean[] }
+
+/** Only the explicit decision can release a restore pause. Even a queued
+ * "enable" request from a different window cannot bypass this review. */
+export async function reviewRestoredSync(shown?: BoardRestoreReview, useBoard: boolean[] = []): Promise<ReviewResult> {
+  let board: TodoBoardApi;
+  try { board = await loadBoard(); } catch { return 'failed'; }
+  const write = board.withKnowledgeWrite ?? withHomeKnowledgeWrite;
+  return write<ReviewResult>(() => syncNow(board, { enable: true }, { shown, useBoard }) ?? 'failed', 'failed');
+}
+
+function previewMerge(hub: HomeHubPersistedState, db: ResearchDatabase, before: ResearchDatabase | null,
+  home: string, knowledge: string | null): BoardRestoreReview {
+  const plan = syncTodosWithBoard(hub.todos, db.rows, { ...hub.todoSync, base: {} });
+  const tasks = new Map(hub.todos.map((task) => [task.id, task]));
+  const rows = new Map(db.rows.map((row) => [row.id, row]));
+  const original = new Set(before?.rows.map((row) => row.id));
+  const differences: BoardRestoreReview['differences'] = [];
+  for (const task of hub.todos) {
+    const row = rows.get(task.id);
+    if (!row || !Object.hasOwn(plan.state.base, task.id)) continue;
+    const local = todoFields(task);
+    const other = rowFields(row);
+    for (const field of Object.keys(local) as (keyof TodoSyncFields)[]) {
+      if (local[field] !== other[field]) {
+        differences.push({ id: task.id, title: task.text, field, home: local[field], board: other[field] });
+      }
+    }
+  }
+  return {
+    home, knowledge, board: JSON.stringify(before), differences,
+    newOnHome: plan.todos.filter((task) => !tasks.has(task.id)).map((task) => task.text),
+    newOnBoard: plan.rows.filter((row) => !original.has(row.id)).map((row) => rowFields(row).title),
+  };
+}
+
+function applyChoices(hub: HomeHubPersistedState, db: ResearchDatabase, plan: BoardRestoreReview, useBoard: boolean[]) {
+  const fields = new Map<string, TodoSyncFields>();
+  for (const task of hub.todos) fields.set(task.id, todoFields(task));
+  const updates = new Set<string>();
+  plan.differences.forEach((diff, i) => {
+    updates.add(diff.id);
+    if (useBoard[i]) fields.get(diff.id)![diff.field] = diff.board;
+  });
+  hub.todos = hub.todos.map((task) => updates.has(task.id) ? applyFieldsToTodo(task, fields.get(task.id)!) : task);
+  db.rows = db.rows.map((row) => updates.has(row.id) ? applyFieldsToRow(row, fields.get(row.id)!) : row);
+}
+
+/** A recovered board may revive a previously removed id. Retire identical
+ * copies only. A different memo, checklist or task is a separate recovery. */
+function reconcileRemovals(hub: HomeHubPersistedState, result: TodoSyncResult) {
+  const old = new Set(hub.todos.map((task) => task.id));
+  const tasks = new Map(result.todos.map((task, index) => [task.id, index]));
+  const rows = new Map(result.rows.map((row) => [row.id, row]));
+  result.state.tombstones = result.state.tombstones.filter((copy) => {
+    const index = tasks.get(copy.id);
+    const row = rows.get(copy.id);
+    if (copy.pendingRestore || (index === undefined && !row)) return true;
+    if (copy.todo && index !== undefined) {
+      const task = result.todos[index];
+      if (JSON.stringify(copy.todo) === JSON.stringify(task)) return false;
+      if (!old.has(copy.id) && JSON.stringify(todoFields(copy.todo)) === JSON.stringify(todoFields(task))) {
+        result.todos[index] = copy.todo;
+        return false;
+      }
+    }
+    if (copy.row && JSON.stringify(copy.row) === JSON.stringify(row)) return false;
+    const id = newId('td');
+    if (copy.row) copy.row = { ...copy.row, id };
+    if (copy.todo) copy.todo = { ...copy.todo, id };
+    copy.id = id;
+    return true;
+  });
+}
+
+function syncNow(board: TodoBoardApi, opts: { enable?: boolean }, choice?: ReviewChoice): ReviewResult | undefined {
   // Read inside the lock. Both stores may have changed while loading the suite.
+  const home = choice && readLocal(HOME_HUB_STORAGE_KEY, undefined, 'Home');
+  const knowledge = choice && readLocal(KNOWLEDGE_KEY, undefined, 'Knowledge');
   const hub = loadHomeHubState();
+  if (hub.focusHistoryUnavailable) return 'failed';
+  if (!!hub.todoSync.restoreReview !== !!choice) {
+    if (opts.enable && !choice) hooks?.toast('Review the restored board on Home before resuming sync.');
+    if (hooks?.isShown()) hooks.rerender();
+    return 'stale';
+  }
   if (!hub.todoSync.enabled && !opts.enable) return;
   const before = board.readNotionDatabase(RESEARCH_TODOS_DB_ID);
+  if (choice) {
+    if (!home || knowledge === undefined || isLocalStoreLocked(HOME_HUB_STORAGE_KEY) || isLocalStoreLocked(KNOWLEDGE_KEY)) return 'failed';
+    if (choice.shown && (choice.shown.home !== home || choice.shown.knowledge !== knowledge
+      || choice.shown.board !== JSON.stringify(before))) return 'stale';
+    if (before && !boardIsUsable(before)) return 'unavailable';
+  }
   if (!before && !opts.enable) {
     // Never read a missing board as "every to-do was deleted": stop and say so.
     pause(`The "${RESEARCH_TODOS_DB_NAME}" board is gone from the Notion suite, so sync stopped. Your Home to-dos are unchanged.`);
@@ -258,10 +371,24 @@ function syncNow(board: TodoBoardApi, opts: { enable?: boolean }) {
   }
   const db = before ? (JSON.parse(JSON.stringify(before)) as ResearchDatabase) : buildResearchTodosDatabase();
   const pending = hub.todoSync.tombstones.some((copy) => copy.pendingRestore);
-  if (pending && !resumeRestores(hub, db)) return;
+  if (pending && !resumeRestores(hub, db)) return 'pending';
+  let applied = false;
+  if (choice && home && knowledge !== undefined) {
+    const plan = previewMerge(hub, db, before, home, knowledge);
+    if (!choice.shown) return plan;
+    if (JSON.stringify(plan.differences) !== JSON.stringify(choice.shown.differences)
+      || plan.differences.length !== choice.useBoard.length) return 'stale';
+    if (readLocal(HOME_HUB_STORAGE_KEY, undefined, 'Home') !== home || readLocal(KNOWLEDGE_KEY, undefined, 'Knowledge') !== knowledge
+      || isLocalStoreLocked(HOME_HUB_STORAGE_KEY) || isLocalStoreLocked(KNOWLEDGE_KEY)) return 'stale';
+    applied = plan.differences.length > 0;
+    if (applied) applyChoices(hub, db, plan, choice.useBoard);
+    delete hub.todoSync.restoreReview;
+    hub.todoSync.base = {};
+  }
   // Agreed values from an earlier board no longer apply to a new, empty one.
   const state = before ? hub.todoSync : { ...hub.todoSync, base: {} };
   const res = syncTodosWithBoard(hub.todos, db.rows, { ...state, enabled: true });
+  reconcileRemovals(hub, res);
   for (const copy of res.state.tombstones) {
     if (!copy.row || state.tombstones.includes(copy)) continue;
     const shared = rowFields(copy.row);
@@ -271,11 +398,11 @@ function syncNow(board: TodoBoardApi, opts: { enable?: boolean }) {
   hub.todos = res.todos;
   hub.todoSync = res.state;
   db.rows = res.rows;
-  const saved = commit(hub, board, before, pending || res.boardChanged || !before ? db : null);
-  if (saved === 'limited') return;
+  const saved = commit(hub, board, before, applied || pending || res.boardChanged || !before ? db : null);
+  if (saved === 'limited') return saved;
   if (saved !== 'ok') {
     hooks?.toast(commitFailureMessage(saved));
-    return;
+    return saved;
   }
   const msg = describeSyncReport(res.report);
   if (opts.enable) {
@@ -286,6 +413,7 @@ function syncNow(board: TodoBoardApi, opts: { enable?: boolean }) {
     hooks?.toast(msg);
   }
   if ((pending || res.homeChanged || res.boardChanged || opts.enable) && hooks?.isShown()) hooks.rerender();
+  return 'ok';
 }
 
 /** Switches sync off; nothing on either side is removed. */
@@ -294,6 +422,7 @@ export function stopTodoSync(): Promise<boolean> {
   // Change only the switch on the version that actually won that write.
   return withHomeKnowledgeWrite(() => {
     const hub = loadHomeHubState();
+    if (hub.todoSync.restoreReview) return true;
     hub.todoSync.enabled = false;
     hub.todoSync.pausedReason = '';
     return saveHomeHubState(hub);

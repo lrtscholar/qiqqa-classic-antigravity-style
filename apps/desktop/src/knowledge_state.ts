@@ -26,7 +26,7 @@ const displayed = new WeakMap<PersistedKnowledgeSuitesState, string>();
 const lastChange = new WeakMap<PersistedKnowledgeSuitesState, object>();
 let pendingChanges = 0;
 const updateCloseGuard = nativeSaveWarning(
-  'A note or board edit is still unsaved. Return to Knowledge to save or review your work before closing.',
+  'A Knowledge edit is still unsaved. Return to Knowledge to save or review your work before closing.',
   () => !!(edits.size || fieldEdits.size || pendingChanges),
 );
 
@@ -127,6 +127,18 @@ export function withKnowledgeWrite<T>(job: () => T, failure: T,
   }, failure, verify);
 }
 
+/** Keep the close warning active while a view or rating waits on the writer. */
+export async function trackKnowledgeEdit<T>(job: () => Promise<T>): Promise<T> {
+  pendingChanges++;
+  updateCloseGuard();
+  try {
+    return await job();
+  } finally {
+    pendingChanges--;
+    updateCloseGuard();
+  }
+}
+
 /** UI handlers mutate their own view. Capture that change before yielding, then
  * apply it to a fresh snapshot in the same transaction used by external inserts.
  * Never let a detached or rejected view become the next writer's starting point. */
@@ -147,9 +159,7 @@ export async function persistSuiteView(view: PersistedKnowledgeSuitesState): Pro
   const change = {};
   lastChange.set(view, change);
   displayed.set(view, after);
-  pendingChanges++;
-  updateCloseGuard();
-  try {
+  return trackKnowledgeEdit(async () => {
     const saved = await withKnowledgeWrite(() => {
       const current = loadSuiteState();
       const databases = new Map(current.notion.databases.map((db) => [db.id, db]));
@@ -171,10 +181,7 @@ export async function persistSuiteView(view: PersistedKnowledgeSuitesState): Pro
     if (lastChange.get(view) !== change) return false;
     if (!saved) refreshActiveMountUnlessEditing();
     return saved;
-  } finally {
-    pendingChanges--;
-    updateCloseGuard();
-  }
+  });
 }
 
 /** Synchronous commit for a caller already inside withKnowledgeWrite. Headless

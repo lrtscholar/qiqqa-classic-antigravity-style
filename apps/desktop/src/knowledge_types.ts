@@ -317,11 +317,13 @@ export interface AnkiCardExtraMeta {
 }
 
 export interface AnkiUndoSnapshot {
+  /** The exact rated values, including the Knowledge restore they belong to. */
+  after: string;
   cramQueueIds?: string[];
   cardSnapshot: SrsCardItem;
-  metaSnapshot: AnkiCardExtraMeta;
+  metaSnapshot?: AnkiCardExtraMeta;
   dayIso: string;
-  prevDayCount: number;
+  prevDayCount?: number;
 }
 
 export type AnkiSubView = 'study' | 'create' | 'browse' | 'stats' | 'sync';
@@ -351,6 +353,8 @@ export interface PersistedKnowledgeSuitesState {
   version: 1;
   /** Changes on every successful suite mutation, including synchronous UI controls. */
   knowledgeRevision?: string;
+  /** A replacement starts a new review history even if the restored cards match. */
+  knowledgeRestoreId?: string;
   /** Last revision known to the shared writer if the latest change was synchronous.
    * Empty means no serialized save yet. Older profiles inherit knowledgeRevision. */
   knowledgeReceipt?: string;

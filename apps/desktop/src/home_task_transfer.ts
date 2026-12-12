@@ -1,6 +1,6 @@
 // Recovery for a Quick Capture whose board or Home acknowledgement did not save.
 import { captureHomeTask, keepTaskOnHome } from './focus_tasks';
-import { reviewTaskSync, type TaskSyncReview } from './home_todo_sync_wiring';
+import { reviewRestoredSync, reviewTaskSync, type TaskSyncReview } from './home_todo_sync_wiring';
 import { html, setHtml } from './html_util';
 import type { ResearchTodoItem } from './qiqqa_start_hub_state';
 import { loadSuite } from './suite_loader';
@@ -20,6 +20,65 @@ const outcomes = {
   diverged: 'Home could not save the change. Check the new Research To-Dos row before retrying.',
   ok: 'This task now syncs with Research To-Dos.',
 };
+
+/** The old common values no longer describe the restored board. Show the
+ * union, ask which values to share and never infer a deletion here. */
+export async function openRestoredSync(ctx: Actions): Promise<void> {
+  const messages = {
+    ...outcomes,
+    unavailable: 'Check the Task and Status columns on Research To-Dos before resuming sync.',
+    pending: 'A saved row differs from the restored board. Check the pending task on Home to keep both versions.',
+    limited: 'Sync is paused. Make room in the full board column and review again.',
+    diverged: 'Sync is paused. Home could not save and the board changed. Review both before retrying.',
+  };
+  const shown = await reviewRestoredSync();
+  if (typeof shown === 'string') {
+    ctx.onRerender();
+    return ctx.onToast(messages[shown]);
+  }
+  const fields = { title: 'Title', status: 'Status', priority: 'Priority', milestone: 'Milestone', due: 'Due date' };
+  const added = (place: string, titles: string[]) => html`<p><strong>${place} · ${titles.length} new</strong></p>
+    ${titles.length > 0 && html`<ul>${titles.map((title) => html`<li>${title}</li>`)}</ul>`}`;
+  let busy = false;
+  openStudioModal({
+    id: 'home-restore-sync', title: 'Review restored Research To-Dos', width: '540px', canClose: () => !busy,
+    render: (body, dialog) => {
+      setHtml(body, html`<div class="ff-task-review">
+        <p>Keep all tasks on both sides. No Home tasks or board rows will be deleted. Removed copies stay available
+          unless the same item is already back. A different saved copy stays separate.</p>
+        ${shown.board === 'null' && html`<p>Resuming will create the missing Research To-Dos board.</p>`}
+        ${added('Home', shown.newOnHome)}
+        ${added('Research To-Dos', shown.newOnBoard)}
+        ${shown.differences.length > 0 && html`<p>Choose the value to keep on both sides for each difference.</p>`}
+        ${shown.differences.map((item, i) => html`<fieldset>
+          <legend>${item.title} · ${fields[item.field]}</legend>
+          <label><input type="radio" name="field-${i}" checked> Home · ${item.home || '(empty)'}</label>
+          <label><input type="radio" name="field-${i}" data-use-board> Board · ${item.board || '(empty)'}</label>
+        </fieldset>`)}
+        <p role="alert" hidden></p>
+        <div class="ff-scratch-row">
+          <button class="aug-small-btn" data-pause>Keep sync paused</button>
+          <button class="aug-small-btn primary" data-resume>Resume sync</button>
+        </div>
+      </div>`);
+      body.querySelector('[data-pause]')?.addEventListener('click', dialog.close);
+      const accept = body.querySelector<HTMLButtonElement>('[data-resume]')!;
+      accept.addEventListener('click', async () => {
+        if (busy) return;
+        busy = accept.disabled = true;
+        const useBoard = Array.from(body.querySelectorAll<HTMLInputElement>('[data-use-board]'), (input) => input.checked);
+        const result = await reviewRestoredSync(shown, useBoard);
+        busy = false;
+        if (result === 'ok') return dialog.close();
+        const warning = body.querySelector<HTMLElement>('[role=alert]')!;
+        warning.hidden = false;
+        warning.textContent = typeof result === 'string' ? messages[result] : messages.stale;
+        if (result === 'failed' || result === 'limited') accept.disabled = false;
+        else body.querySelector<HTMLButtonElement>('[data-pause]')?.focus();
+      });
+    },
+  });
+}
 
 function showDecision(shown: TaskSyncReview, ctx: Actions): void {
   let busy = false;

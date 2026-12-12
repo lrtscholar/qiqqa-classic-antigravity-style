@@ -56,6 +56,8 @@ export const MAX_KEPT_COPIES = 50;
 
 export interface TodoSyncState {
   enabled: boolean;
+  /** A new or recovered Knowledge backup is not a series of board deletions. */
+  restoreReview?: true;
   /** Rows detached from Home stay untouched even if the Home-only task is later deleted. */
   detachedRows?: string[];
   lastSyncAt: string;
@@ -83,7 +85,8 @@ export function normalizeTodoSyncState(v: unknown): TodoSyncState {
     }
   }
   return {
-    enabled: o.enabled === true,
+    enabled: o.enabled === true && o.restoreReview !== true,
+    ...(o.restoreReview === true && { restoreReview: true }),
     ...(Array.isArray(o.detachedRows) && { detachedRows: o.detachedRows.filter((id) => typeof id === 'string') }),
     lastSyncAt: typeof o.lastSyncAt === 'string' ? o.lastSyncAt : '',
     base,
@@ -429,7 +432,7 @@ export function restoreTombstone(
   id: string
 ): { todos: ResearchTodoItem[]; rows: DbRowRecord[]; state: TodoSyncState } | null {
   const tomb = state.tombstones.find((t) => t.id === id);
-  if (!tomb || tomb.pendingRestore) return null;
+  if (!tomb || tomb.pendingRestore || todos.some((task) => task.id === id) || rows.some((row) => row.id === id)) return null;
   const base = { ...state.base };
   delete base[id];
   const nextState = { ...state, base, tombstones: state.tombstones.filter((t) => t !== tomb) };

@@ -1,6 +1,6 @@
 // Home Hub persisted state: card layout, research wisdom quotes, to-dos and storage.
 
-import { withHomeKnowledgeWrite } from './knowledge_store_lock';
+import { HOME_HUB_STORAGE_KEY, LEGACY_HOME_HUB_KEY, withHomeKnowledgeWrite } from './knowledge_store_lock';
 import { newId } from './new_id';
 import { localYmd } from './date_local';
 import { recordTaskActivity, type TaskActivityCredit } from './focus_productivity';
@@ -156,7 +156,7 @@ function normalizeSpans(saved: unknown): Record<HomeHubCardId, HomeCardSpan> {
   return out;
 }
 
-export const HOME_HUB_STORAGE_KEY = 'folio_home_hub_v10';
+export { HOME_HUB_STORAGE_KEY };
 
 /** Ids and opening words of the three sample to-dos that builds before v1.1.0 saved as if they were the user's. */
 const SEEDED_TODOS: Record<string, string> = {
@@ -172,7 +172,6 @@ export function dropSeededTodos<T extends { id?: unknown; text?: unknown }>(todo
     return !(prefix && typeof t.text === 'string' && t.text.startsWith(prefix));
   });
 }
-const LEGACY_HOME_HUB_KEY = 'folio_home_hub_v7';
 
 function readHome(): HomeHubPersistedState {
   const dayOfYear = Math.floor(
