@@ -13,6 +13,7 @@ import {
   sendMatrixToIronCalcTab,
   stopTimers,
 } from './main_actions';
+import { refreshKnowledgeMirrors } from './main_knowledge_sync';
 import { hydrateFromNativeDesktop } from './main_native';
 import {
   appendQuickCaptureToVaultLazy,
@@ -118,7 +119,12 @@ function renderSplitStudioView(container: HTMLElement) {
     onCitationNetChange: (next) => {
       state.liveCitationNet = next;
     },
-    onSaveNote: async (rec) => await withSuite('knowledge', (k) => k.saveVaultNoteRecord(rec)),
+    onSaveNote: async (rec) => withSuite('knowledge', async (k) => {
+      const saved = await k.saveVaultNoteRecord(rec);
+      // Replace the list so the Library cannot reuse counts for the prior note.
+      refreshKnowledgeMirrors(k);
+      return saved;
+    }),
     onToast: (msg) => setToast(msg),
     onPersistState: () => {
       saveLocalJson('folio_split_workspace_v1', state.splitWorkspace, 'the split workspace layout');

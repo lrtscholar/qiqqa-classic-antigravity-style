@@ -268,7 +268,8 @@ export function failedNoteEdits(): Readonly<NoteEdit>[] {
 }
 
 function editableValue(note: VaultNote, yaml: boolean): string {
-  return JSON.stringify(yaml ? [note.body, note.captured, note.bindings, note.title, note.frontmatter] : [note.body, note.captured, note.bindings]);
+  return JSON.stringify([note.body, note.captured, note.bindings, note.citationLibraryId,
+    note.citationSource, note.capturedPapers, note.frontmatter.docId, ...(yaml ? [note.title, note.frontmatter] : [])]);
 }
 
 /** A remount must inherit the in-flight text and its original comparison base.
@@ -326,6 +327,13 @@ async function commitNoteEdit(edit: NoteEdit, asCopy: boolean): Promise<boolean>
       const copy = { ...draft, id: newId('note'), title: `${draft.title} (recovered)`, createdAt: new Date().toISOString() };
       delete copy.nativeId;
       delete copy.importHash;
+      if (copy.citationSource === 'literature') {
+        // Keep a readable snapshot without creating a second automatic sync target.
+        copy.citationSource = 'snapshot';
+        copy.capturedPapers = copy.citationLibraryId && copy.frontmatter.docId
+          ? [{ libraryId: copy.citationLibraryId, docId: copy.frontmatter.docId, citekey: copy.frontmatter.citekey }] : [];
+        delete copy.literatureSource;
+      }
       latest.obsidian.notes.unshift(copy);
       latest.obsidian.activeNoteId = copy.id;
     } else {

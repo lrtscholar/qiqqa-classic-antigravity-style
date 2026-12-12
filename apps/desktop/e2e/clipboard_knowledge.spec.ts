@@ -195,6 +195,7 @@ test('a split pane cannot overwrite a peer excerpt and can save its text separat
   const result = await notes(page);
   expect(result[0].body).toBe(draft);
   expect(result[0].citationLibraryId).toBeUndefined();
+  expect(result[0].capturedPapers).toEqual([]);
   expect(result[1]).toEqual(original);
   expect(pageErrors).toEqual([]);
 });
@@ -275,3 +276,172 @@ for (const noLocks of [false, true]) {
     expect(pageErrors).toEqual([]);
   });
 }
+
+// Exercise the real window listener. Only the IPC transport is simulated.
+type ApiReply = { status: number; body: { notes: { id: string; markdown: string }[] } };
+async function installLocalNotesRequest(page: Page) {
+  await page.addInitScript(() => {
+    const host = window as Window & { __TAURI_INTERNALS__?: unknown; requestTestNotes?: () => Promise<unknown> };
+    let send: ((event: unknown) => void) | undefined;
+    let reply: (result: unknown) => void;
+    const wire = {
+      transformCallback: (fn: unknown) => fn,
+      invoke: async (name: string, args: { event: string; handler: (e: unknown) => void }) => {
+        if (name === 'load_studio_suite_snapshot') return { entries: {} };
+        if (name === 'save_studio_suite_snapshot') return { written: 0 };
+        if (name === 'plugin:event|listen' && args.event === 'folio://local-api-request') {
+          send = args.handler;
+          delete host.__TAURI_INTERNALS__;
+          return 1;
+        }
+        if (name === 'resolve_local_api_request') {
+          delete host.__TAURI_INTERNALS__;
+          reply(args);
+          return true;
+        }
+        return null;
+      },
+    };
+    host.__TAURI_INTERNALS__ = wire;
+    host.requestTestNotes = () => new Promise((resolve, reject) => {
+      reply = resolve;
+      if (!send) return reject(new Error('Local read handler was not installed.'));
+      host.__TAURI_INTERNALS__ = wire;
+      send({ payload: { id: 93, request: { kind: 'itemNotes', id: 'doc-fsrs' } } });
+    });
+  });
+}
+
+async function linkedNotes(page: Page) {
+  const result = await page.evaluate(() =>
+    (window as Window & { requestTestNotes: () => Promise<ApiReply> }).requestTestNotes());
+  expect(result.status).toBe(200);
+  return result.body.notes;
+}
+
+async function foreignNote(page: Page) {
+  await boot(page);
+  const text = 'An excerpt from a different library';
+  const accepted = await page.evaluate((text) => !window.dispatchEvent(new CustomEvent('folio:clip', {
+    detail: { sourceDocId: 'doc-fsrs', sourceLibraryId: 'peer-B', citekey: 'ye2022stochastic', text, page: 3, contentType: 'quote' },
+    cancelable: true,
+  })), text);
+  expect(accepted).toBe(true);
+  await expect.poll(() => page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('folio_clip_pending/')))).toEqual([]);
+  await select(page, text);
+  await page.locator('#cs-format').selectOption('obsidian');
+  await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('folio_clip_stack_v1')!).format)).toBe('obsidian');
+  await page.locator('[data-target="vault"]').click();
+  await expect(page.locator('#obs-md-textarea')).toHaveValue(/different library/);
+}
+
+test('a split save and a conflict copy keep foreign writing out of local API results', async ({ page, pageErrors }) => {
+  await foreignNote(page);
+  const peer = await page.context().newPage();
+  peer.on('pageerror', (err) => pageErrors.push(err.message));
+  await installLocalNotesRequest(peer);
+  await boot(peer);
+  expect(await linkedNotes(peer)).toEqual([]);
+  await runPaletteAction(peer, 'Open Split Studio');
+  await peer.locator('[data-pkind]').first().selectOption('note');
+  const editor = peer.locator('[data-nbody]').first();
+  await expect(editor).toHaveValue(/different library/);
+  await editor.fill((await editor.inputValue()) + '\nA private observation');
+  await peer.locator('[data-nsave]').first().click();
+  await expect.poll(async () => (await notes(peer))[0].body).toContain('private observation');
+  await expect(peer.locator('[data-nsave]').first()).toBeEnabled();
+  expect(await linkedNotes(peer)).toEqual([]);
+  await editor.fill((await editor.inputValue()) + '\nConflicting draft');
+  await page.reload();
+  await expect(page.locator('.qiqqa-statusbar')).toBeVisible();
+  await runPaletteAction(page, 'Open Split Studio');
+  await page.locator('[data-pkind]').first().selectOption('note');
+  const live = page.locator('[data-nbody]').first();
+  await expect(live).toHaveValue(/private observation/);
+  await live.fill((await live.inputValue()) + '\nNewer version');
+  await page.locator('[data-nsave]').first().click();
+  await expect.poll(async () => (await notes(peer))[0].body).toContain('Newer version');
+  await peer.locator('[data-nsave]').first().click();
+  await peer.locator('[data-ncopy]').first().click();
+  await expect.poll(async () => (await notes(peer)).length).toBe(2);
+  expect((await notes(peer))[0].body).toContain('Conflicting draft');
+  expect(await linkedNotes(peer)).toEqual([]);
+  await peer.reload();
+  await expect(peer.locator('.qiqqa-statusbar')).toBeVisible();
+  expect(await linkedNotes(peer)).toEqual([]);
+  expect(pageErrors).toEqual([]);
+});
+
+test('a recovered foreign Markdown draft cannot rebind quoted keys to the active library', async ({ page, pageErrors }) => {
+  await foreignNote(page);
+  const editor = page.locator('#obs-md-textarea');
+  const draft = (await editor.inputValue()) + '\nPrivate writing [[@ye2022stochastic]]';
+  await page.evaluate((key) => {
+    const set = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (name, value) {
+      if (name === key && value.includes('Private writing')) {
+        Storage.prototype.setItem = set;
+        throw new DOMException('Storage refusal', 'QuotaExceededError');
+      }
+      set.call(this, name, value);
+    };
+  }, key);
+  await editor.fill(draft);
+  await editor.blur();
+  await page.getByRole('button', { name: /Save as (a )?new note/i }).first().click();
+  await expect.poll(async () => (await notes(page)).length).toBe(2);
+  expect((await notes(page))[0].body).toBe(draft);
+  await expect(page.locator('#obs-live-preview')).toContainText('Private writing');
+  await expect(page.locator('#obs-live-preview [data-fks-open-doc]')).toHaveCount(0);
+  await installLocalNotesRequest(page);
+  await page.reload();
+  await expect(page.locator('.qiqqa-statusbar')).toBeVisible();
+  expect(await linkedNotes(page)).toEqual([]);
+  expect(pageErrors).toEqual([]);
+});
+
+test('a peer deletion disappears from the next itemNotes response without reload', async ({ page, pageErrors }) => {
+  await boot(page);
+  await send(page, 'A scoped local clip');
+  const original = (await notes(page))[0];
+  const peer = await page.context().newPage();
+  peer.on('pageerror', (err) => pageErrors.push(err.message));
+  await installLocalNotesRequest(peer);
+  await peer.addInitScript(() => window.addEventListener('storage', (e) => e.stopImmediatePropagation(), true));
+  await boot(peer);
+  expect((await linkedNotes(peer)).map((n) => n.id)).toEqual([original.id]);
+  await page.locator('#obs-new-zettel').click();
+  await page.locator(`[data-obs-select-note="${original.id}"]`).first().click();
+  await expect(page.locator('#obs-md-textarea')).toHaveValue(/A scoped local clip/);
+  await page.locator('#obs-delete-note').click();
+  await expect.poll(async () => (await notes(peer)).some((n) => n.id === original.id)).toBe(false);
+  expect(await linkedNotes(peer)).toEqual([]);
+  expect(pageErrors).toEqual([]);
+});
+
+test('unified restore requires a new preview after a peer changes only a note', async ({ page, pageErrors }) => {
+  await boot(page);
+  await send(page, 'Keep my saved excerpt');
+  const peer = await peerOf(page, pageErrors);
+  const entries = await peer.evaluate((k) => ({
+    [k]: localStorage.getItem(k)!, folio_clip_stack_v1: localStorage.getItem('folio_clip_stack_v1')!,
+  }), key);
+  const backup = { format: 'folio-studio-suites', version: 1, device_id: 'test', hlc: '', saved_at_ms: 1, entries };
+  await peer.keyboard.press('Control+Alt+b');
+  await peer.locator('#svm-restore-file').setInputFiles({
+    name: 'earlier.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(backup)),
+  });
+  await expect(peer.locator('#svm-restore-confirm')).toBeVisible();
+  const editor = page.locator('#obs-md-textarea');
+  const revised = (await editor.inputValue()) + '\nMy new paragraph';
+  await editor.fill(revised);
+  await editor.blur();
+  await expect.poll(async () => (await notes(peer))[0].body).toBe(revised);
+  expect(await peer.evaluate(() => localStorage.getItem('folio_clip_stack_v1'))).toBe(entries.folio_clip_stack_v1);
+  await peer.locator('#svm-restore-confirm').click();
+  await expect(peer.locator('#studio-vault-modal')).toContainText('Saved work changed while the confirmation was open');
+  await expect(peer.locator('#svm-restore-confirm')).toHaveCount(0);
+  await peer.reload();
+  expect((await notes(peer))[0].body).toBe(revised);
+  expect(pageErrors).toEqual([]);
+});

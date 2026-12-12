@@ -281,14 +281,25 @@ export function vaultNoteRecords(): NoteRecord[] {
  * Compare both original strings so equal-length edits cannot go undetected. */
 export function saveVaultNoteRecord(rec: {
   id: string; title: string; markdown: string; base?: { title: string; markdown: string };
+  displayed?: NoteRecord; unlinkedCopy?: boolean;
 }): NoteRecord {
   const st = loadSuiteState();
   let note = rec.id ? st.obsidian.notes.find((n) => n.id === rec.id) : undefined;
   if (!note) {
     if (rec.id && rec.base) throw new Error('This note was removed. Save your draft as a copy to keep it.');
     note = newVaultNote(rec.title, rec.markdown);
+    if (rec.unlinkedCopy) {
+      note.citationSource = 'snapshot';
+      note.capturedPapers = [];
+    }
     st.obsidian.notes.unshift(note);
   } else {
+    const prior = rec.displayed;
+    if (prior && (prior.doc_id !== note.frontmatter.docId || prior.source_kind !== note.citationSource ||
+        prior.source_library_id !== note.citationLibraryId ||
+        JSON.stringify(prior.captured_papers) !== JSON.stringify(note.capturedPapers))) {
+      throw new Error('The paper linked to this note changed. Save a copy to keep your draft.');
+    }
     const desired = { title: rec.title, markdown: rec.markdown };
     const merged = rec.base ? mergeDisplayedEdit(rec.base, desired, { title: note.title, markdown: note.body }) : desired;
     if (!merged) throw new Error('This note changed in another window. Review your draft or save a copy.');

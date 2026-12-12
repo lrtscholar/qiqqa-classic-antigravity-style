@@ -196,7 +196,7 @@ export function isSyncableSuiteKey(key: string): boolean {
 }
 
 /** Only local restore and rollback may use the original unredacted bytes. */
-function rawSuiteEntries(store: KeyValueStore): Entries {
+export function rawSuiteEntries(store: KeyValueStore): Entries {
   const keys: string[] = [];
   for (let i = 0; i < store.length; i++) {
     const k = store.key(i);

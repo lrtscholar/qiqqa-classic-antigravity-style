@@ -607,12 +607,19 @@ const TARGETS: ClipTarget[] = [
   },
 ];
 
+function canFollowClip(clip: Clip) {
+  if (!clip.sourceDocId || clip.sourceLibraryId !== state.activeLibraryId) return false;
+  const records = state.docs.filter((doc) => doc.id === clip.sourceDocId);
+  return records.length === 1 && (!clip.citekey || records[0].citekey.toLowerCase() === clip.citekey.toLowerCase());
+}
+
 function clipCtx(): ClipStackCtx {
   return {
     onToast: setToast,
-    onJump: (docId, page, libraryId, pdfId, link) => {
+    onJump: (clip) => {
+      const { sourceDocId: docId, page, sourceLibraryId: libraryId, sourcePdfId: pdfId, provenanceUrl: link } = clip;
       const records = state.docs.filter((doc) => doc.id === docId);
-      if (!libraryId || libraryId !== state.activeLibraryId || records.length !== 1) {
+      if (!docId || !libraryId || !canFollowClip(clip)) {
         return setToast('Open the source library or recapture the passage to follow this link.');
       }
       if (!pdfSourceAvailable(records[0], { pdfId, page: page ?? undefined })) return setToast(UNAVAILABLE_PDF);
@@ -632,7 +639,7 @@ function clipCtx(): ClipStackCtx {
       cursorListeners.add(cb);
       return () => cursorListeners.delete(cb);
     },
-    hasDoc: (docId) => state.docs.some((d) => d.id === docId),
+    canJump: canFollowClip,
     targets: TARGETS,
   };
 }

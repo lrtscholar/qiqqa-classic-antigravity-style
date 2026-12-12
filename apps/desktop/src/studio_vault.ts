@@ -22,7 +22,7 @@ import {
 import { escapeHtml, openStudioModal } from './ui_modal';
 import { onLocalStoreChange, reportLocalStoreProblem } from './local_store';
 import { SuiteVaultSync, waitForVaultWrites, type HydrationState } from './studio_vault_sync';
-import { clipboardRevision, invalidateSuiteBackups, renderSuiteBackups, staleConfirmation } from './studio_vault_backups';
+import { invalidateSuiteBackups, renderSuiteBackups, restoreConflict, restorePreview } from './studio_vault_backups';
 
 export type VaultSyncPhase = 'browser-local' | 'idle' | 'dirty' | 'saving' | 'saved' | 'error';
 
@@ -321,7 +321,7 @@ export async function parseUnifiedBackupText(
 export function openStudioVaultDialog(ctx: UnifiedBackupCtx) {
   if (document.getElementById('studio-vault-modal')) return;
   let pendingRestore: StudioSuitesBundle | null = null;
-  let pendingClipboard = '';
+  let pendingSuites: ReturnType<typeof restorePreview>;
   let plan: LibraryRestorePlan | undefined;
   let recover: LibraryRestorePlan | undefined;
   let restoring = false;
@@ -426,6 +426,7 @@ export function openStudioVaultDialog(ctx: UnifiedBackupCtx) {
         if (!f) return;
         const turn = ++selection;
         pendingRestore = null;
+        pendingSuites = restorePreview();
         plan = recover = undefined;
         try {
           const { bundle, library, errors } = await parseUnifiedBackupText(await f.text());
@@ -447,7 +448,6 @@ export function openStudioVaultDialog(ctx: UnifiedBackupCtx) {
             }
           }
           pendingRestore = bundle ?? null;
-          pendingClipboard = clipboardRevision();
         } catch (error) {
           if (turn !== selection || !body.isConnected) return;
           restoreErrors = [`Cannot read this backup. ${String(error)}`];
@@ -457,6 +457,7 @@ export function openStudioVaultDialog(ctx: UnifiedBackupCtx) {
       body.querySelector('#svm-restore-cancel')?.addEventListener('click', () => {
         selection++;
         pendingRestore = null;
+        pendingSuites = undefined;
         plan = recover = undefined;
         restoreErrors = [];
         handle.rerender();
@@ -465,14 +466,15 @@ export function openStudioVaultDialog(ctx: UnifiedBackupCtx) {
         if (!pendingRestore || restoring) return;
         restoring = true;
         for (const control of handle.root.querySelectorAll<HTMLInputElement | HTMLButtonElement>('button, input')) control.disabled = true;
-        const outcome = pendingClipboard !== clipboardRevision()
-          ? { ok: false as const, message: staleConfirmation }
+        const conflict = restoreConflict(pendingSuites);
+        const outcome = conflict
+          ? { ok: false as const, message: conflict }
           : await restoreUnifiedBackup(pendingRestore, target);
         if (!outcome.ok) {
           restoring = false;
           handle.root.querySelector<HTMLButtonElement>('[data-close-modal]')!.disabled = false;
           restoreErrors = [outcome.message];
-          if (outcome.message !== staleConfirmation && recover && target !== recover) plan = undefined;
+          if (!conflict && recover && target !== recover) plan = undefined;
           else pendingRestore = null;
           ctx.onToast(outcome.message);
           handle.rerender();
