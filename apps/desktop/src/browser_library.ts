@@ -8,14 +8,17 @@ import { shell } from './app_shell';
 import { isTauriRuntime, type DocRecord } from './bridge';
 import {
   browserStorageAvailable,
+  changedStoredDocs,
+  hasStoredChanges,
   loadStoredDocs,
+  mergeBrowserUpdate,
   mergeRestoredDocs,
   purgeStoredTrash,
   requestPersistentStorage,
   setStoredTrashState,
   saveStoredDocs,
   idsDeletedByThisTab,
-  toStoredDoc,
+  storedVersion,
 } from './browser_library_store';
 import { SEED_DOCUMENTS } from './data';
 import { browserTrashDocs, setBrowserTrash, takeFromBrowserTrash } from './library_trash';
@@ -24,12 +27,11 @@ const SEED_IDS = new Set(SEED_DOCUMENTS.map((d) => d.id));
 const CHECK_EVERY_MS = 5000;
 
 let restored = false;
-let lastFingerprint = '';
 let saving: Promise<void> | null = null;
 let lastErrorAt = 0;
 let askedPersist = false;
-/** Ids this tab has loaded or saved; only these can be deleted by a save from this tab. */
-let knownIds = new Set<string>();
+/** Versions actually read or committed by this tab. A pending edit never advances its baseline. */
+let baseline = new Map<string, string>();
 const channel: BroadcastChannel | null = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel(catalogKey('folio-browser-library')) : null;
 
 export type BrowserLibraryStatus = 'desktop' | 'unavailable' | 'loading' | 'ready' | 'failed';
@@ -44,17 +46,9 @@ export function userDocs(docs: DocRecord[] = state.docs): DocRecord[] {
   return docs.filter((d) => !SEED_IDS.has(d.id));
 }
 
-function fingerprintOf(docs: DocRecord[]): string {
-  return JSON.stringify(docs.map((d) => toStoredDoc(d, false)));
-}
-
 /** What this browser keeps: the user's records plus the ones in the trash (until deleted for good). */
 function persistedDocs(): DocRecord[] {
   return [...userDocs(), ...userDocs(browserTrashDocs())];
-}
-
-function fingerprint(): string {
-  return fingerprintOf(persistedDocs());
 }
 
 /** Splits stored records into live ones and trashed ones (the trash keeps the latter). */
@@ -74,13 +68,10 @@ export async function startBrowserLibrary(): Promise<void> {
     const { docs, skipped } = await loadStoredDocs();
     state.docs = mergeRestoredDocs(state.docs, splitTrashed(docs as DocRecord[]));
     if (!state.selectedDocId && state.docs.length) state.selectedDocId = state.docs[0].id;
-    // Only what the browser actually holds counts as saved: a file dropped while the library was
-    // still loading is in state.docs but not stored, so the fingerprint must not include it.
-    const storedIds = new Set(docs.map((d) => d.id));
-    knownIds = storedIds;
+    // Files dropped while the library was loading are still pending, even if their IDs are in memory.
+    baseline = new Map(userDocs(docs).map((doc) => [doc.id, storedVersion(doc)]));
     restored = true;
     status = 'ready';
-    lastFingerprint = fingerprintOf(persistedDocs().filter((d) => storedIds.has(d.id)));
     saveBrowserLibraryIfChanged();
     if (docs.length || skipped) {
       setToast(
@@ -113,42 +104,70 @@ export async function startBrowserLibrary(): Promise<void> {
     state.libraries = catalogLibraries();
     shell.renderApp();
   });
-  // Another tab saved: take in the records it added and drop the ones it deleted.
+  // Another tab saved. Read its committed rows and keep this tab's own edits pending.
   channel?.addEventListener('message', (ev: MessageEvent<{ deleted?: string[] }>) => {
     void refreshFromOtherTab(Array.isArray(ev.data?.deleted) ? ev.data.deleted : []);
   });
 }
 
-async function refreshFromOtherTab(deleted: string[]): Promise<void> {
-  try {
-    const { docs } = await loadStoredDocs();
-    const hadUnsaved = fingerprint() !== lastFingerprint;
-    const gone = new Set(deleted);
-    const merged = mergeRestoredDocs(state.docs.filter((d) => !gone.has(d.id)), splitTrashed(docs as DocRecord[]));
-    // A record the other tab moved to the trash leaves this tab's live list too.
-    const trashed = new Set(browserTrashDocs().map((d) => d.id));
-    const next = merged.filter((d) => typeof d.trashed_at_ms !== 'number' && !trashed.has(d.id));
+/** Keep a draft tag and the search cursor on their original control, never on a different paper. */
+function redrawBrowserCatalog(): void {
+  const input = document.activeElement;
+  const control = input instanceof HTMLInputElement &&
+    input.matches('#lc-quick-search, #zl-tag-filter, #zl-add-tag, #dm-tag-input, [data-rp-search]') ? input : null;
+  const selection = control && [control.selectionStart, control.selectionEnd] as const;
+  shell.renderWorkspace();
+  if (!control || !selection) return;
+  const next = control.id ? document.getElementById(control.id) : document.querySelector('[data-rp-search]');
+  if (!(next instanceof HTMLInputElement) || next.dataset.catalogDoc !== control.dataset.catalogDoc) return;
+  next.value = control.value;
+  next.focus({ preventScroll: true });
+  if (selection[0] !== null && selection[1] !== null) {
+    next.setSelectionRange(selection[0], selection[1], control.selectionDirection ?? undefined);
+  }
+}
+
+function refreshFromOtherTab(deleted: string[]): Promise<void> {
+  // Share the write queue so an older read can never replace a newer acknowledged save.
+  if (saving) return saving.then(() => refreshFromOtherTab(deleted));
+  const run = loadStoredDocs().then(({ docs, skipped }) => {
+    // Property fields commit on change. Let their binding run before replacing the catalog.
+    const input = document.activeElement;
+    if ((input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement) &&
+      input.id.startsWith('dm-') && input.id !== 'dm-tag-input' && input.value !== input.defaultValue) {
+      input.addEventListener('blur', () => void refreshFromOtherTab(deleted), { once: true });
+      return;
+    }
+    const trash = browserTrashDocs();
+    const merged = mergeBrowserUpdate(
+      [...state.docs, ...trash], userDocs(docs), baseline, new Set(deleted), skipped === 0,
+    );
+    const next = merged.docs.filter((d) => typeof d.trashed_at_ms !== 'number');
+    const nextTrash = merged.docs.filter((d) => typeof d.trashed_at_ms === 'number');
     // Preserve the active catalog's identity on a notification with no changes.
     // A removal and addition can balance out, so length alone is insufficient.
     const changed = next.length !== state.docs.length || next.some((doc, i) => doc !== state.docs[i]);
+    const trashChanged = nextTrash.length !== trash.length || nextTrash.some((doc, i) => doc !== trash[i]);
     if (changed) state.docs = next;
-    for (const d of docs) knownIds.add(d.id);
-    for (const id of gone) knownIds.delete(id);
-    // Keep unsaved edits of this tab pending; otherwise the merged list is what the browser holds.
-    if (!hadUnsaved) lastFingerprint = fingerprint();
-    if (changed || gone.size) shell.renderApp();
-  } catch (err) {
+    if (trashChanged) setBrowserTrash(nextTrash);
+    baseline = merged.baseline;
+    if (changed || trashChanged) redrawBrowserCatalog();
+  }).catch((err: unknown) => {
     // This tab's own records still save; only the other tab's changes are not shown yet.
     setToast(
       `Another tab changed your library, but this tab could not load the change (${err instanceof Error ? err.message : String(err)}). Reload to see it; nothing was lost.`
     );
-  }
+  }).finally(() => {
+    saving = null;
+  });
+  saving = run;
+  return run;
 }
 
 /** Saves when the records differ from the last save (cheap enough to call after any change). */
 export function saveBrowserLibraryIfChanged(): void {
   if (!restored) return;
-  if (saving || fingerprint() === lastFingerprint) return; // a running save re-checks on the next tick
+  if (saving || !hasStoredChanges(persistedDocs(), baseline)) return;
   void saveBrowserLibraryNow();
 }
 
@@ -167,9 +186,9 @@ export async function openBrowserCatalog(id: string): Promise<void> {
     setToast(`Cannot switch libraries because ${notSavedReason()}.`);
     return;
   }
-  if (fingerprint() !== lastFingerprint) {
+  if (hasStoredChanges(persistedDocs(), baseline)) {
     const status = await saveBrowserLibraryNow();
-    if (!status.saved || fingerprint() !== lastFingerprint) {
+    if (!status.saved || hasStoredChanges(persistedDocs(), baseline)) {
       setToast('The library has unsaved changes. Save them before switching.');
       return;
     }
@@ -197,8 +216,11 @@ export function setBrowserLibraryTrash(ids: readonly string[], deletedAtMs: numb
   const candidates = source.filter((doc) => requested.has(doc.id));
   const stored = restored ? candidates.filter((doc) => !SEED_IDS.has(doc.id)) : [];
   const sessionOnly = candidates.filter((doc) => !restored || SEED_IDS.has(doc.id));
+  // Moving a row reads its latest stored metadata. Flush a pending edit first or retain it on conflict.
+  if (changedStoredDocs(stored, baseline).length) {
+    return saveBrowserLibraryNow().then((result) => result.saved ? setBrowserLibraryTrash(ids, deletedAtMs) : result);
+  }
   const update = ({ changedDocs, purged }: { changedDocs: DocRecord[]; purged: string[] }): BrowserTrashStateResult => {
-    const unchanged = fingerprint() === lastFingerprint;
     const session = sessionOnly.map(({ trashed_at_ms: prior, ...doc }) =>
       deletedAtMs === null ? doc : { ...doc, trashed_at_ms: prior ?? deletedAtMs });
     const updated = [...changedDocs, ...session];
@@ -207,9 +229,8 @@ export function setBrowserLibraryTrash(ids: readonly string[], deletedAtMs: numb
     state.docs = state.docs.filter((doc) => !gone.has(doc.id));
     if (deletedAtMs === null) state.docs = [...updated, ...state.docs];
     else setBrowserTrash([...updated, ...browserTrashDocs()]);
-    for (const doc of changedDocs) knownIds.add(doc.id);
-    for (const id of purged) knownIds.delete(id);
-    if (unchanged) lastFingerprint = fingerprint();
+    for (const doc of changedDocs) baseline.set(doc.id, storedVersion(doc));
+    for (const id of purged) baseline.delete(id);
     if (changedDocs.length) channel?.postMessage({ deleted: [] });
     return { saved: true, count: updated.length, purged: purged.length };
   };
@@ -243,10 +264,8 @@ export function purgeBrowserLibraryTrash(ids: readonly string[]): Promise<Browse
   const run = purgeStoredTrash(purged)
     .then(
       (): BrowserPurgeResult => {
-        const unchanged = fingerprint() === lastFingerprint;
         takeFromBrowserTrash(purged);
-        for (const id of purged) knownIds.delete(id);
-        if (unchanged) lastFingerprint = fingerprint();
+        for (const id of purged) baseline.delete(id);
         channel?.postMessage({ deleted: purged });
         return { saved: true, ids: purged };
       },
@@ -269,26 +288,31 @@ export function saveBrowserLibraryNow(): Promise<BrowserSaveResult> {
   if (saving) return saving.then(() => saveBrowserLibraryNow());
   const docs = persistedDocs();
   const current = new Set(docs.map((d) => d.id));
-  const deleted = idsDeletedByThisTab(knownIds, current);
-  const snapshot = fingerprint();
-  const run: Promise<BrowserSaveResult> = saveStoredDocs(docs, deleted)
+  const deleted = idsDeletedByThisTab(baseline.keys(), current);
+  const pending = changedStoredDocs(docs, baseline);
+  const run: Promise<BrowserSaveResult> = saveStoredDocs(pending, deleted, browserCatalogId, baseline)
     .then(async ({ written, purged }): Promise<BrowserSaveResult> => {
-      // Edits made while saving leave the fingerprint stale, so the next check saves them.
-      const unchanged = fingerprint() === snapshot;
+      // Acknowledge the snapshot, never a newer edit made while IndexedDB was writing it.
+      const pdfs = new Set(written);
+      const retired = new Set(purged);
+      const live = new Map(written.length ? persistedDocs().map((d) => [d.id, d] as const) : []);
+      for (const doc of pending) {
+        if (retired.has(doc.id)) continue;
+        if (pdfs.has(doc.id)) {
+          doc.browserStoredPdf = true;
+          const currentDoc = live.get(doc.id);
+          if (currentDoc && currentDoc.localPdfBytes === doc.localPdfBytes) currentDoc.browserStoredPdf = true;
+        }
+        baseline.set(doc.id, storedVersion(doc));
+      }
+      for (const id of deleted) baseline.delete(id);
       if (purged.length) {
-        const retired = new Set(purged);
         takeFromBrowserTrash(purged);
         state.docs = state.docs.filter((d) => !retired.has(d.id));
-        for (const id of purged) current.delete(id);
+        for (const id of purged) baseline.delete(id);
         shell.renderApp();
       }
-      for (const id of written) {
-        const d = state.docs.find((x) => x.id === id);
-        if (d) d.browserStoredPdf = true;
-      }
-      lastFingerprint = unchanged ? fingerprint() : snapshot;
-      knownIds = current;
-      channel?.postMessage({ deleted });
+      if (pending.length || deleted.length || purged.length) channel?.postMessage({ deleted: [...deleted, ...purged] });
       if (written.length && !askedPersist) {
         askedPersist = true;
         const kept = await requestPersistentStorage();
