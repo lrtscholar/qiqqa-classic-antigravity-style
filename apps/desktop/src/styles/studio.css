@@ -1727,6 +1727,7 @@ body,
 /* IronCalc Spreadsheet Grid */
 .sheet-formula-bar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   padding: 5px 10px;
@@ -1746,7 +1747,20 @@ body,
   border-radius: 3px;
 }
 
+.sheet-formula-bar select {
+  min-height: 28px;
+  max-width: 7.5em;
+  color: var(--ink-primary);
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+}
+
 .sheet-fx-input {
+  min-width: 3em;
+  min-height: 28px;
+  max-height: 12em;
+  resize: vertical;
   flex: 1;
   border: 1px solid var(--border-hairline);
   border-radius: 4px;

@@ -43,3 +43,16 @@ test('evaluateWorkbookFallback computes SUM, AVERAGE, MIN, MAX, COUNT and COUNTA
   );
   assert.equal(wb.sheets[0].cells[4].display, '', 'the input workbook is not mutated');
 });
+
+test('quoted formulas, line breaks and digit strings remain text in numeric ranges', () => {
+  const literal = (row: number, input: string) => ({ ...cell(row, 1, input), literal: true });
+  const book = { title: 'Test', sheets: [{ name: 'Data', rows: 6, cols: 3, cells: [
+    literal(1, '=SUM(A2:A3)'), literal(2, '0012'), cell(3, 1, '3'), literal(4, 'line 1\n=SUM(A3:A3)'),
+    cell(1, 2, '=SUM(A1:A4)'), cell(2, 2, '=COUNT(A1:A4)'), cell(3, 2, '=COUNTA(A1:A4)'),
+  ] }] };
+  const result = evaluateWorkbookFallback(evaluateWorkbookFallback(book));
+  assert.deepEqual(result.sheets[0].cells.map((c) => c.display),
+    ['=SUM(A2:A3)', '0012', '3', 'line 1\n=SUM(A3:A3)', '3', '1', '4']);
+  assert.equal(result.sheets[0].cells[0].literal, true);
+  assert.equal(book.sheets[0].cells[0].display, '');
+});

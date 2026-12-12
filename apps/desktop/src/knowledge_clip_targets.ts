@@ -10,6 +10,7 @@ import type { VaultNote } from './knowledge_types';
 import { noteSourceUrl } from './reader_clip_events';
 import { capturedNoteMarkdown, literaturePrefix } from './literature_source';
 import { sliceCaptures, type TextRange } from './writing_ranges';
+import { appendMemoSources } from './knowledge_memo_sources';
 import { todayIsoDate, uid } from './knowledge_util';
 
 export interface ClipPaperRef {
@@ -162,11 +163,16 @@ export function listNotionRowTargets(): NotionRowTarget[] {
  * Appends the clips to a row's memo (its page body). `rowId` null adds a new row titled `newTitle`.
  * Returns the confirmed row title. A lost row, database or save returns null.
  */
-export function appendClipsToNotionRow(dbId: string, rowId: string | null, markdown: string, newTitle: string) {
-  return transfer(() => stageRowClips(dbId, rowId, markdown, newTitle));
+export function appendClipsToNotionRow(
+  dbId: string, rowId: string | null, markdown: string, newTitle: string,
+  sources: ClipPaperRef[] = [], verify?: VerifyClips,
+) {
+  return transfer(() => stageRowClips(dbId, rowId, markdown, newTitle, sources), false, verify);
 }
 
-function stageRowClips(dbId: string, rowId: string | null, markdown: string, newTitle: string) {
+function stageRowClips(
+  dbId: string, rowId: string | null, markdown: string, newTitle: string, sources: ClipPaperRef[],
+) {
   const state = loadSuiteState();
   const matches = state.notion.databases.filter((d) => d.id === dbId);
   if (matches.length !== 1) return null;
@@ -180,6 +186,7 @@ function stageRowClips(dbId: string, rowId: string | null, markdown: string, new
     db.rows.unshift(row);
   }
   if (typeof row.notesMd !== 'string') return null;
+  appendMemoSources(row, sources);
   row.notesMd += row.notesMd ? `\n\n${block}` : block;
   state.notion.activeDbId = db.id;
   return String(row.cells.title ?? '') || 'Untitled row';

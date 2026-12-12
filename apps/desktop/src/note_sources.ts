@@ -53,7 +53,11 @@ export function notePaperIndex(docs: DocRecord[], libraryId?: string) {
       if (!match || !libraryId || note?.citationLibraryId !== libraryId) return;
       const owners = new URLSearchParams(match[2]).getAll('library');
       if (owners.length !== 1 || owners[0] !== libraryId) return;
-      try { return byId(decodeURIComponent(match[1])); } catch { return; }
+      try {
+        const id = decodeURIComponent(match[1]);
+        if (note.capturedPapers && !note.capturedPapers.some((p) => p.docId === id)) return;
+        return byId(id);
+      } catch { return; }
     }
     const fm = note?.frontmatter;
     const key = keyOf(target ?? fm?.citekey ?? '');

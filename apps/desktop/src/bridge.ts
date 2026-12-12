@@ -328,6 +328,8 @@ export interface ExpeditionDto {
 }
 
 export interface SpreadsheetCellDto {
+  /** Exact evidence text, even when it starts with an equals sign. */
+  literal?: boolean;
   row: number;
   col: number;
   input: string;

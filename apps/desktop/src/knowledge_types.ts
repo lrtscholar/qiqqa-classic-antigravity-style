@@ -198,6 +198,8 @@ export interface DbRowRecord {
   id: string;
   cells: Record<string, DbCellValue>;
   notesMd: string;
+  /** Empty for mixed or unverified clips. Undefined on ordinary rows. */
+  memoPapers?: VaultNote['capturedPapers'];
   checklist: DbChecklistItem[];
   createdAt: string;
 }

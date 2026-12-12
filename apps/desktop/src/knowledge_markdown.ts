@@ -68,6 +68,9 @@ function renderInlineAcademicMarkdown(
     (_m, literal: string, doubleCode: string, code: string, label: string, url: string, math: string, entity: string) => {
       if (literal || entity) return putToken(escapeHtml(literal || entityText(entity)));
       if (code || doubleCode) return putToken(`<code class="is-5d465b2">${escapeHtml(doubleCode || code)}</code>`);
+      if (url && scope.note?.capturedPapers !== undefined && !scope.index?.resolve(scope.note, '@' + url)) {
+        return putToken(escapeHtml(sourceLabel(label)));
+      }
       if (url) return putToken(html`<a class="fks-citekey-link folio-prov-link" href="#"
         data-folio-prov="${url}" data-folio-owner="${noteLibraryId ?? ''}" title="Open the source at this location">${sourceLabel(label)}</a>`.toString());
       return putToken(renderKatexSafe(math, false));

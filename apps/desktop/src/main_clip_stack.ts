@@ -492,7 +492,9 @@ function chooseNotionRow(clips: Clip[], formatted: string): void {
           result.textContent = 'Saving the memo…';
           let row: string | null;
           try {
-            row = await k.appendClipsToNotionRow(db.dbId, rowId, formatted, title);
+            const { papers, owned, verify } = clipSources(clips);
+            row = await k.appendClipsToNotionRow(db.dbId, rowId, formatted, title,
+              owned.every(Boolean) ? papers : [], verify);
           } catch {
             result.textContent = 'Could not confirm the save. Check the board before retrying.';
             setToast(result.textContent);
@@ -593,7 +595,7 @@ const TARGETS: ClipTarget[] = [
     id: 'calc',
     label: '▦ Sheet rows',
     title: 'Open as a new sheet: Paper, Citekey, Page, Excerpt, Note, Type, Tags',
-    run: (clips) => shell.sendMatrixToIronCalcTab(`Clips ${new Date().toISOString().slice(0, 10)}`, clipsToRows(clips)),
+    run: (clips) => shell.sendMatrixToIronCalcTab(`Clips ${new Date().toISOString().slice(0, 10)}`, clipsToRows(clips), true),
   },
   {
     id: 'anki',

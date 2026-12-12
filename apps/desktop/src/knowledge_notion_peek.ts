@@ -5,6 +5,7 @@ import {
   bindKnowledgeField, hasPendingBoardEdit, loadSuiteState, refreshActiveMountUnlessEditing,
   persistSuiteView, refreshAfterEntry, saveSuiteState, withKnowledgeWrite,
 } from './knowledge_state';
+import { memoSources } from './knowledge_memo_sources';
 import { openAddPropertyModal } from './knowledge_notion_props';
 import { additionForms } from './knowledge_insert_drafts';
 import type {
@@ -154,9 +155,12 @@ export function wireNotionPeekDrawer({
 function promoteBoardRow(dbId: string, rowId: string): string | null {
   if (hasPendingBoardEdit(dbId, rowId)) return null;
   const state = loadSuiteState();
-  const db = state.notion.databases.find((item) => item.id === dbId);
-  const peekRow = db?.rows.find((item) => item.id === rowId);
-  if (!db || !peekRow) return null;
+  const dbs = state.notion.databases.filter((item) => item.id === dbId);
+  if (dbs.length !== 1) return null;
+  const db = dbs[0];
+  const rows = db.rows.filter((item) => item.id === rowId);
+  if (rows.length !== 1) return null;
+  const peekRow = rows[0];
   const rowTitle = String(peekRow.cells.title ?? 'Database Record');
   const propsBullets = db.properties
     .map((p) => {
@@ -167,6 +171,7 @@ function promoteBoardRow(dbId: string, rowId: string): string | null {
   const chkMd = peekRow.checklist.map((c) => `- [${c.done ? 'x' : ' '}] ${c.text}`).join('\n');
   const note: VaultNote = {
     id: uid('dbnote'),
+    ...memoSources(peekRow),
     title: `${db.name} — ${rowTitle.slice(0, 42)}`,
     folder: '20 Permanent Zettels',
     pinned: false,
