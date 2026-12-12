@@ -313,7 +313,18 @@
   gap: 6px 12px;
   align-items: center;
 }
+.cs-edit-note {
+  min-width: 0;
+  max-width: 100%;
+  resize: vertical;
+  font: inherit;
+  color: var(--q-text);
+  background: var(--q-surface);
+}
+.cs-card .cs-note { white-space: pre-wrap; overflow-wrap: anywhere; }
 .cs-edit-row label {
+  min-width: 0;
+  max-width: 100%;
   display: inline-flex;
   gap: 4px;
   align-items: center;

@@ -4,6 +4,8 @@
 // content type). The stack keeps clips in collection order so a researcher can gather 5, 10 or 30
 // passages across papers and paste them all at once in one of the formats below.
 
+import { clipLocator, compatibleCapture, imageOrNull } from './clip_stack_capture';
+export { imageOrNull, MAX_IMAGE_CHARS } from './clip_stack_capture';
 import { formatInTextAuthors, formatReferenceAuthors, parseAuthors, toSentenceCase } from './citation_format';
 
 export type ClipContentType = 'text' | 'quote' | 'citation' | 'equation' | 'table' | 'image';
@@ -37,7 +39,7 @@ export interface FolioClipDetail {
   tableRows?: string[][];
   /** Short note shown under the clip (e.g. the comment on an annotation). */
   note?: string;
-  /** Deep link back to the source, e.g. folio://doc/<id>?page=N (kept for the sender's own use). */
+  /** Deep link back to the source, e.g. folio://doc/<id>?page=N (validated before a reader jump). */
   provenanceUrl?: string;
   origin?: string;
   /** ISO time the excerpt was made. */
@@ -63,6 +65,7 @@ export interface Clip {
   title: string;
   venue: string;
   page: number | null;
+  provenanceUrl?: string;
   /** Last page when merged clips span several pages. */
   pageEnd: number | null;
   highlightColor: string | null;
@@ -121,12 +124,6 @@ export interface ClipStackState {
 }
 
 export const MAX_CLIPS = 500;
-/** Snapshots above this size are not stored (localStorage is shared by every suite). */
-export const MAX_IMAGE_CHARS = 400_000;
-
-export function imageOrNull(v: unknown): string | null {
-  return typeof v === 'string' && /^data:image\/(png|jpeg|webp);base64,/.test(v) && v.length <= MAX_IMAGE_CHARS ? v : null;
-}
 
 export function createClipStackState(): ClipStackState {
   return {
@@ -177,6 +174,9 @@ export function parseClipStackState(v: unknown): ClipStackState | null {
       title: str(c.title),
       venue: str(c.venue),
       page: numOrNull(c.page),
+      provenanceUrl: clipLocator(c.provenanceUrl, {
+        sourceDocId: str(c.sourceDocId), page: numOrNull(c.page), sourceLibraryId: str(c.sourceLibraryId), sourcePdfId: str(c.sourcePdfId),
+      }),
       pageEnd: numOrNull(c.pageEnd),
       highlightColor: typeof c.highlightColor === 'string' ? c.highlightColor : null,
       imageDataUrl: imageOrNull(c.imageDataUrl),
@@ -228,17 +228,6 @@ function dedupeKey(source: ClipInput, text = source.text): string {
   return JSON.stringify([source.sourceLibraryId, source.sourceDocId, text.replace(/\s+/g, ' ').trim().toLowerCase()]);
 }
 
-// Filling missing details is safe. Distinct annotations, pages and image
-// crops on the same passage are independent evidence, even with dedupe on.
-function compatibleCapture(clip: Clip, input: ClipInput): boolean {
-  if (clip.note && input.note && clip.note !== input.note) return false;
-  if (clip.imageDataUrl && input.imageDataUrl && clip.imageDataUrl !== input.imageDataUrl) return false;
-  if (clip.page != null && input.page != null) {
-    if (clip.page !== input.page || (clip.pageEnd ?? clip.page) !== (input.pageEnd ?? input.page)) return false;
-  }
-  return true;
-}
-
 export interface AddClipResult {
   state: ClipStackState;
   clip: Clip | null;
@@ -272,6 +261,7 @@ export function addClip(state: ClipStackState, input: ClipInput, now: number, id
         venue: twin.venue || input.venue || '',
         page: twin.page ?? input.page ?? null,
         pageEnd: twin.page != null ? twin.pageEnd : input.pageEnd ?? null,
+        provenanceUrl: twin.provenanceUrl ?? clipLocator(input.provenanceUrl, input),
         highlightColor: twin.highlightColor ?? input.highlightColor ?? null,
         imageDataUrl: twin.imageDataUrl ?? imageOrNull(input.imageDataUrl),
         contentType: twin.contentType === 'text' && type !== 'text' ? type : twin.contentType,
@@ -297,6 +287,7 @@ export function addClip(state: ClipStackState, input: ClipInput, now: number, id
     venue: input.venue ?? '',
     page: input.page ?? null,
     pageEnd: input.pageEnd ?? null,
+    provenanceUrl: clipLocator(input.provenanceUrl, input),
     highlightColor: input.highlightColor ?? null,
     imageDataUrl: imageOrNull(input.imageDataUrl),
     contentType: type,
@@ -412,6 +403,7 @@ function fillProvenance(into: Clip, from: Clip): Clip {
     venue: into.venue || from.venue,
     page: into.page ?? from.page,
     pageEnd: into.page != null ? into.pageEnd : from.pageEnd,
+    provenanceUrl: into.provenanceUrl ?? from.provenanceUrl,
     highlightColor: into.highlightColor ?? from.highlightColor,
     imageDataUrl: into.imageDataUrl ?? from.imageDataUrl,
     contentType: into.contentType === 'text' && from.contentType !== 'text' ? from.contentType : into.contentType,
@@ -447,8 +439,6 @@ function changedSince(cur: Clip, snap: Clip): boolean {
 export function revertClipChange(now: ClipStackState, change: ClipChange): RevertOutcome {
   const createdById = new Map(change.created.map((c) => [c.id, c]));
   const editedById = new Map(change.edited.map((e) => [e.before.id, e]));
-  const keysOf = (cs: Clip[], except?: string) =>
-    new Set(cs.filter((c) => c.id !== except).map((c) => dedupeKey(c)));
   let keptEditText = 0;
   let folded = 0;
   // A merge result the user changed since (pinned, noted, tagged or captured again) is kept
@@ -470,7 +460,9 @@ export function revertClipChange(now: ClipStackState, change: ClipChange): Rever
     // Keep the current text when the edited passage was captured again since (Skip duplicates
     // merged that capture into this clip), or when the old text now lives in another clip.
     const recaptured = (c.recaptures ?? 0) > (e.after.recaptures ?? 0);
-    const oldTextElsewhere = now.dedupe && keysOf(all, c.id).has(dedupeKey(c, e.before.text));
+    const key = dedupeKey(c, e.before.text);
+    const oldTextElsewhere = now.dedupe && all.some((other) =>
+      other.id !== c.id && dedupeKey(other) === key && compatibleCapture(other, e.before));
     const keep = recaptured || Boolean(oldTextElsewhere);
     if (keep && e.before.text !== e.after.text) keptEditText++;
     return revertEdit(c, e.before, e.after, keep);
@@ -613,6 +605,7 @@ export function mergeClips(state: ClipStackState, ids: string[], now: number, ne
     id: newId,
     text: parts.map((p) => p.text).join(joiner),
     note: parts.map((p) => p.note).filter(Boolean).join(' · '),
+    provenanceUrl: parts.every((p) => p.provenanceUrl === first.provenanceUrl) ? first.provenanceUrl : undefined,
     sourceDocId: samePaper ? first.sourceDocId : null,
     sourceLibraryId: samePaper ? first.sourceLibraryId : undefined,
     citekey: samePaper ? first.citekey : '',
@@ -639,6 +632,7 @@ export function mergeClips(state: ClipStackState, ids: string[], now: number, ne
 export interface ClipFilter {
   query?: string;
   docId?: string;
+  paperKey?: string;
   type?: ClipContentType | '';
   tag?: string;
   pinnedOnly?: boolean;
@@ -649,6 +643,7 @@ export function filterClips(clips: Clip[], f: ClipFilter): Clip[] {
   const terms = q ? q.split(/\s+/) : [];
   return clips.filter((c) => {
     if (f.docId && c.sourceDocId !== f.docId) return false;
+    if (f.paperKey && clipPaperKey(c) !== f.paperKey) return false;
     if (f.type && c.contentType !== f.type) return false;
     if (f.tag && !c.tags.includes(f.tag)) return false;
     if (f.pinnedOnly && !c.pinned) return false;
@@ -765,7 +760,7 @@ function chicagoShortNote(c: Clip): string {
 }
 
 function sourceKey(c: Clip): string {
-  return c.sourceDocId ?? c.citekey ?? '';
+  return clipPaperKey(c);
 }
 
 function hasSource(c: Clip): boolean {

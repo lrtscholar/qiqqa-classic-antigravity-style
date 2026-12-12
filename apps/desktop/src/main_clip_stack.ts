@@ -2,10 +2,14 @@
 // the FIFO paste queue and the Ctrl+Shift+C / Ctrl+Shift+V / Ctrl+Alt+V actions.
 
 import { shell } from './app_shell';
+import { clipLocator } from './clip_stack_capture';
+import { flashProvenanceRect } from './research_bus';
+import { parseProvenanceUrl } from './research_bus_core';
 import { saveWordDocToStorage, setToast, state } from './app_state';
 import type { DocRecord, WordBlockDto } from './bridge';
 import {
   clipsToRows,
+  clipPaperKey,
   collectionClips,
   formatClips,
   paperLabel,
@@ -272,7 +276,7 @@ function onClipEvent(e: Event): void {
   const d = (e as CustomEvent<ReaderClipDetail>).detail;
   if (!d || typeof d !== 'object') return;
   const type = clipTypeFromEvent(d.contentType);
-  if (d.imageDataUrl && !imageOrNull(d.imageDataUrl)) {
+  if ((type === 'image' || d.imageDataUrl !== undefined) && !imageOrNull(d.imageDataUrl)) {
     setToast('Clipboard Stack could not keep this image. Use a smaller PNG, JPEG or WebP crop.');
     return;
   }
@@ -289,6 +293,11 @@ function onClipEvent(e: Event): void {
   }
   const pageEnd = typeof d.pageEnd === 'number' && Number.isFinite(d.pageEnd) && page != null && d.pageEnd > page ? d.pageEnd : null;
   if (!text.trim() && type === 'image') text = `Snapshot${str(d.citekey) ? ` from @${str(d.citekey)}` : ''}${page != null ? `, p. ${page}` : ''}`;
+  const locator = clipLocator(d.provenanceUrl, { sourceDocId: docId, sourceLibraryId: prov.sourceLibraryId, page });
+  if (d.provenanceUrl !== undefined && !locator) {
+    setToast('Clipboard Stack could not verify the source link. Copy from the original page again.');
+    return;
+  }
   // Do not cancel the sender fallback unless the full clip is durably saved.
   const accepted = 'queued' === record(
     {
@@ -296,6 +305,7 @@ function onClipEvent(e: Event): void {
       text,
       contentType: type,
       sourceDocId: docId,
+      provenanceUrl: locator,
       citekey: str(d.citekey) ?? prov.citekey,
       authors: str(d.authors) ?? prov.authors,
       year: typeof d.year === 'number' ? d.year : prov.year,
@@ -378,7 +388,7 @@ function markdownToWordBlocks(md: string, format: string): WordBlockDto[] {
 function papersOf(clips: Clip[]) {
   const seen = new Map<string, { docId: string | null; citekey: string; title: string }>();
   for (const c of clips) {
-    const k = c.sourceDocId ?? (c.citekey ? `@${c.citekey}` : '');
+    const k = clipPaperKey(c);
     if (!k || seen.has(k)) continue;
     seen.set(k, { docId: c.sourceDocId, citekey: c.citekey, title: c.title });
   }
@@ -496,9 +506,12 @@ const TARGETS: ClipTarget[] = [
 function clipCtx(): ClipStackCtx {
   return {
     onToast: setToast,
-    onJump: (docId, page, owner) => {
+    onJump: (docId, page, owner, link) => {
       if (owner && owner !== state.activeLibraryId) return setToast('Open the source library to follow this clip.');
-      shell.openDocInReader(docId, page ?? undefined);
+      const locator = clipLocator(link, { sourceDocId: docId, sourceLibraryId: owner, page });
+      const location = locator ? parseProvenanceUrl(locator) : null;
+      shell.openDocInReader(docId, (location && location.page) || page || undefined);
+      if (location?.rect) flashProvenanceRect(location);
     },
     copy: async (text, success) => {
       const ok = await writeInternal(text);
