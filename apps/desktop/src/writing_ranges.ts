@@ -275,11 +275,23 @@ export function exportPassages(
 }
 
 export function portableMarkdown(body: string, ranges?: TextRange[]) {
-  return exportPassages(body, ranges, (text) => text, (text) =>
+  return exportPassages(body, ranges, (text) => text, (text) => {
     // Keep a simple email address intact. Escape every @ in a repeated
     // run together so a partial escape cannot look like a TeX command.
-    text.replace(/[\\`*_[\]{}<>$~#^|]|(?<![\p{L}\p{N}])@|@(?![\p{L}\p{N}.-]+(?:\s|$))/gu, (c) => '\\' + c)
-      .replace(/(^|\n)([ \t]*)([-+])(?=[ \t])/g, '$1$2\\$3'));
+    const escaped = text.replace(/[\\`*_[\]{}<>$~#^|]|(?<![\p{L}\p{N}])@|@(?![\p{L}\p{N}.-]+(?:\s|$))/gu, (c) => '\\' + c)
+      .replace(/(^|\n)([ \t]*)([-+])(?=[ \t])/g, '$1$2\\$3');
+    // Without saved ranges an opening mark in one clip could pair with a
+    // closing mark in another, hiding every real citation in between. Keep
+    // the generated outer pair and contractions readable. A trailing URL
+    // can swallow the outer closing mark, so encode both ends in that case.
+    const wrapped = escaped.startsWith('“') && escaped.endsWith('”') && !/\b(?:https?:\/\/|mailto:)/.test(escaped);
+    const word = /[\p{L}\p{N}]/u;
+    return escaped.replace(/[“”‘’«»「」『』"']/g, (mark, at) => {
+      if (wrapped && (at === 0 || at === escaped.length - 1)) return mark;
+      if ((mark === "'" || mark === '’') && word.test(escaped[at - 1] ?? '') && word.test(escaped[at + 1] ?? '')) return mark;
+      return '&#' + mark.charCodeAt(0) + ';';
+    });
+  });
 }
 
 type WordSnapshot = WritingOrigins & { text: string; selection?: { start: number; end: number } };

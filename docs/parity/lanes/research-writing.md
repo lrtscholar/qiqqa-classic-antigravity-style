@@ -203,3 +203,13 @@ The combined review of `27f2509` found two attribution problems. Both reproduced
 | Recovered project → Brief and Project guide | `research_brief.ts` and `research_guide.ts` give `research_brief_core.ts` the library identity used by Writing. A matching key and paper ID from a different library now require review. | `tests/unit/research_brief.test.ts` loads an accepted project with a foreign binding and checks that the unrelated local paper cannot enter a draft-only reference list. Guide and historical file checks use explicit library identities. |
 
 TypeScript and 245 serial Node 22 tests passed locally with zero skips. A separate sweep of 462 input variations covered direct insertions and plans, each with ranges and as portable Markdown. All 1,848 cases retained just the intended source. The browser regression in `e2e/research_writing.spec.ts` exercises the complete handoff with the same literal key and authored placeholder. Browser, production build and integrated checks belong to the integration runner. Existing drafts without recorded ranges cannot be distinguished safely from authored citations by inspecting the text alone and were left untouched.
+
+## Portable quotation boundaries
+
+The integrated reviewer found 42 ways for a quoted fragment in one source to pair with a closing mark elsewhere after Markdown export and reimport. The paired quote hid the attribution between them. The same 42 cases failed here on `6c74369`.
+
+- `writing_ranges.ts` writes standard Markdown numeric references for quotation marks in source material that could pair across fragments. Direct quotes keep their outer marks when safe. Contractions stay readable.
+- `writing_citations.ts` renders escaped punctuation and quotation references once, including inside links. `word_transfer.ts` restores that punctuation as literal text in the editable Quick Word abstract and body, shifting the original paper bindings and captured spans with it. Code, TeX arguments and already captured text remain intact.
+- `tests/unit/research_writing_handoff.test.ts` checks seven quotation pairs, two evidence types and three insertion paths. It also checks authored quotations, typed closing marks, links, code, numeric examples, later paper identities, repeated formatting and the actual Word XML.
+
+TypeScript and all 290 focused Node 22 tests passed with zero skips. The separate 1,848 syntax checks and 462 quotation-boundary checks passed. An older downloaded Markdown file that has already lost source boundaries remains ambiguous. No migration attempts to infer an author's intent from that file.

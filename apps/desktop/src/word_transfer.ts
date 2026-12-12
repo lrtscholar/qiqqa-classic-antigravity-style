@@ -2,8 +2,11 @@ import type { WordBlockDto } from './bridge';
 import type { WriterState } from './office_types';
 import { importedCitationRanges } from './word_citation_plan';
 import { bindingIndex } from './writing_bindings';
-import { writingCitationGroups, writingLines, writingProtection } from './writing_citations';
-import { compactCaptures, overlaps, sliceCaptures, verifiedCaptures, wordSpellings, type CitationBinding, type GeneratedReference, type TextRange } from './writing_ranges';
+import { writingCitationGroups, writingInlineParts, writingLines, writingProtection } from './writing_citations';
+import {
+  compactCaptures, moveBindings, moveCaptures, overlaps, sliceCaptures, verifiedCaptures, wordSpellings,
+  type CitationBinding, type GeneratedReference, type Replacement, type TextRange,
+} from './writing_ranges';
 
 /** A soft break becomes a Word block boundary. Keep examples and TeX
  * arguments literal even if their first block moves. Previously linked
@@ -78,6 +81,35 @@ export function wordPasteReferences(text: string, captured: TextRange[], binding
   return wordOrigins(text, captured, bindingIndex(bindings), 0).formatted ?? [];
 }
 
+/** Quick Word edits plain text. Restore portable punctuation only
+ * where the Markdown parser rendered it. A restored mark stays literal
+ * and every later source or citation keeps its original owner. */
+function wordManuscript(text: string, captured?: TextRange[], bindings?: CitationBinding[]) {
+  if (!text.includes('&#') && !text.includes('\\')) return { text, captured, bindings };
+  const { lines, opaque, literals, commands } = writingProtection(text, captured);
+  const edits: Replacement[] = [];
+  const restored: TextRange[] = [];
+  let output = '', cursor = 0, command = 0;
+  for (const { raw, start, code } of lines) {
+    if (code || !raw.includes('&#') && !raw.includes('\\')) continue;
+    for (const part of writingInlineParts(raw, start, opaque, literals)) {
+      if (part.kind !== 'literal' || part.text.length === part.end - part.start) continue;
+      while (command < commands.length && commands[command].start + commands[command].text.length <= part.start) command++;
+      if (command < commands.length && commands[command].start < part.end) continue;
+      output += text.slice(cursor, part.start);
+      restored.push({ start: output.length, text: part.text });
+      edits.push({ start: part.start, end: part.end, replacement: part.text });
+      output += part.text;
+      cursor = part.end;
+    }
+  }
+  if (!edits.length) return { text, captured, bindings };
+  output += text.slice(cursor);
+  const retained = moveCaptures(text, output, captured, edits) ?? [];
+  const ranges = compactCaptures(output, [...retained, ...restored].sort((a, b) => a.start - b.start));
+  return { text: output, captured: ranges, bindings: moveBindings(text, output, bindings, edits) };
+}
+
 export function writerToWord(w: WriterState): WordBlockDto[] {
   const blocks: WordBlockDto[] = [];
   if (w.title.trim()) blocks.push({ kind: 'heading', level: 1, text: w.title, captured: [{ start: 0, text: w.title }] });
@@ -85,15 +117,17 @@ export function writerToWord(w: WriterState): WordBlockDto[] {
   if (details) blocks.push({ kind: 'paragraph', text: details, captured: [{ start: 0, text: details }] });
   if (w.abstractText?.trim()) {
     const prefix = 'Abstract: ';
-    const captured = verifiedCaptures(w.abstractText, w.abstractCaptured).map((r) => ({ ...r, start: r.start + prefix.length }));
-    const text = prefix + w.abstractText;
-    blocks.push({ kind: 'paragraph', text, ...wordOrigins(text, captured, bindingIndex(w.abstractBindings), -prefix.length) });
+    const abstract = wordManuscript(w.abstractText, w.abstractCaptured, w.abstractBindings);
+    const captured = verifiedCaptures(abstract.text, abstract.captured).map((r) => ({ ...r, start: r.start + prefix.length }));
+    const text = prefix + abstract.text;
+    blocks.push({ kind: 'paragraph', text, ...wordOrigins(text, captured, bindingIndex(abstract.bindings), -prefix.length) });
   }
 
-  const index = bindingIndex(w.bindings);
-  const evidence = verifiedCaptures(w.bodyMarkdown, w.captured);
-  const { protectedText, syntax: masked } = protectedLines(w.bodyMarkdown, evidence, index);
-  for (const { raw, syntax, start, code } of writingLines(w.bodyMarkdown, masked)) {
+  const body = wordManuscript(w.bodyMarkdown, w.captured, w.bindings);
+  const index = bindingIndex(body.bindings);
+  const evidence = verifiedCaptures(body.text, body.captured);
+  const { protectedText, syntax: masked } = protectedLines(body.text, evidence, index);
+  for (const { raw, syntax, start, code } of writingLines(body.text, masked)) {
     if (!syntax.trim()) continue;
     const heading = !code && /^ {0,3}(#{1,9})[ \t]+/.exec(syntax);
     const quote = !code && /^\s*>[ \t]?/.exec(syntax);

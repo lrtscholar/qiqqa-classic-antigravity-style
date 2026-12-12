@@ -245,10 +245,14 @@ export function writingLines(markdown: string, captured?: TextRange[]): WritingL
   return lines;
 }
 
+// Accept Markdown escapes and only the numeric references for quotation
+// marks. Keep the raw offsets for repairs and citation bindings.
+const LITERAL_ESCAPE = /\\(?<escaped>[\\@`*_[\]{}<>$#~^|+-])|&#(?<quoteCode>34|39|171|187|821[67]|822[01]|1230[0-3]);/g;
+
 // The bracketed form consumes an entire simple cluster. The bare form keeps unsupported
 // punctuation inside a key so a prefix can never silently become a different paper.
 const INLINE = new RegExp([
-  /\\(?<escaped>[\\@`*_[\]{}<>$])/,
+  LITERAL_ESCAPE,
   /``(?<doubleCode>[^`\n]+)``|`(?<code>[^`\n]+)`/,
   // A closing math delimiter must touch the expression and cannot start another
   // price. In "$10 [@A] and $20" both dollar signs are prose.
@@ -356,8 +360,11 @@ function parseParts(raw: string, offset: number, captured?: TextRange[]): Writin
     const start = offset + at;
     let end = start + match[0].length;
     let part: WritingPart;
-    if (g.escaped || g.link) {
-      part = { kind: 'literal', text: g.escaped || g.link, start, end };
+    if (g.escaped || g.link || g.quoteCode) {
+      // Decode once, even inside links. A captured &\#8220; is the text
+      // of an entity, never a second opportunity to interpret its value.
+      const text = g.escaped || match[0].replace(LITERAL_ESCAPE, (_, escaped, code) => escaped || String.fromCharCode(Number(code)));
+      part = { kind: 'literal', text, start, end };
     } else if (g.code || g.doubleCode) {
       part = { kind: 'code', text: g.code || g.doubleCode, start, end };
     } else if (g.display || g.math) {
