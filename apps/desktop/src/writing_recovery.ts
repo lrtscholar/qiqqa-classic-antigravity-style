@@ -1,8 +1,8 @@
 // A rejected save is still the author's work. Keep a per-tab copy alongside
 // the original version so a retry can never adopt a newer file as its base.
-import { isTauriRuntime } from './bridge';
+import { guardNativeClose } from './native_close';
 import { html, setHtml } from './html_util';
-import { asRecord, loadLocalJson, readLocal, removeLocal, reportLocalStoreProblem, saveLocalJson } from './local_store';
+import { asRecord, loadLocalJson, readLocal, removeLocal, saveLocalJson } from './local_store';
 import { downloadBlobFile } from './home_pro_util';
 import { openStudioModal } from './ui_modal';
 import { newId } from './new_id';
@@ -14,7 +14,6 @@ const id = (kind: Kind, libraryId: string) => JSON.stringify([kind, libraryId]);
 const entries = new Map<string, Pending>();
 const panels = new Map<HTMLElement, () => void>();
 let unlisten: (() => void) | undefined;
-let starting = false;
 let durable = true;
 
 function session() {
@@ -62,26 +61,6 @@ function closeWarning() {
   });
 }
 
-async function protectNative() {
-  if (!isTauriRuntime() || starting || unlisten) return;
-  starting = true;
-  try {
-    const { getCurrentWindow } = await import('@tauri-apps/api/window');
-    if (!entries.size) return;
-    const off = await getCurrentWindow().onCloseRequested((event) => {
-      if (!entries.size) return;
-      event.preventDefault();
-      closeWarning();
-    });
-    if (entries.size) unlisten = off;
-    else off();
-  } catch {
-    reportLocalStoreProblem('Automatic close protection is unavailable. Download your unsaved Office edits before closing.');
-  } finally {
-    starting = false;
-  }
-}
-
 function update(save = true) {
   if (typeof window === 'undefined') return;
   const storage = session();
@@ -92,7 +71,7 @@ function update(save = true) {
   }
   if (entries.size) {
     window.addEventListener('beforeunload', guardUnload);
-    void protectNative();
+    unlisten ??= guardNativeClose(() => entries.size > 0, closeWarning);
   } else {
     window.removeEventListener('beforeunload', guardUnload);
     unlisten?.();

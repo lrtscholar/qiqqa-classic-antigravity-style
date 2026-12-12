@@ -459,3 +459,334 @@ test('failed Brainstorm save stays recoverable across a toolbar switch without d
   expect(await nodes(page)).toHaveLength(1);
   expect(pageErrors).toEqual([]);
 });
+
+test('R8 board venue compares both displayed drafts and requests fresh review for a third edit', async ({ page, pageErrors }) => {
+  await boot(page);
+  const other = await secondWindow(page, pageErrors);
+  await runPaletteAction(page, 'Notion');
+  await expect(page.locator('[data-not-select-db].is-active')).toContainText('Publication');
+  await draft(other, 'Compare constraints on market entry');
+  await other.locator('#qcm-to-todo').click();
+  await expect(other.locator('#qcm-result')).toContainText('Added to Home and the board');
+  await other.locator('#qcm-done').click();
+  await page.locator('[data-not-view=table]').click();
+  await runPaletteAction(other, 'Notion Relational Research Databases');
+  const venue = (tab: Page) => tab.locator('input[data-db-cell$="::venue"]').first();
+  const savedVenue = (tab: Page) => tab.evaluate(() =>
+    JSON.parse(localStorage.getItem('folio_knowledge_suites_v1')!).notion.databases[0].rows[0].cells.venue);
+  await expect(venue(page)).toBeVisible();
+  await expect(venue(other)).toBeVisible();
+  await venue(page).fill('Local venue');
+  await venue(other).fill('Remote venue');
+  await venue(other).blur();
+  await expect.poll(() => savedVenue(page)).toBe('Remote venue');
+  await expect(venue(page)).toHaveValue('Local venue');
+  await venue(page).blur();
+  const review = page.locator('#fks-field-recovery');
+  await expect(review).toContainText('Target Venue');
+  await expect(review.locator('[data-field-draft]')).toHaveValue('Local venue');
+  await expect(review.locator('[data-field-saved]')).toHaveValue('Remote venue');
+  expect(await canLeave(page)).toBe(false);
+  expectAccessible(await audit(page), 'Board cell conflict with the actual displayed values');
+  await venue(other).fill('Latest venue');
+  await venue(other).blur();
+  await expect.poll(() => savedVenue(page)).toBe('Latest venue');
+  await review.locator('[data-field-choice=mine]').click();
+  await expect(review.locator('[data-field-saved]')).toHaveValue('Latest venue');
+  await review.locator('[data-field-choice=both]').click();
+  await expect.poll(() => savedVenue(other)).toBe('Latest venue · Local venue');
+  await expect.poll(() => canLeave(page)).toBe(true);
+  await page.reload();
+  expect(await savedVenue(page)).toBe('Latest venue · Local venue');
+  await other.close();
+  expect(pageErrors).toEqual([]);
+});
+
+test('R8 native close reaches every veto when a pristine Studio form covers failed Focus text', async ({ page, pageErrors }) => {
+  await mockNativeHydration(page);
+  await boot(page);
+  const close = await observeNativeClose(page);
+  await denyStorage(page, ['folio_focus_scratchpad_v1']);
+  await page.keyboard.press('Alt+n');
+  await page.locator('#qcm-editor').fill('Compare the mechanisms by industry');
+  await expect(page.locator('#qcm-retry')).toBeVisible();
+  await page.locator('#qcm-done').click();
+  await clickToolbarButton(page, '#sp-btn-research');
+  await page.locator('[data-add-task]').click();
+  const form = page.locator('#rs-editor form');
+  await expect(form).toBeVisible();
+  await expect.poll(close.count).toBe(1);
+  await close.request();
+  await expect(page.locator('#status-toast')).toContainText('Close the open dialog');
+  expect(await close.destroyed()).toBe(false);
+  await form.locator('[name=task]').fill('Review the interview coding');
+  await close.request();
+  await expect(form.locator('[data-rs-error]')).toContainText('Save or discard');
+  await form.locator('[data-cancel]').click();
+  await expect(form).toHaveCount(0);
+  expect(await close.count()).toBe(1);
+  await close.request();
+  const modal = page.getByRole('dialog', { name: 'Unsaved drafts' });
+  await expect(modal.getByLabel('Quick research scratchpad')).toHaveValue('Compare the mechanisms by industry');
+  await modal.getByRole('button', { name: 'Discard reviewed drafts' }).click();
+  await expect.poll(close.listening).toBe(false);
+  expect(await close.destroyed()).toBe(false);
+  expect(pageErrors).toEqual([]);
+});
+
+test('R8 a toolbar draft retains the visible database through switching, quota failure and retry', async ({ page, pageErrors }) => {
+  await boot(page);
+  const other = await secondWindow(page, pageErrors);
+  await runPaletteAction(page, 'Notion');
+  await runPaletteAction(other, 'Notion');
+  const input = page.locator('#fks-quick-input');
+  const active = (tab: Page) => tab.locator('[data-not-select-db].is-active');
+  const saved = () => page.evaluate(() => {
+    const s = JSON.parse(localStorage.getItem('folio_knowledge_suites_v1')!).notion;
+    return {
+      active: s.activeDbId as string,
+      rows: s.databases.flatMap((db: {id: string; rows: Array<{cells: {title: string}}>}) =>
+        db.rows.map((row) => ({ board: db.id, title: row.cells.title }))),
+    };
+  });
+  const original = await active(page).getAttribute('data-not-select-db');
+  const title = 'Identify the next publication';
+  await page.locator('#fks-quick-kind').selectOption('kanban_task');
+  await input.fill(title);
+  await expect(page.locator('[data-quick-board]')).toHaveValue(original!);
+  await other.locator('[data-not-select-db]').nth(1).click();
+  await expect.poll(async () => (await saved()).active).not.toBe(original);
+  await expect(active(page)).toHaveAttribute('data-not-select-db', original!);
+  await denyStorage(page, ['folio_knowledge_suites_v1']);
+  await input.press('Enter');
+  await expect(page.locator('#fks-quick-recovery')).toContainText('Capture not saved');
+  expect((await saved()).rows).toEqual([]);
+  await page.keyboard.press('F1');
+  await runPaletteAction(page, 'Notion');
+  await expect(input).toHaveValue(title);
+  await expect(page.locator('[data-quick-board]')).toHaveValue(original!);
+  await expect(active(page)).not.toHaveAttribute('data-not-select-db', original!);
+  await page.evaluate(() => window.dispatchEvent(new Event('allow-recovery')));
+  await input.press('Enter');
+  await expect(input).toHaveValue('');
+  await page.reload();
+  expect((await saved()).rows).toEqual([{ board: original, title }]);
+  await other.close();
+  expect(pageErrors).toEqual([]);
+});
+
+test('R8 failed toolbar captures keep both exact versions through native and browser close', async ({ page, pageErrors }) => {
+  await mockNativeHydration(page);
+  await boot(page);
+  const close = await observeNativeClose(page);
+  await runPaletteAction(page, 'Notion');
+  await expect.poll(async () => (await snapshot(page)).view).toBeTruthy();
+  const release = await holdSuite(page);
+  await denyStorage(page, ['folio_knowledge_suites_v1']);
+  const input = page.locator('#fks-quick-input');
+  await input.fill('Model A');
+  await input.press('Enter');
+  await expect(page.locator('#fks-quick-submit')).toBeDisabled();
+  await input.fill('Model B');
+  expect(await canLeave(page)).toBe(false);
+  await expect.poll(close.count).toBe(1);
+  await release();
+  const review = page.locator('#fks-quick-recovery');
+  await expect(review.getByRole('textbox', { name: 'Earlier capture' })).toHaveValue('Model A');
+  await expect(input).toHaveValue('Model B');
+  expectAccessible(await audit(page), 'Protected toolbar draft and failed submission');
+  await close.request();
+  const modal = page.getByRole('dialog', { name: 'Unsaved drafts' });
+  await expect(modal.getByLabel('Knowledge Quick Capture')).toHaveValue('Model B\n\nModel A');
+  await modal.getByRole('button', { name: 'Keep editing' }).click();
+  await review.locator('[data-quick-restore]').click();
+  await expect(input).toHaveValue('Model A');
+  await expect(page.locator('#fks-quick-submit')).toBeEnabled();
+  await input.press('Enter');
+  await expect(review).toContainText('Capture not saved');
+  await page.keyboard.press('F1');
+  expect(await canLeave(page)).toBe(false);
+  await close.request();
+  await expect(modal.getByLabel('Knowledge Quick Capture')).toHaveValue('Model A\n\nModel B');
+  await modal.getByRole('button', { name: 'Keep editing' }).click();
+  await page.evaluate(() => window.dispatchEvent(new Event('allow-recovery')));
+  await page.getByText('Notion Research DBs', { exact: true }).first().click();
+  await expect(input).toHaveValue('Model A');
+  await input.press('Enter');
+  await expect(input).toHaveValue('');
+  expect(await canLeave(page)).toBe(false);
+  await expect(review.getByRole('textbox', { name: 'Earlier capture' })).toHaveValue('Model B');
+  await review.locator('[data-quick-restore]').click();
+  await expect(input).toHaveValue('Model B');
+  await input.press('Enter');
+  await expect(input).toHaveValue('');
+  await expect.poll(close.listening).toBe(false);
+  expect(await canLeave(page)).toBe(true);
+  expect((await snapshot(page)).notes).toEqual([expect.stringContaining('Model B'), expect.stringContaining('Model A')]);
+  expect(await close.destroyed()).toBe(false);
+  expect(pageErrors).toEqual([]);
+});
+
+/** Gate a real synchronous write after reading the old timer or preferences.
+ * Signal from inside setItem so a second window gets a genuine overlap. */
+async function stallTimerWrite(tab: Page, setting: 'run' | 'preferences') {
+  let signal!: () => void;
+  const stalled = new Promise<void>((resolve) => { signal = resolve; });
+  await tab.exposeFunction('insideTimerWrite', signal);
+  await tab.evaluate((setting) => {
+    const write = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (key === `folio_focus_${setting}_v1` && (setting === 'preferences' || JSON.parse(value).session === null)) {
+        Storage.prototype.setItem = write;
+        void (window as Window & { insideTimerWrite(): Promise<void> }).insideTimerWrite();
+        const until = performance.now() + 1800;
+        while (performance.now() < until) { /* Simulate a synchronous disk stall. */ }
+      }
+      write.call(this, key, value);
+    };
+  }, setting);
+  return { stalled };
+}
+
+for (const withLocks of [true, false]) {
+  test(`R8 simultaneous goal and volume writes preserve mute ${withLocks ? 'with' : 'without'} Web Locks`, async ({ page, context, pageErrors }) => {
+    if (!withLocks) await context.addInitScript(() => {
+      Object.defineProperty(navigator, 'locks', { value: undefined });
+    });
+    await boot(page);
+    const other = await secondWindow(page, pageErrors);
+    const preferences = (p: Page) => p.evaluate(() =>
+      JSON.parse(localStorage.getItem('folio_focus_preferences_v1') ?? '{}') as { dailyTarget?: number; volume?: number });
+    const apply = (p: Page, target: number, at: number) => p.evaluate(({ target, at }) =>
+      new Promise<void>((resolve) => setTimeout(() => {
+        const form = document.querySelector<HTMLFormElement>('[data-ff-settings]')!;
+        const goal = form.querySelector<HTMLInputElement>('[name=dailyTarget]')!;
+        goal.value = String(target);
+        goal.dispatchEvent(new Event('input', { bubbles: true }));
+        form.requestSubmit();
+        resolve();
+      }, Math.max(0, at - Date.now()))), { target, at });
+    const volume = (p: Page, value: number, at: number) => p.evaluate(({ value, at }) =>
+      new Promise<void>((resolve) => setTimeout(() => {
+        const input = document.querySelector<HTMLInputElement>('[data-ff-vol]')!;
+        input.value = String(value);
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        input.dispatchEvent(new Event('change', { bubbles: true }));
+        resolve();
+      }, Math.max(0, at - Date.now()))), { value, at });
+    // Exercise independent inputs repeatedly with no storage delays.
+    for (let i = 0; i < 8; i++) {
+      const at = Date.now() + 70;
+      const level = i % 2 ? 20 : 0;
+      await Promise.all([apply(page, 80 + i, at), volume(other, level, at)]);
+      for (const p of [page, other]) {
+        await expect.poll(() => preferences(p)).toMatchObject({ dailyTarget: 80 + i, volume: level / 100 });
+      }
+    }
+    await other.evaluate(() => {
+      const create = AudioContext.prototype.createGain;
+      AudioContext.prototype.createGain = function () {
+        const gain = create.call(this);
+        Object.assign(window, { __testGain: gain.gain });
+        return gain;
+      };
+    });
+    const gain = () => other.evaluate(() => (window as Window & { __testGain?: AudioParam }).__testGain?.value);
+    await other.locator('[data-ff-play]').click();
+    await expect.poll(gain).toBeGreaterThan(0);
+    const { stalled } = await stallTimerWrite(page, 'preferences');
+    const slow = apply(page, 123, Date.now());
+    await stalled;
+    await volume(other, 0, Date.now());
+    expect(await gain()).toBe(0);
+    await slow;
+    await expect.poll(() => preferences(other)).toMatchObject({ dailyTarget: 123, volume: 0 });
+    await expect(other.locator('[data-ff-volume-error]')).toBeHidden();
+    expect(await gain()).toBe(0);
+    await other.locator('[data-ff-play]').click();
+    await other.close();
+    await page.reload();
+    await expect(page.locator('[data-ff-vol]')).toHaveValue('0');
+    await expect(page.locator('[name=dailyTarget]')).toHaveValue('123');
+    expect(pageErrors).toEqual([]);
+  });
+}
+
+test('R8 a late cleanup cannot erase a new break without Web Locks', async ({ page, context, pageErrors }) => {
+  await context.addInitScript(() => { Object.defineProperty(navigator, 'locks', { value: undefined }); });
+  await boot(page);
+  const other = await secondWindow(page, pageErrors);
+  // Simulate a background tab which wakes up while the first is clearing the
+  // expired deadline. It still sees the live storage, including a new timer.
+  await other.evaluate(() => window.addEventListener('storage', (event) => {
+    if (event.key?.startsWith('folio_focus_')) event.stopImmediatePropagation();
+  }, { capture: true }));
+  const { stalled } = await stallTimerWrite(page, 'run');
+  await page.evaluate(() => {
+    localStorage.setItem('folio_focus_run_v1', JSON.stringify({
+      phase: 'focus',
+      session: { id: 'expiring-during-resume', minutes: 1, remainingMs: 60000, endsAt: Date.now() - 50 },
+    }));
+    window.dispatchEvent(new Event('pageshow'));
+  });
+  await stalled;
+  await other.evaluate(() => window.dispatchEvent(new Event('pageshow')));
+  await expect(other.locator('[data-ff-phase=break]')).toHaveAttribute('aria-pressed', 'true');
+  await other.locator('[data-ff-toggle]').click();
+  await expect(other.locator('[data-ff-toggle]')).toHaveText('Pause');
+  const read = (tab: Page) => tab.evaluate(() => JSON.parse(localStorage.getItem('folio_focus_run_v1')!));
+  const started = await read(other);
+  expect(started).toMatchObject({ phase: 'break', session: { minutes: 5, endsAt: expect.any(Number) } });
+  await expect.poll(() => read(page)).toEqual(started);
+  await other.close();
+  await page.reload();
+  await expect(page.locator('[data-ff-toggle]')).toHaveText('Pause');
+  expect(await read(page)).toEqual(started);
+  const days = await page.evaluate(() => Object.values(JSON.parse(localStorage.getItem('folio_focus_sessions_v1')!).days));
+  expect(days).toEqual([expect.objectContaining({ minutes: 1, count: 1 })]);
+  expect(pageErrors).toEqual([]);
+});
+
+test('R8 a removed toolbar destination requires an explicit choice after a backup restore', async ({ page, pageErrors }) => {
+  await boot(page);
+  const other = await secondWindow(page, pageErrors);
+  await runPaletteAction(page, 'Notion Relational Research Databases');
+  await runPaletteAction(other, 'Notion Relational Research Databases');
+  const input = page.locator('#fks-quick-input');
+  await page.locator('#fks-quick-kind').selectOption('kanban_task');
+  await input.fill('Check the empirical assumptions');
+  const replacement = await other.evaluate(() => {
+    const state = JSON.parse(localStorage.getItem('folio_knowledge_suites_v1')!);
+    state.notion.databases.shift();
+    state.notion.activeDbId = state.notion.databases[0].id;
+    return { id: state.notion.activeDbId, text: JSON.stringify(state) };
+  });
+  const file = other.waitForEvent('filechooser');
+  await other.locator('#fks-backup-restore').click();
+  await (await file).setFiles({
+    name: 'changed-boards.json', mimeType: 'application/json', buffer: Buffer.from(replacement.text),
+  });
+  const boards = () => page.evaluate(() => {
+    const state = JSON.parse(localStorage.getItem('folio_knowledge_suites_v1')!);
+    return {
+      active: state.notion.activeDbId as string,
+      rows: state.notion.databases.flatMap((db: {id: string; rows: Array<{cells: {title: string}}>}) =>
+        db.rows.map((row) => ({ board: db.id, title: row.cells.title }))),
+    };
+  });
+  await expect.poll(async () => (await boards()).active).toBe(replacement.id);
+  await input.press('Enter');
+  const review = page.locator('#fks-quick-recovery');
+  await expect(review).toContainText('is unavailable. Choose another board');
+  await expect(input).toHaveValue('Check the empirical assumptions');
+  await expect(page.locator('#fks-quick-submit')).toBeDisabled();
+  expect((await boards()).rows).toEqual([]);
+  expect(await canLeave(page)).toBe(false);
+  await review.locator('[data-quick-board]').selectOption(replacement.id);
+  await expect(page.locator('#fks-quick-submit')).toBeEnabled();
+  await input.press('Enter');
+  await expect(input).toHaveValue('');
+  expect((await boards()).rows).toEqual([{ board: replacement.id, title: 'Check the empirical assumptions' }]);
+  await other.close();
+  expect(pageErrors).toEqual([]);
+});

@@ -1,9 +1,8 @@
 // A conflicting draft or quota failure is never allowed to become a successful save.
 // Keep the user's original base with the text, including across project and tab switches.
-import { isTauriRuntime } from './bridge';
+import { guardNativeClose } from './native_close';
 import { downloadBlobFile } from './home_pro_util';
 import { html, setHtml } from './html_util';
-import { reportLocalStoreProblem } from './local_store';
 import type { ResearchProject } from './research_project';
 import { openStudioModal } from './ui_modal';
 
@@ -11,8 +10,6 @@ type Draft = Pick<ResearchProject, 'draft' | 'draftCaptured' | 'wordTarget'>;
 interface Pending { base: ResearchProject; patch: Draft }
 const entries = new Map<string, Pending>();
 let unlisten: (() => void) | undefined;
-let registering = false;
-let protectTimer: ReturnType<typeof setTimeout> | undefined;
 
 export function pendingDraft(key: string): Pending | undefined {
   return entries.get(key);
@@ -28,49 +25,16 @@ function guardClose(event: BeforeUnloadEvent) {
   event.returnValue = true;
 }
 
-function warnClose() {
-  reportLocalStoreProblem('Automatic close protection is unavailable. Download your unsaved draft before closing Folio.');
-}
-
-// Only listen while work is at risk. Always intercept a native close delivered to
-// this listener. Once resolved, a new close goes through the usual desktop path.
-async function protectDesktop() {
-  if (!isTauriRuntime() || registering || unlisten) return;
-  registering = true;
-  try {
-    const { getCurrentWindow } = await import('@tauri-apps/api/window');
-    if (!entries.size) return;
-    const off = await getCurrentWindow().onCloseRequested((event) => {
-      event.preventDefault();
-      if (entries.size) openDraftRecovery();
-    });
-    if (entries.size) unlisten = off;
-    else off();
-  } catch {
-    if (entries.size) warnClose();
-  } finally {
-    registering = false;
-  }
-}
-
 export function keepDraft(key: string, base: ResearchProject, patch: Draft): void {
   entries.set(key, { base: entries.get(key)?.base ?? base, patch });
   window.addEventListener('beforeunload', guardClose);
-  // Fast saves should not create a native listener for every keystroke.
-  if (isTauriRuntime() && !protectTimer && !unlisten) {
-    protectTimer = setTimeout(() => {
-      protectTimer = undefined;
-      if (entries.size) void protectDesktop();
-    }, 120);
-  }
+  unlisten ??= guardNativeClose(() => entries.size > 0, openDraftRecovery);
 }
 
 export function clearDraft(key: string): void {
   entries.delete(key);
   if (entries.size) return;
   window.removeEventListener('beforeunload', guardClose);
-  clearTimeout(protectTimer);
-  protectTimer = undefined;
   unlisten?.();
   unlisten = undefined;
 }

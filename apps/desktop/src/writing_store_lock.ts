@@ -2,9 +2,13 @@
 // file, including background citation edits, must use the same receipt and lock.
 import { localRevisionWrite, recordRevision } from './local_revision_lock';
 import { editSavedLocalRecord, readLocal } from './local_store';
+import { nativeSaveWarning } from './native_close';
 import { newId } from './new_id';
 
 const pending = new Map<string, Promise<unknown>>();
+const updateCloseGuard = nativeSaveWarning(
+  'Folio is still saving your writing. Wait for the save to finish before closing.', () => pending.size > 0,
+);
 
 export function writingInProgress(key: string): boolean {
   return pending.has(key);
@@ -30,8 +34,10 @@ export function writingWrite<T>(key: string, subject: string, edit: () => T, fai
   const result = (pending.get(key) ?? Promise.resolve()).then(acquire);
   if (!pending.size && typeof window !== 'undefined') window.addEventListener('beforeunload', protectPending);
   pending.set(key, result);
+  updateCloseGuard();
   void result.finally(() => {
     if (pending.get(key) === result) pending.delete(key);
+    updateCloseGuard();
     if (!pending.size && typeof window !== 'undefined') window.removeEventListener('beforeunload', protectPending);
   });
   return result;

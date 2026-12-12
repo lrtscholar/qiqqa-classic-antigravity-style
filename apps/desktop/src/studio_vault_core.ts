@@ -10,6 +10,7 @@
 import { readableDocExtra } from './doc_extra_store';
 import { asRecord } from './local_store';
 import { stableHash } from './import_merge_core';
+import { FOCUS_PREFERENCES_KEY, FOCUS_RUN_KEY, FOCUS_SESSIONS_KEY, FOCUS_TIMER_LOCK, focusTimerRevision } from './focus_revision';
 import { homeKnowledgeRevision, KNOWLEDGE_KEY } from './knowledge_store_lock';
 import { recordRevision, withRestoreRevisions, type RestoreRevision } from './local_revision_lock';
 import { textRevision } from './auto_export_core';
@@ -190,12 +191,19 @@ type Entries = Record<string, string>;
 
 /** Match the same ownership and revision rules as ordinary writers. A removed
  * file also needs a receipt or an older window could recreate it on the next edit. */
-export function restoredRevisions(before: Entries, after: Entries): RestoreRevision[] {
+export function restoredRevisions(before: Entries, after: Entries, activeTimer: string | null = null): RestoreRevision[] {
   const changes: RestoreRevision[] = [];
   const home = 'folio_home_hub_v10';
   if (before[home] !== after[home] || before[KNOWLEDGE_KEY] !== after[KNOWLEDGE_KEY]) {
     const read = (entries: Entries) => homeKnowledgeRevision(entries[home] ?? null, entries[KNOWLEDGE_KEY] ?? null);
     changes.push({ name: 'folio-home-knowledge-writes', before: read(before), after: read(after), hash: true });
+  }
+  if (before[FOCUS_SESSIONS_KEY] !== after[FOCUS_SESSIONS_KEY]
+    || before[FOCUS_PREFERENCES_KEY] !== after[FOCUS_PREFERENCES_KEY]) {
+    const timer = (values: Entries) => focusTimerRevision(
+      activeTimer, values[FOCUS_SESSIONS_KEY] ?? null, values[FOCUS_PREFERENCES_KEY] ?? null,
+    );
+    changes.push({ name: FOCUS_TIMER_LOCK, before: timer(before), after: timer(after) });
   }
   const focus = new Map([
     ['folio_focus_productivity_v10', 'folio-focus-activity'],
@@ -239,7 +247,7 @@ export async function commitSuiteRestore<T>(
   let written = false;
   try {
     // A dry-run store has no other windows and must never publish real receipts.
-    const revisions = store instanceof MemoryKeyValueStore ? [] : restoredRevisions(before, entries);
+    const revisions = store instanceof MemoryKeyValueStore ? [] : restoredRevisions(before, entries, store.getItem(FOCUS_RUN_KEY));
     const value = await withRestoreRevisions(revisions, async (check) => {
       const write = () => {
         check();

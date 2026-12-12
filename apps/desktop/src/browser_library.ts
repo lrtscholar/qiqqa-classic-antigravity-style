@@ -28,6 +28,7 @@ import { SEED_DOCUMENTS } from './data';
 import { browserTrashDocs, setBrowserTrash, takeFromBrowserTrash } from './library_trash';
 import { localRevisionWrite } from './local_revision_lock';
 import { activePdfId } from './pdf_file_details';
+import { guardNativeClose } from './native_close';
 import { reportLocalStoreProblem } from './local_store';
 import { bindReadingNotes } from './qiqqa_doc_metadata_panel';
 import { html, setHtml } from './html_util';
@@ -139,7 +140,7 @@ export async function startBrowserLibrary(afterCatalogSave?: () => void): Promis
   docExtraStore.onNoteProtectionChanged = () => {
     protectDetails();
     if (!docExtraStore.hasPendingNotes) orphanedNotes.clear();
-    if (isTauriRuntime()) void protectDesktopNotes();
+    if (isTauriRuntime()) protectDesktopNotes();
   };
   bindReadingNotes(docExtraStore, () => {
     // Reading notes live in document extras. Saving them should never issue a
@@ -274,7 +275,6 @@ function protectDetails(unsaved = unsavedDetails) {
 }
 
 let stopCloseListener: (() => void) | undefined;
-let registeringCloseListener = false;
 
 const orphanedNotes = new Set<string>();
 
@@ -342,29 +342,12 @@ function recoverNote(deleted = false) {
   });
 }
 
-/** Tauri closes do not rely on beforeunload. Only intercept while notes are at
- * risk, so a normal close can use the shell's other close handlers. */
-async function protectDesktopNotes() {
-  if (!docExtraStore.hasPendingNotes) {
+function protectDesktopNotes() {
+  if (docExtraStore.hasPendingNotes) {
+    stopCloseListener ??= guardNativeClose(() => docExtraStore.hasPendingNotes, () => recoverNote());
+  } else {
     stopCloseListener?.();
     stopCloseListener = undefined;
-    return;
-  }
-  if (registeringCloseListener || stopCloseListener) return;
-  registeringCloseListener = true;
-  try {
-    const { getCurrentWindow } = await import('@tauri-apps/api/window');
-    if (!docExtraStore.hasPendingNotes) return;
-    const off = await getCurrentWindow().onCloseRequested((event) => {
-      event.preventDefault();
-      if (docExtraStore.hasPendingNotes) recoverNote();
-    });
-    if (docExtraStore.hasPendingNotes) stopCloseListener = off;
-    else off();
-  } catch {
-    reportLocalStoreProblem('Folio could not protect your reading note on close. Save or copy the note before closing.');
-  } finally {
-    registeringCloseListener = false;
   }
 }
 

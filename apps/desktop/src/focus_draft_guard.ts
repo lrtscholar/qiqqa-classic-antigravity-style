@@ -1,6 +1,6 @@
 // One close listener per window. Saving or clearing one editor must never
 // remove protection for another editor. Draft text stays in memory.
-import { isTauriRuntime } from './bridge';
+import { guardNativeClose } from './native_close';
 import { html, setHtml } from './html_util';
 import { reportLocalStoreProblem } from './local_store';
 import { openStudioModal } from './ui_modal';
@@ -8,6 +8,7 @@ import { openStudioModal } from './ui_modal';
 const labels = {
   todo: 'Research task', park: 'Parked thought',
   goal: 'Focus sprint goal', scratchpad: 'Quick research scratchpad',
+  toolbar: 'Knowledge Quick Capture',
 } as const;
 type DraftKey = keyof typeof labels | `split-${string}` | 'brainstorm';
 function draftLabel(key: DraftKey): string {
@@ -24,7 +25,6 @@ interface Draft {
 
 const drafts = new Map<DraftKey, Draft>();
 let unlisten: (() => void) | undefined;
-let registering = false;
 
 function guard(e: BeforeUnloadEvent) {
   if (!drafts.size) return;
@@ -78,33 +78,13 @@ function reviewBeforeClose() {
   });
 }
 
-async function protectDesktop() {
-  if (unlisten || registering || !isTauriRuntime()) return;
-  registering = true;
-  try {
-    const { getCurrentWindow } = await import('@tauri-apps/api/window');
-    if (!drafts.size) return;
-    const off = await getCurrentWindow().onCloseRequested((event) => {
-      if (!drafts.size) return;
-      event.preventDefault();
-      reviewBeforeClose();
-    });
-    if (drafts.size) unlisten = off;
-    else off();
-  } catch {
-    if (drafts.size) reportLocalStoreProblem('Save your drafts before closing. Folio could not enable the desktop close warning.');
-  } finally {
-    registering = false;
-  }
-}
-
 export function protectDraft(key: DraftKey, draft: Draft | undefined): void {
   if (draft) drafts.set(key, draft);
   else drafts.delete(key);
   if (typeof window === 'undefined') return;
   if (drafts.size) {
     window.addEventListener('beforeunload', guard);
-    void protectDesktop();
+    unlisten ??= guardNativeClose(() => drafts.size > 0, reviewBeforeClose);
   } else {
     window.removeEventListener('beforeunload', guard);
     unlisten?.();

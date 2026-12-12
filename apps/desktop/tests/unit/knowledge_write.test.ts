@@ -8,6 +8,7 @@ import {
   STORAGE_KEY, failedNoteEdits, invalidateKnowledgeSuiteCache, loadSuiteState, retryNoteEdit,
   saveLiveNote, saveSuiteState, withKnowledgeWrite, persistSuiteView,
   commitFieldEdit, failedFieldEdits, hasPendingBoardEdit, openFieldEditor, openNoteEditor, stageFieldEdit, watchFieldRecovery,
+  openBoardCellEditor, canCombineField,
 } from '../../src/knowledge_state';
 import type { PersistedKnowledgeSuitesState } from '../../src/knowledge_types';
 import { resetLocalStoreForTests } from '../../src/local_store';
@@ -404,4 +405,77 @@ test('failed quote, clipboard memo, card and note transfers leave the store and 
   assert.deepEqual(await addClipClozeCards(cards), { count: 1, deck: 'Clipboard::key' });
   assert.equal(stored().anki.cards.length, 1);
   assert.ok(stored().anki.decks.includes('Clipboard::key'));
+});
+
+test('a toolbar task names its displayed database and never falls back when it disappears', async () => {
+  assert.equal(await capture('Initial'), true);
+  const s = stored();
+  const [original, next] = s.notion.databases;
+  s.notion.activeDbId = next.id;
+  storage.set(STORAGE_KEY, JSON.stringify(s));
+  assert.equal(await captureKnowledgeItem('Original board', 'kanban_task', undefined, original.id), true);
+  assert.equal(stored().notion.databases[0].rows[0].cells.title, 'Original board');
+  s.notion.databases.shift();
+  storage.set(STORAGE_KEY, JSON.stringify(s));
+  assert.equal(await captureKnowledgeItem('Missing', 'kanban_task', undefined, original.id), false);
+  assert.equal(stored().notion.databases[0].rows.length, 0);
+  assert.equal(await captureKnowledgeItem('Explicit choice', 'kanban_task', undefined, next.id), true);
+  assert.equal(stored().notion.databases[0].rows[0].cells.title, 'Explicit choice');
+});
+
+test('a board field compares typed versions, carries tags through remount and detects a removed property', async () => {
+  assert.equal(await captureKnowledgeItem('Original', 'kanban_task'), true);
+  const changed = stored();
+  const db = changed.notion.databases[0];
+  const row = db.rows[0];
+  const tags = openBoardCellEditor(db, row, 'tags')!;
+  const check = openBoardCellEditor(db, row, 'camera_ready')!;
+  const venue = openBoardCellEditor(db, row, 'venue')!;
+  row.cells.tags = ['Review', 'Methods'];
+  row.cells.camera_ready = false;
+  db.properties = db.properties.filter((p) => p.id !== 'venue');
+  storage.set(STORAGE_KEY, JSON.stringify(changed));
+  const mine = stageFieldEdit(tags.editor, 'Methods, Theory');
+  assert.equal(await commitFieldEdit(mine), false);
+  assert.equal(openBoardCellEditor(db, row, 'tags')!.draft, 'Methods, Theory');
+  assert.equal(mine.reviewed, 'Review, Methods');
+  assert.equal(await commitFieldEdit(mine, 'both'), true);
+  const toggle = stageFieldEdit(check.editor, 'true');
+  assert.equal(await commitFieldEdit(toggle), false);
+  assert.equal(toggle.reviewed, 'false');
+  assert.equal(canCombineField(check.editor), false);
+  assert.equal(await commitFieldEdit(toggle, 'both'), false);
+  assert.equal(await commitFieldEdit(toggle, 'mine'), true);
+  const gone = stageFieldEdit(venue.editor, 'Preserve the original submission outlet');
+  assert.equal(await commitFieldEdit(gone), false);
+  assert.equal(gone.status, 'removed');
+  assert.equal(await commitFieldEdit(gone, 'discard'), true);
+  const cells = stored().notion.databases[0].rows[0].cells;
+  assert.equal(cells.camera_ready, true);
+  assert.equal(cells.venue, undefined);
+  assert.deepEqual(cells.tags, ['Review', 'Methods', 'Theory']);
+});
+
+test('board cell retry rechecks the current work-in-progress limit under the lock', async () => {
+  for (const text of ['First', 'Second']) assert.equal(await captureKnowledgeItem(text, 'kanban_task'), true);
+  const state = stored();
+  const db = state.notion.databases[0];
+  const { editor } = openBoardCellEditor(db, db.rows[0], 'status')!;
+  db.wipLimits = { status: { Drafting: 1 } };
+  db.rows[1].cells.status = 'Drafting';
+  storage.set(STORAGE_KEY, JSON.stringify(state));
+  const edit = stageFieldEdit(editor, 'Drafting');
+  assert.equal(await commitFieldEdit(edit), false);
+  assert.equal(edit.status, 'blocked');
+  assert.match(edit.blocked!, /limit of 1/);
+  assert.notEqual(stored().notion.databases[0].rows[0].cells.status, 'Drafting');
+  db.rows[1].cells.status = 'Submitted';
+  storage.set(STORAGE_KEY, JSON.stringify(state));
+  denied = true;
+  assert.equal(await commitFieldEdit(edit), false);
+  assert.equal(edit.status, 'unsaved');
+  denied = false;
+  assert.equal(await commitFieldEdit(edit), true);
+  assert.equal(stored().notion.databases[0].rows[0].cells.status, 'Drafting');
+  assert.deepEqual(failedFieldEdits(), []);
 });

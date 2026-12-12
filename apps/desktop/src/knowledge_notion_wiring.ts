@@ -1,7 +1,9 @@
 // Notion database wiring: database list, view switcher, filters, sorts, cell editing, kanban and calendar controls.
 
 import { setWipLimit, wipBlockedMessage, wipBlocks, wipLimitFor } from './knowledge_db_wip';
-import { bindKnowledgeField, persistSuiteView } from './knowledge_state';
+import {
+  bindKnowledgeField, commitFieldEdit, openBoardCellEditor, persistSuiteView, stageFieldEdit, type FieldEdit,
+} from './knowledge_state';
 import type {
   DbAggregationKind,
   DbCellValue,
@@ -239,60 +241,50 @@ export function wireNotionCellEditors({
   rerender: () => void;
   state: PersistedKnowledgeSuitesState;
 }) {
-  // Inline Cell Editing (Table & Side-Peek)
-  host.querySelectorAll<HTMLElement>('[data-db-cell]').forEach((el) => {
-    const [rowId, property] = (el.dataset.dbCell || '').split('::');
-    if (property === 'title' && el instanceof HTMLInputElement) {
-      bindKnowledgeField(el, db.id, rowId, 'title');
+  // Table and Side-Peek may display two different versions of the same
+  // cell. Bind each control to its own rendered value, never a live row.
+  const rows = new Map(db.rows.map((row) => [row.id, row]));
+  const open = (rowId: string, property: string) => {
+    const row = rows.get(rowId);
+    if (row) return openBoardCellEditor(db, row, property);
+  };
+  host.querySelectorAll<HTMLInputElement | HTMLSelectElement>('[data-db-cell], [data-db-tags]').forEach((input) => {
+    const [rowId, property] = (input.dataset.dbCell ?? input.dataset.dbTags ?? '').split('::');
+    if (property === 'title' && input instanceof HTMLInputElement) {
+      bindKnowledgeField(input, db.id, rowId, 'title');
       return;
     }
-    el.addEventListener('change', async () => {
-      const [rid, pid] = (el.dataset.dbCell || '').split('::');
-      const row = db.rows.find((r) => r.id === rid);
-      const prop = db.properties.find((p) => p.id === pid);
-      if (!row || !prop) return;
-      if (prop.type === 'checkbox') {
-        row.cells[pid] = (el as HTMLInputElement).checked;
-      } else if (prop.type === 'number') {
-        row.cells[pid] = parseFloat((el as HTMLInputElement).value) || 0;
-      } else {
-        const value = (el as HTMLInputElement | HTMLSelectElement).value;
-        // Work-in-progress limits hold in every view (table, peek), not only on the board.
-        const wip = wipBlocks(db, pid, value, row.id);
-        if (wip.blocked && wip.limit !== undefined && row.cells[pid] !== value) {
-          onToast?.(wipBlockedMessage(value, wip.limit));
-          rerender();
-          return;
-        }
-        row.cells[pid] = value;
-      }
-      if (!await persistSuiteView(state)) return;
-      rerender();
+    const view = open(rowId, property);
+    if (!view) return;
+    const checkbox = input instanceof HTMLInputElement && input.type === 'checkbox' ? input : null;
+    if (view.draft !== undefined) {
+      if (checkbox) checkbox.checked = view.draft === 'true';
+      else input.value = view.draft;
+    }
+    const read = () => checkbox ? String(checkbox.checked) : input.value;
+    let draft: FieldEdit | undefined;
+    input.addEventListener('input', () => {
+      draft = stageFieldEdit(view.editor, read());
     });
-  });
-
-  host.querySelectorAll<HTMLInputElement>('[data-db-tags]').forEach((inp) => {
-    inp.addEventListener('change', async () => {
-      const [rid, pid] = (inp.dataset.dbTags || '').split('::');
-      const row = db.rows.find((r) => r.id === rid);
-      if (!row) return;
-      row.cells[pid] = inp.value
-        .split(',')
-        .map((s) => s.trim())
-        .filter(Boolean);
-      if (!await persistSuiteView(state)) return;
-      rerender();
-    });
+    const save = () => {
+      const text = read();
+      const edit = draft?.text === text ? draft : stageFieldEdit(view.editor, text);
+      draft = undefined;
+      void commitFieldEdit(edit).then(() => {
+        if (edit.blocked) onToast?.(edit.blocked);
+      });
+    };
+    input.addEventListener('change', save);
+    // A browser may omit change after typing and restoring the original value.
+    input.addEventListener('blur', () => { if (draft) save(); });
   });
 
   host.querySelectorAll<HTMLElement>('[data-db-star]').forEach((star) => {
-    star.addEventListener('click', async () => {
-      const [rid, pid, nStr] = (star.dataset.dbStar || '').split('::');
-      const row = db.rows.find((r) => r.id === rid);
-      if (!row) return;
-      row.cells[pid] = parseInt(nStr, 10) || 0;
-      if (!await persistSuiteView(state)) return;
-      rerender();
+    const [rowId, property, rating] = (star.dataset.dbStar ?? '').split('::');
+    const view = open(rowId, property);
+    if (!view) return;
+    star.addEventListener('click', () => {
+      void commitFieldEdit(stageFieldEdit(view.editor, rating));
     });
   });
 
