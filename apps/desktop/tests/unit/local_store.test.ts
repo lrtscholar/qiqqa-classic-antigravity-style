@@ -1,8 +1,12 @@
 import assert from 'node:assert/strict';
 import { beforeEach, test } from 'node:test';
 import {
+  isLocalStoreLocked,
+  loadLocalJson,
   onLocalStoreProblem,
   preserveUnreadable,
+  readLocal,
+  removeLocal,
   resetLocalStoreForTests,
   saveLocal,
   saveLocalJson,
@@ -82,6 +86,35 @@ test('when the recovery copy fails, the key is locked and the stored data stays 
 test('nothing stored means nothing to preserve and no lock', () => {
   assert.deepEqual(preserveUnreadable('none', 'x', memoryStorage()), { recoveryKey: null, locked: false });
   assert.equal(saveLocal('none', 'v', 'x', memoryStorage()), true);
+});
+
+test('a one-shot read failure locks writes and removal without treating the key as empty', () => {
+  const store = memoryStorage();
+  const raw = '{"note":"preserve every byte"}';
+  store.data.set('draft', raw);
+  let reads = 0;
+  const intermittent = {
+    ...store,
+    getItem(key: string) {
+      if (++reads === 1) throw new Error('read temporarily denied');
+      return store.getItem(key);
+    },
+    removeItem(key: string) { store.data.delete(key); },
+  };
+  const messages: string[] = [];
+  onLocalStoreProblem((message) => messages.push(message));
+  const value = loadLocalJson('draft', 'scratchpad', () => 'loaded', () => 'fallback', intermittent);
+  assert.equal(value, 'fallback');
+  assert.equal(reads, 1);
+  assert.equal(isLocalStoreLocked('draft'), true);
+  assert.equal(readLocal('draft', intermittent), raw);
+  assert.equal(saveLocal('draft', 'overwrite', 'scratchpad', intermittent), false);
+  assert.equal(tryWriteLocal('draft', 'overwrite', intermittent), false);
+  assert.equal(removeLocal('draft', 'scratchpad', intermittent), false);
+  assert.deepEqual([...store.data], [['draft', raw]]);
+  assert.match(messages[0], /read temporarily denied/);
+  assert.equal(readLocal('empty', intermittent), null);
+  assert.equal(isLocalStoreLocked('empty'), false);
 });
 
 test('tryWriteLocal fails quietly so a caller can trim and retry', () => {

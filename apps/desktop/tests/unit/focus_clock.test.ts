@@ -7,8 +7,12 @@ import {
   startOrPause,
 } from '../../src/focus_clock';
 import { MUSIC_SAMPLE_RATE, renderFocusMusic } from '../../src/focus_music';
+import {
+  FOCUS_GOAL_KEY, FOCUS_PROD_KEY, FOCUS_SCRATCHPAD_KEY, loadFocusProductivityState,
+  parkDistraction, recordResearchActivityPulse, render365DayContributionHeatmapHtml, saveFocusText,
+} from '../../src/focus_productivity';
 import { getFocusSoundscapeState, setFocusSoundscape, setFocusSoundscapeVolume, stopFocusSoundscape } from '../../src/focus_soundscape';
-import { onLocalStoreProblem, resetLocalStoreForTests } from '../../src/local_store';
+import { onLocalStoreChange, onLocalStoreProblem, resetLocalStoreForTests } from '../../src/local_store';
 import { loadHomeHubState, saveHomeHubState } from '../../src/qiqqa_start_hub_state';
 
 const legacy = () => ({ focusPresetMinutes: 25, focusMinutesLoggedToday: 0, focusSessionsCompleted: 0 });
@@ -17,17 +21,22 @@ const date = localYmd(new Date(start));
 let data: Map<string, string>;
 let messages: string[];
 let failWriteTo: string;
+let failReadFrom: string;
 
 beforeEach(() => {
   data = new Map();
   messages = [];
   failWriteTo = '';
+  failReadFrom = '';
   resetLocalStoreForTests();
   onLocalStoreProblem((message) => messages.push(message));
   Object.defineProperty(globalThis, 'localStorage', {
     configurable: true,
     value: {
-      getItem: (key: string) => data.get(key) ?? null,
+      getItem: (key: string) => {
+        if (key === failReadFrom) throw new Error('read unavailable');
+        return data.get(key) ?? null;
+      },
       setItem: (key: string, value: string) => {
         if (failWriteTo === key) throw new DOMException('full', 'QuotaExceededError');
         data.set(key, value);
@@ -86,27 +95,43 @@ test('a Home edit after an upgrade retains the last legacy sprint on its recorde
   assert.deepEqual(settings.days, { [ymd]: { minutes: 35, count: 2 } });
 });
 
+test('missing and invalid legacy dates remain outside daily totals, including after a Home edit', () => {
+  for (const focusDateYmd of [undefined, '', '2026-02-30']) {
+    data.clear();
+    data.set('folio_home_hub_v10', JSON.stringify({ focusDateYmd, focusMinutesLoggedToday: 50, focusSessionsCompleted: 2 }));
+    for (const afterEdit of [false, true]) {
+      if (afterEdit) saveHomeHubState({ ...loadHomeHubState(), quoteIdx: 4 });
+      const migrated = loadFocusSessions(loadHomeHubState);
+      assert.deepEqual(migrated.undated, { minutes: 50, count: 2 });
+      assert.deepEqual(migrated.days, {});
+      assert.ok(focusWeek(migrated).every((day) => day.value === 0));
+    }
+    saveFocusSessions(loadFocusSessions(loadHomeHubState));
+    assert.deepEqual(loadFocusSessions().undated, { minutes: 50, count: 2 });
+    assert.deepEqual(loadFocusProductivityState().dailyActivityByYmd, {});
+  }
+});
+
 test('a delayed finish credits the deadline date in local time and offers a break without running it', () => {
   const st = initialFocusSessions();
   const run = startOrPause(idleTimer(), st, start);
-  const dates: string[] = [];
-  const record = (ymd: string) => dates.push(ymd);
-  assert.equal(finishIfDue(run, st, start + 25 * 60_000 - 1, record).status, 'pending');
-  assert.equal(data.size, 0);
+  saveFocusRun(run);
+  assert.equal(finishIfDue(run, start + 25 * 60_000 - 1).status, 'pending');
+  assert.equal(data.size, 1);
   const nextMorning = start + 12 * 60 * 60_000;
-  assert.equal(finishIfDue(run, st, nextMorning, record).status, 'completed');
+  assert.equal(finishIfDue(run, nextMorning).status, 'completed');
   assert.deepEqual(loadFocusRun(), idleTimer('break'));
   const history = loadFocusSessions(legacy);
   assert.equal(history.days[date].minutes, 25);
   assert.equal(history.days[date].count, 1);
-  assert.deepEqual(dates, [date]);
-  assert.equal(finishIfDue(run, history, nextMorning, record).status, 'completed');
-  assert.deepEqual(dates, [date]);
+  assert.deepEqual(loadFocusProductivityState().dailyActivityByYmd, { [date]: 3 });
+  assert.equal(finishIfDue(run, nextMorning).status, 'pending');
   const rest = startOrPause(loadFocusRun(), st, nextMorning);
-  assert.equal(finishIfDue(rest, history, nextMorning + 5 * 60_000, record).status, 'completed');
+  saveFocusRun(rest);
+  assert.equal(finishIfDue(rest, nextMorning + 5 * 60_000).status, 'completed');
   assert.deepEqual(loadFocusRun(), idleTimer());
   assert.deepEqual(loadFocusSessions(legacy), history);
-  assert.deepEqual(dates, [date]);
+  assert.deepEqual(loadFocusProductivityState().dailyActivityByYmd, { [date]: 3 });
 });
 
 test('a focus session that runs past midnight appears on the new day', () => {
@@ -114,10 +139,12 @@ test('a focus session that runs past midnight appears on the new day', () => {
   const late = new Date(2026, 11, 31, 23, 56).getTime();
   const run = startOrPause(idleTimer(), st, late);
   const at = late + 25 * 60_000;
-  finishIfDue(run, st, at, () => {});
+  saveFocusRun(run);
+  finishIfDue(run, at);
   assert.equal(loadFocusSessions(legacy).days['2027-01-01'].minutes, 25);
   const next = startOrPause(idleTimer(), st, at);
-  finishIfDue(next, loadFocusSessions(legacy), at + 25 * 60_000, () => {});
+  saveFocusRun(next);
+  finishIfDue(next, at + 25 * 60_000);
   assert.equal(loadFocusSessions(legacy).days['2027-01-01'].minutes, 50);
   assert.equal(loadFocusSessions(legacy).days['2027-01-01'].count, 2);
 });
@@ -128,12 +155,14 @@ test('quota failure before crediting the session leaves the clock retryable', ()
   saveFocusRun(run);
   failWriteTo = FOCUS_SESSIONS_KEY;
   const due = start + 25 * 60_000;
-  assert.equal(finishIfDue(run, st, due, () => assert.fail('no credit yet')).status, 'unsaved');
+  assert.equal(finishIfDue(run, due).status, 'unsaved');
+  assert.deepEqual(loadFocusProductivityState().dailyActivityByYmd, {});
   assert.deepEqual(loadFocusRun(), run);
   assert.deepEqual(loadFocusSessions(legacy).days, {});
   assert.match(messages[0], /storage area is full/);
   failWriteTo = '';
-  assert.equal(finishIfDue(loadFocusRun(), st, due, () => {}).status, 'completed');
+  assert.equal(finishIfDue(loadFocusRun(), due).status, 'completed');
+  assert.deepEqual(loadFocusProductivityState().dailyActivityByYmd, { [date]: 3 });
   assert.equal(loadFocusSessions(legacy).days[date].minutes, 25);
 });
 
@@ -143,13 +172,13 @@ test('a failed clock reset never doubles the saved minutes or the activity pulse
   saveFocusRun(run);
   failWriteTo = FOCUS_RUN_KEY;
   const due = start + 25 * 60_000;
-  let pulses = 0;
-  assert.equal(finishIfDue(run, st, due, () => pulses++).status, 'unsaved');
+  assert.equal(finishIfDue(run, due).status, 'unsaved');
   assert.deepEqual(loadFocusRun(), run);
   assert.equal(loadFocusSessions(legacy).days[date].count, 1);
+  assert.deepEqual(loadFocusProductivityState().dailyActivityByYmd, { [date]: 3 });
   failWriteTo = '';
-  assert.equal(finishIfDue(loadFocusRun(), loadFocusSessions(legacy), due, () => pulses++).status, 'completed');
-  assert.equal(pulses, 1);
+  assert.equal(finishIfDue(loadFocusRun(), due).status, 'completed');
+  assert.deepEqual(loadFocusProductivityState().dailyActivityByYmd, { [date]: 3 });
   assert.equal(loadFocusSessions(legacy).days[date].minutes, 25);
   assert.deepEqual(loadFocusRun(), idleTimer('break'));
 });
@@ -159,9 +188,103 @@ test('a retry in a different time zone still recognizes the original completion'
   const run = startOrPause(idleTimer(), st, start);
   st.days['2026-12-11'] = { minutes: 25, count: 1, lastId: run.session!.id };
   saveFocusSessions(st);
-  const done = finishIfDue(run, st, start + 30 * 60_000, () => assert.fail('already credited'));
+  saveFocusRun(run);
+  const done = finishIfDue(run, start + 30 * 60_000);
   assert.equal(done.status, 'completed');
   assert.deepEqual(loadFocusSessions(legacy).days, st.days);
+});
+
+test('an unreadable productivity key protects the original goal, scratchpad and activity bytes', () => {
+  const original = JSON.stringify({
+    quickScratchpad: 'Exact working text', sprintIntention: 'Finish paragraph',
+    dailyActivityByYmd: { [date]: 5 }, activityRecordedOnly: true,
+  });
+  data.set(FOCUS_PROD_KEY, original);
+  failReadFrom = FOCUS_PROD_KEY;
+  const run = startOrPause(idleTimer(), initialFocusSessions(), start);
+  saveFocusRun(run);
+  assert.equal(finishIfDue(run, start + 25 * 60_000).status, 'completed');
+  recordResearchActivityPulse(2, date);
+  assert.equal(saveFocusText('sprintIntention', 'Changed'), false);
+  assert.equal(saveFocusText('quickScratchpad', 'New draft'), false);
+  assert.equal(data.get(FOCUS_PROD_KEY), original);
+  assert.ok(messages.some((m) => m.includes('read unavailable') && m.includes('left untouched')));
+  failReadFrom = '';
+  const loaded = loadFocusProductivityState();
+  assert.equal(loaded.quickScratchpad, 'Exact working text');
+  assert.equal(loaded.sprintIntention, 'Finish paragraph');
+  assert.deepEqual(loaded.dailyActivityByYmd, { [date]: 8 });
+});
+
+test('a read error on either live text field blocks writes even if setItem would succeed', () => {
+  for (const [key, field] of [[FOCUS_GOAL_KEY, 'sprintIntention'], [FOCUS_SCRATCHPAD_KEY, 'quickScratchpad']] as const) {
+    const original = JSON.stringify('Preserve this text');
+    data.set(key, original);
+    failReadFrom = key;
+    assert.equal(saveFocusText(field, 'Different text'), false);
+    assert.equal(data.get(key), original);
+  }
+});
+
+test('a failed or interrupted activity-store write cannot lose or duplicate focus points', () => {
+  const original = JSON.stringify({ activityRecordedOnly: true, dailyActivityByYmd: { [date]: 8 } });
+  data.set(FOCUS_PROD_KEY, original);
+  const old = initialFocusSessions();
+  old.days[date] = { minutes: 40, count: 2, lastId: 'old-id' };
+  saveFocusSessions(old);
+  assert.equal(loadFocusProductivityState().dailyActivityByYmd[date], 8);
+  failWriteTo = FOCUS_PROD_KEY;
+  const due = start + 25 * 60_000;
+  const run = startOrPause(idleTimer(), old, start);
+  saveFocusRun(run);
+  assert.equal(finishIfDue(run, due).status, 'completed');
+  assert.equal(data.get(FOCUS_PROD_KEY), original);
+  assert.equal(loadFocusProductivityState().dailyActivityByYmd[date], 11);
+  // Simulate a restart after saving totals but before clearing the active clock.
+  saveFocusRun(run);
+  assert.equal(finishIfDue(loadFocusRun(), due).status, 'completed');
+  assert.equal(loadFocusProductivityState().dailyActivityByYmd[date], 11);
+  failWriteTo = '';
+  recordResearchActivityPulse(1, date);
+  parkDistraction('Look up the appendix');
+  assert.equal(loadFocusProductivityState().dailyActivityByYmd[date], 12);
+  assert.equal(JSON.parse(data.get(FOCUS_PROD_KEY)!).dailyActivityByYmd[date], 9);
+});
+
+test('two pre-completion snapshots and interleaved text edits yield one durable credit', () => {
+  data.set(FOCUS_PROD_KEY, JSON.stringify({ sprintIntention: 'Legacy goal', quickScratchpad: 'Legacy draft' }));
+  const run = startOrPause(idleTimer(), initialFocusSessions(), start);
+  saveFocusRun(run);
+  const a = loadFocusRun();
+  const b = loadFocusRun();
+  const stop = onLocalStoreChange((key) => {
+    if (key === FOCUS_SESSIONS_KEY) {
+      saveFocusText('sprintIntention', 'Test the mechanism');
+      saveFocusText('quickScratchpad', 'New draft');
+    }
+  });
+  const due = start + 25 * 60_000;
+  assert.equal(finishIfDue(a, due).status, 'completed');
+  assert.equal(finishIfDue(b, due).status, 'pending');
+  stop();
+  const loaded = loadFocusProductivityState();
+  assert.equal(loaded.sprintIntention, 'Test the mechanism');
+  assert.equal(loaded.quickScratchpad, 'New draft');
+  assert.deepEqual(loaded.dailyActivityByYmd, { [date]: 3 });
+  assert.equal(loadFocusSessions().days[date].minutes, 25);
+  assert.equal(loadFocusSessions().days[date].count, 1);
+  saveFocusText('quickScratchpad', '');
+  saveFocusText('sprintIntention', '');
+  assert.equal(loadFocusProductivityState().quickScratchpad, '');
+  assert.equal(loadFocusProductivityState().sprintIntention, '');
+});
+
+test('the heatmap, tooltips and accessible table label weighted activity points', () => {
+  const markup = render365DayContributionHeatmapHtml({ [localYmd()]: 3 }).toString();
+  assert.match(markup, /3 activity points from/);
+  assert.match(markup, /title="[^"]+3 activity points"/);
+  assert.match(markup, /<th scope="col">Activity points<\/th>/);
+  assert.doesNotMatch(markup, /research actions/i);
 });
 
 test('focus history shows seven consecutive local dates with actual minutes, including quiet days', () => {

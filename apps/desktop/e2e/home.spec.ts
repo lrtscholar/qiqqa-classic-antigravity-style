@@ -43,7 +43,7 @@ test('the heatmap shows 365 days in 53 weeks', async ({ page, pageErrors }) => {
   // Keyboard and screen-reader access: the scroller takes focus, and the counts exist as a table.
   await expect(card(page, 'velocity').locator('.q-heat-scroll')).toHaveAttribute('tabindex', '0');
   await card(page, 'velocity').locator('.q-heat-days summary').click();
-  await expect(card(page, 'velocity').locator('.q-heat-days')).toContainText('No research actions recorded');
+  await expect(card(page, 'velocity').locator('.q-heat-days')).toContainText('No activity points recorded');
   expect(pageErrors).toEqual([]);
 });
 

@@ -4,6 +4,7 @@ import {
   applyBundleToStore,
   buildStudioBundle,
   collectSuiteEntries,
+  isSyncableSuiteKey,
   MemoryKeyValueStore,
   restoreSuiteEntries,
   summarizeSuiteEntries,
@@ -22,6 +23,30 @@ function seeded() {
 test('collect captures every syncable folio_* suite but not device-local caches', () => {
   const e = collectSuiteEntries(seeded());
   assert.deepEqual(Object.keys(e), ['folio_knowledge_suites_v1', 'folio_office_stats_lab_v1']);
+});
+
+test('device-local recovery copies stay on the device during export, import and rollback', async () => {
+  const store = seeded();
+  const privateCopy = 'folio_scholarly_api_v1__unreadable_1234';
+  const nestedCopy = 'folio_palette_mru_v7__unreadable_42__unreadable_43';
+  const regularCopy = 'folio_knowledge_suites_v1__unreadable_1234';
+  store.setItem(privateCopy, 'device secret');
+  store.setItem(nestedCopy, 'local cache');
+  store.setItem(regularCopy, 'recoverable notes');
+  assert.equal(isSyncableSuiteKey(privateCopy), false);
+  const entries = collectSuiteEntries(store);
+  assert.equal(entries[regularCopy], 'recoverable notes');
+  assert.ok(!(privateCopy in entries) && !(nestedCopy in entries));
+  const incoming = { ...entries, [privateCopy]: 'foreign secret', [nestedCopy]: 'foreign cache' };
+  const exported = await buildStudioBundle(incoming);
+  assert.deepEqual(exported.entries, entries);
+  assert.equal((await validateStudioBundle({ ...exported, entries: incoming })).ok, false);
+  for (const mode of ['merge', 'replace'] as const) {
+    assert.equal(applyBundleToStore(store, { entries: incoming }, mode).written, 0);
+  }
+  assert.equal(restoreSuiteEntries(store, incoming), true);
+  assert.equal(store.getItem(privateCopy), 'device secret');
+  assert.equal(store.getItem(nestedCopy), 'local cache');
 });
 
 test('bundle round-trips with SHA-256 integrity and rejects tampering', async () => {

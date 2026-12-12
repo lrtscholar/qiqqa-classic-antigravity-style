@@ -163,11 +163,22 @@ export function preserveUnreadable(
   }
 }
 
-/** Reads the raw text under `key`, or null when nothing is stored or storage cannot be read. */
-export function readLocal(key: string, storage: StorageLike | null = defaultStorage()): string | null {
+/** A failed read must never let defaults overwrite bytes that we could not inspect. */
+export function isLocalStoreLocked(key: string): boolean {
+  return lockedKeys.has(key);
+}
+
+/** On an unavailable read, return null like a missing entry but lock the key and tell the user. */
+export function readLocal(key: string, storage: StorageLike | null = defaultStorage(), what = key): string | null {
   try {
+    if (!storage && typeof window !== 'undefined') throw new Error('this window has no local storage');
     return storage?.getItem(key) ?? null;
-  } catch {
+  } catch (error) {
+    if (!lockedKeys.has(key)) {
+      const reason = `the saved ${what} could not be read (${describe(error)})`;
+      lockedKeys.set(key, `${reason}, so it is left untouched`);
+      notify(`Could not read the saved ${what} (${describe(error)}). It is left untouched. Reopen the app to try again.`);
+    }
     return null;
   }
 }
@@ -202,13 +213,8 @@ export function loadLocalJson<T>(
   fallback: () => T,
   storage: StorageLike | null = defaultStorage()
 ): T {
-  let raw: string | null;
-  try {
-    raw = storage?.getItem(key) ?? null;
-  } catch {
-    preserveUnreadable(key, what, storage);
-    return fallback();
-  }
+  // Never re-read after getItem throws. A transient error must still block a save of defaults.
+  const raw = readLocal(key, storage, what);
   if (raw === null || raw === '') return fallback();
   let parsed: unknown;
   try {
