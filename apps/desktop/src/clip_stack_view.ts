@@ -169,7 +169,7 @@ export function renderClipStackPane(container: HTMLElement, ctx: ClipStackCtx): 
           <label class="cs-sr" for="cs-search">Search clips</label>
           <input id="cs-search" type="search" placeholder="Search text, notes, citekeys, tags…" value="${ui.filter.query ?? ''}" />
           <label>Paper
-            <select id="cs-f-paper"><option value="">All papers</option>${groups.filter((g) => g.docId).map((g) => html`<option value="${g.docId ?? ''}" ${ui.filter.docId === g.docId ? 'selected' : ''}>${g.label} (${g.count})</option>`)}</select>
+            <select id="cs-f-paper"><option value="">All papers</option>${groups.filter((g) => g.docId).map((g) => html`<option value="${g.key}" ${ui.filter.paperKey === g.key ? 'selected' : ''}>${g.label} (${g.count})</option>`)}</select>
           </label>
           <label>Type
             <select id="cs-f-type"><option value="">All types</option>${CLIP_CONTENT_TYPES.map((t) => html`<option value="${t}" ${ui.filter.type === t ? 'selected' : ''}>${TYPE_BADGE[t]}</option>`)}</select>
@@ -252,6 +252,9 @@ export function renderClipStackPane(container: HTMLElement, ctx: ClipStackCtx): 
       },
       onSaveEdit: async (id, patch) => {
         if (!edit || edit.busy || ui.edit !== edit) return;
+        // Textareas expose LF even for a stored CRLF annotation. Editing tags
+        // alone must leave the original passage and note byte for byte intact.
+        if (patch.note === edit.clip.note.replace(/\r\n?/g, '\n')) patch.note = edit.clip.note;
         if (isNoopClipEdit(edit.clip, patch)) return endEdit();
         edit.busy = true;
         const form = root.querySelector<HTMLElement>('.cs-edit');
@@ -280,7 +283,7 @@ export function renderClipStackPane(container: HTMLElement, ctx: ClipStackCtx): 
     if (edit) {
       const form = root.querySelector<HTMLElement>('.cs-edit')!;
       const text = form.querySelector<HTMLTextAreaElement>('.cs-edit-text')!;
-      const note = form.querySelector<HTMLInputElement>('.cs-edit-note')!;
+      const note = form.querySelector<HTMLTextAreaElement>('.cs-edit-note')!;
       const tags = form.querySelector<HTMLInputElement>('.cs-edit-tags')!;
       text.value = edit.text;
       note.value = edit.note;
@@ -409,7 +412,7 @@ function wire(
     again?.setSelectionRange(again.value.length, again.value.length);
   });
   onChange('cs-f-paper', (el) => {
-    ui.filter.docId = el.value || undefined;
+    ui.filter.paperKey = el.value || undefined;
     render();
   });
   onChange('cs-f-type', (el) => {

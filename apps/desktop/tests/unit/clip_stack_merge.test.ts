@@ -4,6 +4,8 @@ import {
   addClip, clearUnpinned, createClipStackState, diffClipChange, mergeClips,
   moveClip, removeClips, revertClipChange, startQueue, updateClip, type ClipStackState,
 } from '../../src/clip_stack_core';
+import { clipLocator } from '../../src/clip_stack_capture';
+import { filterClips, formatClips, paperGroups, parseClipStackState } from '../../src/clip_stack_core';
 import { mergeClipEdits } from '../../src/clip_stack_merge';
 import { stableHash } from '../../src/import_merge_core';
 import { isSyncableSuiteKey, restoredRevisions } from '../../src/studio_vault_core';
@@ -77,19 +79,79 @@ test('a restore gates the same clip writer, including deletion, without a receip
 test('a recapture fills a missing comment and keeps distinct notes, crops and pages through undo', () => {
   const passage = { text: 'Paired words', sourceDocId: 'same', page: 7 };
   const plain = addClip(createClipStackState(), passage, 0, 'a').state;
-  const note = { ...passage, note: 'method', imageDataUrl: 'data:image/png;base64,QUJD' };
+  const note = { ...passage, note: 'method', imageDataUrl: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgEGkCAACuAJdPlKPaAAAAAElFTkSuQmCC' };
   const noted = addClip(plain, note, 1, 'b');
   assert.equal(noted.duplicate, true);
   assert.equal(noted.clip?.id, 'a');
   assert.equal(noted.clip?.note, 'method');
   assert.equal(noted.clip?.imageDataUrl, note.imageDataUrl);
   const empty = removeClips(noted.state, ['a']);
-  for (const other of [{ note: 'result' }, { page: 8 }, { pageEnd: 8 }, { imageDataUrl: 'data:image/png;base64,REVG' }]) {
+  for (const other of [{ note: 'result' }, { page: 8 }, { pageEnd: 8 }, { imageDataUrl: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNg2NkEAAH4ATyYaS2jAAAAAElFTkSuQmCC' }]) {
     const input = { ...note, ...other };
     assert.equal(addClip(noted.state, input, 2, 'c').duplicate, false);
     const recaptured = addClip(empty, input, 2, 'c').state;
     const undone = revertClipChange(recaptured, diffClipChange(noted.state, empty));
     assert.equal(undone.state.clips.length, 2);
     assert.deepEqual(ids(undone.state).sort(), ['a', 'c']);
+  }
+});
+
+const firstLink = 'folio://doc/one?page=2&rect=0.1%2C0.2%2C0.3%2C0.1&ann=first';
+const secondLink = firstLink.replace('0.2', '0.5').replace('first', 'second');
+
+test('the same passage can refer to separate colors and annotation rectangles', () => {
+  const original = { sourceDocId: 'one', page: 2, text: 'Same quote', note: 'sample note', highlightColor: '#cc0000', provenanceUrl: firstLink };
+  const first = addClip(createClipStackState(), original, 1, 'a').state;
+  assert.equal(first.clips[0].provenanceUrl, firstLink);
+  const deleted = removeClips(first, ['a']);
+  for (const diff of [{ provenanceUrl: secondLink }, { highlightColor: '#009900' }]) {
+    const other = { ...original, ...diff };
+    const changed = addClip(first, other, 2, 'b');
+    assert.equal(changed.duplicate, false);
+    const recapture = addClip(deleted, other, 2, 'b').state;
+    const restored = revertClipChange(recapture, diffClipChange(first, deleted));
+    assert.equal(restored.folded, 0);
+    assert.deepEqual(ids(restored.state).sort(), ['a', 'b']);
+    const complete = parseClipStackState(JSON.parse(JSON.stringify(changed.state)))!;
+    assert.equal(complete.clips[1].provenanceUrl, other.provenanceUrl);
+    assert.equal(complete.clips[1].highlightColor, other.highlightColor);
+    assert.equal(mergeClips(complete, ['a', 'b'], 3, 'c').clips[0].provenanceUrl,
+      other.provenanceUrl === firstLink ? firstLink : undefined);
+  }
+});
+
+test('unsafe, ambiguous and unrelated deep links never become annotation jumps', () => {
+  const origin = { sourceDocId: 'one', page: 2 };
+  assert.equal(clipLocator(firstLink, origin), firstLink);
+  for (const url of [
+    'https://example.org/x', 'folio://doc/%ZZ?page=2', firstLink + '&page=2', firstLink + '&library=other',
+    firstLink + '&ann=second', firstLink + '#x', firstLink.replace('one?', 'two?'),
+    firstLink.replace('0.2', '-1'), firstLink.replace('0.1', 'NaN'), firstLink.replace('page=2', 'page=3'),
+  ]) assert.equal(clipLocator(url, origin), undefined, url);
+});
+
+test('undo recovers an original passage on its own page even after a second copy elsewhere', () => {
+  const input = { sourceDocId: 'paper', page: 22, text: 'Text A' };
+  const first = addClip(createClipStackState(), input, 1, 'a').state;
+  const edited = updateClip(first, 'a', { text: 'Text B' });
+  const later = addClip(edited, { ...input, page: 34 }, 2, 'b').state;
+  const outcome = revertClipChange(later, diffClipChange(first, edited));
+  assert.equal(outcome.keptEditText, 0);
+  assert.deepEqual(outcome.state.clips.map((c) => [c.page, c.text]), [[22, 'Text A'], [34, 'Text A']]);
+});
+
+test('identical document IDs from two libraries stay independently selectable and cited', () => {
+  const paired = updateClip(updateClip(base, 'a', { authors: 'Anna Allen', year: 2017, title: 'First work' }),
+    'b', { authors: 'Bob Becker', year: 2020, title: 'Second work' });
+  const groups = paperGroups(paired.clips);
+  assert.equal(groups.length, 2);
+  for (const [i, group] of groups.entries()) {
+    assert.deepEqual(filterClips(paired.clips, { paperKey: group.key }).map((c) => c.id), [paired.clips[i].id]);
+  }
+  for (const format of ['ieee', 'apa', 'chicago'] as const) {
+    const text = formatClips(paired.clips, format);
+    assert.match(text, /Allen/);
+    assert.match(text, /Becker/);
+    if (format === 'ieee') assert.match(text, /\[2\]/);
   }
 });

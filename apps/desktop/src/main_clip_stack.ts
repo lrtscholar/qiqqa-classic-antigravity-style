@@ -2,10 +2,12 @@
 // the FIFO paste queue and the Ctrl+Shift+C / Ctrl+Shift+V / Ctrl+Alt+V actions.
 
 import { shell } from './app_shell';
+import { clipLocator } from './clip_stack_capture';
+import { flashProvenanceRect } from './research_bus';
+import { parseProvenanceUrl } from './research_bus_core';
 import { saveWordDocToStorage, setToast, state } from './app_state';
 import type { DocRecord } from './bridge';
 import { clipWordBlocks } from './word_transfer';
-import { parseProvenanceUrl } from './research_bus_core';
 import { activePdfId, pdfSourceAvailable, UNAVAILABLE_PDF, validPdfId } from './pdf_file_details';
 import { capturedNoteMarkdown } from './literature_source';
 import { clipInputEvent, type TextRange } from './writing_ranges';
@@ -295,7 +297,7 @@ function onClipEvent(e: Event): void {
   const d = (e as CustomEvent<ReaderClipDetail>).detail;
   if (!d || typeof d !== 'object') return;
   const type = clipTypeFromEvent(d.contentType);
-  if (d.imageDataUrl && !imageOrNull(d.imageDataUrl)) {
+  if ((type === 'image' || d.imageDataUrl !== undefined) && !imageOrNull(d.imageDataUrl)) {
     setToast('Clipboard Stack could not keep this image. Use a smaller PNG, JPEG or WebP crop.');
     return;
   }
@@ -321,6 +323,11 @@ function onClipEvent(e: Event): void {
   }
   const pageEnd = typeof d.pageEnd === 'number' && Number.isFinite(d.pageEnd) && page != null && d.pageEnd > page ? d.pageEnd : null;
   if (!text.trim() && type === 'image') text = `Snapshot${str(d.citekey) ? ` from @${str(d.citekey)}` : ''}${page != null ? `, p. ${page}` : ''}`;
+  const locator = clipLocator(d.provenanceUrl, { sourceDocId: docId, sourceLibraryId: prov.sourceLibraryId, sourcePdfId: file, page });
+  if (d.provenanceUrl !== undefined && !locator) {
+    setToast('Clipboard Stack could not verify the source link. Copy from the original page again.');
+    return;
+  }
   // Do not cancel the sender fallback unless the full clip is durably saved.
   const accepted = 'queued' === record(
     {
@@ -331,6 +338,7 @@ function onClipEvent(e: Event): void {
       // A delayed event belongs to the captured file, even when a different
       // file for that paper is primary by the time the event arrives.
       sourcePdfId: conflict ? undefined : file,
+      provenanceUrl: locator,
       citekey: str(d.citekey) ?? prov.citekey,
       authors: str(d.authors) ?? prov.authors,
       year: typeof d.year === 'number' ? d.year : prov.year,
@@ -561,13 +569,16 @@ const TARGETS: ClipTarget[] = [
 function clipCtx(): ClipStackCtx {
   return {
     onToast: setToast,
-    onJump: (docId, page, libraryId, pdfId) => {
+    onJump: (docId, page, libraryId, pdfId, link) => {
       const records = state.docs.filter((doc) => doc.id === docId);
       if (!libraryId || libraryId !== state.activeLibraryId || records.length !== 1) {
         return setToast('Open the source library or recapture the passage to follow this link.');
       }
       if (!pdfSourceAvailable(records[0], { pdfId, page: page ?? undefined })) return setToast(UNAVAILABLE_PDF);
-      shell.openDocInReader(docId, page ?? undefined);
+      const locator = clipLocator(link, { sourceDocId: docId, sourceLibraryId: libraryId, sourcePdfId: pdfId, page });
+      const location = locator ? parseProvenanceUrl(locator) : null;
+      shell.openDocInReader(docId, (location && location.page) || page || undefined);
+      if (location?.rect) flashProvenanceRect(location);
     },
     copy: async (text, success) => {
       const ok = await writeInternal(text);
