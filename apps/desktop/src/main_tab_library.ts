@@ -91,15 +91,15 @@ export function renderQiqqaLibraryTab(container: HTMLElement) {
     filters: state.libFilters,
     themes: catalogThemes(state.liveExpedition, state.docs),
     groundedDrawerOpen: state.groundedDrawerOpen,
-    groundedExcerpts: state.groundedExcerpts,
+    groundedExcerpts: state.groundedExcerpts.filter((ex) => state.docs.some((doc) => doc.id === ex.doc_id)),
     marginNotes: state.marginNotes,
     getExtra: shell.getDocExtra,
 
     onRerender: () => shell.renderWorkspace(),
     onLibraryLookup: (doc) => libraryLookupNow(doc),
     onSearchChange: (q) => {
+      if (q !== state.searchQuery) state.groundedDrawerOpen = false;
       state.searchQuery = q;
-      state.groundedDrawerOpen = false;
       shell.renderWorkspace();
     },
     onRunGroundedQa: (q) => {

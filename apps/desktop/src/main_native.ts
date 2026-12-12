@@ -1,7 +1,8 @@
 import { createDefaultQiqqaExpeditionState } from './qiqqa_expedition_core';
 // Desktop (Tauri) hydration and daemon events, status-bar fitting, drag-and-drop ingestion and the reading ruler.
 import { newId } from './new_id';
-import { docExtraStore, escapeHtml, setToast, state } from './app_state';
+import { docExtraStore, escapeHtml, setSyncNotice, setToast, state } from './app_state';
+import { refreshLibrarySearch } from './qiqqa_dock_layout';
 import { NO_PDF, activePdfId, pdfRevision } from './pdf_file_details';
 import {
   argbToHex,
@@ -156,7 +157,7 @@ function adoptCatalog(docs: DocRecord[], complete: boolean): void {
   if (!state.openTabDocIds.length && state.selectedDocId) state.openTabDocIds = [state.selectedDocId];
 }
 
-const CATALOG_INPUTS = new Set(['lc-quick-search', 'zl-tag-filter', 'zl-add-tag', 'dm-tag-input']);
+const CATALOG_INPUTS = new Set(['lc-quick-search', 'cls-input', 'sp-global-search', 'zl-tag-filter', 'zl-add-tag', 'dm-tag-input']);
 
 function renderKeepingCatalogInput(render: () => void): void {
   const input = document.activeElement;
@@ -184,7 +185,11 @@ function refreshCatalogView(refreshMissingReader = false): void {
     const doc = state.docs.find((row) => row.id === tab.docId);
     return !doc || state.readerStateByTab[tab.id]?.browserPdfRevision !== pdfRevision(state.activeLibraryId, doc);
   });
-  if (!staleReader && !visible.some((tab) => tab.kind === 'library' || tab.kind === 'start' || tab.kind === 'expedition')) return;
+  if (!staleReader && !visible.some((tab) => tab.kind === 'library' || tab.kind === 'start' || tab.kind === 'expedition')) {
+    const root = document.querySelector<HTMLElement>('.cls-workspace');
+    if (root && state.searchSheet?.libraryId === state.activeLibraryId) refreshLibrarySearch(root, state.searchSheet, state.docs);
+    return;
+  }
   renderKeepingCatalogInput(() => shell.renderWorkspace());
 }
 
@@ -354,7 +359,7 @@ export async function setupNativeDaemonListeners() {
   });
   await listenDesktopEvent<string>('folio://lan-peer-synced', (peerId) => {
     state.lastSyncInfo = `Synced over the local network with ${peerId} at ${new Date().toLocaleTimeString()}`;
-    setToast(`Synced with ${peerId} over the local network.`);
+    setSyncNotice(`Synced with ${peerId} over the local network.`);
     void hydrateFromNativeDesktop(true);
   });
   await listenDesktopEvent<string>('folio://lan-listener-stopped', (reason) => {
