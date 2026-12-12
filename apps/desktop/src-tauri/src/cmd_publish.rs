@@ -165,12 +165,13 @@ pub(crate) fn format_docx_file(
     input_path: String,
     output_path: String,
     citekeys: Vec<String>,
+    doc_ids: Option<Vec<String>>,
     numeric: bool,
 ) -> Result<usize, String> {
     let raw = fs::read(&input_path).map_err(|e| e.to_string())?;
     let engine = state.engine.lock().map_err(|e| e.to_string())?;
     let (out_bytes, count) = engine
-        .format_docx_with_csl(&library_id, &raw, &citekeys, numeric)
+        .format_docx_with_csl_ids(&library_id, &raw, &citekeys, doc_ids.as_deref(), numeric)
         .map_err(|e| e.to_string())?;
     fs::write(&output_path, &out_bytes).map_err(|e| e.to_string())?;
     Ok(count)

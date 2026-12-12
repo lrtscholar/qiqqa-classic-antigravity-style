@@ -101,8 +101,37 @@ impl StudioEngine {
         citekeys: &[String],
         numeric_style: bool,
     ) -> Result<(Vec<u8>, usize)> {
-        let (inlines, bib_entries) =
-            self.render_library_csl_preview(library_id, citekeys, numeric_style)?;
+        self.format_docx_with_csl_ids(library_id, docx_bytes, citekeys, None, numeric_style)
+    }
+
+    /// Check the papers selected before the file dialogs in the same transaction
+    /// used to render them. Key-only callers (including the CLI) remain supported.
+    pub fn format_docx_with_csl_ids(
+        &self,
+        library_id: &str,
+        docx_bytes: &[u8],
+        citekeys: &[String],
+        doc_ids: Option<&[String]>,
+        numeric_style: bool,
+    ) -> Result<(Vec<u8>, usize)> {
+        let (inlines, bib_entries) = if let Some(ids) = doc_ids {
+            if ids.len() != citekeys.len() {
+                return Err(AppError::InvalidInput(
+                    "The library changed. Choose the Word file again.".into(),
+                ));
+            }
+            let spans: Vec<_> = citekeys
+                .iter()
+                .zip(ids)
+                .map(|(key, id)| WordCitationSpan {
+                    doc_ids: vec![id.clone()],
+                    ..WordCitationSpan::single(key)
+                })
+                .collect();
+            self.render_word_clusters(library_id, &spans, numeric_style)?
+        } else {
+            self.render_library_csl_preview(library_id, citekeys, numeric_style)?
+        };
         let mut inline_map = HashMap::new();
         for (k, formatted) in citekeys.iter().zip(inlines) {
             inline_map.insert(k.clone(), formatted);
@@ -450,6 +479,27 @@ fn cut_log_back(path: &std::path::Path, len: Option<u64>) {
             let _ = std::fs::remove_file(path);
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn docx_formatter_rejects_reassigned_papers_before_processing_the_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut engine = StudioEngine::open(dir.path()).unwrap();
+    let lib = engine.ensure_default_library().unwrap().id;
+    let mut paper = engine
+        .create_vanilla_reference(&lib, "Current paper", "Test, A", Some(2020), "", None, "")
+        .unwrap();
+    paper.citekey = Some("key".into());
+    engine.store.upsert_document(&paper).unwrap();
+    let err = engine
+        .format_docx_with_csl_ids(&lib, &[], &["key".into()], Some(&["old".into()]), true)
+        .unwrap_err();
+    assert!(err.to_string().contains("different source"));
+    assert!(matches!(
+        engine.format_docx_with_csl_ids(&lib, &[], &["key".into()], Some(&[]), true),
+        Err(AppError::InvalidInput(_))
+    ));
 }
 
 #[cfg(test)]
