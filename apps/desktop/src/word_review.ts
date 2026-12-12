@@ -116,6 +116,14 @@ export function reviewedWord(
   return draft;
 }
 
+export function wordReviewContext(model: WordDocumentModelDto, site: ReviewSite) {
+  const block = model.blocks[site.block];
+  const occurrence = wordOccurrence(block, site);
+  const prose = (site.damaged || site.possibleQuote || occurrence) && block.kind !== 'table' ? block.text : '';
+  const end = site.start + site.text.length;
+  return { occurrence, before: prose.slice(Math.max(0, site.start - 80), site.start), after: prose.slice(end, end + 80) };
+}
+
 export function reviewWordCitation(
   model: WordDocumentModelDto, site: ReviewSite, docs: DocRecord[], numeric: boolean,
   current: () => boolean, apply: (draft: WordDocumentModelDto) => void,
@@ -128,10 +136,7 @@ export function reviewWordCitation(
   const reassign = conflict && rows.every((r) => !!r.current);
   const editable = restore || reassign;
   const unresolved = site.owners?.includes('') || site.docIds?.includes('');
-  const context = model.blocks[site.block];
-  const occurrence = wordOccurrence(context, site);
-  const prose = (site.possibleQuote || occurrence) && context.kind !== 'table' ? context.text : '';
-  const end = site.start + site.text.length;
+  const { occurrence, before, after } = wordReviewContext(model, site);
   const warning = site.possibleQuote && reassign
     ? 'This marker may belong to a quotation. Check the passage before linking the source, or keep the text literal.'
     : !unresolved ? 'A key changed or belongs to another paper. Check each title before choosing a source.'
@@ -143,7 +148,7 @@ export function reviewWordCitation(
       body.classList.add('rs-scope', 'ww-review');
       setHtml(body, html`
         <p>Block ${site.block + 1}${occurrence && ' · ' + occurrence} · Current text</p>
-        <blockquote>${prose.slice(Math.max(0, site.start - 80), site.start)}<mark>${site.text}</mark>${prose.slice(end, end + 80)}</blockquote>
+        <blockquote>${before}<mark>${site.text}</mark>${after}</blockquote>
         ${site.damaged && html`<p role="alert">The label was edited by hand. Check the saved details below before replacing the text shown above.</p>`}
         ${site.checkExtent && editable && html`<label>We could not identify the full label. Select the marker and any old display text to replace.
           <textarea data-ww-range readonly rows="4" aria-label="Citation text to replace"></textarea>
