@@ -8,6 +8,7 @@ import { loadStoredDocs, mergeRestoredDocs } from './browser_library_store';
 import { activePdfId, validPdfId } from './pdf_file_details';
 import { CHANGED_READER_PDF, loadSavedReaderPdf, type PdfPasswordLookup } from './saved_reader_pdf';
 import { wordFiles } from './office_word_state';
+import { workbookFile } from './office_documents';
 import { mountWritingRecovery } from './writing_recovery';
 import {
   desktopStep,
@@ -224,7 +225,7 @@ async function mountPopOutPaneWindow(params: URLSearchParams, passwordFor: PdfPa
   let toastText = '';
   const drafts = wordFiles();
   let wordDoc = drafts.open(libraryId, docs).doc;
-  let workbook = createDefaultSpreadsheet(docs);
+  const firstWorkbook = () => createDefaultSpreadsheet(browserCatalogId === 'default' ? SEED_DOCUMENTS : []);
   const wsState = createDefaultSplitWorkspaceState(docs, notes, notebooks);
   wsState.preset = 'single';
   wsState.panes[0] = pane;
@@ -258,7 +259,7 @@ async function mountPopOutPaneWindow(params: URLSearchParams, passwordFor: PdfPa
       notes,
       notebooks,
       get wordDoc() { return wordDoc; },
-      workbook,
+      get workbook() { return workbookFile.open(firstWorkbook); },
       citationNet,
       wsState,
       isWordCurrent: (model) => drafts.open(libraryId, docs).doc === model,
@@ -278,8 +279,8 @@ async function mountPopOutPaneWindow(params: URLSearchParams, passwordFor: PdfPa
         wordDoc = drafts.open(libraryId, docs).doc;
         return wordDoc;
       },
-      onWorkbookChange: (next) => {
-        workbook = next;
+      onWorkbookChange: (next, previous) => {
+        void workbookFile.save(next, previous);
       },
       onCitationNetChange: (next) => {
         citationNet = next;

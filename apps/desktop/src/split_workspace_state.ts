@@ -53,7 +53,7 @@ export interface SplitWorkspaceHostCtx {
   onWordReplace?: (next: WordDocumentModelDto) => Promise<WordDocumentModelDto | undefined>;
   isWordCurrent?: (model: WordDocumentModelDto) => boolean;
   numeric?: boolean;
-  onWorkbookChange: (next: SpreadsheetWorkbookDto) => void;
+  onWorkbookChange: (next: SpreadsheetWorkbookDto, previous: SpreadsheetWorkbookDto) => void;
   onCitationNetChange: (next: CitationNetworkDto) => void;
   /** Saves a note into the vault (a new note when `id` is empty) and returns it as stored. */
   onSaveNote: (note: {

@@ -11,12 +11,14 @@ import {
   type SpreadsheetWorkbookDto,
 } from './bridge';
 import { escapeHtml } from './html_util';
+import { mountOfficeRecovery } from './office_file';
+import { OFFICE_WRITERS } from './office_store_lock';
 import { colIndexToLetters, createDefaultSpreadsheet, evaluateWorkbookFallback } from './office_models';
 
 export interface SpreadsheetPaneContext {
   libraryId: string;
   workbook: SpreadsheetWorkbookDto;
-  onChange: (next: SpreadsheetWorkbookDto) => void;
+  onChange: (next: SpreadsheetWorkbookDto, previous: SpreadsheetWorkbookDto) => void;
   onToast: (msg: string) => void;
   /** Documents of the active library, used to fill the matrix when the desktop engine is absent. */
   getLibraryDocs?: () => DocRecord[];
@@ -29,25 +31,42 @@ export function mountSpreadsheetPane(host: HTMLElement, ctx: SpreadsheetPaneCont
   let selCol = 1;
   let inlineEditing = false;
 
+  // A split pane has its own comparison copy. An evaluation or import may
+  // replace that object, so pass the old identity to the guarded writer.
+  const save = (next = ctx.workbook) => {
+    const previous = ctx.workbook;
+    ctx.workbook = next;
+    ctx.onChange(next, previous);
+  };
+
+  const currentPane = () => {
+    const before = JSON.stringify(ctx.workbook);
+    const pane = host.querySelector('.office-pane-shell');
+    return () => pane?.isConnected && before === JSON.stringify(ctx.workbook);
+  };
+
   const evalAndRender = async () => {
     if (isTauriRuntime()) {
+      // A native evaluation can return after a new sheet has opened or
+      // another cell has changed. Save the input before waiting for Rust.
+      save();
+      const current = currentPane();
       const evaluated = await invokeDesktop<SpreadsheetWorkbookDto>(
         'evaluate_spreadsheet_workbook',
         { workbook: ctx.workbook }
       );
+      if (!current()) return;
       if (evaluated) {
-        ctx.workbook = evaluated;
-        ctx.onChange(evaluated);
+        save(evaluated);
         render();
         return;
       }
     }
-    ctx.workbook = evaluateWorkbookFallback(ctx.workbook);
-    ctx.onChange(ctx.workbook);
+    save(evaluateWorkbookFallback(ctx.workbook));
     render();
   };
 
-  const setCellInput = async (r: number, c: number, val: string) => {
+  const editCell = (r: number, c: number, val: string) => {
     const sheet = ctx.workbook.sheets[activeSheetIdx];
     if (!sheet) return;
     const existing = sheet.cells.find((x) => x.row === r && x.col === c);
@@ -62,11 +81,16 @@ export function mountSpreadsheetPane(host: HTMLElement, ctx: SpreadsheetPaneCont
     }
     if (r > sheet.rows) sheet.rows = r;
     if (c > sheet.cols) sheet.cols = c;
+  };
+
+  const setCellInput = async (r: number, c: number, val: string) => {
+    editCell(r, c, val);
     await evalAndRender();
   };
 
   const render = () => {
-    const sheet = ctx.workbook.sheets[activeSheetIdx] || ctx.workbook.sheets[0];
+    if (!ctx.workbook.sheets[activeSheetIdx]) activeSheetIdx = 0;
+    const sheet = ctx.workbook.sheets[activeSheetIdx];
     if (!sheet) return;
     const cellMap = new Map<string, SpreadsheetCellDto>();
     let maxPopRow = sheet.rows;
@@ -149,6 +173,7 @@ export function mountSpreadsheetPane(host: HTMLElement, ctx: SpreadsheetPaneCont
       </div>
     `;
 
+    mountOfficeRecovery(host.querySelector<HTMLElement>('.office-pane-shell')!, OFFICE_WRITERS.workbook, render);
     const fxInput = host.querySelector<HTMLTextAreaElement>('[data-sact="fx-input"]');
     // Set the property after mounting. HTML drops an initial line break in a textarea.
     if (fxInput) fxInput.value = activeCell?.input ?? '';
@@ -163,6 +188,12 @@ export function mountSpreadsheetPane(host: HTMLElement, ctx: SpreadsheetPaneCont
         }
       });
     }
+    // The toolbar or the Clipboard shortcut can remount this pane before
+    // Apply. Save the exact text now and leave recalculation to Apply.
+    fxInput?.addEventListener('input', () => {
+      editCell(selRow, selCol, fxInput.value);
+      save();
+    });
     const commitFx = () => {
       if (!fxInput) return;
       inlineEditing = false;
@@ -214,7 +245,9 @@ export function mountSpreadsheetPane(host: HTMLElement, ctx: SpreadsheetPaneCont
       };
       inlineInp.addEventListener('keydown', (e) => {
         if (e.key === 'Enter' && e.shiftKey) return;
-        if (e.key === 'Enter') {
+        if (e.ctrlKey && e.altKey && e.key.toLowerCase() === 'v') {
+          finishInline(true);
+        } else if (e.key === 'Enter') {
           e.preventDefault();
           finishInline(true, 1, 0);
         } else if (e.key === 'Tab') {
@@ -292,10 +325,12 @@ export function mountSpreadsheetPane(host: HTMLElement, ctx: SpreadsheetPaneCont
 
     host.querySelector('[data-sact="add-row"]')?.addEventListener('click', () => {
       sheet.rows += 4;
+      save();
       render();
     });
     host.querySelector('[data-sact="add-col"]')?.addEventListener('click', () => {
       sheet.cols += 2;
+      save();
       render();
     });
     host.querySelector('[data-sact="add-sheet"]')?.addEventListener('click', () => {
@@ -307,22 +342,22 @@ export function mountSpreadsheetPane(host: HTMLElement, ctx: SpreadsheetPaneCont
         cells: [],
       });
       activeSheetIdx = ctx.workbook.sheets.length - 1;
-      ctx.onChange(ctx.workbook);
+      save();
       render();
     });
 
     host.querySelector('[data-sact="fill-lib"]')?.addEventListener('click', async () => {
       if (isTauriRuntime()) {
+        const current = currentPane();
         const step = await desktopStep<SpreadsheetWorkbookDto>(
           'build_library_evidence_workbook',
           { libraryId: ctx.libraryId },
           'fill the matrix from the library',
           ctx.onToast
         );
-        if (!step.ok) return;
-        ctx.workbook = step.value;
+        if (!step.ok || !current()) return;
         activeSheetIdx = 0;
-        ctx.onChange(step.value);
+        save(step.value);
         const n = Math.max(0, (step.value.sheets[0]?.cells ?? []).filter((c) => c.col === 1).length - 2);
         ctx.onToast(`Filled the Evidence Matrix with ${n} document${n === 1 ? '' : 's'} from the library.`);
         render();
@@ -334,28 +369,28 @@ export function mountSpreadsheetPane(host: HTMLElement, ctx: SpreadsheetPaneCont
         return;
       }
       const rows = Math.min(docs.length, 250);
-      ctx.workbook = createDefaultSpreadsheet(docs, rows);
+      save(evaluateWorkbookFallback(createDefaultSpreadsheet(docs, rows)));
       activeSheetIdx = 0;
       ctx.onToast(`Filled the Evidence Matrix with ${rows} document${rows === 1 ? '' : 's'} from the library.`);
-      await evalAndRender();
+      render();
     });
 
     host.querySelector('[data-sact="open-xlsx"]')?.addEventListener('click', async () => {
+      const current = currentPane();
       const paths = await pickNativeFiles({
         title: 'Open Excel (.xlsx) or CSV (.csv) Spreadsheet',
         multiple: false,
         extensions: ['xlsx', 'csv'],
       });
       const path = paths?.[0];
-      if (!path) return;
+      if (!path || !current()) return;
       const res = await desktopStep<SpreadsheetWorkbookDto>('import_spreadsheet_file', { filePath: path }, 'open the spreadsheet', ctx.onToast);
       const wb = res.ok ? res.value : null;
-      if (wb) {
-        ctx.workbook = wb;
+      if (wb && current()) {
         activeSheetIdx = 0;
         selRow = 1;
         selCol = 1;
-        ctx.onChange(wb);
+        save(wb);
         ctx.onToast(`Opened ${wb.title} (${wb.sheets.length} sheet${wb.sheets.length === 1 ? '' : 's'}).`);
         render();
       }
