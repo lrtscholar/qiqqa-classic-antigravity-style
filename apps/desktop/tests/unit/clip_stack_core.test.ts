@@ -4,6 +4,7 @@ import {
   MAX_CLIPS,
   addClip,
   clearUnpinned,
+  clipCaptures,
   clipsToRows,
   collectionClips,
   createClipStackState,
@@ -25,6 +26,10 @@ import {
   type ClipInput,
   type ClipStackState,
 } from '../../src/clip_stack_core';
+import { makeReaderClip } from '../../src/reader_copy';
+import { parseProvenanceUrl } from '../../src/research_bus_core';
+import { moveCaptures } from '../../src/writing_ranges';
+import type { DocRecord } from '../../src/bridge';
 
 const smith: Partial<ClipInput> = {
   sourceDocId: 'doc-1',
@@ -50,6 +55,32 @@ function build(inputs: ClipInput[]): ClipStackState {
   });
   return s;
 }
+
+test('a Reader clip preserves the file as well as the paper and page through storage, merge and writing', () => {
+  const paper = { id: 'paper', browserStoredPdf: true, browserPdfId: 'file-a' } as DocRecord;
+  const clip = makeReaderClip(paper, false, 'same passage', 3, 'quote');
+  assert.equal(clip.sourcePdfId, 'file-a');
+  assert.equal(parseProvenanceUrl(clip.provenanceUrl)?.pdfId, 'file-a');
+  const source = { sourceDocId: clip.sourceDocId, sourceLibraryId: 'default', page: clip.page, text: clip.text };
+  const state = build([{ ...source, sourcePdfId: 'file-a' }, { ...source, sourcePdfId: 'file-b' },
+    { ...source, sourcePdfId: 'file-a', text: 'other passage' }]);
+  const restored = parseClipStackState(JSON.parse(JSON.stringify(state)))!;
+  assert.deepEqual(restored.clips.map((c) => c.sourcePdfId), ['file-a', 'file-b', 'file-a']);
+  assert.equal(addClip(restored, { ...source, sourcePdfId: 'file-b' }, 9000, 'other').duplicate, true);
+  const mixed = mergeClips(restored, ['c1', 'c2'], 9100, 'mixed').clips[0];
+  assert.equal(mixed.sourceDocId, null);
+  assert.equal(mixed.sourcePdfId, undefined);
+  assert.equal(mixed.page, null);
+  assert.equal(mergeClips(restored, ['c1', 'c3'], 9100, 'single').clips[0].sourcePdfId, 'file-a');
+  const pair = restored.clips.slice(0, 2);
+  const body = formatClips(pair, 'plain', '');
+  const ranges = clipCaptures(pair, 'plain', body, '');
+  assert.deepEqual(ranges.map((r) => r.source?.pdfId), ['file-a', 'file-b']);
+  assert.deepEqual(moveCaptures(body, 'x' + body, ranges)?.map((r) => r.source?.pdfId), ['file-a', 'file-b']);
+  const damaged = parseClipStackState({ clips: [{ ...pair[0], sourcePdfId: '__proto__' }] })!.clips[0];
+  assert.equal(damaged.text, source.text);
+  assert.equal(damaged.sourceLibraryId, undefined);
+});
 
 test('PDF text is tidied: hyphenated line breaks joined, single breaks become spaces, paragraphs kept', () => {
   assert.equal(normalizeClipText('absorp-\ntive capacity\nmatters.\n\nSecond para.'), 'absorptive capacity matters.\n\nSecond para.');

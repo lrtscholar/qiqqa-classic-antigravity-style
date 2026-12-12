@@ -8,6 +8,7 @@
 // to the exact PDF page and bounding box.
 
 import { asRecord } from './local_store';
+import { activePdfId, validPdfId } from './pdf_file_details';
 import { renameLiteratureKey } from './literature_source';
 import type { VaultNote } from './knowledge_types';
 import type { WordDocumentModelDto } from './bridge';
@@ -28,6 +29,8 @@ export interface ProvenanceRect {
 export interface Provenance {
   docId: string;
   libraryId?: string;
+  pdfId?: string;
+  documentOnly?: boolean;
   citekey: string;
   page: number;
   rect?: ProvenanceRect;
@@ -63,6 +66,7 @@ export interface BoxSnap {
 
 export interface DocSnap {
   citekey: string;
+  pdfId?: string;
   tags: string[];
   stage: string;
   highlights: Record<string, HighlightSnap>;
@@ -73,6 +77,8 @@ export type ResearchSnapshot = Record<string, DocSnap>;
 
 export interface SnapshotDocInput {
   id: string;
+  browserStoredPdf?: boolean;
+  browserPdfId?: string;
   citekey: string;
   tags: string[];
   reading_stage: string;
@@ -127,6 +133,7 @@ export function buildResearchSnapshot(
     }
     out[d.id] = {
       citekey: d.citekey ?? '',
+      pdfId: activePdfId(d),
       tags: [...(d.tags ?? [])].sort(),
       stage: d.reading_stage ?? '',
       highlights,
@@ -150,9 +157,13 @@ export function diffResearchSnapshots(prev: ResearchSnapshot, next: ResearchSnap
     if (added.length || removed.length) events.push({ type: 'doc.tags', docId, citekey: n.citekey, added, removed });
     if (p.stage !== n.stage) events.push({ type: 'doc.stage', docId, citekey: n.citekey, from: p.stage, to: n.stage });
 
+    // A newly selected file has its own existing annotations, like an import.
+    // Hiding marks on the previous file must never retract their Matrix lines.
+    if (p.pdfId !== n.pdfId) continue;
+    const file = n.pdfId ? { pdfId: n.pdfId } : {};
     for (const [hid, h] of Object.entries(n.highlights)) {
       const old = p.highlights[hid];
-      const prov: Provenance = { docId, citekey: n.citekey, page: h.page, rect: h.rect, annotationId: hid };
+      const prov: Provenance = { ...file, docId, citekey: n.citekey, page: h.page, rect: h.rect, annotationId: hid };
       if (!old) {
         events.push({ type: 'highlight.added', prov, text: h.text, label: h.label, color: h.color, comment: h.comment });
       } else if (old.text !== h.text || old.label !== h.label || old.comment !== h.comment) {
@@ -163,7 +174,7 @@ export function diffResearchSnapshots(prev: ResearchSnapshot, next: ResearchSnap
       if (!n.highlights[hid]) {
         events.push({
           type: 'highlight.removed',
-          prov: { docId, citekey: n.citekey, page: h.page, rect: h.rect, annotationId: hid },
+          prov: { ...file, docId, citekey: n.citekey, page: h.page, rect: h.rect, annotationId: hid },
           text: h.text,
           label: h.label,
         });
@@ -171,12 +182,12 @@ export function diffResearchSnapshots(prev: ResearchSnapshot, next: ResearchSnap
     }
     for (const [bid, b] of Object.entries(n.boxes)) {
       if (!p.boxes[bid]) {
-        events.push({ type: 'box.added', prov: { docId, citekey: n.citekey, page: b.page, rect: b.rect, annotationId: bid }, comment: b.comment });
+        events.push({ type: 'box.added', prov: { ...file, docId, citekey: n.citekey, page: b.page, rect: b.rect, annotationId: bid }, comment: b.comment });
       }
     }
     for (const [bid, b] of Object.entries(p.boxes)) {
       if (!n.boxes[bid]) {
-        events.push({ type: 'box.removed', prov: { docId, citekey: n.citekey, page: b.page, rect: b.rect, annotationId: bid }, comment: b.comment });
+        events.push({ type: 'box.removed', prov: { ...file, docId, citekey: n.citekey, page: b.page, rect: b.rect, annotationId: bid }, comment: b.comment });
       }
     }
   }
@@ -191,6 +202,7 @@ export function provenanceUrl(p: Provenance): string {
   const q = new URLSearchParams();
   q.set('page', String(Math.max(1, Math.round(p.page || 1))));
   if (p.libraryId) q.set('library', p.libraryId);
+  if (p.pdfId) q.set('pdf', p.pdfId);
   if (p.rect) q.set('rect', [p.rect.x, p.rect.y, p.rect.w, p.rect.h].join(','));
   if (p.annotationId) q.set('ann', p.annotationId);
   const id = encodeURIComponent(p.docId).replaceAll('(', '%28').replaceAll(')', '%29');
@@ -206,10 +218,14 @@ export function parseProvenanceUrl(url: string, noteLibraryId?: string): Provena
   const origins = q.getAll('library');
   if (origins.length > 1 || origins.some((id) => !id.trim())) return null;
   const libraryId = origins[0] ?? noteLibraryId;
+  const files = q.getAll('pdf');
+  if (files.length > 1 || files.some((value) => !validPdfId(value))) return null;
   const page = Number(q.get('page') || '1');
   const rectParts = (q.get('rect') || '').split(',').map(Number);
   return {
     docId, ...(libraryId ? { libraryId } : {}),
+    ...(files.length ? { pdfId: files[0] } : {}),
+    ...(!q.has('page') && !q.has('ann') && !q.has('rect') && !files.length && { documentOnly: true }),
     citekey: '',
     page: Number.isFinite(page) && page >= 1 ? Math.round(page) : 1,
     rect: rectParts.length === 4 && rectParts.every(Number.isFinite) ? { x: rectParts[0], y: rectParts[1], w: rectParts[2], h: rectParts[3] } : undefined,

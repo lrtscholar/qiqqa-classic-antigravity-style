@@ -280,9 +280,7 @@ test('a warm Reader and Papers open the new equal-size PDF after a peer promotio
   await promote(peer);
   await expect(layer(page)).toContainText(supplementText, { timeout: 15000 });
   await checkSwap(peer, before);
-  await runPaletteAction(page, 'Research Studio');
-  await page.locator('[data-section-nav=papers]').click();
-  await page.locator('[data-rp-search]').fill(title);
+  await papers(page);
   await page.locator('[data-rp-open]').first().click();
   await expect(layer(page)).toContainText(supplementText, { timeout: 15000 });
   await peer.close();
@@ -301,6 +299,10 @@ for (const jump of [false, true]) {
     await page.locator('#att-p-open').click();
     await expect(layer(page)).toContainText(originalText);
     await underline(page, before.id, 1);
+    const metric = () => page.evaluate((id) =>
+      JSON.parse(localStorage.getItem('folio_synthesis_matrix_v7') || '{}').cells?.[id]?.metric?.value, before.id);
+    await expect.poll(metric).toContain('paper A');
+    const originalMetric = await metric();
     const search = page.locator('#pr-pdf-search');
     await search.fill('Original');
     await search.press('Enter');
@@ -328,10 +330,73 @@ for (const jump of [false, true]) {
     await search.fill('Replaced');
     await search.press('Enter');
     await expect(hits).toContainText(supplementText);
+    expect(await metric()).toBe(originalMetric);
     await peer.close();
     expect(pageErrors).toEqual([]);
   });
 }
+
+test('a Reader clip keeps its PDF through a swap and can become Evidence when that file returns', async ({ page, pageErrors }) => {
+  await setup(page);
+  const before = await saved(page);
+  await page.locator('#att-p-open').click();
+  await expect(layer(page)).toContainText(originalText);
+  // Exercise Reader's copy listener without writing to the system clipboard.
+  await layer(page).locator('span').first().evaluate((span) => {
+    const range = document.createRange();
+    range.selectNodeContents(span);
+    const selection = getSelection()!;
+    selection.removeAllRanges();
+    selection.addRange(range);
+    span.dispatchEvent(new ClipboardEvent('copy', { bubbles: true, cancelable: true }));
+    selection.removeAllRanges();
+  });
+  const clips = () => page.evaluate(() => JSON.parse(localStorage.getItem('folio_clip_stack_v1') || '{}').clips);
+  await expect.poll(clips).toEqual([expect.objectContaining({ sourceDocId: before.id, sourcePdfId: before.fileId,
+    sourceLibraryId: 'default', page: 1, text: originalText })]);
+  await inspect(page);
+  await promote(page);
+  await expect(page.locator('#status-toast')).toContainText('now the primary file');
+  await page.reload();
+  await expect(page.locator('#status-toast')).toContainText('Loaded 1 reference');
+  await page.keyboard.press('Control+Alt+v');
+  await page.locator('.cs-card [data-act=jump]').click();
+  await expect(page.locator('#status-toast')).toContainText('different PDF');
+  // Give the library inspector its full width back after checking the split stack.
+  await page.getByRole('button', { name: 'Unsplit', exact: true }).click();
+  // Late clips keep their original identity. A different library can reuse
+  // both the record ID and file without becoming this project's source.
+  await page.evaluate(({ id, fileId }) => {
+    for (const [sourceLibraryId, text] of [['default', 'Delayed passage'], ['elsewhere', 'Unrelated library']]) {
+      window.dispatchEvent(new CustomEvent('folio:clip', { cancelable: true, detail: {
+        sourceDocId: id, sourcePdfId: fileId, sourceLibraryId, text, page: 1,
+      } }));
+    }
+  }, { id: before.id, fileId: before.fileId });
+  await papers(page);
+  await page.locator('[data-section-nav=evidence]').click();
+  await page.locator('[data-clip-import]').click();
+  const items = page.locator('#rs-clip-picker [data-clip]');
+  await expect(items).toHaveCount(2);
+  await expect(items.filter({ hasText: 'Delayed passage' })).toBeDisabled();
+  const item = items.filter({ hasText: originalText });
+  await expect(item).toBeDisabled();
+  await expect(item).toContainText('different PDF');
+  await page.keyboard.press('Escape');
+  await inspect(page);
+  await promote(page);
+  await expect(page.locator('#status-toast')).toContainText('now the primary file');
+  await papers(page);
+  await page.locator('[data-section-nav=evidence]').click();
+  await page.locator('[data-clip-import]').click();
+  await expect(item).toBeEnabled();
+  await item.click();
+  await page.locator('#rs-editor form').getByRole('button', { name: 'Save evidence' }).click();
+  await expect(page.locator('[data-evidence]')).toContainText(originalText);
+  await page.locator('[data-act=source]').click();
+  await expect(layer(page)).toContainText(originalText);
+  expect(pageErrors).toEqual([]);
+});
 
 test('a peer promotion waits for intentional blur before saving an unrelated review draft', async ({ page, pageErrors }) => {
   await setup(page);

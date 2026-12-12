@@ -237,6 +237,9 @@ export function draftForNotes(markdown: string, catalog: WritingCatalog, library
     }
     const locator = writingLocator(markdown.slice(cite.end + 1, cite.end + 32), cite.doc);
     if (!locator || overlaps(ranges, cite.start - 1, cite.end + 1 + locator.length)) continue;
+    // A page typed into Markdown has no file identity. Keep its words if an
+    // attachment could have changed since the draft was written.
+    if (!pdfSourceAvailable(cite.doc, locator)) continue;
     const url = noteSourceUrl(cite.doc.id, locator.page, libraryId);
     edits.push({ start: cite.end + 2, end: cite.end + 1 + locator.length, replacement: `[${locator.label}](${url})` });
   }

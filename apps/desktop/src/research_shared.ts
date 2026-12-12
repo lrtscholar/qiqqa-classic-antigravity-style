@@ -1,4 +1,5 @@
 import { noteSourceUrl } from './reader_clip_events';
+import { activePdfId } from './pdf_file_details';
 import { isChapterSource } from './source_metadata';
 import type { DocRecord } from './bridge';
 import type { DocExtraUserMeta } from './qiqqa_doc_extra';
@@ -119,7 +120,7 @@ export function formError(host: HTMLElement, message: string): void {
 /** Keep notes portable while preserving an exact Folio source link in the vault. */
 export function sourceLink(doc: DocRecord, page?: number, libraryId?: string): string {
   const title = paperTitle(doc).replace(/[\\[\]]/g, '\\$&').replace(/[\r\n]+/g, ' ');
-  return `[${title}${page ? `, ${sourceLocator(page, isChapterSource(doc))}` : ''}](${noteSourceUrl(doc.id, page, libraryId)})`;
+  return `[${title}${page ? `, ${sourceLocator(page, isChapterSource(doc))}` : ''}](${noteSourceUrl(doc.id, page, libraryId, activePdfId(doc))})`;
 }
 
 export function clipText(value: string, length = 100): string {

@@ -283,3 +283,31 @@ checks. Vite retained the existing mixed import and large chunk warnings. Chrome
 all 24 targeted Mateo checks serially on port 45722, including real page-three selection,
 warm and cold jumps, missed events, file recovery after restore, focus, backup rollback
 and simulated desktop validation. No installed executable or full-suite claim.
+
+### Peer-change follow-up on the integrated Studio build
+
+The Arthur profile exposed a further case where Research Bus interpreted hiding the
+original highlight as a deletion and retracted its Matrix entry. File changes now
+start a fresh annotation baseline while retaining bibliography edits. Browser page
+links in the sync journal, notes and brief retain their PDF identity. Document-only
+links still open the paper. A manual draft locator with no verifiable file stays text.
+The peer tests now check the original Matrix line after searching the replacement
+and select the exact Studio command instead of relying on palette ordering.
+
+After fast-forwarding to `ed1ab8f`, the production build, TypeScript, 386 targeted
+unit and guardrail checks and all ten browser-primary Arthur scenarios passed.
+
+### Clipboard provenance
+
+Reader clips, annotation links and captured text ranges now retain the PDF identity.
+Deduplication and undo distinguish identical words from different files. A merged
+clip covering more than one PDF cannot point to the first file. Clipboard Stack
+declines an unavailable page jump, and the Evidence picker keeps previous-file
+clips readable but disabled until that file returns. Clips from another library
+remain in their own library context even where document IDs collide.
+
+All 24 Arthur checks completed serially on `d611703`. The Clipboard follow-up passed
+TypeScript, the production build with the existing warnings and 447 targeted unit
+and guardrail checks on Node 22.24.0. Both Chrome profiles passed the new Reader
+copy, reload, late event, cross-library, disabled jump, return and Evidence case
+on port 45722. Its synthetic copy event leaves the system clipboard untouched.

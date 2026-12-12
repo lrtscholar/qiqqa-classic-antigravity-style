@@ -1,4 +1,5 @@
 
+import { pdfSourceAvailable, UNAVAILABLE_PDF } from './pdf_file_details';
 import {
   attachPdfOrEpubToVanilla,
   dropDocsIntoBrainstorm,
@@ -242,7 +243,8 @@ if (isPortalWindowMode()) {
         setToast(`Source paper ${prov.citekey ? '@' + prov.citekey : prov.docId} is not in this library`);
         return;
       }
-      openDocInReader(doc.id, prov.page);
+      if (!prov.documentOnly && !pdfSourceAvailable(doc, prov)) return setToast(UNAVAILABLE_PDF);
+      openDocInReader(doc.id, prov.documentOnly ? undefined : prov.page);
       flashProvenanceRect(prov);
     },
     onToast: setToast,

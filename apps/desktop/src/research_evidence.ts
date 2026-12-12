@@ -58,16 +58,20 @@ export function claimQuestions(entries: Evidence[]): string[] {
 }
 
 function chooseClip(studio: Studio): void {
-  const clips = getClipStack().clips.filter((clip) => clip.sourceDocId && studio.byId.has(clip.sourceDocId) && clip.text.trim());
+  const clips = getClipStack().clips.filter((clip) => clip.sourceLibraryId === studio.options.libraryId &&
+    clip.sourceDocId && studio.byId.has(clip.sourceDocId) && clip.text.trim());
+  const available = (clip: typeof clips[number]) => pdfSourceAvailable(studio.byId.get(clip.sourceDocId!)!,
+    { pdfId: clip.sourcePdfId, page: clip.page ?? undefined });
   openStudioModal({
     id: 'rs-clip-picker', title: 'Add from Clipboard Stack', width: '620px',
     render: (body, dialog) => {
       body.classList.add('rs-scope', 'rs-dialog');
       body.dataset.accent = studio.layout.accent;
       setHtml(body, html`<div class="rs-list">
-        ${clips.length ? clips.map((clip) => html`<button class="rs-clip" data-clip="${clip.id}">
+        ${clips.length ? clips.map((clip) => html`<button class="rs-clip" data-clip="${clip.id}" ${!available(clip) && html`disabled`}>
           <strong>${paperTitle(studio.byId.get(clip.sourceDocId!)!)}${clip.page ? ` · ${sourceLocator(clip.page, isChapterSource(studio.byId.get(clip.sourceDocId!)))}` : ''}</strong>
-          <span>${clipText(clip.text, 210)}</span></button>`)
+          <span>${clipText(clip.text, 210)}</span>
+          ${!available(clip) && html`<span>${UNAVAILABLE_PDF}</span>`}</button>`)
           : emptyPanel('No paper clips here yet', 'Copy a passage from a paper in this library to the Clipboard Stack. Only clips linked to a source appear here.',
             html`<button class="rs-button" data-stack>Open Clipboard Stack</button>`)}
         </div>`);
@@ -77,9 +81,11 @@ function chooseClip(studio: Studio): void {
       });
       body.querySelectorAll<HTMLButtonElement>('[data-clip]').forEach((button) => button.addEventListener('click', () => {
         const clip = clips.find((c) => c.id === button.dataset.clip)!;
+        if (!available(clip)) return studio.options.onToast(UNAVAILABLE_PDF);
         const range = clip.page && clip.pageEnd && clip.page !== clip.pageEnd ? ` · ${isChapterSource(studio.byId.get(clip.sourceDocId!)) ? 'ch.' : 'pp.'} ${clip.page}–${clip.pageEnd}` : '';
         dialog.close();
-        studio.capture({ docId: clip.sourceDocId!, page: clip.page ?? undefined, kind: `Clipboard clip${range}`, text: clip.text });
+        studio.capture({ docId: clip.sourceDocId!, page: clip.page ?? undefined, pdfId: clip.sourcePdfId,
+          kind: `Clipboard clip${range}`, text: clip.text });
       }));
     },
   });
