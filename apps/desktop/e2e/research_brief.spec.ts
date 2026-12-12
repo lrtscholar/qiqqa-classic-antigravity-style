@@ -237,7 +237,7 @@ test('brief edits survive backdrop, Escape and close, and Notes displays escaped
   const button = page.locator('[data-edit-point=nextStep]');
   await button.click();
   const input = form(page).locator('[name=nextStep]');
-  const text = 'A & B (p < 0.05) #1 — compare <img src=x> in [@quoted] with £4.';
+  const text = 'A & B (p < 0.05) #1 — compare <img src=x> in [@quoted] with £4. arm == 1 and visit == 2.';
   await input.fill(text);
   await page.locator('#rs-editor').click({ position: { x: 2, y: 2 } });
   await expect(input).toHaveValue(text);
@@ -297,5 +297,65 @@ test('a revision needs a new source check before it can appear in a checked-only
   await page.locator('[data-depth]').selectOption('checked');
   expect(await page.locator('[data-output]').inputValue()).toContain('Revised passage');
   await expect(page.locator('[data-output]')).toHaveValue(/ch\. 6/);
+  expect(pageErrors).toEqual([]);
+});
+
+test('export refreshes withdrawn checks and clears an open preview after a removal in another window', async ({ page, pageErrors, externalRequests }) => {
+  await start(page);
+  await page.locator('[data-section-nav=evidence]').click();
+  await observe(page, 'stochastic', 'supports', true);
+  await page.locator('[data-section-nav=brief]').click();
+  const other = await page.context().newPage();
+  other.on('pageerror', (e) => pageErrors.push(e.message));
+  await other.route(/^https?:\/\/(?!127\.0\.0\.1|localhost)/, (route) => route.abort('internetdisconnected'));
+  await start(other);
+  await other.locator('[data-section-nav=evidence]').click();
+  await other.locator('[data-act=edit]').click();
+  await form(other).locator('[name=text]').fill('Revised and awaiting review');
+  await commit(other);
+  // A fresh export is a new read even if Review was already mounted.
+  await page.locator('[data-brief-view=export]').click();
+  await page.locator('[data-depth]').selectOption('checked');
+  const output = page.locator('[data-output]');
+  await expect(output).not.toHaveValue(/Checked reading note|Provisional interpretation|Revised and awaiting/);
+  await page.locator('[data-depth]').selectOption('all');
+  await expect(output).toHaveValue(/Revised and awaiting review/);
+  await other.locator('[data-act=remove]').click();
+  await commit(other);
+  await expect(output).toHaveValue('');
+  for (const id of ['download', 'copy', 'note']) await expect(page.locator(`[data-${id}]`)).toBeDisabled();
+  await page.locator('[data-reload-brief]').click();
+  await expect(page.locator('[data-brief-view=review]')).toBeFocused();
+  await page.locator('[data-brief-view=export]').click();
+  await page.locator('[data-depth]').selectOption('all');
+  await expect(output).not.toHaveValue(/Revised and awaiting review|Provisional interpretation/);
+  await other.close();
+  expect(pageErrors).toEqual([]);
+  expect(externalRequests).toEqual([]);
+});
+
+test('each export handoff validates its preview even without a storage event', async ({ page, pageErrors }) => {
+  const other = await page.context().newPage();
+  other.on('pageerror', (e) => pageErrors.push(e.message));
+  await other.route(/^https?:\/\/(?!127\.0\.0\.1|localhost)/, (route) => route.abort('internetdisconnected'));
+  await start(page);
+  await start(other);
+  // Simulate a WebView which has not delivered the most recent storage event.
+  await page.evaluate(() => window.addEventListener('storage', (event) => event.stopImmediatePropagation(), true));
+  const downloads: string[] = [];
+  page.on('download', (file) => downloads.push(file.suggestedFilename()));
+  for (const id of ['download', 'copy', 'note']) {
+    await page.locator('[data-brief-view=export]').click();
+    await other.locator('[data-edit-point=context]').click();
+    await form(other).locator('[name=context]').fill('Revision at ' + id);
+    await commit(other);
+    await page.locator(`[data-${id}]`).click();
+    await expect(page.locator('[data-reload-brief]')).toBeEnabled();
+    await expect(page.locator('[data-output]')).toHaveValue('');
+    await page.locator('[data-reload-brief]').click();
+    await expect(page.locator('.rs-brief-page')).toContainText('Revision at ' + id);
+  }
+  expect(downloads).toEqual([]);
+  await other.close();
   expect(pageErrors).toEqual([]);
 });
