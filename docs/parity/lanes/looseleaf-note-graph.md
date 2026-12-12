@@ -11,6 +11,10 @@ The Notes relation graph in the [plugin research](../../zotero/research_plugins.
 - Drag or use Shift with an arrow key to pin a position. Reset all pins clears the stored layout. A canceled drag leaves the saved position alone. Edges follow the moving point. The diagram measures captions at the selected type size and leaves crowded names to the readout and list. Existing pins can coincide.
 - The map, list, symbol layout and pointer transforms live in `apps/desktop/src/knowledge_graph_view.ts`. The center and wiring modules call the same model, paper resolver and vault writer as the rest of Notes. `styles/looseleaf_note_graph.css` uses the existing theme inks and paper textures. The only shared registrations are the CSS import in `boot.ts` and the Knowledge layer in `vite.config.ts`.
 
+## Follow-up
+
+The link filter searches endpoint names only and survives an empty graph. Only the current note carries the current marker. Filter and pin writes share the same pending redraw, so rapid pinning cannot leave a stale graph on screen.
+
 ## Checks
 
 The focused Node cases in `looseleaf_note_graph.test.ts` cover escaped titles, repeated links, ownership, duplicate IDs, scope, empty results, collision handling and position round trips. The existing source and model tests, layer and inline style checks passed. The changed source modules passed strict TypeScript checking. No HTML or inline style baseline changed.

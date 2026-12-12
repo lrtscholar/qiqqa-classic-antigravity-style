@@ -867,16 +867,30 @@ export function wireObsidianGraphControls({
 
   // A suite redraw also replaces the host. Keep the chosen representation,
   // search and keyboard focus on this graph, without touching other windows.
-  async function refresh(control: HTMLElement) {
-    if (!await persistSuiteView(state) || !current()) return;
+  // A pin can supersede a filter's write. The newest successful write
+  // must also redraw the filtered model, even when that write was a pin.
+  let pendingControl: HTMLElement | undefined;
+  async function refresh(changed?: HTMLElement) {
+    if (changed) pendingControl = changed;
+    if (!await persistSuiteView(state) || !current() || !pendingControl) return;
+    const control = pendingControl;
+    pendingControl = undefined;
     const refocus = document.activeElement === control;
-    const list = graph!.querySelector('#obs-graph-list-mode')?.getAttribute('aria-pressed') === 'true';
-    const search = graph!.querySelector<HTMLInputElement>('#obs-graph-find')?.value;
+    const list = graph!.querySelector('#obs-graph-list-mode')?.getAttribute('aria-pressed') === 'true' ||
+      graph!.dataset.resumeList === 'true';
+    const search = graph!.querySelector<HTMLInputElement>('#obs-graph-find')?.value ?? graph!.dataset.resumeSearch;
     rerender();
     const next = owner?.querySelector<HTMLElement>('.fks-note-graph');
     if (!next) return;
     if (list) {
-      next.querySelector<HTMLButtonElement>('#obs-graph-list-mode')?.click();
+      const listButton = next.querySelector<HTMLButtonElement>('#obs-graph-list-mode');
+      // The empty view has no switch or input. Hold these on this pane
+      // alone until the next nonempty graph replaces it.
+      if (!listButton) {
+        next.dataset.resumeList = 'true';
+        next.dataset.resumeSearch = search ?? '';
+      }
+      listButton?.click();
       const field = next.querySelector<HTMLInputElement>('#obs-graph-find');
       if (field && search) {
         field.value = search;
@@ -931,8 +945,8 @@ export function wireObsidianGraphControls({
     pin(id, point) {
       if (!current()) return;
       obs.graphPositions[id] = point;
-      // Keep the live layout stable. persistSuiteView refreshes a rejected edit.
-      void persistSuiteView(state);
+      // Pin-only writes leave the map in place.
+      void refresh();
     },
   });
 }
