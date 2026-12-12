@@ -279,6 +279,7 @@ function wireToolbar(container: HTMLElement, o: ZoteroFrameOpts) {
   });
   container.querySelector('#zl-sync')?.addEventListener('click', ctx.onSyncLibrary);
   const docs = () => {
+    if (o.f.scope?.kind === 'trash') return [];
     const checked = ctx.allDocs.filter((d) => o.checkedSet.has(d.id));
     return checked.length ? checked : o.filteredDocs;
   };
@@ -299,15 +300,17 @@ function wireToolbar(container: HTMLElement, o: ZoteroFrameOpts) {
     { label: 'Citation graph', onClick: ctx.onOpenCitationGraph },
     { label: 'Systematic review', onClick: ctx.onOpenSystematicReview },
     ...opt('Synthesis matrix', ctx.onOpenSynthesisMatrix),
-    { kind: 'header', label: 'Write and export' },
-    { label: 'Annotation report…', onClick: () => ctx.onOpenAnnotationReportModal(docs()) },
-    ...(ctx.onCreateBibliography ? [{ label: 'Create bibliography…', onClick: () => ctx.onCreateBibliography!(docs(), o.checkedSet.size ? 'the selected items' : 'the items in view') }] : []),
-    ...opt('Scan a manuscript for citekeys…', ctx.onScanManuscript),
-    { label: 'Export BibTeX…', onClick: ctx.onExportBibtex },
-    { label: 'Export RIS…', onClick: ctx.onExportRis },
-    { label: 'Export Word (.docx)…', onClick: ctx.onExportWordDocx },
-    { label: 'Export the citation matrix (Excel)…', onClick: ctx.onExportCitationMatrixExcel },
-    { label: 'Export annotations (JSON)…', onClick: () => ctx.onExportAnnotationsJson(docs()) },
+    ...(o.f.scope?.kind === 'trash' ? [] : [
+      { kind: 'header', label: 'Write and export' },
+      { label: 'Annotation report…', onClick: () => ctx.onOpenAnnotationReportModal(docs()) },
+      ...(ctx.onCreateBibliography ? [{ label: 'Create bibliography…', onClick: () => ctx.onCreateBibliography!(docs(), o.checkedSet.size ? 'the selected items' : 'the items in view') }] : []),
+      ...opt('Scan a manuscript for citekeys…', ctx.onScanManuscript),
+      { label: 'Export BibTeX…', onClick: ctx.onExportBibtex },
+      { label: 'Export RIS…', onClick: ctx.onExportRis },
+      { label: 'Export Word (.docx)…', onClick: ctx.onExportWordDocx },
+      { label: 'Export the citation matrix (Excel)…', onClick: ctx.onExportCitationMatrixExcel },
+      { label: 'Export annotations (JSON)…', onClick: () => ctx.onExportAnnotationsJson(docs()) },
+    ] satisfies PopupMenuEntry[]),
     { kind: 'header', label: 'Library' },
     { label: 'Sync details…', onClick: ctx.onOpenSyncDetails },
     { label: 'Edit library…', onClick: ctx.onEditLibrary },

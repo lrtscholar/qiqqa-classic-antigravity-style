@@ -52,7 +52,8 @@ test('simultaneous edits retain the conflicting draft and merge independent chan
   await expect(page.locator('[data-act=pin]')).toHaveAttribute('aria-pressed', 'true');
   await peer.locator('[data-act=save]').click();
   await expect(peer.locator('.cs-note')).toHaveText('independent note');
-  expect(await stack(page)).toMatchObject([{ note: 'independent note', pinned: true }]);
+  // The owning tab can repaint before the other renderer receives its storage event.
+  await expect.poll(() => stack(page)).toMatchObject([{ note: 'independent note', pinned: true }]);
   await peer.close();
   await page.locator('#cs-undo').click();
   await expect(page.locator('#cs-undo')).toBeDisabled();

@@ -97,3 +97,29 @@ test('Export annotations JSON respects checked papers and returns real data', as
   expect(await page.locator('body').getAttribute('data-copied')).toBeNull();
   expect(pageErrors).toEqual([]);
 });
+
+for (const threePane of [false, true]) test('Trash cannot export a previously checked paper in ' + (threePane ? 'three panes' : 'Classic'), async ({ page, pageErrors }) => {
+  await library(page);
+  if (threePane) {
+    await runPaletteAction(page, 'Library layout: switch to Zotero-familiar');
+    await page.locator('#lm-confirm-cancel').click();
+    await expect(page.locator('[data-zotero-layout]')).toBeVisible();
+  }
+  const files: string[] = [];
+  page.on('download', (download) => files.push(download.suggestedFilename()));
+  await page.locator('[data-lm-scope="trash"]').click();
+  await expect(page.locator('#lm-trash-empty')).toBeAttached();
+  if (threePane) {
+    await page.locator('#zl-folio-tools').click();
+    await expect(page.getByText('Edit library…', { exact: true })).toBeVisible();
+    await expect(page.getByText('Export annotations (JSON)…', { exact: true })).toHaveCount(0);
+    await expect(page.getByText('Annotation report…', { exact: true })).toHaveCount(0);
+    await page.keyboard.press('Escape');
+  } else {
+    await expect(page.locator('#lc-btn-export')).toBeDisabled();
+    await expect(page.locator('#lc-btn-report')).toBeDisabled();
+  }
+  await expect(page.locator('#ar-generate')).toHaveCount(0);
+  expect(files).toEqual([]);
+  expect(pageErrors).toEqual([]);
+});

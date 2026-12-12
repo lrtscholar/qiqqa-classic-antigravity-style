@@ -181,6 +181,7 @@ export function wireLibraryExploreAndExportMenus({
 
   const btnExport = container.querySelector<HTMLElement>('#lc-btn-export');
   btnExport?.addEventListener('click', () => {
+    if (ctx.filters.scope?.kind === 'trash') return;
     openPopupBelowButton(btnExport, [
       {
         label: '🌐 Export Interactive Static HTML Research Portfolio (.html)',
