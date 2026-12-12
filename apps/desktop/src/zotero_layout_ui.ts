@@ -17,7 +17,7 @@ import { openItemEditor } from './item_editor_ui';
 import { collectionIdsOfDoc, getCollection, relatedDocIds, removeDocsFromCollection, setItemsRelated, type LibraryScope } from './library_collections';
 import { openRelatePicker, openTagColorDialog } from './library_item_pane';
 import { loadColoredTags, loadLibraryModelPrefs, tagColorClass, tagDecorHtml, updateLibraryModelPrefs } from './library_model_prefs';
-import { TABLE_ROW_HEIGHT, tableWindow } from './library_table_view';
+import { libraryRowHeight, tableWindow } from './library_table_view';
 import { openAddToCollectionDialog, renderLibraryTreeHtml, wireLibraryTree, type LibraryModelActions } from './library_tree_ui';
 import { loadLibraryViewPrefs } from './library_view_prefs';
 import { newId } from './new_id';
@@ -247,7 +247,7 @@ export function renderZoteroLibraryFrame(container: HTMLElement, o: ZoteroFrameO
       </div>
     </div>`);
   if (trash) o.mountTrash(container.querySelector<HTMLElement>('#zl-trash-host')!);
-  const rowH = TABLE_ROW_HEIGHT[loadLibraryViewPrefs().density];
+  const rowH = libraryRowHeight(loadLibraryViewPrefs().density, o.ctx.touchMode);
   container.querySelector<HTMLElement>('.zl-table')?.style.setProperty('--q-lib-row-h', `${rowH}px`);
   container.querySelectorAll<HTMLElement>('[data-zl-spacer]').forEach((el) => el.style.setProperty('height', `${Number(el.dataset.zlSpacer) * rowH}px`));
   container.querySelectorAll<HTMLElement>('[data-zl-color]').forEach((el) => el.style.setProperty('background', el.dataset.zlColor!));

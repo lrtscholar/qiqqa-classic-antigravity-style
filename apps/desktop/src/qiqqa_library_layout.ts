@@ -272,7 +272,7 @@ export function renderLibraryCatalogHtml({
           ${cardPager}
           <!-- LibraryCatalogControl ListView -->
           <div class="q-catalog-listview q-density-${view.density}" id="lc-listview">
-            ${view.mode === 'table' ? renderLibraryTableHtml({ rows, view, selectedId: sel?.id ?? null, checked: checkedSet, sortField: f.sortField, sortAsc: f.sortAsc, getExtra: ctx.getExtra, window: tableWindow(rows.length, rows.findIndex((r) => r.doc.id === sel?.id), f.tableWindow?.total === rows.length ? f.tableWindow.start : null) }) : rawHtml('')}
+            ${view.mode === 'table' ? renderLibraryTableHtml({ rows, view, touchMode: ctx.touchMode, selectedId: sel?.id ?? null, checked: checkedSet, sortField: f.sortField, sortAsc: f.sortAsc, getExtra: ctx.getExtra, window: tableWindow(rows.length, rows.findIndex((r) => r.doc.id === sel?.id), f.tableWindow?.total === rows.length ? f.tableWindow.start : null) }) : rawHtml('')}
             ${view.mode === 'table' ? '' : cardRows
               .map(({ doc: d, score, origIdx }) => {
                 const isSel = sel?.id === d.id;

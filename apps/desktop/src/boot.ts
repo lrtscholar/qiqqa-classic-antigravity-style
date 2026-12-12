@@ -46,6 +46,7 @@ import './styles/looseleaf_expedition.css';
 import './styles/looseleaf_library.css';
 import './styles/looseleaf_studio.css';
 import './styles/looseleaf_suites.css';
+import './styles/touch_mode.css';
 import { reportLocalStoreProblem } from './local_store';
 import { hydrateSuitesFromNativeVault, installSuiteAutosave } from './studio_vault';
 

@@ -81,6 +81,7 @@ export function renderQiqqaLibraryTab(container: HTMLElement) {
     && state.askAnswer.source !== 'pending' ? state.askAnswer : undefined;
   renderQiqqaLibraryScreen(container, {
     isNovice: state.qConfig.isNovice,
+    touchMode: state.touchMode,
     activeLibrary: activeLib,
     libraryId,
     allDocs: state.docs,

@@ -274,6 +274,7 @@ window.__folioAudit = function () {
   const sb=document.querySelector('.qiqqa-statusbar');
   return {dupIds:dupIds.slice(0,10),brokenRefs:brokenRefs.slice(0,10),badRoles:badRoles.slice(0,10),imgNoAlt:imgNoAlt.slice(0,10),smallTargets:smallTargets.slice(0,15),smallTargetCount:smallTargets.length,wrappedButtons:wrappedButtons.slice(0,10),tabsCut,pageClips:pageClips.slice(0,10),tabFragments:tabFragments.slice(0,10),clippedButtons:clippedButtons.slice(0,10),checked,fails:fails.length,failSamples:fails.slice(0,10),clipped:clipped.slice(0,10),clippedCount:clipped.length,
     hOverflow:document.documentElement.scrollWidth>document.documentElement.clientWidth+1,
+    touchMode:document.documentElement.dataset.touch==='true',
     statusbarH:sb?Math.round(sb.getBoundingClientRect().height):0,
     svgOverlaps:svgOverlaps.slice(0,10),svgOverlapCount:svgOverlaps.length,aaa,
     smallSvgText:smallSvgText.slice(0,10),smallSvgTextCount:smallSvgText.length,
@@ -302,6 +303,7 @@ export interface AuditResult {
   clipped: { t: string; id: string; cls: string }[];
   clippedCount: number;
   hOverflow: boolean;
+  touchMode?: boolean;
   statusbarH: number;
   svgOverlaps: string[];
   smallSvgText: string[];
@@ -355,7 +357,8 @@ export function accessibilityProblems(r: AuditResult, where: string): string[] {
     if (Array.isArray(list) && list.length) out.push(`${where}: ${what} ${JSON.stringify(list)}`);
   }
   if (r.hOverflow) out.push(`${where}: page scrolls horizontally`);
-  if (r.statusbarH > 36) out.push(`${where}: status bar wrapped to more than one row (${r.statusbarH}px)`);
+  // A single row of 44px touch buttons plus the status bar border.
+  if (r.statusbarH > (r.touchMode ? 46 : 36)) out.push(`${where}: status bar wrapped to more than one row (${r.statusbarH}px)`);
   return out;
 }
 

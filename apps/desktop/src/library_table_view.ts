@@ -70,7 +70,13 @@ function cell(id: LibraryColumnId, d: DocRecord, ex: DocExtraUserMeta): SafeHtml
 /** Rows rendered at once in the table; larger libraries render a sliding window of rows. */
 export const TABLE_WINDOW_ROWS = 240;
 /** Fixed row heights (px) per density, so off-window rows can be stood in for by spacers. */
-export const TABLE_ROW_HEIGHT: Record<LibraryViewPrefs['density'], number> = { compact: 24, comfortable: 28, spacious: 40 };
+const TABLE_ROW_HEIGHT: Record<LibraryViewPrefs['density'], number> = { compact: 24, comfortable: 28, spacious: 40 };
+
+export function libraryRowHeight(density: LibraryViewPrefs['density'], touchMode: boolean): number {
+  // A 44px tap target plus room for collapsed borders. Spacers and scroll
+  // calculations must use the same distance as the visible table rows.
+  return touchMode ? 46 : TABLE_ROW_HEIGHT[density];
+}
 
 /**
  * Which rows to render. Small lists render whole. Otherwise a requested start (kept while the
@@ -104,6 +110,7 @@ export function windowStartForScroll(
 export function renderLibraryTableHtml(opts: {
   rows: { doc: DocRecord }[];
   view: LibraryViewPrefs;
+  touchMode: boolean;
   selectedId: string | null;
   checked: Set<string>;
   sortField: QiqqaSortField;
@@ -113,7 +120,7 @@ export function renderLibraryTableHtml(opts: {
 }): SafeHtml {
   const cols = opts.view.columns.map((id) => LIBRARY_COLUMNS.find((c) => c.id === id)!).filter(Boolean);
   const win = opts.window ?? { start: 0, end: opts.rows.length };
-  const rowH = TABLE_ROW_HEIGHT[opts.view.density];
+  const rowH = libraryRowHeight(opts.view.density, opts.touchMode);
   // Keep a useful title and body column for every field, with local scrolling in a narrow pane.
   const minWidthEm = 20 + 8 * (cols.length - 1);
   const spacer = (n: number) =>

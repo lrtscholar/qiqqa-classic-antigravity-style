@@ -35,7 +35,7 @@ import { applyLibraryFilters, type FilterExplorerTab, type LibraryFilterState, t
 import { renderLibraryScreenFrame, renderLibraryCatalogHtml } from './qiqqa_library_layout';
 import { wireLibraryAddAndSyncMenus, wireLibraryExploreAndExportMenus } from './qiqqa_library_toolbar';
 import { loadLibraryViewPrefs } from './library_view_prefs';
-import { TABLE_ROW_HEIGHT, TABLE_WINDOW_ROWS, windowStartForScroll } from './library_table_view';
+import { libraryRowHeight, TABLE_WINDOW_ROWS, windowStartForScroll } from './library_table_view';
 import { applySavedFacets, captureSmartView } from './library_smart_ui';
 import { openCitekeyPatternNow, openRenamedExportNow, wireLibraryParityFeatures } from './qiqqa_library_parity';
 import type { ParsedBibRecord } from './bib_formats';
@@ -69,6 +69,7 @@ import { mountZoteroItemPane, renderZoteroLibraryFrame, type ZoteroFrameOpts } f
 
 export interface QiqqaLibraryCtx {
   isNovice: boolean;
+  touchMode: boolean;
   activeLibrary: LibraryRecord | undefined;
   allDocs: DocRecord[];
   catalogLoad?: 'loading' | 'ready' | 'error' | null;
@@ -873,8 +874,8 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
     if (!table || !list) return;
     const [start, end, total] = (table.dataset.libWindow ?? '').split(':').map(Number);
     if (!(total > TABLE_WINDOW_ROWS)) return;
-    const rowH = TABLE_ROW_HEIGHT[loadLibraryViewPrefs().density];
-    if (f.tableWindow?.total === total) list.scrollTop = f.tableWindow.scrollTop;
+    const rowH = libraryRowHeight(loadLibraryViewPrefs().density, ctx.touchMode);
+    if (f.tableWindow?.total === total) list.scrollTop = f.tableWindow.scrollRows * rowH;
     else if (currentSelDoc) container.querySelector<HTMLElement>(`[data-cat-id="${CSS.escape(currentSelDoc.id)}"]`)?.scrollIntoView({ block: 'nearest' });
     let raf = 0;
     list.addEventListener('scroll', () => {
@@ -883,8 +884,9 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
         if (!list.isConnected) return;
         const headH = table.tHead?.offsetHeight ?? 0;
         const next = windowStartForScroll(Math.max(0, list.scrollTop - headH), Math.ceil(list.clientHeight / rowH), rowH, { start, end }, total);
+        // Preserve the same paper when switching density or touch mode.
+        f.tableWindow = { start: next ?? start, scrollRows: list.scrollTop / rowH, total };
         if (next === null || next === start) return;
-        f.tableWindow = { start: next, scrollTop: list.scrollTop, total };
         rerenderLibraryTable(container, ctx.onRerender);
       });
     });

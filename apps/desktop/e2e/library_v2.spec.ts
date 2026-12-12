@@ -129,11 +129,22 @@ test('nested tags show as a tree, and dragging a paper onto a tag or stage appli
 
   await page.locator('[data-tag-toggle="Theory"]').click();
   const row = page.locator('[data-cat-id]', { hasText: 'A Primer on Decision Making' }).first();
-  await row.dragTo(page.locator('[data-drop-tag="Theory::Sensemaking"]'));
-  await expect(page.locator('#status-toast')).toContainText('Tagged 1 paper "Theory::Sensemaking"');
+  // A sync announcement can immediately replace a success toast. Verify
+  // membership through the actual filters, including a paper left out.
+  const tag = page.locator('[data-drop-tag="Theory::Sensemaking"]');
+  await row.dragTo(tag);
+  await tag.click();
+  await expect(tag).toHaveClass(/selected/);
+  await expect(row).toBeVisible();
+  await expect(page.locator('#lc-listview')).not.toContainText('Sleep-dependent');
+  await tag.click();
   await page.locator('[data-lf-tab="stage"]').click();
-  await row.dragTo(page.locator('[data-drop-stage="Read again"]').first());
-  await expect(page.locator('#status-toast')).toContainText('to "Read again"');
+  const stage = page.locator('[data-drop-stage="Read again"]').first();
+  await row.dragTo(stage);
+  await stage.click();
+  await expect(stage).toHaveClass(/selected/);
+  await expect(row).toBeVisible();
+  await expect(page.locator('#lc-listview')).not.toContainText('Organizing and the Process');
   expectAccessible(await audit(page), 'Library tag tree');
   expect(pageErrors).toEqual([]);
 });

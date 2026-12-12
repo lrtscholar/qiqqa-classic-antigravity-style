@@ -137,12 +137,19 @@ test('the Theme Gallery previews with the keyboard, saves on Enter and restores 
 
 test('touchscreen mode gives every visible control a 44px touch target', async ({ page, pageErrors }) => {
   await boot(page);
+  // Exercise the setting itself. A background render restores the real
+  // application state, so forcing only the root attribute is transient.
+  await page.keyboard.press('Shift+F1');
+  await page.locator('#cfg-touch').check();
+  await expect(page.locator('html')).toHaveAttribute('data-touch', 'true');
   await runPaletteAction(page, 'Open Active Research Library');
-  await page.evaluate(() => document.documentElement.setAttribute('data-touch', 'true'));
-  await page.waitForTimeout(200);
+  await expect(page.locator('#lc-quick-search')).toBeVisible();
+  await expect(page.locator('html')).toHaveAttribute('data-touch', 'true');
+  await page.mouse.move(1, 1);
+  expectAccessible(await audit(page), 'Touch Library');
   const small = await page.evaluate(() => {
     const out: string[] = [];
-    for (const el of Array.from(document.querySelectorAll<HTMLElement>('button, select, [role="button"], [role="tab"], .aug-small-btn'))) {
+    for (const el of Array.from(document.querySelectorAll<HTMLElement>('button, select, [role="button"], [role="tab"], .aug-small-btn, .lm-row, [data-lm-toggle], .q-catalog-listview .q-chk-hit'))) {
       const r = el.getBoundingClientRect();
       const cs = getComputedStyle(el);
       if (r.width === 0 || r.height === 0 || cs.visibility === 'hidden' || r.bottom < 0 || r.top > innerHeight) continue;
@@ -151,5 +158,61 @@ test('touchscreen mode gives every visible control a 44px touch target', async (
     return out;
   });
   expect(small).toEqual([]);
+
+  // An oversized child in a fixed-height strip is still a clipped target.
+  for (const selector of ['.dtl-tabs-scroll', '.q-sidebar-header-bar', '.side-tab-strip']) {
+    const strip = page.locator(`${selector}:visible`).first();
+    await expect(strip).toBeVisible();
+    const box = await strip.boundingBox();
+    expect(Math.min(box!.height, box!.width), selector).toBeGreaterThanOrEqual(44);
+  }
+  await page.setViewportSize({ width: 1024, height: 576 });
+  expect(await page.locator('.side-tab-strip:visible').first().evaluate(el => el.clientWidth)).toBeGreaterThanOrEqual(44);
+  const list = page.locator('#lf-explorer-body .explorer-list');
+  await expect(list).toBeVisible();
+  expect((await list.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  const filter = page.locator('#exp-term-filter');
+  await filter.scrollIntoViewIfNeeded();
+  await expect(filter).toBeInViewport({ ratio: 0.95 });
+
+  // The two bottom docks leave very little height. Verify a real tap
+  // through their scrolling containers and below the sticky table header.
+  await page.locator('#lc-view-menu').click();
+  await page.locator('input[name="lcv-mode"][value="table"]').check();
+  await page.locator('input[name="lcv-density"][value="compact"]').check();
+  await page.locator('#lcv-close').click();
+  await page.locator('[data-sb-bottom="library_left"]').click();
+  await page.locator('[data-sb-bottom="library_right"]').click();
+  await expect(page.locator('.q-bottom-sidebar-pane')).toHaveCount(2);
+  await filter.click();
+  await expect(filter).toBeFocused();
+  await expect(filter).toBeInViewport({ ratio: 0.95 });
+  const row = page.locator('.q-lib-table .q-lib-row').first();
+  expect((await row.boundingBox())!.height).toBeCloseTo(46, 0);
+  const hit = row.locator('.q-chk-hit');
+  await hit.evaluate(el => el.scrollIntoView({ block: 'center', inline: 'nearest' }));
+  await expect(hit).toBeInViewport({ ratio: 0.95 });
+  expect((await hit.boundingBox())!.width).toBeGreaterThanOrEqual(44);
+  await hit.click();
+  await expect(hit.locator('input')).toBeChecked();
+
+  // Create a real branch. A flat sample library has no expansion button.
+  for (const name of ['Touch collection', 'Nested collection']) {
+    await page.locator('#lm-new-col').click();
+    await page.locator('#lm-ask-input').fill(name);
+    await page.locator('#lm-ask-input').press('Enter');
+    const collection = page.locator('[data-lm-col]', { hasText: name });
+    await expect(collection).toBeVisible();
+    if (name === 'Touch collection') await collection.click();
+  }
+  const toggle = page.locator('[data-lm-toggle]').first();
+  await expect(toggle).toHaveAttribute('data-lm-open', 'true');
+  const toggleBox = await toggle.boundingBox();
+  expect(Math.min(toggleBox!.width, toggleBox!.height)).toBeGreaterThanOrEqual(44);
+  await toggle.click();
+  await expect(page.locator('[data-lm-col]', { hasText: 'Nested collection' })).toBeHidden();
+  await page.keyboard.press('Shift+F1');
+  await page.locator('#cfg-touch').uncheck();
+  await expect(page.locator('html')).not.toHaveAttribute('data-touch', 'true');
   expect(pageErrors).toEqual([]);
 });
