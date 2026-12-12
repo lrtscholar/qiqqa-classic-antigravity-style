@@ -9,6 +9,7 @@
 
 import { withRestoreRevisions } from './local_revision_lock';
 import { KNOWLEDGE_KEY } from './knowledge_store_lock';
+import { OFFICE_WRITERS } from './office_store_lock';
 import { restoredRevisions } from './clip_stack_restore';
 import { CLIP_STACK_KEY } from './clip_stack_store';
 import { applyBundleToStore, collectSuiteEntries, type KeyValueStore, type StudioSuitesBundle } from './studio_vault_core';
@@ -117,10 +118,10 @@ export class SuiteVaultSync {
       this.deps.report('The desktop vault answered without any suite data, so nothing in it will be deleted. Restart the app to try again.');
       return { state: this.hydration, written: 0 };
     }
-    // A second window may arrive before its peer's new clips and notes reach
+    // A second window may arrive before a peer's clips, notes and Office edits reach
     // SQLite. Keep existing local data and snapshot any differing vault copy
     // on flush. Initial imports use the same writer as normal edits.
-    const guarded = [CLIP_STACK_KEY, KNOWLEDGE_KEY];
+    const guarded = [CLIP_STACK_KEY, KNOWLEDGE_KEY, ...Object.values(OFFICE_WRITERS).map((writer) => writer.key)];
     const hydrate = async () => {
       const local = collectSuiteEntries(this.deps.store);
       const first = { ...local };

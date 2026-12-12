@@ -52,6 +52,7 @@ export interface SplitWorkspaceHostCtx {
   /** Saves a note into the vault (a new note when `id` is empty) and returns it as stored. */
   onSaveNote: (note: {
     id: string; title: string; markdown: string; base?: { title: string; markdown: string };
+    displayed?: NoteRecord; unlinkedCopy?: boolean;
   }) => Promise<NoteRecord>;
   onToast: (msg: string) => void;
   onPersistState: () => void;

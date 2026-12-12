@@ -6,12 +6,12 @@ import type { EpubChapterPayload } from './epub_reader';
 import type { PdfReaderTabState, QiqqaReaderCtx } from './qiqqa_reader_types';
 import { openHighlightInspectorPopover } from './qiqqa_reader_highlights';
 import { emitReaderClip } from './reader_clip_events';
-import { checkCrop, makeReaderClip } from './reader_copy';
+import { checkCrop, copyReaderText, makeReaderClip } from './reader_copy';
 import { openEquationCropDialog } from './reader_equation';
 import { escapeHtml } from './qiqqa_widgets';
 import type { DocExtraUserMeta, PdfHighlightItem } from './qiqqa_widgets';
 import { setSynthesisCellValue } from './research_power_tools';
-import { copyTextReporting } from './copy_text';
+import { clipTableText } from './clip_stack_capture';
 
 export function renderEpubReaderCardHtml(
   _doc: DocRecord,
@@ -140,14 +140,8 @@ export function openCameraActionChooserDialog(
   snap: { imageDataUrl: string; extractedText: string; tableRows: string[][] },
   ctx: QiqqaReaderCtx
 ) {
-  const realRows =
-    snap.tableRows.length > 0
-      ? snap.tableRows
-      : [
-          ['Metric / Factor', 'Paper', 'Page', 'Observation'],
-          ['Snapshot Extract', `@${doc.citekey}`, `p.${page}`, snap.extractedText || doc.title.slice(0, 48)],
-        ];
-  const tsvText = realRows.map((r) => r.join('\t')).join('\n');
+  const realRows = snap.tableRows.length ? snap.tableRows : snap.extractedText.trim() ? [[snap.extractedText]] : [];
+  const tsvText = clipTableText(realRows) ?? '';
   const rawText = snap.extractedText || `[Snapshot @${doc.citekey} p.${page}] ${doc.title}`;
 
   document.getElementById('qiqqa-camera-modal')?.remove();
@@ -200,6 +194,11 @@ export function openCameraActionChooserDialog(
   `;
   document.body.appendChild(modal);
   const cropReady = checkCrop(modal, '#cam-stack', snap.imageDataUrl);
+  if (!tsvText) {
+    modal.querySelector('pre')!.textContent = 'No selectable rows in this crop.';
+    for (const button of modal.querySelectorAll<HTMLButtonElement>('#cam-copy-tsv, #cam-send-ironcalc')) button.disabled = true;
+  }
+  modal.querySelector<HTMLButtonElement>('#cam-copy-raw')!.disabled = !snap.extractedText.trim();
 
   const closeCam = () => {
     window.removeEventListener('keydown', onEscCam, true);
@@ -254,7 +253,8 @@ export function openCameraActionChooserDialog(
     closeCam();
   });
   modal.querySelector('#cam-copy-tsv')?.addEventListener('click', () => {
-    void copyTextReporting(tsvText, 'Copied tabulated region text (ready to paste into Excel)', ctx.onToast);
+    copyReaderText(makeReaderClip(doc, false, tsvText, page, 'table', { tableRows: realRows }),
+      tsvText, 'Copied tabulated region text (ready to paste into Excel)', ctx.onToast);
     closeCam();
   });
   modal.querySelector('#cam-send-ironcalc')?.addEventListener('click', () => {
@@ -262,7 +262,8 @@ export function openCameraActionChooserDialog(
     closeCam();
   });
   modal.querySelector('#cam-copy-raw')?.addEventListener('click', () => {
-    void copyTextReporting(rawText, 'Copied extracted region text to clipboard', ctx.onToast);
+    copyReaderText(makeReaderClip(doc, false, rawText, page, 'quote'),
+      rawText, 'Copied extracted region text to clipboard', ctx.onToast);
     closeCam();
   });
 }

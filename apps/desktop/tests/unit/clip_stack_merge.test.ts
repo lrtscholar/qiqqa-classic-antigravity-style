@@ -10,6 +10,7 @@ import { mergeClipEdits } from '../../src/clip_stack_merge';
 import { isSyncableSuiteKey } from '../../src/studio_vault_core';
 import { PENDING_CLIP_PREFIX, CLIP_STACK_KEY } from '../../src/clip_stack_store';
 import { stableHash } from '../../src/import_merge_core';
+import { OFFICE_WRITERS } from '../../src/office_store_lock';
 import { restoredRevisions } from '../../src/clip_stack_restore';
 
 test('a recovery copy stays on this device while the saved clip stack belongs to the vault', () => {
@@ -68,6 +69,15 @@ test('undo preserves changed merge text and both notes after a passage is recapt
   const later = addClip(deleted, { ...initial.clips[0], note: 'peer' }, 100, 'again');
   const both = revertClipChange(later.state, diffClipChange(initial, deleted));
   assert.deepEqual(both.state.clips.map((c) => c.note).filter(Boolean).sort(), ['peer', 'prior']);
+});
+
+test('restoring and clearing Office data reserves each editor revision without storing the text', () => {
+  for (const { key, name } of Object.values(OFFICE_WRITERS)) {
+    const raw = JSON.stringify({ title: 'private writing' });
+    assert.deepEqual(restoredRevisions({}, { [key]: raw }), [{ name, before: stableHash(null), after: stableHash(raw) }]);
+    assert.deepEqual(restoredRevisions({ [key]: raw }, {}), [{ name, before: stableHash(raw), after: stableHash(null) }]);
+    assert.deepEqual(restoredRevisions({ [key]: raw }, { [key]: raw }), []);
+  }
 });
 
 test('a restore gates the same clip writer, including deletion, without a receipt containing notes', () => {

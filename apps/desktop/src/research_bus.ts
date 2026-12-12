@@ -23,6 +23,7 @@ import {
   type SnapshotExtraInput,
 } from './research_bus_core';
 import { renameClipSources } from './clip_stack_store';
+import { OFFICE_WRITERS, withOfficeLock, writeOfficeRaw } from './office_store_lock';
 import { KNOWLEDGE_KEY } from './knowledge_store_lock';
 import { getLoadedSuite, withSuite } from './suite_loader';
 import { escapeHtml, openStudioModal } from './ui_modal';
@@ -222,8 +223,20 @@ async function propagate(events: ResearchEvent[], previous: ResearchSnapshot, ne
           incomplete = true;
           continue;
         }
+        const lab = OFFICE_WRITERS.lab;
+        const updated = await withOfficeLock<number | null>(lab, () => {
+          if (!isCurrent()) return 0;
+          const value = readLocal(lab.key);
+          if (!value) return 0;
+          const { changed, total } = rewriteCitekeyAcrossPayloads({ [lab.key]: value }, ev.from, ev.to);
+          if (!total) return 0;
+          return writeOfficeRaw(lab, changed[lab.key]) ? total : null;
+        }, null);
+        if (!isCurrent()) return;
+        if (updated === null) incomplete = true;
+        else if (updated) targets.push('Writing');
         const writing: Record<string, string> = {};
-        for (const key of ['folio_office_stats_lab_v1', 'folio_synthesis_matrix_v7', 'folio_discourse_qce_v7']) {
+        for (const key of ['folio_synthesis_matrix_v7', 'folio_discourse_qce_v7']) {
           const value = readLocal(key);
           if (value) writing[key] = value;
         }

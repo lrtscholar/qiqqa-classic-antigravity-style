@@ -526,9 +526,9 @@ const TARGETS: ClipTarget[] = [
 function clipCtx(): ClipStackCtx {
   return {
     onToast: setToast,
-    onJump: (docId, page, owner, link) => {
-      if (owner && owner !== state.activeLibraryId) return setToast('Open the source library to follow this clip.');
-      if (state.docs.filter((d) => d.id === docId).length !== 1) return setToast('Could not identify a unique source paper in this library.');
+    onJump: (clip) => {
+      const { sourceDocId: docId, page, sourceLibraryId: owner, provenanceUrl: link } = clip;
+      if (!docId || !ownsClipSource(clip)) return setToast('Open the original library or recapture this passage to follow it.');
       const locator = clipLocator(link, { sourceDocId: docId, sourceLibraryId: owner, page });
       const location = locator ? parseProvenanceUrl(locator) : null;
       shell.openDocInReader(docId, (location && location.page) || page || undefined);
@@ -545,7 +545,7 @@ function clipCtx(): ClipStackCtx {
       cursorListeners.add(cb);
       return () => cursorListeners.delete(cb);
     },
-    hasDoc: (docId, owner) => (!owner || owner === state.activeLibraryId) && state.docs.some((d) => d.id === docId),
+    canJump: ownsClipSource,
     targets: TARGETS,
   };
 }

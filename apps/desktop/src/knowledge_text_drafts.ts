@@ -1,6 +1,7 @@
 // Note and memo editors can outlive the record they originally displayed.
 // Keep their exact input and comparison base across a deferred save or remount.
 import { html, setHtml } from './html_util';
+import { notePaperScope } from './knowledge_md_frontmatter';
 import { applyRawYamlFrontmatterToNote } from './knowledge_markdown';
 import { acknowledgeField, commitSuiteState, refreshActiveMountUnlessEditing, withKnowledgeWrite } from './knowledge_state';
 import type { PersistedKnowledgeSuitesState as Suite, VaultNote } from './knowledge_types';
@@ -54,8 +55,9 @@ function read(state: Suite, field: Field): string | undefined {
   }
   const item = note(state, field);
   if (!item) return;
-  if (field.kind === 'title') return item.title;
-  return field.kind === 'yaml' ? JSON.stringify([item.body, item.title, item.frontmatter]) : item.body;
+  const value = field.kind === 'yaml' ? [item.body, item.title, item.frontmatter]
+    : field.kind === 'title' ? item.title : item.body;
+  return JSON.stringify([value, item.frontmatter?.docId, notePaperScope(item)]);
 }
 
 function changeNote(item: VaultNote, field: Field, text: string, now: string): void {
@@ -85,6 +87,8 @@ function addCopy(state: Suite, draft: Draft, now: string): void {
   state.obsidian.notes.unshift({
     id, title: 'Recovered ' + ('dbId' in draft.editor.field ? 'row text' : 'note'), folder,
     body: draft.text, pinned: false, createdAt: now, updatedAt: now,
+    // A recovery copy may outlive its source. Never infer an owner from the text.
+    citationSource: 'snapshot', capturedPapers: [],
     frontmatter: { tags: [], aliases: [], status: 'seedling', citekey: '' },
   });
   if (!state.obsidian.folders.includes(folder)) state.obsidian.folders.push(folder);
@@ -156,7 +160,7 @@ function renderRecovery(): void {
   setHtml(recovery, html`${failed.map((draft, index) => html`
     <div class="fks-recover-row">
       <span>${draft.status === 'conflict' ? 'The saved text changed.' : 'Could not save your writing.'}
-        This draft is only in this window.</span>
+        This draft is only in this window. A new note keeps the text without paper links.</span>
       <textarea readonly rows="2" data-draft="${index}" aria-label="Unsaved draft"></textarea>
       <button type="button" class="fks-btn" data-retry-draft="${index}">Retry save</button>
       <button type="button" class="fks-btn" data-recover-draft="${index}">Save as new note</button>

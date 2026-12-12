@@ -64,7 +64,7 @@ export function mountNoteSplitPane(
       <input class="is-76b1b78 search-input" data-ntitle aria-label="Note title" value="${activeNote.title}" />
       <div data-ndraft hidden>
         <span role="status" data-nstatus></span>
-        <button class="btn" type="button" data-ncopy hidden>Save a copy</button>
+        <button class="btn" type="button" data-ncopy hidden title="Save the draft separately without paper links">Save a copy</button>
         <button class="btn" type="button" data-ndiscard>Discard draft</button>
       </div>
       <textarea data-nbody aria-label="Note Markdown" class="is-141021c">${activeNote.markdown_cache}</textarea>
@@ -151,6 +151,7 @@ export function mountNoteSplitPane(
       const saved = await ctx.onSaveNote({
         id: asCopy ? '' : base.id, title: title.trim() || 'Untitled Note', markdown,
         base: asCopy ? undefined : { title: base.title, markdown: base.markdown_cache },
+        displayed: asCopy ? undefined : base, unlinkedCopy: asCopy,
       });
       const idx = ctx.notes.findIndex((n) => n.id === saved.id);
       if (idx >= 0) ctx.notes[idx] = saved;

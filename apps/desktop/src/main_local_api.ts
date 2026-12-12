@@ -3,7 +3,7 @@
 // "local API" and "allow write" switches and every parameter.
 
 import { setToast, state } from './app_state';
-import type { DocRecord } from './bridge';
+import type { DocRecord, NoteRecord } from './bridge';
 import { invokeDesktopOrThrow, listenDesktopEvent } from './bridge';
 import { getDocExtra, persistDocMutation } from './main_shell_actions';
 import { shell } from './app_shell';
@@ -20,8 +20,8 @@ import { loadCitePrefs, loadCslLibrary } from './csl_style_store';
 import { renderCitations } from './csl_render';
 import { newId } from './new_id';
 
-function notesFor(d: DocRecord): { id: string; title: string; markdown: string }[] {
-  return notesLinkedTo(state.notesList, d, state.activeLibraryId).map((n) => ({ id: n.id, title: n.title, markdown: n.markdown_cache }));
+function notesFor(d: DocRecord, notes: NoteRecord[]): { id: string; title: string; markdown: string }[] {
+  return notesLinkedTo(notes, d, state.activeLibraryId).map((n) => ({ id: n.id, title: n.title, markdown: n.markdown_cache }));
 }
 
 async function renderBibliography(docs: DocRecord[], opts: { style: string | null; locale: string | null; mode: 'bibliography' | 'citation' }) {
@@ -51,7 +51,7 @@ async function renderBibliography(docs: DocRecord[], opts: { style: string | nul
   return { style: res.styleTitle, pieces: pieces.map((p) => ({ text: p.text, html: p.html })) };
 }
 
-function apiData(): LocalApiData {
+function apiData(notes: NoteRecord[]): LocalApiData {
   const smart = loadSmartCollections();
   return {
     docs: state.docs,
@@ -64,7 +64,7 @@ function apiData(): LocalApiData {
       const sc = smart.find((s) => s.id === id);
       return sc ? docsInSmartCollection(sc) : null;
     },
-    notesFor,
+    notesFor: (doc) => notesFor(doc, notes),
     fullText: (q, limit, docId) => fullTextHitsForApi(q, state.activeLibraryId, limit, docId),
     renderBibliography,
     exportText: (docs, format) => exportDocs(docs.map((doc) => ({ doc, extra: getDocExtra(doc) })), format),
@@ -112,9 +112,20 @@ async function handle(ev: LocalApiEvent): Promise<void> {
           : 'The library did not finish loading. Retry the library load in Folio Studio.',
       };
     } else {
-      const res = await answerApiRequest(ev.request, apiData());
-      status = res.status;
-      body = res.body;
+      // The boot mirror can lag another window, including a note deletion.
+      // Read a fresh, scoped snapshot under the same lock as the editors.
+      const libraryId = state.activeLibraryId;
+      const notes = ev.request.kind === 'itemNotes'
+        ? await withSuite('knowledge', (k) => k.withKnowledgeWrite<NoteRecord[] | null>(() => k.vaultNoteRecords(), null))
+        : [];
+      if (!notes || libraryId !== state.activeLibraryId || catalog !== state.nativeCatalogLoad) {
+        status = 503;
+        body = { error: 'LIBRARY_UNAVAILABLE', message: 'Could not verify the current notes. Retry the request.' };
+      } else {
+        const res = await answerApiRequest(ev.request, apiData(notes));
+        status = res.status;
+        body = res.body;
+      }
     }
   } catch (e) {
     body = { error: 'INTERNAL', message: e instanceof Error ? e.message : String(e) };

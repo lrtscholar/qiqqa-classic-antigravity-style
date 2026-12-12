@@ -196,6 +196,22 @@ test('quota refusal and unreadable collections cannot publish a partial export o
   }
 });
 
+test('Split saves and recovered excerpts never bind a foreign captured key to a local record', async () => {
+  const text = 'From a foreign capture [[@ye2022stochastic]]';
+  await appendClipsToVault(text, [{ ...paper, libraryId: 'B' }], 'default');
+  const [base] = vaultNoteRecords();
+  const saved = await saveVaultNoteRecord({
+    id: base.id, title: 'Changed title', markdown: base.markdown_cache + ' private writing',
+    base: { title: base.title, markdown: base.markdown_cache }, displayed: base,
+  });
+  assert.deepEqual(saved, vaultNoteRecords()[0]);
+  assert.deepEqual(notesLinkedTo([saved], doc, 'default'), []);
+  const copy = await saveVaultNoteRecord({ id: '', title: 'My copy', markdown: text, unlinkedCopy: true });
+  assert.deepEqual(notesLinkedTo([copy], doc, 'default'), []);
+  assert.deepEqual(notesLinkedTo(vaultNoteRecords(), doc, 'default'), []);
+  assert.deepEqual(read().obsidian.notes[0].capturedPapers, []);
+});
+
 test('split-pane compare uses exact text, merges independent titles and refuses removed notes', async () => {
   await send('Initial passage');
   const { id, title, body } = read().obsidian.notes[0];
@@ -204,6 +220,8 @@ test('split-pane compare uses exact text, merges independent titles and refuses 
   await assert.rejects(saveVaultNoteRecord({ id, title, markdown: body + 'My draft', base }), /changed/);
   const result = await saveVaultNoteRecord({ id, title: 'Renamed', markdown: body, base });
   assert.equal(result.title, 'Renamed');
+  assert.deepEqual(result, vaultNoteRecords()[0]);
+  assert.deepEqual(result.source_scope, { libraryId: 'default', docIds: ['doc-fsrs'] });
   assert.match(result.markdown_cache, /Peer addition/);
   const removed = read();
   removed.obsidian.notes = [];

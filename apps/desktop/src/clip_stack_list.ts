@@ -16,7 +16,7 @@ import { html, safeUrl, setHtml, type SafeHtml } from './html_util';
 export interface ClipStackCtx {
   onToast(message: string): void;
   /** Opens the source paper at the clip's page. */
-  onJump(docId: string, page: number | null, libraryId?: string, link?: string): void;
+  onJump(clip: Clip): void;
   /** Writes text to the system clipboard; resolves true only if the clipboard accepted it. */
   copy(text: string, success: string): Promise<boolean>;
   /** Inserts at the caret of the last text field used outside the clipboard views. */
@@ -25,7 +25,7 @@ export interface ClipStackCtx {
   cursorLabel(): string | null;
   /** Calls `cb` whenever the remembered caret field changes or is forgotten. Returns an unsubscribe. */
   onCursorChange?(cb: () => void): () => void;
-  hasDoc(docId: string, libraryId?: string): boolean;
+  canJump(clip: Clip): boolean;
   /** Paste-all destinations beyond the system clipboard and the caret. */
   targets: ClipTarget[];
 }
@@ -96,7 +96,7 @@ export interface ClipListOptions {
 function cardHtml(c: Clip, i: number, o: ClipListOptions): SafeHtml {
   const sel = o.selected.has(c.id);
   const inCollection = o.collectionIds.has(c.id);
-  const canJump = Boolean(c.sourceDocId && o.ctx.hasDoc(c.sourceDocId, c.sourceLibraryId));
+  const canJump = o.ctx.canJump(c);
   const editing = o.editingId === c.id && !o.compact;
   const swatch = c.highlightColor && /^#[0-9a-f]{3,8}$/i.test(c.highlightColor) ? c.highlightColor : '';
   return html`<li class="cs-card${sel ? ' is-selected' : ''}${inCollection ? ' in-collection' : ''}${c.pinned ? ' is-pinned' : ''}"
@@ -207,7 +207,7 @@ export function renderClipList(o: ClipListOptions): (id: string) => void {
         toggle(id, (e as MouseEvent).shiftKey);
         return;
       case 'jump':
-        if (clip.sourceDocId) o.ctx.onJump(clip.sourceDocId, clip.page, clip.sourceLibraryId, clip.provenanceUrl);
+        o.ctx.onJump(clip);
         return;
       case 'copy':
         o.onCopyOne(clip);
@@ -322,9 +322,9 @@ export function renderClipList(o: ClipListOptions): (id: string) => void {
         return;
       case 'o':
       case 'g':
-        if (e.ctrlKey || e.metaKey || !clip.sourceDocId || !o.ctx.hasDoc(clip.sourceDocId, clip.sourceLibraryId)) return;
+        if (e.ctrlKey || e.metaKey || !o.ctx.canJump(clip)) return;
         e.preventDefault();
-        o.ctx.onJump(clip.sourceDocId, clip.page, clip.sourceLibraryId, clip.provenanceUrl);
+        o.ctx.onJump(clip);
         return;
       case 'e':
       case 'F2':

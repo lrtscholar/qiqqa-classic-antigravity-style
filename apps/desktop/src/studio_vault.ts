@@ -20,7 +20,7 @@ import {
 import { escapeHtml, openStudioModal } from './ui_modal';
 import { loadLocalJson, onLocalStoreChange, readLocal, removeLocal, reportLocalStoreProblem, saveLocalJson } from './local_store';
 import { SuiteVaultSync, waitForVaultWrites, type HydrationState } from './studio_vault_sync';
-import { clipboardRevision, invalidateSuiteBackups, renderSuiteBackups, staleConfirmation } from './studio_vault_backups';
+import { invalidateSuiteBackups, renderSuiteBackups, restoreConflict, restorePreview } from './studio_vault_backups';
 
 export type VaultSyncPhase = 'browser-local' | 'idle' | 'dirty' | 'saving' | 'saved' | 'error';
 
@@ -275,13 +275,16 @@ export async function parseUnifiedBackupText(
 
 export function openStudioVaultDialog(ctx: UnifiedBackupCtx) {
   let pendingRestore: StudioSuitesBundle | null = null;
-  let pendingClipboard = '';
+  let pendingSuites: ReturnType<typeof restorePreview>;
   let pendingLibrary: unknown = undefined;
+  let selection = 0;
+  let restoring = false;
   let restoreErrors: string[] = [];
   openStudioModal({
     id: 'studio-vault-modal',
     onClose: invalidateSuiteBackups,
     title: 'Unified Studio Vault & Backup',
+    canClose: () => !restoring,
     width: '780px',
     render: (body, handle) => {
       const entries = collectSuiteEntries(localStorage);
@@ -309,7 +312,7 @@ export function openStudioVaultDialog(ctx: UnifiedBackupCtx) {
           pendingRestore
             ? `<div role="alert" class="is-7f3f4b1">
                 Backup from <strong>${escapeHtml(new Date(pendingRestore.saved_at_ms).toLocaleString())}</strong> holds
-                <strong>${Object.keys(pendingRestore.entries).length}</strong> suite payloads (integrity verified).
+                <strong>${Object.keys(pendingRestore.entries).length}</strong> suite payloads${pendingRestore.sha256 ? ' (checksum verified)' : ' (no checksum supplied)'}.
                 Restoring replaces current suite data${isTauriRuntime() ? ' (the desktop vault keeps a backup copy of what it replaces)' : ''}${pendingLibrary ? ' and re-mounts the backed-up library references' : ''}, then reloads the window. Restoring cannot turn clipboard capture on.
                 <div class="is-69c229b">
                   <button class="aug-small-btn primary" id="svm-restore-confirm">Restore now</button>
@@ -355,23 +358,42 @@ export function openStudioVaultDialog(ctx: UnifiedBackupCtx) {
       body.querySelector<HTMLInputElement>('#svm-restore-file')?.addEventListener('change', async (e) => {
         const f = (e.target as HTMLInputElement).files?.[0];
         if (!f) return;
-        const { bundle, library, errors } = await parseUnifiedBackupText(await f.text());
-        pendingRestore = bundle ?? null;
-        pendingClipboard = clipboardRevision();
-        pendingLibrary = library;
-        restoreErrors = errors;
+        const turn = ++selection;
+        pendingRestore = null;
+        pendingSuites = restorePreview();
+        try {
+          const { bundle, library, errors } = await parseUnifiedBackupText(await f.text());
+          if (turn !== selection || !body.isConnected) return;
+          pendingRestore = bundle ?? null;
+          pendingLibrary = library;
+          restoreErrors = errors;
+        } catch {
+          if (turn !== selection || !body.isConnected) return;
+          restoreErrors = ['Could not read this backup. Choose the file again.'];
+        }
         handle.rerender();
       });
       body.querySelector('#svm-restore-cancel')?.addEventListener('click', () => {
+        selection++;
         pendingRestore = null;
+        pendingSuites = undefined;
         handle.rerender();
       });
       body.querySelector('#svm-restore-confirm')?.addEventListener('click', async () => {
-        if (!pendingRestore) return;
-        const outcome = pendingClipboard !== clipboardRevision()
-          ? { ok: false as const, message: staleConfirmation }
-          : await restoreUnifiedBackup(pendingRestore, pendingLibrary);
+        if (!pendingRestore || restoring) return;
+        restoring = true;
+        selection++;
+        for (const control of handle.root.querySelectorAll<HTMLInputElement | HTMLButtonElement>('button, input')) control.disabled = true;
+        const conflict = restoreConflict(pendingSuites);
+        const outcome = conflict
+          ? { ok: false as const, message: conflict }
+          : await restoreUnifiedBackup(pendingRestore, pendingLibrary).catch(() => ({
+            ok: false as const, message: 'Restore stopped. Check your data and export a backup before retrying.',
+          }));
         if (!outcome.ok) {
+          restoring = false;
+          handle.root.querySelector<HTMLButtonElement>('[data-close-modal]')!.disabled = false;
+          pendingSuites = undefined;
           restoreErrors = [outcome.message];
           pendingRestore = null;
           ctx.onToast(outcome.message);
