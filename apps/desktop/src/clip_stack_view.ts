@@ -418,9 +418,17 @@ function wire(
     else ctx.onToast('Could not insert: the text field is gone. Click into it again, then retry.');
   });
   for (const btn of root.querySelectorAll<HTMLButtonElement>('[data-target]')) {
-    btn.addEventListener('click', () => {
+    btn.addEventListener('click', async () => {
       const t = ctx.targets.find((x) => x.id === btn.dataset.target);
-      if (t) void t.run(toPaste, formatted, s.format);
+      if (!t || btn.disabled) return;
+      btn.disabled = true;
+      try {
+        await t.run(toPaste, formatted, s.format);
+      } catch (error) {
+        ctx.onToast(`Could not confirm the transfer. Check the destination before retrying. ${String(error)}`);
+      } finally {
+        btn.disabled = false;
+      }
     });
   }
   $('cs-queue')?.addEventListener('click', () => {

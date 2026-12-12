@@ -294,7 +294,10 @@ export function mountResearchPapers(host: HTMLElement, options: ResearchPapersOp
 
   async function toggleMember(id: string, fromList: boolean) {
     const include = !members.has(id);
+    const trigger = document.activeElement;
     const saved = await options.onTogglePaper(id, include);
+    if (!root.isConnected) return;
+    const restoreFocus = document.activeElement === trigger && !document.querySelector('[aria-modal="true"]');
     error.hidden = saved;
     if (!saved) return;
     if (include) members.add(id);
@@ -309,6 +312,7 @@ export function mountResearchPapers(host: HTMLElement, options: ResearchPapersOp
     }
     if (!view.comparison) rank();
     updateFilters(true);
+    if (!restoreFocus) return;
     const buttons = (fromList ? results : detail).querySelectorAll<HTMLButtonElement>('[data-rp-member]');
     const visible = results.querySelectorAll<HTMLButtonElement>('[data-rp-view]');
     const nextFocus = [...buttons].find((button) => button.dataset.rpMember === id)

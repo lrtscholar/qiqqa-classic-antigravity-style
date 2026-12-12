@@ -1,7 +1,7 @@
 // Notion database wiring: database list, view switcher, filters, sorts, cell editing, kanban and calendar controls.
 
 import { setWipLimit, wipBlockedMessage, wipBlocks, wipLimitFor } from './knowledge_db_wip';
-import { saveSuiteState } from './knowledge_state';
+import { bindKnowledgeField, saveSuiteState } from './knowledge_state';
 import type {
   DbAggregationKind,
   DbCellValue,
@@ -241,6 +241,11 @@ export function wireNotionCellEditors({
 }) {
   // Inline Cell Editing (Table & Side-Peek)
   host.querySelectorAll<HTMLElement>('[data-db-cell]').forEach((el) => {
+    const [rowId, property] = (el.dataset.dbCell || '').split('::');
+    if (property === 'title' && el instanceof HTMLInputElement) {
+      bindKnowledgeField(el, db.id, rowId, 'title');
+      return;
+    }
     el.addEventListener('change', () => {
       const [rid, pid] = (el.dataset.dbCell || '').split('::');
       const row = db.rows.find((r) => r.id === rid);

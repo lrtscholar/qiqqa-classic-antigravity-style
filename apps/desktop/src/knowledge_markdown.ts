@@ -5,7 +5,8 @@ import type { VaultNote } from './knowledge_types';
 import { escapeHtml } from './knowledge_util';
 import { html, rawHtml } from './html_util';
 import { executeDataviewQueryHtml } from './knowledge_dataview';
-import { findDocByCitekeyOrId, findNoteByTarget } from './knowledge_md_frontmatter';
+import { findNoteByTarget } from './knowledge_md_frontmatter';
+import { inNoteLibrary, notePaperIndex, type NoteScope } from './note_sources';
 import { BLOCK_REF_RE, findBlock, stripBlockAnchor } from './knowledge_block_refs';
 
 // ============================================================================
@@ -31,7 +32,8 @@ function renderInlineAcademicMarkdown(
   vaultNotes: VaultNote[],
   docs: DocRecord[],
   refDepth = 0,
-  noteLibraryId?: string
+  noteLibraryId?: string,
+  scope: NoteScope = {},
 ): string {
   const stash: string[] = [];
   const putToken = (html: string): string => {
@@ -50,10 +52,10 @@ function renderInlineAcademicMarkdown(
   // Read escapes, code, source links and math in source order. An escaped
   // price or a price in prose cannot swallow an intervening source link.
   let text = rawLine.replace(/\u0000/g, '').replace(
-    /\\([\\$@`*_[\]<>])|`([^`]+)`|\[((?:\\.|[^\]\\])+)\]\((folio:\/\/doc\/[^)\s]+)\)|\$(?!\s)((?:\\\$|[^$\n])+?)(?<![\s\\])\$(?!\d)/g,
-    (_m, literal: string, code: string, label: string, url: string, math: string) => {
+    /\\([\\$@`*_[\]<>()])|``([^`\n]+)``|`([^`]+)`|\[((?:\\.|[^\]\\])+)\]\((folio:\/\/doc\/[^)\s]+)\)|\$(?!\s)((?:\\\$|[^$\n])+?)(?<![\s\\])\$(?!\d)/g,
+    (_m, literal: string, doubleCode: string, code: string, label: string, url: string, math: string) => {
       if (literal) return putToken(escapeHtml(literal));
-      if (code) return putToken(`<code class="is-5d465b2">${escapeHtml(code)}</code>`);
+      if (code || doubleCode) return putToken(`<code class="is-5d465b2">${escapeHtml(doubleCode || code)}</code>`);
       if (url) return putToken(html`<a class="fks-citekey-link folio-prov-link" href="#"
         data-folio-prov="${url}" data-folio-owner="${noteLibraryId ?? ''}" title="Open the source at this location">${label.replace(/\\([\\[\]$])/g, '$1')}</a>`.toString());
       return putToken(renderKatexSafe(math, false));
@@ -66,8 +68,10 @@ function renderInlineAcademicMarkdown(
     if (!blk) {
       return putToken(`<span class="fks-blockref is-missing" title="No block ^${escapeHtml(id)} in the vault">((${escapeHtml(id)}))</span>`);
     }
-    const owner = vaultNotes.find((note) => note.id === blk.noteId)?.citationLibraryId;
-    const inner = refDepth < 2 ? renderInlineAcademicMarkdown(blk.text, vaultNotes, docs, refDepth + 1, owner) : escapeHtml(blk.text);
+    const note = vaultNotes.find((candidate) => candidate.id === blk.noteId);
+    const inner = refDepth < 2
+      ? renderInlineAcademicMarkdown(blk.text, vaultNotes, docs, refDepth + 1, note?.citationLibraryId, { ...scope, note })
+      : escapeHtml(blk.text);
     return putToken(
       html`<a class="fks-blockref" href="#" data-fks-open-note="${blk.noteId}" data-fks-block="${id}" title="Block from ${blk.noteTitle}">${rawHtml(inner)}</a>`.toString()
     );
@@ -82,10 +86,11 @@ function renderInlineAcademicMarkdown(
     if (cleanTarget.startsWith('@')) {
       const pageMatch = /#p=?(\d+)/i.exec(cleanTarget);
       const pageNum = pageMatch ? parseInt(pageMatch[1], 10) : undefined;
-      const matchedDoc = findDocByCitekeyOrId(docs, cleanTarget);
+      const matchedDoc = scope.index?.resolve(scope.note, cleanTarget);
       if (matchedDoc) {
         return putToken(
-          `<a class="fks-citekey-link" data-fks-open-doc="${escapeHtml(matchedDoc.id)}"${pageNum ? ` data-fks-doc-page="${pageNum}"` : ''} title="${escapeHtml(matchedDoc.title)}">📄 ${escapeHtml(displayLabel)}</a>`
+          html`<a href="#" class="fks-citekey-link" data-fks-open-doc="${matchedDoc.id}" data-fks-owner="${noteLibraryId ?? ''}"
+            data-fks-doc-page="${pageNum ?? ''}" title="${matchedDoc.title}">📄 ${displayLabel}</a>`.toString()
         );
       }
       return putToken(
@@ -134,9 +139,12 @@ export function renderObsidianMarkdownToHtml(
   vaultNotes: VaultNote[],
   docs: DocRecord[],
   transcludeDepth = 0,
-  noteLibraryId?: string
+  noteLibraryId?: string,
+  source: NoteScope = {},
 ): string {
-  const inline = (text: string) => renderInlineAcademicMarkdown(text, vaultNotes, docs, 0, noteLibraryId);
+  const scope: NoteScope = { ...source, note: source.note ?? { citationLibraryId: noteLibraryId },
+    index: source.index ?? notePaperIndex(docs, source.libraryId) };
+  const inline = (text: string) => renderInlineAcademicMarkdown(text, vaultNotes, docs, 0, noteLibraryId, scope);
   const blockStash: string[] = [];
   const stashBlock = (html: string): string => {
     const idx = blockStash.length;
@@ -144,15 +152,27 @@ export function renderObsidianMarkdownToHtml(
     return `\n@@FKSBLOCK_${idx}@@\n`;
   };
 
-  // 1. Extract ```dataview ... ``` and standard ```code``` blocks
-  let working = markdown.replace(/```([a-zA-Z0-9_-]*)\r?\n([\s\S]*?)```/g, (_m, lang: string, body: string) => {
-    if (lang.trim().toLowerCase() === 'dataview') {
-      return stashBlock(executeDataviewQueryHtml(body, vaultNotes, docs));
+  // Recognize both fence styles and unclosed examples before rendering links.
+  const sourceLines = markdown.split(/\r?\n/);
+  const prepared: string[] = [];
+  const codeBlock = (text: string) => stashBlock(html`<pre class="is-24dc89e"><code>${text}</code></pre>`.toString());
+  for (let line = 0; line < sourceLines.length; line++) {
+    const raw = sourceLines[line];
+    const opener = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(raw);
+    if (!opener) {
+      prepared.push(/^(?: {4}| *\t)/.test(raw) ? codeBlock(raw) : raw);
+      continue;
     }
-    return stashBlock(
-      `<pre class="is-24dc89e"><code>${escapeHtml(body)}</code></pre>`
-    );
-  });
+    const content: string[] = [];
+    const close = new RegExp(`^ {0,3}${opener[1][0]}{${opener[1].length},}\\s*$`);
+    while (++line < sourceLines.length && !close.test(sourceLines[line])) content.push(sourceLines[line]);
+    const body = content.join('\n');
+    if (line < sourceLines.length && opener[2].trim().toLowerCase() === 'dataview') {
+      const current = inNoteLibrary(scope.note, scope.libraryId);
+      prepared.push(stashBlock(executeDataviewQueryHtml(body, vaultNotes, current ? docs : [], scope.libraryId)));
+    } else prepared.push(codeBlock(body));
+  }
+  let working = prepared.join('\n');
 
   // 2. Extract Display Math $$...$$
   working = working.replace(/(?<!\\)\$\$([\s\S]+?)(?<!\\)\$\$/g, (_m, expr: string) =>
@@ -192,7 +212,8 @@ export function renderObsidianMarkdownToHtml(
           blk
             ? html`<div class="fks-transclude fks-transclude-block">
                 <div class="fks-transclude-src"><a class="fks-wikilink" href="#" data-fks-open-note="${targetNote.id}" data-fks-block="${embedBlockId}">⧉ ${targetNote.title} › ^${embedBlockId}</a></div>
-                <div>${rawHtml(renderInlineAcademicMarkdown(blk.text, vaultNotes, docs, 1, targetNote.citationLibraryId))}</div>
+                <div>${rawHtml(renderInlineAcademicMarkdown(blk.text, vaultNotes, docs, 1, targetNote.citationLibraryId,
+                  { ...scope, note: targetNote }))}</div>
               </div>`.toString()
             : `<div class="fks-transclude" style="opacity:0.8;">⧉ No block <code>^${escapeHtml(embedBlockId)}</code> in ${escapeHtml(targetNote.title)}</div>`
         );
@@ -205,7 +226,7 @@ export function renderObsidianMarkdownToHtml(
           vaultNotes,
           docs,
           transcludeDepth + 1,
-          targetNote.citationLibraryId
+          targetNote.citationLibraryId, { ...scope, note: targetNote }
         );
         out.push(
           `<div class="fks-transclude">
@@ -255,7 +276,7 @@ export function renderObsidianMarkdownToHtml(
           vaultNotes,
           docs,
           transcludeDepth + 1,
-          noteLibraryId
+          noteLibraryId, scope
         );
         const rawClaimText = quoteLines.slice(1).join(' ').trim();
         out.push(

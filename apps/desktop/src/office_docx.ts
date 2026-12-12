@@ -10,6 +10,7 @@ import {
 import { html, rawHtml, type SafeHtml } from './html_util';
 import { buildZip, readZip, xmlText, xmlUnescape } from './ooxml_zip';
 import { writingCitationGroups, writingInlineParts, writingLines } from './writing_citations';
+import { changeRange } from './writing_changes';
 
 interface Seg {
   text: string;
@@ -187,14 +188,19 @@ export function buildWriterDocx(w: WriterState, docs: DocRecord[], sampleNote = 
   }
   if (w.keywords.trim()) paras.push({ kind: 'Normal', segs: [{ text: 'Keywords: ', bold: true }, { text: w.keywords, italic: true }] });
   const bodyStart = paras.length;
-  for (const { raw, code } of writingLines(w.bodyMarkdown)) {
+  const sources: { pi: number; start: number; raw: string; bullet: boolean; code?: boolean }[] = [];
+  for (const { raw, code, start } of writingLines(w.bodyMarkdown)) {
     if (code === 'fence') continue;
     if (code === 'content') {
+      sources.push({ pi: paras.length, start, raw, bullet: false, code: true });
       paras.push({ kind: 'Normal', segs: [{ text: raw }] });
       continue;
     }
     const t = raw.trim();
     if (!t) continue;
+    const prefix = /^(?:#{1,3}|>|[-*]) /.exec(t)?.[0] ?? '';
+    sources.push({ pi: paras.length, start: start + raw.indexOf(t) + prefix.length,
+      raw: t.slice(prefix.length), bullet: /^[-*] /.test(t) });
     if (t.startsWith('$$') && t.endsWith('$$') && t.length > 4) paras.push({ kind: 'Equation', segs: [{ text: t.slice(2, -2).trim(), math: true, italic: true }] });
     else if (t.startsWith('### ')) paras.push({ kind: 'Heading3', segs: seg(t.slice(4)) });
     else if (t.startsWith('## ')) paras.push({ kind: 'Heading2', segs: seg(t.slice(3)) });
@@ -260,39 +266,32 @@ export function buildWriterDocx(w: WriterState, docs: DocRecord[], sampleNote = 
   const pending = w.trackedChanges.filter((tc: TrackedChangeItem) => tc.status === 'pending');
   for (const tc of pending) {
     const attrs = (): Rev => ({ id: 100 + revId++, author: tc.author, date: isoDate(tc.createdAt) });
+    const range = changeRange(tc, w.bodyMarkdown);
+    // Map the exact Markdown range into one rendered Word paragraph. If
+    // splitting it changes the formatting or citation, leave it unplaced.
+    const src = range && sources.find((s) => s.start <= range.start && range.end <= s.start + s.raw.length);
+    if (!src || !range) { unplaced++; continue; }
+    const format = (text: string) => src.code ? text : plain(seg(text));
+    const before = (src.bullet ? '•\t' : '') + format(src.raw.slice(0, range.start - src.start));
+    const selected = format(src.raw.slice(range.start - src.start, range.end - src.start));
+    const after = format(src.raw.slice(range.end - src.start));
+    if (texts[src.pi] !== before + selected + after) { unplaced++; continue; }
     if (tc.kind === 'delete' && tc.live) {
-      const before = plain(seg(tc.beforeContext ?? ''));
-      const after = plain(seg(tc.afterContext ?? ''));
-      let placed = false;
-      for (let pi = bodyStart; pi < paras.length && !placed; pi++) {
-        const joined = before + after;
-        const at = joined ? texts[pi].indexOf(joined) : -1;
-        if (at >= 0) {
-          const rv = attrs();
-          marks[pi].push({
-            pos: at + before.length,
-            rank: 1,
-            xml: html`<w:del w:id="${rv.id}" w:author="${xmlText(rv.author)}" w:date="${rv.date}">${textRun({ text: tc.text }, 'delText')}</w:del>`,
-          });
-          placed = true;
-        }
-      }
-      if (placed) deletions++;
-      else unplaced++;
+      const rv = attrs();
+      marks[src.pi].push({
+        pos: before.length, rank: 1,
+        xml: html`<w:del w:id="${rv.id}" w:author="${xmlText(rv.author)}" w:date="${rv.date}">${textRun({ text: tc.text }, 'delText')}</w:del>`,
+      });
+      deletions++;
       continue;
     }
-    const needle = plain(seg(tc.text.trim()));
-    const hit = findIn(needle);
-    if (!hit) {
-      unplaced++;
-      continue;
-    }
-    const range: [number, number, Rev] = [hit.at, hit.at + needle.length, attrs()];
+    if (!selected) { unplaced++; continue; }
+    const span: [number, number, Rev] = [before.length, before.length + selected.length, attrs()];
     if (tc.kind === 'insert') {
-      ins[hit.pi].push(range);
+      ins[src.pi].push(span);
       insertions++;
     } else {
-      dels[hit.pi].push(range);
+      dels[src.pi].push(span);
       deletions++;
     }
   }

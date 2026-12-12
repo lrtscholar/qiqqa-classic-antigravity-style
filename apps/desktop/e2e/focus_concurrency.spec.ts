@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { boot, clickToolbarButton, expect, runPaletteAction, test } from './fixtures';
+import { audit, boot, clickToolbarButton, expect, expectAccessible, runPaletteAction, test } from './fixtures';
 
 const knowledge = 'folio_knowledge_suites_v1';
 const productivity = 'folio_focus_productivity_v10';
@@ -278,21 +278,298 @@ test('retry a denied activity credit without duplicating the saved note', async 
   await expect(page.locator('#qcm-wc')).toContainText('Saved locally');
   await blockWrites(page, productivity);
   const send = page.locator('#qcm-to-obsidian');
+  const retry = page.locator('[data-retry-credit=note]');
   for (let i = 0; i < 2; i++) {
-    await send.click();
+    await (i ? retry : send).click();
     await expect(page.locator('#qcm-result')).toContainText('Note saved. Activity could not be recorded.');
-    await expect(send).toHaveText('Retry activity only');
+    await expect(retry).toHaveText('Retry activity only');
+    await expect(send).toBeDisabled();
     await expectNotes(page, [entry]);
     expect(await getPoints(page)).toBe(0);
   }
+  await page.locator('#qcm-insert-cite').selectOption({ index: 1 });
+  await expect(send).toHaveText('Send to Obsidian vault');
+  await expect(page.locator('#qcm-wc')).toContainText('Saved locally');
+  expectAccessible(await audit(page), 'Quick Capture credit retry');
+  const draft = await page.locator('#qcm-editor').inputValue();
+  await page.locator('#qcm-done').click();
+  await page.keyboard.press('Alt+n');
   await allow(page);
-  await send.click();
-  await expect(page.locator('#qcm-editor')).toHaveCount(0);
+  await retry.click();
+  await expect(retry).toHaveCount(0);
+  await expect(page.locator('#qcm-editor')).toHaveValue(draft);
+  await expect(page.locator('#qcm-result')).toHaveText('Activity recorded for the saved note.');
+  await page.locator('#qcm-done').click();
   await expectNotes(page, [entry]);
   expect(await getPoints(page)).toBe(2);
   await expect(page.getByRole('img', { name: /2 activity points from/ })).toHaveCount(1);
   expect(pageErrors).toEqual([]);
 });
+
+for (const denied of [false, true]) {
+  test(`Pin and redraw preserve a ${denied ? 'failed' : 'pending'} Markdown body and its next keystroke`, async ({ page, pageErrors }) => {
+    await boot(page);
+    await openNotes(page);
+    await noteInput(page).fill('Original body');
+    await submit(page).click();
+    const body = page.locator('#obs-md-textarea');
+    const recovery = page.locator('#fks-note-recovery');
+    await expect(body).toHaveValue(/Original body/);
+    const release = denied ? undefined : await holdKnowledgeWrite(page);
+    if (denied) await blockWrites(page);
+    await body.fill('Replacement body');
+    if (denied) await expect(recovery).toContainText('Note not saved');
+    await page.locator('#obs-note-pin').click();
+    if (denied) await expect(page.locator('#status-toast')).toContainText('Pin change not saved');
+    // Force another complete render before either destination can save.
+    await page.locator('[data-obs-mode=split]').click();
+    await expect(body).toHaveValue('Replacement body');
+    await expect(page.locator('#obs-live-preview')).toContainText('Replacement body');
+    if (denied) {
+      await expect(recovery.locator('textarea')).toHaveValue('Replacement body');
+      await allow(page);
+    } else {
+      await release!();
+      await expect(page.locator('#obs-note-pin')).toContainText('Pinned');
+      await expect.poll(() => getNotes(page)).toEqual(['Replacement body']);
+    }
+    await body.press('Control+End');
+    await body.press('!');
+    await expect.poll(() => getNotes(page)).toEqual(['Replacement body!']);
+    await expect(recovery).toBeHidden();
+    await page.reload();
+    await expect.poll(() => getNotes(page)).toEqual(['Replacement body!']);
+    expect(pageErrors).toEqual([]);
+  });
+}
+
+for (const field of ['memo', 'title'] as const) {
+  test(`competing board ${field} edits compare the displayed value and review a third version before resolving`, async ({ page, pageErrors }) => {
+    const [first, second] = await tabs(page, pageErrors);
+    await runPaletteAction(first, 'Notion');
+    await first.locator('#fks-quick-kind').selectOption('kanban_task');
+    await noteInput(first).fill('An opening task');
+    await submit(first).click();
+    await first.locator('[data-db-peek]').first().click();
+    await runPaletteAction(second, 'Notion');
+    const selector = field === 'title' ? '#not-peek-title' : '#not-peek-md';
+    const a = first.locator(selector);
+    const b = second.locator(selector);
+    const reading = (tab: Page) => tab.evaluate(({ key, field }) => {
+      const row = JSON.parse(localStorage.getItem(key)!).notion.databases.flatMap((d: { rows: unknown[] }) => d.rows)[0];
+      return field === 'title' ? row.cells.title : row.notesMd;
+    }, { key: knowledge, field });
+    await expect(a).toBeVisible();
+    await expect(b).toBeVisible();
+    await a.fill('My original draft');
+    await b.fill('Their version');
+    await b.blur();
+    await expect.poll(() => reading(first)).toBe('Their version');
+    await a.blur();
+    const panel = first.locator('#fks-field-recovery');
+    await expect(panel).toContainText('This field changed elsewhere');
+    await expect(panel.locator('[data-field-draft]')).toHaveValue('My original draft');
+    await expect(panel.locator('[data-field-saved]')).toHaveValue('Their version');
+    expectAccessible(await audit(first), 'Comparing two versions of a board field');
+    expect(await reading(second)).toBe('Their version');
+    await b.fill('Third version');
+    await b.blur();
+    await expect.poll(() => reading(first)).toBe('Third version');
+    await panel.locator('[data-field-choice=mine]').click();
+    await expect(panel.locator('[data-field-saved]')).toHaveValue('Third version');
+    expect(await reading(second)).toBe('Third version');
+    await panel.locator('[data-field-choice=both]').click();
+    const combined = field === 'title' ? 'Third version · My original draft' : 'Third version\n\nMy original draft';
+    await expect.poll(() => reading(second)).toBe(combined);
+    await expect(panel).toBeHidden();
+    await first.reload();
+    expect(await reading(first)).toBe(combined);
+    await second.close();
+    expect(pageErrors).toEqual([]);
+  });
+}
+
+test('a note title compares the displayed value and preserves the other editor’s body', async ({ page, pageErrors }) => {
+  const [first, second] = await tabs(page, pageErrors);
+  await Promise.all([openNotes(first), openNotes(second)]);
+  await noteInput(first).fill('A shared note');
+  await submit(first).click();
+  const mine = first.locator('#obs-note-title');
+  const other = second.locator('#obs-note-title');
+  const savedTitle = () => first.evaluate((key) => JSON.parse(localStorage.getItem(key)!).obsidian.notes[0].title, knowledge);
+  await mine.fill('My proposed title');
+  await second.locator('#obs-md-textarea').fill('A new version of the body');
+  await expect.poll(() => getNotes(first)).toEqual(['A new version of the body']);
+  await other.fill('Their title');
+  await other.blur();
+  await expect.poll(savedTitle).toBe('Their title');
+  await mine.blur();
+  const panel = first.locator('#fks-field-recovery');
+  await expect(panel).toContainText('Note title');
+  await expect(panel.locator('[data-field-draft]')).toHaveValue('My proposed title');
+  await expect(panel.locator('[data-field-saved]')).toHaveValue('Their title');
+  await panel.locator('[data-field-choice=mine]').click();
+  await expect.poll(savedTitle).toBe('My proposed title');
+  await expect.poll(() => getNotes(second)).toEqual(['A new version of the body']);
+  await second.close();
+  expect(pageErrors).toEqual([]);
+});
+
+test('board memo quota failure preserves the draft through redraw and retry', async ({ page, pageErrors }) => {
+  await boot(page);
+  await runPaletteAction(page, 'Notion');
+  await page.locator('#fks-quick-kind').selectOption('kanban_task');
+  await noteInput(page).fill('Keep my memo');
+  await submit(page).click();
+  await page.locator('[data-db-peek]').first().click();
+  const memo = page.locator('#not-peek-md');
+  const recovery = page.locator('#fks-field-recovery');
+  await blockWrites(page);
+  await memo.fill('An unsaved memo');
+  await memo.blur();
+  await expect(recovery).toContainText('Edit not saved');
+  await allow(page);
+  await page.locator('[data-fks-suite=notion]').click();
+  await expect(memo).toHaveValue('An unsaved memo');
+  await expect(recovery.locator('[data-field-draft]')).toHaveValue('An unsaved memo');
+  const stored = () => page.evaluate((key) => localStorage.getItem(key), knowledge);
+  expect(await stored()).not.toContain('An unsaved memo');
+  await recovery.locator('[data-field-choice=retry]').click();
+  await expect.poll(stored).toContain('An unsaved memo');
+  await expect(recovery).toBeHidden();
+  expect(pageErrors).toEqual([]);
+});
+
+test('a drawer checklist retains rejected additions and never leaks a failed toggle or deletion', async ({ page, pageErrors }) => {
+  await boot(page);
+  await runPaletteAction(page, 'Notion');
+  await page.locator('#fks-quick-kind').selectOption('kanban_task');
+  await noteInput(page).fill('Prepare a revision');
+  await submit(page).click();
+  await page.locator('[data-db-peek]').first().click();
+  const steps = () => page.evaluate((key) => {
+    const dbs = JSON.parse(localStorage.getItem(key)!).notion.databases;
+    return dbs.flatMap((db: { rows: unknown[] }) => db.rows)[0].checklist;
+  }, knowledge);
+  const input = page.locator('#not-peek-new-chk');
+  const add = page.locator('#not-peek-add-chk');
+  const status = page.locator('#status-toast');
+  const checkbox = page.locator('[data-peek-chk]');
+  const remove = page.locator('[data-peek-del-chk]');
+  const step = 'Review inclusion criteria';
+  await blockWrites(page);
+  await input.fill(step);
+  await add.click();
+  await expect(status).toContainText('Checklist not saved');
+  await expect(input).toHaveValue(step);
+  await allow(page);
+  await page.locator('[data-fks-suite=notion]').click();
+  await expect(input).toHaveValue(step);
+  expect(await steps()).toHaveLength(0);
+  await add.click();
+  await expect(checkbox).toHaveCount(1);
+  await expect(input).toHaveValue('');
+  expectAccessible(await audit(page), 'A populated drawer checklist');
+  await blockWrites(page);
+  await checkbox.click();
+  await expect(checkbox).not.toBeChecked();
+  await remove.click();
+  await expect(remove).toBeEnabled();
+  await expect(status).toContainText('Checklist not saved');
+  await allow(page);
+  await page.locator('[data-fks-suite=notion]').click();
+  expect(await steps()).toEqual([expect.objectContaining({ text: step, done: false })]);
+  await checkbox.click();
+  await expect.poll(steps).toEqual([expect.objectContaining({ text: step, done: true })]);
+  await remove.click();
+  await expect(checkbox).toHaveCount(0);
+  await page.reload();
+  expect(await steps()).toHaveLength(0);
+  expect(pageErrors).toEqual([]);
+});
+
+test('live callout promotion reaches Anki immediately and only publishes a confirmed card', async ({ page, pageErrors }) => {
+  await boot(page);
+  await openNotes(page);
+  await noteInput(page).fill('Original');
+  await submit(page).click();
+  const text = '> [!claim] New interpretation\n> Repeated retrieval improves recall across intervals.';
+  await page.locator('#obs-md-textarea').fill(text);
+  const promote = page.locator('#obs-live-preview [data-fks-promote-anki]');
+  const cards = () => page.evaluate((key) => JSON.parse(localStorage.getItem(key)!).anki.cards.length, knowledge);
+  await expect.poll(() => getNotes(page)).toEqual([text]);
+  await blockWrites(page);
+  await promote.click();
+  await expect(page.locator('#status-toast')).toContainText('Flashcard not saved');
+  expect(await cards()).toBe(0);
+  await allow(page);
+  await promote.click();
+  await expect(page.locator('#status-toast')).toContainText('Promoted callout to Anki');
+  expect(await cards()).toBe(1);
+  await page.reload();
+  expect(await cards()).toBe(1);
+  expect(pageErrors).toEqual([]);
+});
+
+test('Home Clip to Note preserves the displayed quote when saving fails', async ({ page, pageErrors }) => {
+  await boot(page);
+  await blockWrites(page);
+  await page.locator('#sp-q-clip').click();
+  await expect(page.locator('#status-toast')).toContainText('Quote not saved');
+  expect(await getNotes(page)).toHaveLength(0);
+  await allow(page);
+  await page.locator('#sp-q-clip').click();
+  await expect(page.locator('#status-toast')).toContainText('Added the quote');
+  const notes = await getNotes(page);
+  expect(notes).toHaveLength(1);
+  expect(notes[0].match(/> — /g)).toHaveLength(1);
+  await page.reload();
+  expect(await getNotes(page)).toEqual(notes);
+  expect(pageErrors).toEqual([]);
+});
+
+for (const target of ['vault', 'notion', 'anki'] as const) {
+  test(`Clipboard Stack keeps ${target} transfers retryable until the destination saves`, async ({ page, pageErrors }) => {
+    await boot(page);
+    const clip = 'Compare the intervention and control samples.';
+    const accepted = await page.evaluate((text) => {
+      const event = new CustomEvent('folio:clip', { cancelable: true,
+        detail: { text, contentType: 'quote', sourceDocId: 'doc-fsrs', page: 3 } });
+      window.dispatchEvent(event);
+      return event.defaultPrevented;
+    }, clip);
+    expect(accepted).toBe(true);
+    await page.keyboard.press('Control+Alt+v');
+    await page.locator('#cs-sel-all').click();
+    const button = page.locator(`.cs-pane [data-target=${target}]`);
+    const status = page.locator('#status-toast');
+    const counts = () => page.evaluate((key) => {
+      const suite = JSON.parse(localStorage.getItem(key) ?? '{}');
+      const rows = suite.notion?.databases.flatMap((d: { rows: unknown[] }) => d.rows) ?? [];
+      return [suite.obsidian?.notes.length ?? 0, rows.length, suite.anki?.cards.length ?? 0];
+    }, knowledge);
+    await blockWrites(page);
+    await button.click();
+    if (target === 'notion') {
+      await page.locator('#cs-n-title').fill('Research clips');
+      await page.locator('#cs-n-go').click();
+      await expect(page.locator('#cs-n-result')).toContainText('Memo not saved');
+      await expect(page.locator('#cs-n-title')).toHaveValue('Research clips');
+      expectAccessible(await audit(page), 'Retrying a Clipboard Stack memo');
+    }
+    await expect(status).toContainText(/(Memo|Note|Flashcards) not saved/);
+    expect(await counts()).toEqual([0, 0, 0]);
+    await expect(page.locator('.cs-pane .cs-card')).toHaveCount(1);
+    await allow(page);
+    if (target === 'notion') await page.locator('#cs-n-go').click();
+    else await button.click();
+    const expected = ['vault', 'notion', 'anki'].map((kind) => Number(kind === target));
+    await expect.poll(counts).toEqual(expected);
+    await page.reload();
+    expect(await counts()).toEqual(expected);
+    expect(pageErrors).toEqual([]);
+  });
+}
 
 test('a failed or pending equation clip leaves the latest LaTeX editable', async ({ page, pageErrors }) => {
   await boot(page);

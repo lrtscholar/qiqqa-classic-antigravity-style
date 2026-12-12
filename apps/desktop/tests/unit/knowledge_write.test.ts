@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
 import { beforeEach, test } from 'node:test';
 import { captureKnowledgeItem } from '../../src/knowledge_actions';
-import { createResearchNote } from '../../src/knowledge_legacy_bridge';
+import { appendToActiveVaultNote, createResearchNote } from '../../src/knowledge_legacy_bridge';
+import { addClipClozeCards, appendClipsToNotionRow, appendClipsToVault } from '../../src/knowledge_clip_targets';
 import { editKnowledgeRecord, knowledgeRevision } from '../../src/knowledge_store_lock';
 import {
   STORAGE_KEY, failedNoteEdits, invalidateKnowledgeSuiteCache, loadSuiteState, retryNoteEdit,
   saveLiveNote, saveSuiteState, withKnowledgeWrite,
+  commitFieldEdit, failedFieldEdits, hasPendingBoardEdit, openFieldEditor, openNoteEditor, stageFieldEdit, watchFieldRecovery,
 } from '../../src/knowledge_state';
 import type { PersistedKnowledgeSuitesState } from '../../src/knowledge_types';
 import { resetLocalStoreForTests } from '../../src/local_store';
@@ -124,4 +126,123 @@ test('a competing YAML edit stays recoverable without changing another window’
   assert.equal(notes[0].nativeId, undefined);
   assert.notEqual(notes[0].id, active.id);
   assert.deepEqual(failedNoteEdits(), []);
+});
+
+test('a remounted note reuses the failed text and checks the actual base after a remote update', async () => {
+  assert.equal(await capture('Original'), true);
+  const original = loadSuiteState();
+  const note = original.obsidian.notes[0];
+  const { editor } = openNoteEditor(original, note, false);
+  denied = true;
+  assert.equal(await saveLiveNote(original, note, { ...note, body: 'Draft' }, 'Draft', false, editor), false);
+  const changed = stored();
+  const remote = changed.obsidian.notes[0];
+  remote.body = 'Their draft';
+  storage.set(STORAGE_KEY, JSON.stringify(changed));
+  denied = false;
+  invalidateKnowledgeSuiteCache();
+  const fresh = loadSuiteState();
+  const remount = openNoteEditor(fresh, fresh.obsidian.notes[0], false);
+  assert.equal(remount.pending?.text, 'Draft');
+  assert.equal(remount.editor, editor);
+  assert.equal(await saveLiveNote(fresh, remote, { ...note, body: 'Draft!' }, 'Draft!', false, remount.editor), false);
+  assert.equal(failedNoteEdits()[0].status, 'conflict');
+  assert.equal(stored().obsidian.notes[0].body, 'Their draft');
+  assert.equal(await retryNoteEdit(remote.id, true), true);
+  assert.deepEqual(stored().obsidian.notes.map((n) => n.body), ['Draft!', 'Their draft']);
+});
+
+for (const field of ['memo', 'title'] as const) {
+  test(`the board ${field} writer verifies reviewed text before accepting or combining versions`, async () => {
+    assert.equal(await captureKnowledgeItem('Original', 'kanban_task'), true);
+    const db = stored().notion.databases[0];
+    const row = db.rows[0];
+    const read = () => {
+      const current = stored().notion.databases[0].rows[0];
+      return field === 'memo' ? current.notesMd : String(current.cells.title);
+    };
+    const { editor: mine } = openFieldEditor(db.id, row.id, field, read());
+    const { editor: other } = openFieldEditor(db.id, row.id, field, read());
+    assert.equal(await commitFieldEdit(stageFieldEdit(other, 'Their first draft')), true);
+    const edit = stageFieldEdit(mine, 'My draft');
+    assert.equal(await commitFieldEdit(edit), false);
+    assert.equal(edit.reviewed, 'Their first draft');
+    const latest = stored();
+    const changed = latest.notion.databases[0].rows[0];
+    if (field === 'memo') changed.notesMd = 'Third';
+    else changed.cells.title = 'Third';
+    storage.set(STORAGE_KEY, JSON.stringify(latest));
+    assert.equal(await commitFieldEdit(edit, 'saved'), false);
+    assert.equal(edit.reviewed, 'Third');
+    assert.equal(read(), 'Third');
+    denied = true;
+    assert.equal(await commitFieldEdit(edit, 'both'), false);
+    assert.equal(read(), 'Third');
+    assert.equal(hasPendingBoardEdit(db.id, row.id), true);
+    denied = false;
+    assert.equal(await commitFieldEdit(edit, 'both'), true);
+    assert.equal(read(), field === 'memo' ? 'Third\n\nMy draft' : 'Third · My draft');
+    assert.equal(hasPendingBoardEdit(db.id, row.id), false);
+    assert.equal(await commitFieldEdit(edit, 'both'), false);
+  });
+}
+
+test('note title edits preserve a concurrent body and cannot replace a new title silently', async () => {
+  assert.equal(await capture('A note'), true);
+  const original = stored().obsidian.notes[0];
+  const a = openFieldEditor(null, original.id, 'title', original.title).editor;
+  const b = openFieldEditor(null, original.id, 'title', original.title).editor;
+  const fresh = stored();
+  fresh.obsidian.notes[0].body = 'From another editor';
+  storage.set(STORAGE_KEY, JSON.stringify(fresh));
+  assert.equal(await commitFieldEdit(stageFieldEdit(a, 'First title')), true);
+  const competing = stageFieldEdit(b, 'Second title');
+  assert.equal(await commitFieldEdit(competing), false);
+  assert.equal(competing.reviewed, 'First title');
+  assert.equal(await commitFieldEdit(competing, 'mine'), true);
+  assert.equal(stored().obsidian.notes[0].title, 'Second title');
+  assert.equal(stored().obsidian.notes[0].body, 'From another editor');
+});
+
+test('a detached drawer keeps its draft and cannot recreate an externally deleted row', async () => {
+  assert.equal(await captureKnowledgeItem('Original', 'kanban_task'), true);
+  const db = stored().notion.databases[0];
+  const row = db.rows[0];
+  const { editor } = openFieldEditor(db.id, row.id, 'memo', row.notesMd);
+  const edit = stageFieldEdit(editor, 'Unfinished');
+  watchFieldRecovery(() => {});
+  assert.equal(failedFieldEdits()[0].text, 'Unfinished');
+  const changed = stored();
+  changed.notion.databases[0].rows = [];
+  storage.set(STORAGE_KEY, JSON.stringify(changed));
+  assert.equal(await commitFieldEdit(edit), false);
+  assert.equal(edit.status, 'removed');
+  assert.equal(await appendClipsToNotionRow(db.id, row.id, 'clip', 'No replacement'), null);
+  assert.equal(stored().notion.databases[0].rows.length, 0);
+  assert.equal(await commitFieldEdit(edit, 'discard'), true);
+  assert.deepEqual(failedFieldEdits(), []);
+});
+
+test('failed quote, clipboard memo, card and note transfers leave the store and cache unchanged', async () => {
+  assert.equal(await capture('Keep this note'), true);
+  const db = stored().notion.databases[0];
+  const before = storage.get(STORAGE_KEY);
+  const live = loadSuiteState();
+  const cards = [{ text: 'Use a counterfactual.', contentType: 'quote', docId: 'doc', page: 2, citekey: 'key' }];
+  denied = true;
+  assert.equal(await appendToActiveVaultNote('quote', 'Quotes'), null);
+  assert.equal(await appendClipsToNotionRow(db.id, null, 'memo', 'Test'), null);
+  assert.equal(await addClipClozeCards(cards), null);
+  assert.equal(await appendClipsToVault('clip', [], 1), null);
+  assert.equal(storage.get(STORAGE_KEY), before);
+  assert.equal(loadSuiteState(), live);
+  assert.equal(JSON.stringify(live), before);
+  denied = false;
+  assert.equal(await capture('Independent save'), true);
+  assert.equal(stored().obsidian.notes.length, 2);
+  assert.equal(stored().notion.databases[0].rows.length, 0);
+  assert.equal(stored().anki.cards.length, 0);
+  assert.deepEqual(await addClipClozeCards(cards), { count: 1, deck: 'Clipboard::key' });
+  assert.equal(stored().anki.cards.length, 1);
+  assert.ok(stored().anki.decks.includes('Clipboard::key'));
 });

@@ -7,7 +7,7 @@ import { AmbiguousCitationKeyError, cslStyleChoices, renderKeyClustersWithCsl } 
 import { cslEngineAvailable } from './csl_render';
 import { renderWriterBinder } from './office_writer_binder';
 import { renderRrLetterStudio } from './office_writer_rr';
-import { recordLiveEdit, resolveLiveChange } from './office_writer_track';
+import { followUntrackedEdit, recordLiveEdit, resolveLiveChange } from './office_writer_track';
 import { fmtNum } from './office_math';
 import { SAMPLE_MARK_TEXT, saveState } from './office_state';
 import type {
@@ -170,7 +170,9 @@ export function renderWriterSubSuite(
   host.querySelector<HTMLButtonElement>('#aos-w-apply-tpl')?.addEventListener('click', () => {
     const c1 = ctx.docs[0]?.citekey || 'bloom2013management';
     const c2 = ctx.docs[1]?.citekey || 'angrist2009mostly';
-    w.bodyMarkdown = tplMeta.starterSections(c1, c2);
+    const body = tplMeta.starterSections(c1, c2);
+    followUntrackedEdit(w.trackedChanges, w.bodyMarkdown, body);
+    w.bodyMarkdown = body;
     w.baselineSnapshot = w.bodyMarkdown;
     saveState(state);
     ctx.onToast(`Loaded ${tplMeta.label} manuscript structure`);
@@ -343,6 +345,7 @@ export function renderWriterSubSuite(
       const added = imp.title && !wasEmpty ? `# ${imp.title}\n\n${imp.markdown}` : imp.markdown;
       const next = wasEmpty ? added : `${w.bodyMarkdown.replace(/\s*$/, '')}\n\n${added}\n`;
       if (w.trackChangesEnabled) recordLiveEdit(w.trackedChanges, w.bodyMarkdown, next, w.currentAuthor, localYmdHm(), () => uid('tc'));
+      else followUntrackedEdit(w.trackedChanges, w.bodyMarkdown, next);
       w.bodyMarkdown = next;
       if (!w.trackChangesEnabled) w.baselineSnapshot = next;
       saveState(state);
@@ -563,6 +566,7 @@ export function renderWriterSubSuite(
                       <span class="aos-muted">${tc.createdAt}</span>
                     </div>
                     <div class="is-557d84c ${tc.kind === 'insert' ? 'aos-ins' : 'aos-del'}">${tc.text}</div>
+                    ${tc.unplaced && html`<div class="aos-muted">Location changed. Check the manuscript before resolving this edit.</div>`}
                     <div class="is-31a824a">
                       <button class="aos-btn aos-btn-sm" data-tc-act="accept" data-tc-id="${tc.id}">Accept</button>
                       <button class="aos-btn aos-btn-sm" data-tc-act="reject" data-tc-id="${tc.id}">Reject</button>
@@ -625,7 +629,7 @@ export function renderWriterSubSuite(
   const setBody = (next: string) => {
     if (w.trackChangesEnabled) {
       recordLiveEdit(w.trackedChanges, w.bodyMarkdown, next, w.currentAuthor, localYmdHm(), () => uid('tc'));
-    }
+    } else followUntrackedEdit(w.trackedChanges, w.bodyMarkdown, next);
     w.bodyMarkdown = next;
     saveState(state);
     rerenderAll();
@@ -640,7 +644,7 @@ export function renderWriterSubSuite(
   bodyTa?.addEventListener('input', () => {
     if (w.trackChangesEnabled) {
       recordLiveEdit(w.trackedChanges, w.bodyMarkdown, bodyTa.value, w.currentAuthor, localYmdHm(), () => uid('tc'));
-    }
+    } else followUntrackedEdit(w.trackedChanges, w.bodyMarkdown, bodyTa.value);
     w.bodyMarkdown = bodyTa.value;
     saveState(state);
   });
@@ -686,7 +690,12 @@ export function renderWriterSubSuite(
       w.targetWords
     );
   }
-  bodyTa?.addEventListener('blur', () => rerenderAll());
+  bodyTa?.addEventListener('blur', (event) => {
+    // A pointer click moves focus before it fires. Rebuilding the toolbar
+    // during that transition swallows Retry, Discard and other commands.
+    if (event.relatedTarget instanceof Element && event.relatedTarget.closest('.aos-root button, [data-unsaved-file]')) return;
+    rerenderAll();
+  });
 
   stage.querySelector<HTMLInputElement>('#aos-w-title')?.addEventListener('change', (e) => { w.title = (e.target as HTMLInputElement).value; saveState(state); });
   stage.querySelector<HTMLInputElement>('#aos-w-authors')?.addEventListener('change', (e) => { w.authors = (e.target as HTMLInputElement).value; saveState(state); });
@@ -771,21 +780,10 @@ export function renderWriterSubSuite(
 
   // Track changes actions
   const applyTcDecision = (tc: TrackedChangeItem, decision: 'accept' | 'reject') => {
-    if (tc.live) {
-      w.bodyMarkdown = resolveLiveChange(w.trackedChanges, tc, decision, w.bodyMarkdown);
-      w.baselineSnapshot = w.bodyMarkdown;
-      return;
-    }
-    tc.status = decision === 'accept' ? 'accepted' : 'rejected';
-    if (tc.kind === 'insert' && decision === 'reject') {
-      w.bodyMarkdown = w.bodyMarkdown.replace(tc.text, '');
-    } else if (tc.kind === 'delete' && decision === 'accept') {
-      w.bodyMarkdown = w.bodyMarkdown.replace(tc.text, '');
-    } else if (tc.kind === 'delete' && decision === 'reject' && !w.bodyMarkdown.includes(tc.text)) {
-      w.bodyMarkdown += `\n${tc.text}`;
-    }
-    w.baselineSnapshot = w.bodyMarkdown;
+    w.bodyMarkdown = resolveLiveChange(w.trackedChanges, tc, decision, w.bodyMarkdown);
+    if (tc.status !== 'pending') w.baselineSnapshot = w.bodyMarkdown;
   };
+  const uncertain = 'Could not locate every edit safely. Unresolved changes remain pending for review.';
 
   stage.querySelectorAll<HTMLButtonElement>('[data-tc-act]').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -794,6 +792,7 @@ export function renderWriterSubSuite(
       const item = w.trackedChanges.find((c) => c.id === id);
       if (item) {
         applyTcDecision(item, act);
+        if (item.status === 'pending') ctx.onToast(uncertain);
         saveState(state);
         rerenderAll();
       }
@@ -805,7 +804,7 @@ export function renderWriterSubSuite(
       if (tc.status === 'pending') applyTcDecision(tc, 'accept');
     }
     saveState(state);
-    ctx.onToast('Accepted all pending tracked changes.');
+    ctx.onToast(w.trackedChanges.some((c) => c.status === 'pending') ? uncertain : 'Accepted all pending tracked changes.');
     rerenderAll();
   });
 
@@ -814,7 +813,7 @@ export function renderWriterSubSuite(
       if (tc.status === 'pending') applyTcDecision(tc, 'reject');
     }
     saveState(state);
-    ctx.onToast('Rejected and reverted all pending tracked changes.');
+    ctx.onToast(w.trackedChanges.some((c) => c.status === 'pending') ? uncertain : 'Rejected and reverted all pending tracked changes.');
     rerenderAll();
   });
 
@@ -826,6 +825,7 @@ export function renderWriterSubSuite(
     const txt = w.bodyMarkdown.slice(bodyTa.selectionStart, bodyTa.selectionEnd).trim();
     w.trackedChanges.unshift({
       id: uid('tc'), kind: 'insert', text: txt, beforeContext: 'Manual selection',
+      offset: w.bodyMarkdown.indexOf(txt, bodyTa.selectionStart),
       author: w.currentAuthor, createdAt: localYmdHm(), status: 'pending',
     });
     saveState(state);
@@ -840,6 +840,7 @@ export function renderWriterSubSuite(
     const txt = w.bodyMarkdown.slice(bodyTa.selectionStart, bodyTa.selectionEnd).trim();
     w.trackedChanges.unshift({
       id: uid('tc'), kind: 'delete', text: txt, beforeContext: 'Marked deletion',
+      offset: w.bodyMarkdown.indexOf(txt, bodyTa.selectionStart),
       author: w.currentAuthor, createdAt: localYmdHm(), status: 'pending',
     });
     saveState(state);

@@ -322,7 +322,7 @@ export function evidenceEditor(studio: Studio, source?: Source, existing?: Evide
         createdAt: existing?.createdAt ?? new Date().toISOString(),
       };
       const required = doc ? [docId] : [];
-      if (!await studio.save(saveEvidencePatch(project, entry), required)) {
+      if (!await studio.save(saveEvidencePatch(studio.project, entry), required)) {
         formError(form, studio.options.isCurrent(required)
           ? 'Could not save this evidence. Check that the source is still in this library. Your changes are still here.'
           : 'The source is no longer available in this library. Restore it or copy your changes before closing.');

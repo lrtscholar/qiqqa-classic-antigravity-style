@@ -94,6 +94,7 @@ export function wireObsidianCanvasControls({
         width: 250,
         height: 135,
         docId: doc.id,
+        citationLibraryId: ctx.libraryId,
         url: `folio://doc/${doc.id}`,
         color: '6',
       });
@@ -125,6 +126,7 @@ export function wireObsidianCanvasControls({
         ctx.onToast('Nothing on the canvas can be made from that drop. Drag papers, clips, notes, links or text.');
         return;
       }
+      for (const node of nodes) if (node.docId) node.citationLibraryId = ctx.libraryId;
       activeBoard.nodes.push(...nodes);
       saveSuiteState(state);
       ctx.onToast(`Added ${nodes.length} card${nodes.length === 1 ? '' : 's'} to "${activeBoard.title}".`);

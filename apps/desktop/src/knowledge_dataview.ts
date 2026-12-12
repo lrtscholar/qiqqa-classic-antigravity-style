@@ -3,7 +3,7 @@
 import type { DocRecord } from './bridge';
 import type { VaultNote } from './knowledge_types';
 import { escapeHtml } from './knowledge_util';
-import { findDocByCitekeyOrId } from './knowledge_md_frontmatter';
+import { notePaperIndex, wikiTargets } from './note_sources';
 
 // --- Live Obsidian Dataview Query Engine ---
 
@@ -74,8 +74,9 @@ export function evaluateDataviewWhere(
 export function executeDataviewQueryHtml(
   queryText: string,
   vaultNotes: VaultNote[],
-  docs: DocRecord[]
+  docs: DocRecord[], libraryId?: string
 ): string {
+  const index = notePaperIndex(docs, libraryId);
   const normalized = queryText
     .split(/\r?\n/)
     .map((l) => l.trim())
@@ -157,7 +158,7 @@ export function executeDataviewQueryHtml(
         if (!n.folder.toLowerCase().includes(fromClean.toLowerCase())) continue;
       }
       const words = n.body.trim().split(/\s+/).filter(Boolean).length;
-      const outlinks = (n.body.match(/\[\[[^\]]+\]\]/g) || []).length;
+      const outlinks = wikiTargets(n.body).length;
       pool.push({
         kind: 'note',
         id: n.id,
@@ -167,7 +168,7 @@ export function executeDataviewQueryHtml(
           folder: n.folder,
           status: n.frontmatter.status,
           citekey:
-            n.frontmatter.citekey && !findDocByCitekeyOrId(docs, n.frontmatter.citekey)
+            n.frontmatter.citekey && !index.resolve(n)
               ? `${n.frontmatter.citekey} (not in library)`
               : n.frontmatter.citekey,
           tags: n.frontmatter.tags,
@@ -185,6 +186,7 @@ export function executeDataviewQueryHtml(
 
   if (queryPapersOnly || includePapersInTagSearch) {
     for (const d of docs) {
+      if (!index.byId(d.id)) continue;
       const allTags = [...(d.tags || []), ...(d.auto_tags || [])];
       if (includePapersInTagSearch) {
         const tagNeedle = fromClean.slice(1).toLowerCase();

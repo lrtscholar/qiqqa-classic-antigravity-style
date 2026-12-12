@@ -8,6 +8,7 @@ import {
   type MatrixCellData, type MatrixColumnDef, type MatrixResult,
 } from './matrix_store';
 import { newId } from './new_id';
+import { changedMatrixCell } from './matrix_authorship';
 import { openStudioModal } from './ui_modal';
 import { icon } from './icons';
 import type { DocExtraUserMeta } from './qiqqa_widgets';
@@ -602,12 +603,7 @@ export function renderSynthesisMatrixTab(
         const dId = ta.dataset.smDoc!;
         const cId = ta.dataset.smCol!;
         if (!st.cells[dId]) st.cells[dId] = {};
-        st.cells[dId][cId] = {
-          value: ta.value,
-          verified: true,
-          autoExtracted: false,
-          citationLibraryId: cb.libraryId,
-        };
+        st.cells[dId][cId] = changedMatrixCell(st.cells[dId][cId], ta.value, cb.libraryId);
         saveCell(dId, cId);
         const statusSpan = ta.parentElement?.querySelector<HTMLElement>('[data-sm-status]');
         if (statusSpan) statusSpan.textContent = '✓ Checked by you';

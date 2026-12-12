@@ -7,8 +7,11 @@ import {
   renderObsidianMarkdownToHtml,
   serializeNoteToMarkdownWithYaml,
 } from './knowledge_markdown';
-import { captureKnowledgeItem, createOrUpdateLiteratureNoteForDoc } from './knowledge_actions';
-import { saveLiveNote, saveSuiteState } from './knowledge_state';
+import { createOrUpdateLiteratureNoteForDoc } from './knowledge_actions';
+import {
+  bindKnowledgeField, displayedNote, hasPendingNote, loadSuiteState, openNoteEditor, refreshActiveMountUnlessEditing,
+  saveLiveNote, saveSuiteState, withKnowledgeWrite,
+} from './knowledge_state';
 import type {
   KnowledgeSuiteCtx,
   ObsidianVaultState,
@@ -23,6 +26,9 @@ import { NOTE_ID_MIME } from './knowledge_canvas_drop';
 import { blockCandidates, ensureBlockId } from './knowledge_block_refs';
 import { copyTextReporting } from './copy_text';
 import { wireNotePropsGrid } from './knowledge_note_props';
+import { inNoteLibrary, notePaperIndex, noteProse } from './note_sources';
+
+const sourceHandlers = new WeakMap<HTMLElement, AbortController>();
 
 /** Block id to scroll to after the next render (set by a block link or ((ref)) click). */
 let pendingBlockScroll: string | null = null;
@@ -114,11 +120,16 @@ export function wireObsidianVaultControls({
   });
 
   const litDocPicker = host.querySelector<HTMLSelectElement>('#obs-lit-doc-picker');
-  litDocPicker?.addEventListener('change', () => {
+  litDocPicker?.addEventListener('change', async () => {
     const doc = ctx.docs.find((d) => d.id === litDocPicker.value);
     if (!doc) return;
     const hls = ctx.getDocHighlights ? ctx.getDocHighlights(doc.id) : undefined;
-    const res = createOrUpdateLiteratureNoteForDoc(doc, hls, { libraryId: ctx.libraryId });
+    const res = await createOrUpdateLiteratureNoteForDoc(doc, hls, { libraryId: ctx.libraryId, isCurrent: ctx.isCurrent });
+    if (ctx.isCurrent && !ctx.isCurrent()) return;
+    if (!res) {
+      litDocPicker.value = '';
+      return ctx.onToast('Could not save the literature note. Choose the paper again to retry.');
+    }
     ctx.onToast(`Synced Literature Note: ${res.title}`);
   });
 
@@ -211,59 +222,46 @@ export function wireObsidianVaultControls({
     });
   });
 
-  // Delegated clicks for [[WikiLinks]], Ghost Note creation, @Paper opening, +Anki promotion
-  host.querySelectorAll<HTMLElement>('[data-fks-open-note]').forEach((el) => {
-    el.addEventListener('click', (ev) => {
-      ev.preventDefault();
-      const targetId = el.dataset.fksOpenNote;
-      if (targetId) {
-        pendingBlockScroll = el.dataset.fksBlock ?? null;
-        obs.activeNoteId = targetId;
-        if (obs.workspaceMode === 'graph' || obs.workspaceMode === 'canvas') {
-          obs.workspaceMode = 'split';
-        }
-        saveSuiteState(state);
-        rerender();
-      }
-    });
-  });
-
-  host.querySelectorAll<HTMLElement>('[data-fks-create-note]').forEach((el) => {
-    el.addEventListener('click', (ev) => {
-      ev.preventDefault();
-      const newTitle = (el.dataset.fksCreateNote || '').trim();
-      if (!newTitle) return;
-      const created = buildObsidianNoteFromTemplate('zettel', ctx.docs);
-      created.title = newTitle;
-      created.body = `# ${newTitle}\n\nLinked from [[${activeNote.title}]].\n`;
-      obs.notes.unshift(created);
-      obs.activeNoteId = created.id;
+  // The live preview reuses its host and replaces the link elements as the
+  // author types. Bind once per mount and check the origin again at click time.
+  sourceHandlers.get(host)?.abort();
+  const links = new AbortController();
+  sourceHandlers.set(host, links);
+  host.addEventListener('click', (ev) => {
+    const el = ev.target instanceof Element
+      ? ev.target.closest<HTMLElement>('[data-fks-open-note],[data-fks-create-note],[data-fks-open-doc]') : null;
+    if (!el || !host.contains(el)) return;
+    ev.preventDefault();
+    if (ctx.isCurrent && !ctx.isCurrent()) return;
+    const { fksOpenNote: targetId, fksOpenDoc: docId, fksOwner: owner } = el.dataset;
+    if (docId) {
+      if (owner && owner !== ctx.libraryId) return ctx.onToast('Open the original library to follow this paper link.');
+      const current = notePaperIndex(ctx.docs, ctx.libraryId).byId(docId);
+      if (!current) return ctx.onToast('This paper is missing or ambiguous in this library.');
+      const page = Number(el.dataset.fksDocPage);
+      ctx.onOpenDoc(current.id, Number.isSafeInteger(page) && page > 0 ? page : undefined);
+      return;
+    }
+    if (targetId) {
+      if (obs.notes.filter((n) => n.id === targetId).length !== 1) return;
+      pendingBlockScroll = el.dataset.fksBlock ?? null;
+      obs.activeNoteId = targetId;
+      if (obs.workspaceMode === 'graph' || obs.workspaceMode === 'canvas') obs.workspaceMode = 'split';
       saveSuiteState(state);
-      ctx.onToast(`Created linked note "${newTitle}"`);
       rerender();
-    });
-  });
-
-  host.querySelectorAll<HTMLElement>('[data-fks-open-doc]').forEach((el) => {
-    el.addEventListener('click', (ev) => {
-      ev.preventDefault();
-      const docId = el.dataset.fksOpenDoc;
-      const pageAttr = el.dataset.fksDocPage;
-      if (docId) {
-        ctx.onOpenDoc(docId, pageAttr ? parseInt(pageAttr, 10) : undefined);
-      }
-    });
-  });
-
-  host.querySelectorAll<HTMLElement>('[data-fks-promote-anki]').forEach((btn) => {
-    btn.addEventListener('click', async () => {
-      const raw = btn.dataset.fksPromoteAnki || '';
-      if (raw) {
-        const saved = await captureKnowledgeItem(raw, 'anki_card');
-        ctx.onToast(saved ? 'Promoted callout to Anki Studio.' : 'Flashcard not saved. Retry when storage is available.');
-      }
-    });
-  });
+      return;
+    }
+    const newTitle = (el.dataset.fksCreateNote || '').trim();
+    if (!newTitle) return;
+    const created = buildObsidianNoteFromTemplate('zettel', ctx.docs);
+    created.title = newTitle;
+    created.body = `# ${newTitle}\n\nLinked from [[${activeNote.title}]].\n`;
+    obs.notes.unshift(created);
+    obs.activeNoteId = created.id;
+    if (!saveSuiteState(state)) return;
+    ctx.onToast(`Created linked note "${newTitle}"`);
+    rerender();
+  }, { signal: links.signal });
 
   // 1-Click [Link] on Unlinked Mentions
   host.querySelectorAll<HTMLElement>('[data-obs-link-hit]').forEach((btn) => {
@@ -293,14 +291,7 @@ export function wireObsidianVaultControls({
 
   // Frontmatter & Live Editor bindings
   const titleInput = host.querySelector<HTMLInputElement>('#obs-note-title');
-  titleInput?.addEventListener('change', () => {
-    if (titleInput.value.trim()) {
-      activeNote.title = titleInput.value.trim();
-      activeNote.updatedAt = new Date().toISOString();
-      saveSuiteState(state);
-      rerender();
-    }
-  });
+  if (titleInput) bindKnowledgeField(titleInput, null, activeNote.id, 'title');
 
   const folderSelect = host.querySelector<HTMLSelectElement>('#obs-note-folder');
   folderSelect?.addEventListener('change', () => {
@@ -318,19 +309,33 @@ export function wireObsidianVaultControls({
     rerender();
   });
 
-  host.querySelector('#obs-note-pin')?.addEventListener('click', () => {
-    activeNote.pinned = !activeNote.pinned;
-    saveSuiteState(state);
-    rerender();
+  const pin = host.querySelector<HTMLButtonElement>('#obs-note-pin');
+  pin?.addEventListener('click', async () => {
+    if (pin.disabled) return;
+    pin.disabled = true;
+    const desired = !activeNote.pinned;
+    const saved = await withKnowledgeWrite(() => {
+      const current = loadSuiteState();
+      const target = current.obsidian.notes.find((n) => n.id === activeNote.id);
+      if (!target) return false;
+      if (target.pinned === desired) return true;
+      target.pinned = desired;
+      return saveSuiteState(current);
+    }, false);
+    pin.disabled = false;
+    if (!saved) return ctx.onToast('Pin change not saved. Your note draft is still available.');
+    refreshActiveMountUnlessEditing();
   });
 
   host.querySelector('#obs-toggle-yaml')?.addEventListener('click', () => {
+    if (hasPendingNote(activeNote.id)) return ctx.onToast('Finish saving this draft before changing the editor format.');
     obs.showRawYaml = !obs.showRawYaml;
     saveSuiteState(state);
     rerender();
   });
 
   host.querySelector('#obs-delete-note')?.addEventListener('click', () => {
+    if (hasPendingNote(activeNote.id)) return ctx.onToast('Resolve the unsaved draft before deleting this note.');
     if (obs.notes.length <= 1) {
       ctx.onToast('Vault must retain at least one note.');
       return;
@@ -388,7 +393,6 @@ export function wireObsidianLiveEditor({
   ctx,
   host,
   obs,
-  rerender,
   state,
 }: {
   activeNote: VaultNote;
@@ -402,26 +406,33 @@ export function wireObsidianLiveEditor({
   const mdTextarea = host.querySelector<HTMLTextAreaElement>('#obs-md-textarea');
   const popoverEl = host.querySelector<HTMLElement>('#obs-editor-popover');
   const previewContainer = host.querySelector<HTMLElement>('#obs-live-preview');
+  const { editor, pending } = openNoteEditor(state, activeNote, obs.showRawYaml);
+  if (pending && mdTextarea) mdTextarea.value = pending.text;
+  const saveEdit = (draft: VaultNote, text: string) => {
+    draft.updatedAt = new Date().toISOString();
+    return saveLiveNote(state, activeNote, draft, text, editor.yaml, editor);
+  };
 
   const wirePreviewCheckboxes = () => {
     if (!previewContainer) return;
     previewContainer.querySelectorAll<HTMLInputElement>('[data-fks-md-line]').forEach((chk) => {
       chk.addEventListener('change', () => {
         const lineIdx = parseInt(chk.dataset.fksMdLine || '-1', 10);
-        const lines = activeNote.body.split(/\r?\n/);
+        const draft = structuredClone(displayedNote(activeNote));
+        const lines = draft.body.split(/\r?\n/);
         if (lineIdx >= 0 && lineIdx < lines.length) {
           lines[lineIdx] = chk.checked
             ? lines[lineIdx].replace(/\[\s\]/, '[x]')
             : lines[lineIdx].replace(/\[[xX]\]/, '[ ]');
-          activeNote.body = lines.join('\n');
-          activeNote.updatedAt = new Date().toISOString();
-          saveSuiteState(state);
-          rerender();
+          draft.body = lines.join('\n');
+          const text = editor.yaml ? serializeNoteToMarkdownWithYaml(draft) : draft.body;
+          if (mdTextarea) mdTextarea.value = text;
+          void saveEdit(draft, text);
         }
       });
     });
   };
-  wirePreviewCheckboxes();
+  if (!pending) wirePreviewCheckboxes();
 
   // Arriving through a block link or ((ref)): bring the block into view and flash it.
   if (pendingBlockScroll && previewContainer) {
@@ -440,28 +451,30 @@ export function wireObsidianLiveEditor({
     if (!mdTextarea) return -1;
     const before = mdTextarea.value.slice(0, mdTextarea.selectionStart);
     let line = before.split('\n').length - 1;
-    if (obs.showRawYaml) {
+    if (editor.yaml) {
       const m = /^---\r?\n[\s\S]*?\r?\n---(?:\r?\n){0,2}/.exec(mdTextarea.value);
       if (m) line -= m[0].split('\n').length - 1;
     }
     return line;
   };
 
-  host.querySelector('#obs-copy-blockref')?.addEventListener('click', () => {
+  host.querySelector('#obs-copy-blockref')?.addEventListener('click', async () => {
     const line = caretBodyLine();
-    const id = line >= 0 ? ensureBlockId(activeNote, line, obs.notes) : undefined;
+    const draft = structuredClone(displayedNote(activeNote));
+    const id = line >= 0 ? ensureBlockId(draft, line, obs.notes) : undefined;
     if (!id) {
       ctx.onToast('Put the cursor on a line of text first; that line becomes the referenced block.');
       return;
     }
-    activeNote.updatedAt = new Date().toISOString();
-    saveSuiteState(state);
+    const text = editor.yaml ? serializeNoteToMarkdownWithYaml(draft) : draft.body;
+    if (mdTextarea) mdTextarea.value = text;
+    refreshPreview(draft);
+    if (!await saveEdit(draft, text)) return;
     void copyTextReporting(
       `((${id}))`,
       `Copied ((${id})). Paste it in any note; [[${activeNote.title}#^${id}]] links to the block and ![[${activeNote.title}#^${id}]] embeds it.`,
       ctx.onToast
     );
-    rerender();
   });
 
   const insertSnippetAtCursor = (snippet: string, replaceBackChars = 0) => {
@@ -470,15 +483,10 @@ export function wireObsidianLiveEditor({
     const end = mdTextarea.selectionEnd;
     const val = mdTextarea.value;
     mdTextarea.value = val.slice(0, start) + snippet + val.slice(end);
-    if (obs.showRawYaml) {
-      applyRawYamlFrontmatterToNote(activeNote, mdTextarea.value);
-    } else {
-      activeNote.body = mdTextarea.value;
-    }
-    activeNote.updatedAt = new Date().toISOString();
-    saveSuiteState(state);
+    mdTextarea.setSelectionRange(start + snippet.length, start + snippet.length);
+    mdTextarea.dispatchEvent(new Event('input', { bubbles: true }));
     if (popoverEl) popoverEl.style.display = 'none';
-    rerender();
+    mdTextarea.focus();
   };
 
   const showSlashCommandPopover = (replaceSlashChar: boolean) => {
@@ -595,27 +603,26 @@ export function wireObsidianLiveEditor({
     });
   });
 
-  mdTextarea?.addEventListener('input', () => {
-    const draft = structuredClone(activeNote);
-    if (obs.showRawYaml) {
-      applyRawYamlFrontmatterToNote(draft, mdTextarea.value);
-    } else {
-      draft.body = mdTextarea.value;
-    }
-    draft.updatedAt = new Date().toISOString();
-    void saveLiveNote(state, activeNote, draft, mdTextarea.value, obs.showRawYaml);
-
-    // Live-update preview without losing textarea cursor!
+  const refreshPreview = (draft: VaultNote) => {
     if (previewContainer) {
       previewContainer.innerHTML = renderObsidianMarkdownToHtml(
         draft.body,
         obs.notes,
-        activeNote.citationLibraryId && activeNote.citationLibraryId !== ctx.libraryId ? [] : ctx.docs,
+        ctx.docs,
         0,
-        activeNote.citationLibraryId
+        draft.citationLibraryId, { libraryId: ctx.libraryId, note: draft }
       );
       wirePreviewCheckboxes();
     }
+  };
+  if (pending) refreshPreview(pending.draft);
+
+  mdTextarea?.addEventListener('input', () => {
+    const draft = structuredClone(displayedNote(activeNote));
+    if (editor.yaml) applyRawYamlFrontmatterToNote(draft, mdTextarea.value);
+    else draft.body = mdTextarea.value;
+    void saveEdit(draft, mdTextarea.value);
+    refreshPreview(draft);
 
     // Check for `[[` WikiLink / @Citekey autocomplete or `/` slash command trigger
     const cursor = mdTextarea.selectionStart;
@@ -638,19 +645,28 @@ export function wireObsidianLiveEditor({
         );
         popoverEl.style.display = 'block';
         popoverEl.querySelectorAll<HTMLElement>('[data-blk-idx]').forEach((btn) => {
-          btn.addEventListener('click', () => {
+          btn.addEventListener('click', async () => {
             const h = hits[parseInt(btn.dataset.blkIdx || '0', 10)];
             const src = h ? obs.notes.find((n) => n.id === h.noteId) : undefined;
-            const id = h && src ? h.id ?? ensureBlockId(src, h.line, obs.notes) : undefined;
-            if (!id || !src) return;
-            src.updatedAt = new Date().toISOString();
+            if (!src || !h) return;
+            const oldText = mdTextarea.value;
+            const id = h.id ?? await withKnowledgeWrite(() => {
+              const latest = loadSuiteState();
+              const source = latest.obsidian.notes.find((n) => n.id === src.id);
+              if (!source || source.body !== src.body) return;
+              const key = ensureBlockId(source, h.line, latest.obsidian.notes);
+              source.updatedAt = new Date().toISOString();
+              return key && saveSuiteState(latest) ? key : undefined;
+            }, undefined);
+            if (!id) return ctx.onToast('Could not save the block reference. Check the source and retry.');
+            if (!mdTextarea.isConnected || mdTextarea.value !== oldText || mdTextarea.selectionStart !== cursor) return;
             insertSnippetAtCursor(`((${id}))`, blockTrigger[0].length);
           });
         });
         return;
       }
     }
-    const wikiTrigger = /\[\[([^\][\n]{0,36})$/.exec(before);
+    const wikiTrigger = before.includes('[[') ? /\[\[([^\][\n]{0,36})$/.exec(noteProse(before)) : null;
     if (wikiTrigger && popoverEl) {
       const query = wikiTrigger[1].toLowerCase();
       const replaceLen = wikiTrigger[0].length;
@@ -668,8 +684,10 @@ export function wireObsidianLiveEditor({
         }
       }
       const cleanQ = query.replace(/^@/, '');
-      for (const d of ctx.docs) {
+      const papers = notePaperIndex(ctx.docs, ctx.libraryId);
+      for (const d of inNoteLibrary(activeNote, ctx.libraryId) ? ctx.docs : []) {
         const ck = d.citekey || d.id.slice(0, 8);
+        if (papers.resolve(activeNote, ck) !== d) continue;
         if (!cleanQ || ck.toLowerCase().includes(cleanQ) || d.title.toLowerCase().includes(cleanQ)) {
           candidates.push({
             display: `📚 @${ck}`,
@@ -854,7 +872,9 @@ export function wireObsidianGraphControls({
           saveSuiteState(state);
           rerender();
         } else if (nodeId.startsWith('paper:')) {
-          ctx.onOpenDoc(nodeId.slice(6));
+          if (ctx.isCurrent && !ctx.isCurrent()) return;
+          const doc = notePaperIndex(ctx.docs, ctx.libraryId).byId(nodeId.slice(6));
+          if (doc) ctx.onOpenDoc(doc.id);
         } else if (nodeId.startsWith('tag:')) {
           obs.activeTagFilter = nodeId.slice(4);
           obs.workspaceMode = 'split';

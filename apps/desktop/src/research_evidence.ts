@@ -1,3 +1,4 @@
+import { studioForm } from './research_dialogs';
 import { isChapterSource } from './source_metadata';
 import { html, setHtml, type SafeHtml } from './html_util';
 import { icon } from './icons';
@@ -5,8 +6,8 @@ import { getClipStack } from './clip_stack_store';
 import { openStudioModal } from './ui_modal';
 import { downloadBlobFile } from './home_pro_util';
 import { groupEvidence, sourceLocator, STANCES, uniqueSourceCount, verbatimText, type Evidence, type ResearchProject } from './research_project';
-import { clipText, emptyPanel, paperTitle, plural, sourceLink, type Studio } from './research_shared';
-import { mountClaimMap } from './research_map';
+import { clipText, emptyPanel, formError, paperTitle, plural, sourceLink, type Studio } from './research_shared';
+import { mountClaimMap, selectMapClaim } from './research_map';
 import { safeSpreadsheetText } from './research_map_core';
 import { recallAnswer, recallQuestion } from './research_recall';
 import type { DocRecord } from './bridge';
@@ -101,25 +102,19 @@ function evidenceCard(e: Evidence, studio: Studio): SafeHtml {
 }
 
 function removeEvidence(studio: Studio, entry: Evidence): void {
-  openStudioModal({
-    id: 'rs-remove-evidence', title: 'Remove evidence from this project?', width: '460px',
-    render: (body, dialog) => {
-      body.classList.add('rs-scope', 'rs-dialog');
-      body.dataset.accent = studio.layout.accent;
-      setHtml(body, html`<p>${clipText(entry.text, 180)}</p>
-        <p>This removes the project entry, interpretation and its practice result. Your paper and original annotations stay in the library.</p>
-        <div class="rs-actions"><button class="rs-button" data-cancel>Cancel</button>
-          <button class="rs-button" data-remove>Remove evidence</button></div>`);
-      body.querySelector('[data-cancel]')!.addEventListener('click', dialog.close);
-      body.querySelector('[data-remove]')!.addEventListener('click', async () => {
-        if (!await studio.save({
-          evidence: studio.project.evidence.filter((e) => e.id !== entry.id),
-          reviews: studio.project.reviews.filter((r) => r.evidenceId !== entry.id),
-        })) return;
-        dialog.close();
-        studio.refresh();
+  studioForm(studio, {
+    title: 'Remove evidence from this project?', save: 'Remove evidence',
+    body: html`<p>${clipText(entry.text, 180)}</p>
+      <p>This removes the project entry, interpretation and its practice result. Your paper and original annotations stay in the library.</p>`,
+    submit: async (_data, form) => {
+      const ok = await studio.save({
+        evidence: studio.project.evidence.filter((e) => e.id !== entry.id),
+        reviews: studio.project.reviews.filter((r) => r.evidenceId !== entry.id),
       });
+      if (!ok) formError(form, 'Could not remove this evidence. Review the latest version before trying again.');
+      return ok;
     },
+    afterSave: () => studio.refresh(),
   });
 }
 
@@ -139,6 +134,12 @@ function bindEntry(el: HTMLElement, entry: Evidence, studio: Studio): void {
 }
 
 let mappedProject: string | undefined;
+
+export function openClaimMap(studio: Studio, claim?: string) {
+  mappedProject = JSON.stringify([studio.options.libraryId, studio.project.id]);
+  selectMapClaim(studio, claim);
+  studio.navigate('evidence');
+}
 export function mountEvidence(host: HTMLElement, studio: Studio, initialId?: string): void {
   const { project, byId, options } = studio;
   const entries = project.evidence;
