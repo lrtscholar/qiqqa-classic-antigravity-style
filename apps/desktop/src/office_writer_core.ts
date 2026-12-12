@@ -16,6 +16,7 @@ import { escapeHtml, escapeXml } from './office_util';
 import { html as safeHtml, rawHtml, type SafeHtml } from './html_util';
 import { countWords as countWordsShared } from './submission_desk_core';
 import { doiUrl } from './doi_url';
+import { WRITER_KEY, writingCitationGroups, writingCitations, writingInlineParts, writingLines } from './writing_citations';
 
 // ============================================================================
 // Academic Writer Pro: Templates, Phrasebank, Citations, Diagnostics & Exports
@@ -292,7 +293,7 @@ function bibliographyEntryForKey(cleanKey: string, match: CitationKeyMatch<DocRe
       ...(getBibDetails(found.id) ?? {}),
     };
   }
-  const fb = FALLBACK_SCHOLARLY_REFS[cleanKey];
+  const fb = Object.hasOwn(FALLBACK_SCHOLARLY_REFS, cleanKey) && FALLBACK_SCHOLARLY_REFS[cleanKey];
   if (!match.ambiguous && fb) {
     return { citekey: cleanKey, docId: null, ...fb };
   }
@@ -311,19 +312,7 @@ function bibliographyEntryForKey(cleanKey: string, match: CitationKeyMatch<DocRe
 }
 
 export function extractCitedKeysInOrder(text: string): string[] {
-  const seen = new Set<string>();
-  const ordered: string[] = [];
-  // A citekey follows "[@", "; @" or a space-preceded "@"; e-mail addresses (name@host) are skipped.
-  const re = /(?:^|[\s[;(])@([A-Za-z0-9_:-]+)/g;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(text)) !== null) {
-    const k = m[1];
-    if (!seen.has(k)) {
-      seen.add(k);
-      ordered.push(k);
-    }
-  }
-  return ordered;
+  return [...new Set(writingCitations(text).filter((cite) => cite.supported).map((cite) => cite.key))];
 }
 
 /** Source spellings share a reference number when they identify the same paper. */
@@ -352,28 +341,30 @@ export function formatInlineCitationCluster(
   keys: string[],
   style: CitationStyleId,
   docs: DocRecord[],
-  keyOrderMap: Map<string, number>
+  keyOrderMap: Map<string, number>,
+  numberedEntries?: readonly ResolvedBibEntry[]
 ): string {
   // Output is HTML: every name, year and key from the library is escaped (records can come from
   // captured web pages).
   const seen = new Set<string>();
   const entries: ResolvedBibEntry[] = [];
-  const numbers: number[] = [];
+  const numbers: (number | '?')[] = [];
   for (const key of keys) {
-    const entry = resolveCitekeyEntry(key, docs);
+    const index = keyOrderMap.get(key);
+    const entry = (index && numberedEntries?.[index - 1]) || resolveCitekeyEntry(key, docs);
     if (style !== 'biblatex' && entry.docId !== null) {
       if (seen.has(entry.docId)) continue;
       seen.add(entry.docId);
     }
     entries.push(entry);
-    numbers.push(keyOrderMap.get(key) ?? keyOrderMap.get(entry.citekey) ?? 1);
+    numbers.push(index ?? keyOrderMap.get(entry.citekey) ?? '?');
   }
   const esc = (v: string | number) => escapeHtml(String(v));
   switch (style) {
     case 'apa7':
       return `(${entries.map((e) => (e.missing ? esc(e.shortAuthor) : `${esc(e.shortAuthor)}, ${esc(e.year || 'n.d.')}`)).join('; ')})`;
     case 'harvard':
-      return `(${entries.map((e) => (e.missing ? esc(e.shortAuthor) : `${esc(e.people ? formatInTextAuthors(e.people, 'and') : e.shortAuthor)} ${esc(e.year || 'n.d.')}`)).join('; ')})`;
+      return `(${entries.map((e) => (e.missing ? esc(e.shortAuthor) : `${esc(e.people?.length ? formatInTextAuthors(e.people, 'and') : e.shortAuthor)} ${esc(e.year || 'n.d.')}`)).join('; ')})`;
     case 'amj':
       return `(${entries.map((e) => `${esc(e.shortAuthor)}, ${esc(e.year)}`).join('; ')})`;
     case 'chicago':
@@ -388,7 +379,10 @@ export function formatInlineCitationCluster(
 }
 
 export function formatBibliographyEntryHtml(entry: ResolvedBibEntry, idx: number, style: CitationStyleId): string {
-  if (entry.missing) return `<span class="aos-ref-missing">${escapeHtml(entry.title)}</span>`;
+  if (entry.missing) {
+    const number = style === 'ieee' ? `[${idx}] ` : style === 'nature' ? `${idx}. ` : '';
+    return `<span class="aos-ref-missing">${number}${escapeHtml(entry.title)}</span>`;
+  }
   const doiLink = escapeHtml(doiUrl(entry.doi));
   const nameStyle = style === 'biblatex' ? 'apa7' : style;
   const who = entry.people && entry.people.length ? formatReferenceAuthors(entry.people, nameStyle) : entry.authors;
@@ -442,55 +436,59 @@ export function renderRichScholarlyMarkdown(
   trackedChanges: TrackedChangeItem[]
 ): { bodyHtml: string; referencesHtml: string; orderedEntries: ResolvedBibEntry[] } {
   const { entries: orderedEntries, order: orderMap } = writerReferenceOrder(md, docs);
+  const numbered = orderedEntries.slice();
   if (style === 'apa7' || style === 'amj' || style === 'chicago' || style === 'harvard') {
     orderedEntries.sort((a, b) => a.authors.localeCompare(b.authors));
   }
 
-  // The line is escaped first; only fixed tags, citation markup and KaTeX are added after.
-  const formatLineInline = (rawLine: string): SafeHtml => {
-    // Protect math segments first
-    const mathPlaceholders: string[] = [];
-    const withMathTokens = rawLine.replace(/\$([^$\n]+)\$/g, (_, expr: string) => {
-      const idx = mathPlaceholders.length;
-      mathPlaceholders.push(safeRenderKatex(expr, false).toString());
-      return `@@MATH_${idx}@@`;
-    });
-
-    let html = escapeHtml(withMathTokens);
-    // Bold & Italic
-    html = html.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
-    html = html.replace(/\*([^*]+)\*/g, '<em>$1</em>');
-
-    // Bracketed citation clusters [@k1; @k2]
-    html = html.replace(/\[((?:@[A-Za-z0-9_:-]+(?:\s*[;,]\s*)?)+)\]/g, (_, inner: string) => {
-      const clusterKeys = Array.from(inner.matchAll(/@([A-Za-z0-9_:-]+)/g)).map((mm) => mm[1]);
-      return formatInlineCitationCluster(clusterKeys, style, docs, orderMap);
-    });
-    // Bare @citekey
-    html = html.replace(/@([A-Za-z0-9_:-]+)/g, (_, key: string) =>
-      formatInlineCitationCluster([key], style, docs, orderMap)
-    );
-
-    // Highlight pending tracked insertions/deletions inline
-    for (const tc of trackedChanges) {
-      if (tc.status !== 'pending' || tc.text.length < 4) continue;
-      const escapedTarget = escapeHtml(tc.text);
-      if (tc.kind === 'insert' && html.includes(escapedTarget)) {
-        html = html.replace(escapedTarget, `<span class="aos-ins" title="Inserted by ${escapeHtml(tc.author)}">${escapedTarget}</span>`);
-      } else if (tc.kind === 'delete' && html.includes(escapedTarget)) {
-        html = html.replace(escapedTarget, `<span class="aos-del" title="Marked for deletion by ${escapeHtml(tc.author)}">${escapedTarget}</span>`);
+  // Assemble trusted pieces once. A second pass over the resulting HTML could mistake
+  // an imported author name for a key or decorate part of an HTML attribute as a change.
+  function formatLineInline(rawLine: string): SafeHtml {
+    const changes = trackedChanges.filter((tc) => tc.status === 'pending' && tc.text.length >= 4);
+    function prose(text: string): SafeHtml {
+      const output: (string | SafeHtml)[] = [];
+      let from = 0;
+      while (changes.length) {
+        let next = -1;
+        let pos = text.length;
+        for (let i = 0; i < changes.length; i++) {
+          const at = text.indexOf(changes[i].text, from);
+          if (at >= 0 && at < pos) { next = i; pos = at; }
+        }
+        if (next === -1) break;
+        const [tc] = changes.splice(next, 1);
+        output.push(text.slice(from, pos), tc.kind === 'insert'
+          ? safeHtml`<span class="aos-ins" title="Inserted by ${tc.author}">${tc.text}</span>`
+          : safeHtml`<span class="aos-del" title="Marked for deletion by ${tc.author}">${tc.text}</span>`);
+        from = pos + tc.text.length;
       }
+      output.push(text.slice(from));
+      return safeHtml`${output}`;
     }
-
-    // Restore math tokens
-    html = html.replace(/@@MATH_(\d+)@@/g, (_, idxStr: string) => mathPlaceholders[Number(idxStr)] ?? '');
-    return rawHtml(html);
-  };
+    const pieces = writingInlineParts(rawLine).map((part) => {
+      let value: SafeHtml;
+      if (part.citations?.every((cite) => cite.supported)) {
+        const keys = part.citations.map((cite) => cite.key);
+        // The formatter escapes imported names, dates, keys and title fallbacks.
+        value = rawHtml(formatInlineCitationCluster(keys, style, docs, orderMap, numbered));
+      } else if (part.kind === 'math') value = safeRenderKatex(part.text, false);
+      else if (part.kind === 'code') value = safeHtml`<code>${part.text}</code>`;
+      else value = prose(part.text);
+      if (part.bold) return safeHtml`<strong>${value}</strong>`;
+      if (part.italic) return safeHtml`<em>${value}</em>`;
+      return value;
+    });
+    return safeHtml`${pieces}`;
+  }
 
   // Handle display math blocks $$...$$
-  const lines = md.split('\n');
   const outBlocks: string[] = [];
-  for (const line of lines) {
+  for (const { raw: line, code } of writingLines(md)) {
+    if (code === 'fence') continue;
+    if (code === 'content') {
+      outBlocks.push(safeHtml`<pre><code>${line}</code></pre>`.toString());
+      continue;
+    }
     const trimmed = line.trim();
     if (!trimmed) continue;
     if (trimmed.startsWith('$$') && trimmed.endsWith('$$') && trimmed.length > 4) {
@@ -691,18 +689,30 @@ export function buildWriterFodtXml(w: WriterState, docs: DocRecord[]): string {
 export function buildWriterLatex(w: WriterState, docs: DocRecord[]): string {
   const tpl = WRITER_TEMPLATES.find((t) => t.id === w.templateId) ?? WRITER_TEMPLATES[0];
   const keys = extractCitedKeysInOrder(w.bodyMarkdown);
-  const entries = keys.map((k) => resolveCitekeyEntry(k, docs));
-  const texBody = w.bodyMarkdown
+  const lookup = buildCitationKeyLookup(docs, true);
+  const byKey = new Map(keys.map((key) => {
+    const entry = bibliographyEntryForKey(key, lookup(key));
+    if (!WRITER_KEY.test(entry.citekey)) entry.citekey = key;
+    return [key, entry] as const;
+  }));
+  // Preserve explicit historical aliases, but emit only one item for case variants.
+  const entries = [...new Map([...byKey.values()].map((entry) => [entry.citekey, entry])).values()];
+  // Replace only source citation clusters. Names inside code, addresses and escaped
+  // mentions must remain ordinary text when the author exports to LaTeX.
+  let marked = '';
+  let cursor = 0;
+  for (const group of writingCitationGroups(w.bodyMarkdown)) {
+    if (!group.citations?.every((cite) => cite.supported)) continue;
+    const names = [...new Set(group.citations.map((cite) => byKey.get(cite.key)!.citekey))];
+    marked += w.bodyMarkdown.slice(cursor, group.start) + `\\cite{${names.join(',')}}`;
+    cursor = group.end;
+  }
+  const texBody = (marked + w.bodyMarkdown.slice(cursor))
     .replace(/^# (.+)$/gm, '\\section{$1}')
     .replace(/^## (.+)$/gm, '\\subsection{$1}')
     .replace(/^### (.+)$/gm, '\\subsubsection{$1}')
     .replace(/\*\*([^*]+)\*\*/g, '\\textbf{$1}')
-    .replace(/\*([^*]+)\*/g, '\\emph{$1}')
-    .replace(/\[((?:@[A-Za-z0-9_:-]+(?:\s*[;,]\s*)?)+)\]/g, (_, inner: string) => {
-      const ks = Array.from(inner.matchAll(/@([A-Za-z0-9_:-]+)/g)).map((m) => m[1]);
-      return `\\cite{${ks.join(',')}}`;
-    })
-    .replace(/@([A-Za-z0-9_:-]+)/g, '\\cite{$1}');
+    .replace(/\*([^*]+)\*/g, '\\emph{$1}');
 
   const bibItems = entries
     .map((e) => `\\bibitem{${e.citekey}} ${e.authors} (${e.year}). ${e.title}. \\emph{${e.venue}}.`)

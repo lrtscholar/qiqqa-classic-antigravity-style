@@ -4,9 +4,12 @@ import { copyTextReporting } from './copy_text';
 import { downloadBlobFile } from './home_pro_util';
 import { html, setHtml, type SafeHtml } from './html_util';
 import { icon } from './icons';
+import { isSampleDoc } from './sample_library';
+import { writingInlineParts } from './writing_citations';
 import {
   STANCE_LABELS, analyzeDraft, argumentPlan, citationProblem, evidenceMarkdown, insertionText,
   isSourceExcerpt, keyCorrection, markdownForNotes, sourceInsertionPoint, writingBlocks, writingCatalog, writingCitation,
+  writingLocation, writingLocator,
   type DraftCitation, type WritingCatalog, type WritingEvidence,
 } from './research_writing_core';
 
@@ -33,6 +36,22 @@ type Rail = 'evidence' | 'references' | 'outline';
 type Review = ReturnType<typeof analyzeDraft>;
 const PAGE_SIZE = 20;
 
+// Keep one programmatic edit per library/project for this session. A remount loses
+// the textarea's native undo stack, and setRangeText does not create an undo item.
+interface WritingEdit {
+  before: string;
+  after: string;
+  label: 'insertion' | 'repair' | 'plan';
+  start: number;
+  end: number;
+  scrollTop: number;
+}
+const projectEdits = new Map<string, WritingEdit>();
+
+function sampleLabel(id: string): string {
+  return isSampleDoc(id) ? ' · Sample library' : '';
+}
+
 function countLabel(n: number, what: string): string {
   return `${n.toLocaleString()} ${what}${n === 1 ? '' : 's'}`;
 }
@@ -40,27 +59,38 @@ function countLabel(n: number, what: string): string {
 // A deliberately small, network-free preview. HTML, image URLs and other external markup
 // are text. Only a citation that maps to a single local record gets a working source button.
 function previewLine(line: string, catalog: WritingCatalog): SafeHtml {
-  const parts: (SafeHtml | string)[] = [];
-  const token = /\\([\\`*_[\]<>@])|`([^`\n]+)`|\*\*([^*\n]+)\*\*|\*([^*\n]+)\*|\[@([A-Za-z0-9_:-]+)\](?: \(p\. ([1-9]\d*)\))?/g;
-  let at = 0;
-  for (const m of line.matchAll(token)) {
-    parts.push(line.slice(at, m.index));
-    if (m[1]) parts.push(m[1]);
-    else if (m[2]) parts.push(html`<code>${m[2]}</code>`);
-    else if (m[3]) parts.push(html`<strong>${previewLine(m[3], catalog)}</strong>`);
-    else if (m[4]) parts.push(html`<em>${previewLine(m[4], catalog)}</em>`);
-    else {
-      const doc = catalog.byKey.get(m[5].toLowerCase());
-      const page = Number(m[6]);
-      if (doc && (!m[6] || Number.isSafeInteger(page))) {
-        parts.push(html`<button type="button" class="rs-writing-citation" data-rw-open="${doc.id}"
-          data-rw-page="${m[6] ?? ''}" title="Open ${doc.title}">${m[0]}</button>`);
-      } else parts.push(m[0]);
+  const parts = writingInlineParts(line);
+  const markup = parts.map((part, index) => {
+    let value = part.kind === 'code' ? html`<code>${part.text}</code>`
+      : html`${part.kind === 'math' ? line.slice(part.start, part.end) : part.text}`;
+    if (part.citations?.length) {
+      const pieces: (SafeHtml | string)[] = [];
+      let start = part.start;
+      for (const cite of part.citations) {
+        const doc = cite.supported && catalog.resolve(cite.key);
+        if (!doc) continue;
+        const single = part.text === `[@${cite.key}]`;
+        const at = single ? part.start : cite.start;
+        const end = single ? part.end : cite.end;
+        const next = parts[index + 1];
+        const locator = single && next?.kind === 'text' && next.start === end
+          ? writingLocator(next.text, doc) : null;
+        const page = locator?.page ?? '';
+        if (locator) next.text = next.text.slice(locator.length);
+        const label = line.slice(at, end) + (locator ? ` (${locator.label})` : '');
+        pieces.push(line.slice(start, at), html`<button type="button" class="rs-writing-citation" data-rw-open="${doc.id}"
+          data-rw-page="${page}" aria-label="${label} · ${doc.title}${sampleLabel(doc.id)}"
+          title="Open ${doc.title}${sampleLabel(doc.id)}">${label}</button>`);
+        start = end;
+      }
+      pieces.push(line.slice(start, part.end));
+      value = html`${pieces}`;
     }
-    at = m.index! + m[0].length;
-  }
-  parts.push(line.slice(at));
-  return html`${parts}`;
+    if (part.bold) return html`<strong>${value}</strong>`;
+    if (part.italic) return html`<em>${value}</em>`;
+    return value;
+  });
+  return html`${markup}`;
 }
 
 export function renderWritingPreview(markdown: string, catalog: WritingCatalog): SafeHtml {
@@ -106,6 +136,7 @@ function editorHtml(opts: ResearchWritingOptions): SafeHtml {
           <button class="rs-button" type="button" data-rw-focus aria-pressed="false" title="Hide the side panel while writing">
             ${icon('fullscreen', 15)} Focus
           </button>
+          <button class="rs-button" type="button" data-rw-undo hidden>Undo insertion</button>
           <div class="rs-writing-save">
             <span data-rw-save role="status"></span>
             <button class="rs-button" type="button" data-rw-retry hidden>Retry save</button>
@@ -156,9 +187,9 @@ function editorHtml(opts: ResearchWritingOptions): SafeHtml {
 }
 
 function sourceButton(doc: DocRecord, page?: number): SafeHtml {
-  const label = page ? `Open p. ${page}` : 'Open paper';
+  const label = page ? `Open ${writingLocation(doc, page)}` : 'Open paper';
   return html`<button class="rs-button" type="button" data-rw-open="${doc.id}" data-rw-page="${page ?? ''}"
-    aria-label="${label} · ${doc.title || 'Untitled paper'}">${label}</button>`;
+    aria-label="${label} · ${doc.title || 'Untitled paper'}${sampleLabel(doc.id)}">${label}</button>`;
 }
 
 function evidenceCard(item: WritingEvidence, catalog: WritingCatalog): SafeHtml {
@@ -167,16 +198,17 @@ function evidenceCard(item: WritingEvidence, catalog: WritingCatalog): SafeHtml 
   const excerpt = isSourceExcerpt(item.kind);
   const label = excerpt ? 'Insert excerpt' : 'Insert note';
   const origin = doc?.title || item.title || item.kind || 'Saved evidence';
+  const location = writingLocation(doc, item.page);
   return html`<li class="rs-writing-card">
-    <div class="rs-writing-origin">${item.kind || 'Note'} · ${STANCE_LABELS[item.stance]}${item.checked === false ? ' · Needs checking' : ''}</div>
+    <div class="rs-writing-origin">${item.kind || 'Note'} · ${STANCE_LABELS[item.stance]}${sampleLabel(item.docId)}${item.checked === false ? ' · Needs checking' : ''}</div>
     ${item.claim && html`<strong>${item.claim}</strong>`}
     <p class="rs-writing-passage">${excerpt ? `“${item.text}”` : item.text}</p>
     ${item.interpretation.trim() && html`<p class="rs-writing-interpretation"><strong>My interpretation</strong> ${item.interpretation}</p>`}
-    ${(doc || item.title) && html`<p class="rs-writing-source">${doc?.title || item.title}${!doc && item.page ? ` · p. ${item.page}` : ''}</p>`}
+    ${(doc || item.title) && html`<p class="rs-writing-source">${doc?.title || item.title}${!doc && location ? ` · ${location}` : ''}</p>`}
     ${problem && html`<p class="rs-writing-problem">${problem}. Check before citing.</p>`}
     <div class="rs-writing-row">
       <button class="rs-button" type="button" data-rw-insert="${item.id}"
-        aria-label="${label} · ${origin}${item.page ? `, p. ${item.page}` : ''}">${label}</button>
+        aria-label="${label} · ${origin}${location ? `, ${location}` : ''}${sampleLabel(item.docId)}">${label}</button>
       ${doc && sourceButton(doc, item.page)}
     </div>
   </li>`;
@@ -185,7 +217,9 @@ function evidenceCard(item: WritingEvidence, catalog: WritingCatalog): SafeHtml 
 function referenceCard(doc: DocRecord, catalog: WritingCatalog, review: Review, repair?: DraftCitation): SafeHtml {
   const problem = citationProblem(doc, catalog);
   const mentions = review.mentions.get(doc.id)?.length ?? 0;
+  const sample = sampleLabel(doc.id);
   return html`<li class="rs-writing-card">
+    ${sample && html`<strong class="rs-writing-origin">Sample library</strong>`}
     <strong>${doc.title || 'Untitled paper'}</strong>
     <p class="rs-writing-source">${[doc.authors_display, doc.year].filter(Boolean).join(' · ')}</p>
     <div class="rs-writing-origin">${doc.citekey && `@${doc.citekey}`}</div>
@@ -193,12 +227,12 @@ function referenceCard(doc: DocRecord, catalog: WritingCatalog, review: Review, 
     <div class="rs-writing-row">
       ${!problem && (repair
         ? html`<button class="rs-button is-primary" type="button" data-rw-replace="${doc.id}"
-          aria-label="Replace key · @${repair.key} with @${doc.citekey}">Replace key</button>`
+          aria-label="Replace key · @${repair.key} with @${doc.citekey}${sample}">Replace key</button>`
         : html`<button class="rs-button" type="button" data-rw-cite="${doc.id}"
-          aria-label="Insert citation · @${doc.citekey}">Insert citation</button>`)}
+          aria-label="Insert citation · @${doc.citekey}${sample}">Insert citation</button>`)}
       ${sourceButton(doc)}
       ${!repair && mentions > 0 && html`<button class="rs-button" type="button" data-rw-mention="${doc.id}"
-        aria-label="Find in draft (${mentions}) · @${doc.citekey}" title="Go to the next citation of this paper">Find in draft (${mentions})</button>`}
+        aria-label="Find in draft (${mentions}) · @${doc.citekey}${sample}" title="Go to the next citation of this paper">Find in draft (${mentions})</button>`}
     </div>
   </li>`;
 }
@@ -257,6 +291,7 @@ export function mountResearchWriting(host: HTMLElement, opts: ResearchWritingOpt
   const issues = get<HTMLButtonElement>('issues');
   const warning = get('warning');
   const retry = get<HTMLButtonElement>('retry');
+  const undo = get<HTMLButtonElement>('undo');
   const status = get('save');
   const outputs = root.querySelectorAll<HTMLButtonElement>('.rs-writing-actions button');
   let current: Rail = 'evidence';
@@ -265,8 +300,36 @@ export function mountResearchWriting(host: HTMLElement, opts: ResearchWritingOpt
   let timer: number | undefined;
   let plan = '';
   let repair: DraftCitation | undefined;
+  let nativeEdit: WritingEdit | undefined;
+  let editCount = 0;
   editor.value = opts.draft;
+  if (projectEdits.get(opts.projectId)?.after !== editor.value) projectEdits.delete(opts.projectId);
   let review = analyzeDraft(editor.value, catalog);
+
+  function undoableEdit() {
+    const edit = projectEdits.get(opts.projectId);
+    // Never restore over new typing, a different project, or a newer copy from another window.
+    return edit?.after === editor.value ? edit : undefined;
+  }
+
+  function updateUndo() {
+    const edit = undoableEdit();
+    undo.hidden = !edit;
+    if (edit) undo.textContent = `Undo ${edit.label}`;
+  }
+
+  function undoEdit() {
+    const edit = undoableEdit();
+    if (!edit) return;
+    projectEdits.delete(opts.projectId);
+    nativeEdit = undefined;
+    setPreview(false);
+    editor.value = edit.before;
+    editor.focus();
+    editor.setSelectionRange(edit.start, edit.end);
+    editor.scrollTop = edit.scrollTop;
+    onEdit();
+  }
 
   function updateSaveStatus(saved: boolean) {
     retry.hidden = saved;
@@ -366,6 +429,8 @@ export function mountResearchWriting(host: HTMLElement, opts: ResearchWritingOpt
   }
 
   function onEdit() {
+    editCount++;
+    updateUndo();
     warning.hidden = true;
     if (repair) {
       repair = undefined;
@@ -389,23 +454,36 @@ export function mountResearchWriting(host: HTMLElement, opts: ResearchWritingOpt
     }
   }
 
-  function editRange(start: number, end: number, value: string) {
+  function editRange(start: number, end: number, value: string, label: WritingEdit['label']) {
+    const edit: WritingEdit = {
+      before: editor.value, after: '', label, start: editor.selectionStart, end: editor.selectionEnd, scrollTop: editor.scrollTop,
+    };
     setPreview(false);
     editor.setSelectionRange(start, start);
     editor.focus();
     editor.setSelectionRange(start, end);
-    // Native insertText keeps the edit in the browser's undo stack. Fall back for webviews
-    // without it. Both paths run the same save and analysis pipeline.
-    if (!document.execCommand?.('insertText', false, value)) {
-      editor.setRangeText(value, start, end, 'end');
-      onEdit();
+    // Native insertText keeps the edit in the browser's undo stack. Some webviews
+    // disable it or fire no input event. Check the value before trying a second write.
+    const count = editCount;
+    let native = false;
+    try {
+      native = document.execCommand?.('insertText', false, value) === true && editor.value !== edit.before;
+    } catch {
+      // A restricted webview can throw instead of reporting that insertText is disabled.
     }
+    if (editor.value === edit.before) editor.setRangeText(value, start, end, 'end');
+    edit.after = editor.value;
+    if (edit.after === edit.before) return;
+    projectEdits.set(opts.projectId, edit);
+    nativeEdit = native ? edit : undefined;
+    if (editCount === count) onEdit();
+    else updateUndo();
   }
 
   function insert(text: string, append = false) {
     if (!text) return;
     const at = append ? editor.value.length : sourceInsertionPoint(editor.value, editor.selectionEnd);
-    editRange(at, at, insertionText(editor.value, at, text, append));
+    editRange(at, at, insertionText(editor.value, at, text, append), append ? 'plan' : 'insertion');
   }
 
   function chooseCorrection(index: number) {
@@ -426,7 +504,7 @@ export function mountResearchWriting(host: HTMLElement, opts: ResearchWritingOpt
       opts.onToast('Check this citation again before replacing it.');
       return;
     }
-    editRange(repair.start, repair.end, replacement);
+    editRange(repair.start, repair.end, replacement, 'repair');
     selectRail('outline');
   }
 
@@ -475,6 +553,16 @@ export function mountResearchWriting(host: HTMLElement, opts: ResearchWritingOpt
   }
 
   editor.addEventListener('input', onEdit);
+  editor.addEventListener('keydown', (event) => {
+    if (event.isComposing || event.shiftKey || event.altKey || !(event.ctrlKey || event.metaKey)
+        || event.key.toLowerCase() !== 'z') return;
+    const edit = undoableEdit();
+    if (!edit || edit === nativeEdit) return;
+    event.preventDefault();
+    event.stopPropagation();
+    undoEdit();
+  });
+  undo.addEventListener('click', undoEdit);
   target.addEventListener('change', () => {
     if (!target.checkValidity()) {
       target.reportValidity();
@@ -555,6 +643,7 @@ export function mountResearchWriting(host: HTMLElement, opts: ResearchWritingOpt
     if ('rwIdeas' in data) opts.onIdeas?.();
   });
 
+  updateUndo();
   if (opts.savePending) updateSaveStatus(false);
   else status.textContent = editor.value ? 'Saved locally' : 'Ready to write';
   for (const output of outputs) output.disabled = !editor.value.trim();

@@ -1,8 +1,10 @@
 // Project writing uses the same word counter as Writer and Submission Desk. Source identity
 // is always checked across the active library, including papers outside the current project.
 import type { DocRecord } from './bridge';
+import { buildCitationKeyLookup } from './citation_keys';
 import { readerProvenanceUrl } from './reader_clip_events';
 import { countWords } from './submission_desk_core';
+import { WRITER_KEY, writingCitations, writingLines } from './writing_citations';
 
 export interface WritingEvidence {
   id: string;
@@ -26,7 +28,7 @@ export const STANCE_LABELS = {
 
 export interface WritingCatalog {
   byId: Map<string, DocRecord>;
-  byKey: Map<string, DocRecord | null>;
+  resolve: (key: string) => DocRecord | null | undefined;
 }
 
 export function writingCatalog(docs: DocRecord[]): WritingCatalog {
@@ -34,30 +36,48 @@ export function writingCatalog(docs: DocRecord[]): WritingCatalog {
   const byKey = new Map<string, DocRecord | null>();
   for (const doc of docs) {
     byId.set(doc.id, doc);
-    const key = doc.citekey?.toLowerCase();
+    const key = doc.citekey?.trim().toLowerCase();
     if (!key) continue;
     const previous = byKey.get(key);
     byKey.set(key, previous === undefined || previous?.id === doc.id ? doc : null);
   }
-  return { byId, byKey };
+  const lookup = buildCitationKeyLookup(docs, true);
+  return { byId, resolve: (key) => {
+    // In a new draft, ask the writer to disambiguate even an exact-case match if another
+    // paper differs only by case. Reuse Writer's stable document IDs and old aliases.
+    if (byKey.get(key.toLowerCase()) === null) return null;
+    const match = lookup(key);
+    return match.doc ?? (match.ambiguous ? null : undefined);
+  } };
 }
-
-// Match the complete key grammar in Writer's [@key] clusters. Do not truncate a key to a
-// supported prefix, which could silently point at a different paper.
-const WRITER_KEY = /^[A-Za-z0-9_:-]+$/;
 
 export function citationProblem(doc: DocRecord | undefined, catalog: WritingCatalog): string | null {
   if (!doc) return 'Source unavailable in this library';
   if (!doc.citekey?.trim()) return 'Missing citation key';
   if (!WRITER_KEY.test(doc.citekey)) return 'Key format unsupported in Writer';
-  if (catalog.byKey.get(doc.citekey.toLowerCase())?.id !== doc.id) return 'Ambiguous citation key';
+  if (catalog.resolve(doc.citekey)?.id !== doc.id) return 'Ambiguous citation key';
   return null;
+}
+
+export function writingLocation(doc: DocRecord | undefined, page?: number): string {
+  if (!page || !Number.isSafeInteger(page) || page < 1) return '';
+  return `${doc?.doc_kind?.startsWith('epub') ? 'ch.' : 'p.'} ${page}`;
+}
+
+/** Earlier drafts used p. for both formats. Show their EPUB location as a chapter while
+ * preserving the draft. Never interpret a manuscript's chapter reference as a PDF page. */
+export function writingLocator(source: string, doc: DocRecord) {
+  const match = source.match(/^ \((p|ch)\. ([1-9]\d*)\)/);
+  if (!match || (match[1] === 'ch' && !doc.doc_kind?.startsWith('epub'))) return null;
+  const page = Number(match[2]);
+  const label = writingLocation(doc, page);
+  return label ? { page, label, length: match[0].length } : null;
 }
 
 export function writingCitation(doc: DocRecord | undefined, catalog: WritingCatalog, page?: number): string {
   if (!doc || citationProblem(doc, catalog)) return '';
-  const locator = page && Number.isSafeInteger(page) && page > 0 ? ` (p. ${page})` : '';
-  return `[@${doc.citekey}]${locator}`;
+  const label = writingLocation(doc, page);
+  return `[@${doc.citekey}]${label ? ` (${label})` : ''}`;
 }
 
 export interface WritingBlock {
@@ -71,34 +91,23 @@ export interface WritingBlock {
 export function writingBlocks(markdown: string): WritingBlock[] {
   const blocks: WritingBlock[] = [];
   let pending: WritingBlock | undefined;
-  let fence = '';
   const flush = () => {
     if (!pending) return;
     pending.text = markdown.slice(pending.start, pending.end);
     blocks.push(pending);
     pending = undefined;
   };
-  for (const match of markdown.matchAll(/[^\n]+/g)) {
-    const line = match[0].replace(/\r$/, '');
-    const offset = match.index!;
+  for (const { raw: line, start: offset, code } of writingLines(markdown)) {
     const end = offset + line.length;
     const trimmed = line.trim();
-    if (fence) {
-      if (trimmed.startsWith(fence) && !trimmed.slice(fence.length).replaceAll(fence[0], '')) {
-        flush();
-        fence = '';
-      } else if (pending) pending.end = end;
+    if (code === 'content') {
+      if (pending?.kind !== 'code') flush();
+      if (pending) pending.end = end;
       else pending = { kind: 'code', text: '', start: offset, end };
       continue;
     }
-    if (pending && markdown.indexOf('\n', pending.end) < offset - 1) flush();
-    const startFence = trimmed.match(/^(`{3,}|~{3,})/);
-    if (startFence) {
-      flush();
-      fence = startFence[0];
-      continue;
-    }
-    if (!trimmed) {
+    if (pending?.kind === 'code') flush();
+    if (code === 'fence' || !trimmed) {
       flush();
       continue;
     }
@@ -132,18 +141,11 @@ export interface DraftCitation {
   doc?: DocRecord;
 }
 
-function draftCitations(block: WritingBlock, catalog: WritingCatalog): DraftCitation[] {
-  // Never interpret sample code or addresses as citations. A mask leaves offsets intact.
-  const scan = block.text.replace(/`[^`\n]*`|\]\([^)\n]*\)/g, (s) => ' '.repeat(s.length));
+function draftCitations(markdown: string, catalog: WritingCatalog): DraftCitation[] {
   const citations: DraftCitation[] = [];
-  for (const m of scan.matchAll(/(?:^|[\s[;(,]|(?:\[|; )-)@([^\s[\](),;!?`"“”]+)/gu)) {
-    const bracketed = m[0].startsWith('[') && scan[m.index! + m[0].length] === ']';
-    const key = bracketed ? m[1] : m[1].replace(/[.:]+$/, '');
-    if (!key) continue;
-    const start = block.start + m.index! + m[0].indexOf('@');
-    const end = start + key.length + 1;
-    const doc = catalog.byKey.get(key.toLowerCase());
-    if (!WRITER_KEY.test(key)) citations.push({ key, start, end, issue: 'Unsupported key' });
+  for (const { key, start, end, supported } of writingCitations(markdown)) {
+    const doc = catalog.resolve(key);
+    if (!supported) citations.push({ key, start, end, issue: 'Unsupported key' });
     else if (!doc) citations.push({ key, start, end, issue: doc === null ? 'Ambiguous key' : 'Unknown key' });
     else citations.push({ key, start, end, doc });
   }
@@ -156,7 +158,7 @@ function openingSentence(text: string): string {
   const sample = text.replace(/\s+/g, ' ').trim();
   // A locator or scholarly abbreviation often fools the sentence segmenter. Mask its dot
   // without moving the boundary, then display the original wording.
-  const masked = sample.replace(/\b(?:pp?|fig|eq|vol|et al|e\.g|i\.e|vs)\.(?=\s+\S)/gi,
+  const masked = sample.replace(/\b(?:pp?|ch|fig|eq|vol|et al|e\.g|i\.e|vs)\.(?=\s+\S)/gi,
     (abbreviation) => abbreviation.replaceAll('.', '_'));
   const end = sentenceBreaks?.segment(masked).containing(0)?.segment.length;
   const start = sample.slice(0, end).trim();
@@ -178,13 +180,15 @@ export function analyzeDraft(markdown: string, catalog: WritingCatalog) {
   const citedIds = new Set<string>();
   const mentions = new Map<string, DraftCitation[]>();
   const issues: DraftCitation[] = [];
+  const citations = draftCitations(markdown, catalog);
+  let next = 0;
   let heading = '';
   for (const block of writingBlocks(markdown)) {
     if (block.kind === 'code') continue;
-    const citations = draftCitations(block, catalog);
     const sources = new Set<string>();
     const problems: DraftCitation[] = [];
-    for (const citation of citations) {
+    while (next < citations.length && citations[next].start < block.end) {
+      const citation = citations[next++];
       if (citation.doc) {
         sources.add(citation.doc.id);
         citedIds.add(citation.doc.id);
@@ -208,20 +212,16 @@ export function analyzeDraft(markdown: string, catalog: WritingCatalog) {
   return { words: countWords(markdown), paragraphs, citedIds, issues, mentions };
 }
 
-/** Citation links are added only for an explicit, uniquely resolved [@key] (p. N) pair.
+/** Citation links are added only for an explicit, uniquely resolved key and page or chapter.
  * The editable draft, downloaded Markdown, and Writer use the original citation text. */
 export function markdownForNotes(markdown: string, catalog: WritingCatalog): string {
   const edits: { start: number; end: number; replacement: string }[] = [];
-  for (const block of writingBlocks(markdown)) {
-    if (block.kind === 'code') continue;
-    for (const cite of draftCitations(block, catalog)) {
-      if (!cite.doc || markdown[cite.start - 1] !== '[') continue;
-      const locator = markdown.slice(cite.end, cite.end + 30).match(/^\] \(p\. ([1-9]\d*)\)/);
-      if (!locator || !Number.isSafeInteger(Number(locator[1]))) continue;
-      const page = Number(locator[1]);
-      const url = readerProvenanceUrl(cite.doc.id, page).replaceAll('(', '%28').replaceAll(')', '%29');
-      edits.push({ start: cite.end + 2, end: cite.end + locator[0].length, replacement: `[p. ${page}](${url})` });
-    }
+  for (const cite of draftCitations(markdown, catalog)) {
+    if (!cite.doc || markdown[cite.start - 1] !== '[' || markdown[cite.end] !== ']') continue;
+    const locator = writingLocator(markdown.slice(cite.end + 1, cite.end + 32), cite.doc);
+    if (!locator) continue;
+    const url = readerProvenanceUrl(cite.doc.id, locator.page).replaceAll('(', '%28').replaceAll(')', '%29');
+    edits.push({ start: cite.end + 2, end: cite.end + 1 + locator.length, replacement: `[${locator.label}](${url})` });
   }
   let output = '';
   let cursor = 0;
@@ -245,7 +245,7 @@ export function evidenceMarkdown(item: WritingEvidence, catalog: WritingCatalog)
   const doc = catalog.byId.get(item.docId);
   const cite = writingCitation(doc, catalog, item.page);
   const title = singleLine(doc?.title || item.title || '');
-  const page = item.page && Number.isSafeInteger(item.page) && item.page > 0 ? `p. ${item.page}` : '';
+  const page = writingLocation(doc, item.page);
   const citation = cite || `(${['Check source', title, page].filter(Boolean).join(' · ')})`;
   const text = singleLine(item.text);
   const source = isSourceExcerpt(item.kind) ? `“${text}”` : `${singleLine(item.kind) || 'Note'} · ${text}`;
@@ -285,7 +285,7 @@ export function sourceInsertionPoint(draft: string, at: number): number {
   if (open < 0 || !/^-?@/.test(draft.slice(open + 1, open + 3))) return at;
   const close = draft.indexOf(']', open);
   if (close < 0 || close + 32 < at || /[\r\n\[]/.test(draft.slice(open + 1, close))) return at;
-  const locator = draft.slice(close + 1, close + 32).match(/^ \(p\. [1-9]\d*\)/);
+  const locator = draft.slice(close + 1, close + 32).match(/^ \((?:p|ch)\. [1-9]\d*\)/);
   return Math.max(at, close + 1 + (locator?.[0].length ?? 0));
 }
 
