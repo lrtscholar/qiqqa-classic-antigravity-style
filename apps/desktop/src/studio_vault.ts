@@ -10,6 +10,7 @@ import {
   buildStudioBundle,
   restoreSuiteEntries,
   sameSuiteEntries,
+  respectCaptureOptOut,
   collectSuiteEntries,
   isSyncableSuiteKey,
   summarizeSuiteEntries,
@@ -19,7 +20,7 @@ import {
 import { escapeHtml, openStudioModal } from './ui_modal';
 import { loadLocalJson, onLocalStoreChange, readLocal, removeLocal, reportLocalStoreProblem, saveLocalJson } from './local_store';
 import { SuiteVaultSync, waitForVaultWrites, type HydrationState } from './studio_vault_sync';
-import { invalidateSuiteBackups, renderSuiteBackups } from './studio_vault_backups';
+import { clipboardRevision, invalidateSuiteBackups, renderSuiteBackups, staleConfirmation } from './studio_vault_backups';
 
 export type VaultSyncPhase = 'browser-local' | 'idle' | 'dirty' | 'saving' | 'saved' | 'error';
 
@@ -72,6 +73,21 @@ export function describeVaultSyncStatus(s: VaultSyncStatus = status): string {
 
 let vaultSync: SuiteVaultSync | null = null;
 let saveFailureReported = false;
+
+// The live WebView can have newer work than SQLite during the autosave
+// interval. Copy the affected local versions before replacing any of them.
+async function preserveLocalBeforeRestore(
+  before: Record<string, string>, target: Record<string, string>,
+): Promise<boolean> {
+  if (!isTauriRuntime()) return true;
+  const entries = Object.fromEntries(Object.entries(before).filter(([key, value]) => target[key] !== value));
+  if (!Object.keys(entries).length) return true;
+  const saved = await desktopStep<void>(
+    'back_up_before_restore', { entries }, 'back up current suites before restoring', reportLocalStoreProblem
+  );
+  if (saved.ok) invalidateSuiteBackups();
+  return saved.ok;
+}
 
 function getVaultSync(): SuiteVaultSync {
   if (!vaultSync) {
@@ -259,6 +275,7 @@ export async function parseUnifiedBackupText(
 
 export function openStudioVaultDialog(ctx: UnifiedBackupCtx) {
   let pendingRestore: StudioSuitesBundle | null = null;
+  let pendingClipboard = '';
   let pendingLibrary: unknown = undefined;
   let restoreErrors: string[] = [];
   openStudioModal({
@@ -293,7 +310,7 @@ export function openStudioVaultDialog(ctx: UnifiedBackupCtx) {
             ? `<div role="alert" class="is-7f3f4b1">
                 Backup from <strong>${escapeHtml(new Date(pendingRestore.saved_at_ms).toLocaleString())}</strong> holds
                 <strong>${Object.keys(pendingRestore.entries).length}</strong> suite payloads (integrity verified).
-                Restoring replaces current suite data${isTauriRuntime() ? ' (the desktop vault keeps a backup copy of what it replaces)' : ''}${pendingLibrary ? ' and re-mounts the backed-up library references' : ''}, then reloads the window.
+                Restoring replaces current suite data${isTauriRuntime() ? ' (the desktop vault keeps a backup copy of what it replaces)' : ''}${pendingLibrary ? ' and re-mounts the backed-up library references' : ''}, then reloads the window. Restoring cannot turn clipboard capture on.
                 <div class="is-69c229b">
                   <button class="aug-small-btn primary" id="svm-restore-confirm">Restore now</button>
                   <button class="aug-small-btn" id="svm-restore-cancel">Cancel</button>
@@ -321,6 +338,7 @@ export function openStudioVaultDialog(ctx: UnifiedBackupCtx) {
         renderSuiteBackups(backupsHost, {
           onToast: ctx.onToast,
           rerender: () => handle.rerender(),
+          preserve: preserveLocalBeforeRestore,
           flush: async (keys) => {
             for (const k of keys) getVaultSync().markChanged(k);
             return flushSuitesToNativeVault({ backUpOverwritten: true });
@@ -339,6 +357,7 @@ export function openStudioVaultDialog(ctx: UnifiedBackupCtx) {
         if (!f) return;
         const { bundle, library, errors } = await parseUnifiedBackupText(await f.text());
         pendingRestore = bundle ?? null;
+        pendingClipboard = clipboardRevision();
         pendingLibrary = library;
         restoreErrors = errors;
         handle.rerender();
@@ -349,7 +368,9 @@ export function openStudioVaultDialog(ctx: UnifiedBackupCtx) {
       });
       body.querySelector('#svm-restore-confirm')?.addEventListener('click', async () => {
         if (!pendingRestore) return;
-        const outcome = await restoreUnifiedBackup(pendingRestore, pendingLibrary);
+        const outcome = pendingClipboard !== clipboardRevision()
+          ? { ok: false as const, message: staleConfirmation }
+          : await restoreUnifiedBackup(pendingRestore, pendingLibrary);
         if (!outcome.ok) {
           restoreErrors = [outcome.message];
           pendingRestore = null;
@@ -374,11 +395,19 @@ export async function restoreUnifiedBackup(
   library: unknown
 ): Promise<{ ok: true } | { ok: false; message: string }> {
   const before = collectSuiteEntries(localStorage);
-  return protectClipRestore(before, bundle.entries, async () => {
+  const entries = respectCaptureOptOut(before, bundle.entries);
+  if (!entries) return { ok: false, message: 'Cannot read the clipboard in this backup. Nothing was restored.' };
+  return protectClipRestore(before, entries, async () => {
     if (!sameSuiteEntries(before, collectSuiteEntries(localStorage))) {
       return { ok: false as const, message: 'Saved work changed while preparing the restore. Check the latest changes before retrying.' };
     }
-    return applyUnifiedBackup(bundle, library, before);
+    if (!await preserveLocalBeforeRestore(before, entries)) {
+      return { ok: false as const, message: 'Could not back up the current versions. Nothing was restored.' };
+    }
+    if (!sameSuiteEntries(before, collectSuiteEntries(localStorage))) {
+      return { ok: false as const, message: 'Saved work changed while preparing the restore. Check the latest changes before retrying.' };
+    }
+    return applyUnifiedBackup({ ...bundle, entries }, library, before);
   });
 }
 

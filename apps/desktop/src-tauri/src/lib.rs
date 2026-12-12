@@ -256,6 +256,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             cmd_studio::save_studio_suite_snapshot,
+            cmd_studio::back_up_before_restore,
             cmd_online::fetch_open_scholarly_text,
             cmd_cite::read_citation_export_snapshot,
             cmd_cite::csl_inspect_style,

@@ -267,6 +267,37 @@ export function restoreSuiteEntries(store: KeyValueStore, snapshot: Record<strin
   return ok;
 }
 
+/** A backup may be older than a privacy choice. Prepare the exact bytes
+ * before taking receipts, writing storage or notifying peers. In particular,
+ * replacing a stack with no stack would otherwise turn on default capture.
+ * A restore may turn a switch off but never enables it on this device. */
+export function respectCaptureOptOut(
+  before: Record<string, string>, incoming: Record<string, string>,
+): Record<string, string> | undefined {
+  const key = 'folio_clip_stack_v1';
+  if (before[key] === incoming[key]) return incoming;
+  function options(raw: string | undefined) {
+    if (raw === undefined) return { version: 1, clips: [], captureAll: true, collectionMode: false };
+    try {
+      const record: Record<string, unknown> = JSON.parse(raw);
+      if (!record || !Array.isArray(record.clips)
+        || (record.captureAll !== undefined && typeof record.captureAll !== 'boolean')
+        || (record.collectionMode !== undefined && typeof record.collectionMode !== 'boolean')) return undefined;
+      return record;
+    } catch {
+      // Leave malformed stacks untouched. Parsing must not reset a privacy preference.
+      return undefined;
+    }
+  }
+  const previous = options(before[key]);
+  const next = options(incoming[key]);
+  if (!next) return;
+  const captureAll = !!previous && previous.captureAll !== false && next.captureAll !== false;
+  const collectionMode = previous?.collectionMode === true && next.collectionMode === true;
+  if (captureAll === (next.captureAll !== false) && collectionMode === (next.collectionMode === true)) return incoming;
+  return { ...incoming, [key]: JSON.stringify({ ...next, captureAll, collectionMode }) };
+}
+
 export function sameSuiteEntries(left: Record<string, string>, right: Record<string, string>): boolean {
   return Object.keys(left).length === Object.keys(right).length && Object.keys(left).every((key) => left[key] === right[key]);
 }

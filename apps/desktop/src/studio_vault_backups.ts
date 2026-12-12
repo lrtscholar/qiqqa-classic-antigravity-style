@@ -1,6 +1,8 @@
 // "Suite backups" section of the Vault & Backup dialog: lists the copies the desktop vault keeps in
 // suite-backups/ (suites a save removed or replaced) and restores one on request.
 
+import { stableHash } from './import_merge_core';
+import { readLocal } from './local_store';
 import { desktopStep, isTauriRuntime } from './bridge';
 import { html, setHtml } from './html_util';
 import { protectClipRestore } from './clip_stack_restore';
@@ -9,6 +11,8 @@ import {
   collectSuiteEntries,
   restoreSuiteEntries,
   sameSuiteEntries,
+  respectCaptureOptOut,
+  isSyncableSuiteKey,
   SUITE_REGISTRY,
   type KeyValueStore,
   type StudioSuitesBundle,
@@ -23,14 +27,24 @@ export interface SuiteBackupInfo {
   error: string | null;
 }
 
+export function clipboardRevision(): string {
+  return stableHash(readLocal('folio_clip_stack_v1'));
+}
+
+export const staleConfirmation = 'Clipboard Stack changed while the confirmation was open. Review the latest clips and select the backup again.';
+
+type Preserve = (before: Record<string, string>, target: Record<string, string>) => Promise<boolean>;
+
 export interface SuiteBackupsCtx {
   onToast: (msg: string) => void;
   /** Saves the restored suites to the vault; resolves false (already reported) on failure. */
   flush: (changedKeys: string[]) => Promise<boolean>;
+  preserve?: Preserve;
   rerender: () => void;
 }
 
 let pendingFile: string | null = null;
+let pendingClipboard = '';
 let focusAfterRender: 'cancel' | { opener: string } | null = null;
 let cached: { rows: SuiteBackupInfo[] | null; error: string | null; loading: boolean } = { rows: null, error: null, loading: false };
 
@@ -43,6 +57,7 @@ function suiteLabel(key: string): string {
 }
 
 function kindLabel(kind: string): string {
+  if (kind === 'before-restore') return 'Before restore on this device';
   return kind === 'removed' ? 'Removed by a save' : kind === 'overwritten' ? 'Replaced by a save' : kind;
 }
 
@@ -51,6 +66,7 @@ export interface RestoreSuiteBackupDeps {
   read: (fileName: string) => Promise<{ ok: true; value: StudioSuitesBundle | null } | { ok: false; error: string }>;
   /** Saves the restored suites (with vault backups of what they replace); false when it failed. */
   flush: (changedKeys: string[]) => Promise<boolean>;
+  preserve?: Preserve;
   store: KeyValueStore;
 }
 
@@ -77,13 +93,28 @@ export async function restoreSuiteBackup(
   const entries = read.value?.entries ?? {};
   const keys = Object.keys(entries);
   if (keys.length === 0) return { ok: false, message: 'That backup holds no suites.' };
-  return protectClipRestore(before, { ...before, ...entries }, () => applySuiteBackup(deps, entries, before));
+  if (keys.some((key) => !isSyncableSuiteKey(key) || typeof entries[key] !== 'string')) {
+    return { ok: false, message: 'That backup contains an invalid suite.' };
+  }
+  const target = respectCaptureOptOut(before, { ...before, ...entries });
+  if (!target) return { ok: false, message: 'Cannot read the clipboard in this backup. Nothing was restored.' };
+  const restored = Object.fromEntries(keys.map((key) => [key, target[key]]));
+  return protectClipRestore(before, target, () => applySuiteBackup(deps, restored, before));
 }
 
 async function applySuiteBackup(
   deps: RestoreSuiteBackupDeps, entries: Record<string, string>, before: Record<string, string>,
 ): Promise<{ ok: true; count: number } | { ok: false; message: string }> {
   const keys = Object.keys(entries);
+  if (!sameSuiteEntries(before, collectSuiteEntries(deps.store))) {
+    return { ok: false, message: 'Saved work changed while preparing the restore. Check the latest changes before retrying.' };
+  }
+  try {
+    const target = { ...before, ...entries };
+    if (deps.preserve && !await deps.preserve(before, target)) throw new Error('Could not back up the current versions. Nothing was restored.');
+  } catch {
+    return { ok: false, message: 'Could not back up the current versions. Nothing was restored.' };
+  }
   if (!sameSuiteEntries(before, collectSuiteEntries(deps.store))) {
     return { ok: false, message: 'Saved work changed while preparing the restore. Check the latest changes before retrying.' };
   }
@@ -113,7 +144,7 @@ async function applySuiteBackup(
 /** The question shown before a restore: which suites, from when, and what happens to the current ones. */
 export function restoreQuestion(info: Pick<SuiteBackupInfo, 'keys' | 'saved_at_ms' | 'kind'>): string {
   const when = info.saved_at_ms ? new Date(info.saved_at_ms).toLocaleString() : 'an unknown time';
-  return `Restore ${info.keys.length} suite(s) from the backup saved ${when}: ${info.keys.map(suiteLabel).join('; ')}? Your current versions of these suites are replaced, and the desktop vault keeps a backup copy of them first.`;
+  return `Restore ${info.keys.length} suite(s) from the backup saved ${when}: ${info.keys.map(suiteLabel).join('; ')}? Your current versions of these suites are replaced, and the desktop vault keeps a backup copy of them first. Restoring cannot turn clipboard capture on.`;
 }
 
 /** Renders the section into `host` (loads the list the first time). */
@@ -170,6 +201,7 @@ export function renderSuiteBackups(host: HTMLElement, ctx: SuiteBackupsCtx): voi
     btn.addEventListener('keydown', preventRepeatedEnter);
     btn.addEventListener('click', () => {
       pendingFile = btn.dataset.svmBackup ?? null;
+      pendingClipboard = clipboardRevision();
       focusAfterRender = 'cancel';
       ctx.rerender();
     });
@@ -195,7 +227,9 @@ export function renderSuiteBackups(host: HTMLElement, ctx: SuiteBackupsCtx): voi
     if (!file) return;
     const btn = e.currentTarget as HTMLButtonElement;
     btn.disabled = true;
-    const res = await restoreSuiteBackup(file, { read: readFromVault, flush: ctx.flush, store: localStorage });
+    const res = pendingClipboard !== clipboardRevision()
+      ? { ok: false as const, message: staleConfirmation }
+      : await restoreSuiteBackup(file, { read: readFromVault, preserve: ctx.preserve, flush: ctx.flush, store: localStorage });
     pendingFile = null;
     if (!res.ok) {
       ctx.onToast(res.message);
