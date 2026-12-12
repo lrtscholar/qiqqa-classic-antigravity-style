@@ -555,7 +555,7 @@
   color: var(--ll-highlight-ink);
 }
 [data-ll-style="1"] tr.q-cat-item.selected > td:first-child {
-  border-left: 3px solid var(--ll-link);
+  box-shadow: inset 0 -1px var(--ll-rule), inset 3px 0 var(--ll-link);
 }
 
 /* Three independent pages when the optional three-pane layout is active. */

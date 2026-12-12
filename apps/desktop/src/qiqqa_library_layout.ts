@@ -288,6 +288,7 @@ export function renderLibraryCatalogHtml({
                     <div
                       class="q-cat-item ${isSel ? 'selected' : ''}"
                       data-cat-id="${escapeHtml(d.id)}"
+                      ${isSel ? 'aria-current="true"' : ''}
                       draggable="true"
                       style="${extra.colour ? `border-left:4px solid ${escapeHtml(extra.colour)};` : ''}"
                     >
