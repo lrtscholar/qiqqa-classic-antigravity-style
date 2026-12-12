@@ -224,10 +224,21 @@ impl StudioEngine {
             return Ok(Vec::new());
         }
         let candidates = limit.saturating_mul(2);
-        let mut bm25_hits = self
-            .search
-            .search_bm25_in_library(library_id, query, candidates)?;
-        bm25_hits.retain(|hit| live.contains(&hit.doc_id));
+        // Stale chunks can remain after a paper is trashed. Widen the window
+        // only when they displace live matches from the ranked result.
+        let mut window = candidates;
+        let mut bm25_hits = loop {
+            let mut hits = self
+                .search
+                .search_bm25_in_library(library_id, query, window)?;
+            let exhausted = hits.len() < window;
+            hits.retain(|hit| live.contains(&hit.doc_id));
+            if exhausted || hits.len() >= candidates {
+                hits.truncate(candidates);
+                break hits;
+            }
+            window = window.saturating_mul(2);
+        };
         for hit in &mut bm25_hits {
             // Older indexes called document-level metadata "page:1".
             if hit.chunk_id.ends_with(":0") {
@@ -345,7 +356,8 @@ mod tests {
             year: 0,
         };
         let mut chunks: Vec<_> = (1..=52).map(|n| chunk(&peer, n, query)).collect();
-        chunks.push(chunk(&deleted, 1, "cobaltsample from a deleted paper."));
+        // More deleted chunks than the first result window must not hide page 9.
+        chunks.extend((1..=40).map(|n| chunk(&deleted, n, query)));
         chunks.push(chunk(
             &paper,
             9,
