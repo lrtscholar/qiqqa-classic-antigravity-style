@@ -55,6 +55,9 @@ function checkSavedSnapshot(linked: boolean) {
   assert.doesNotMatch(rendered, /data-fks-open-doc="B"|data-fks-create-note=|data-folio-prov="folio:\/\/doc\/B/);
   if (linked) assert.match(rendered, /data-folio-prov="folio:\/\/doc\/A%281%29\?/);
   else assert.doesNotMatch(rendered, /data-folio-prov=/);
+  const mentions = computeUnlinkedMentions(n, [n], docs, library);
+  assert.ok(!mentions.some((hit) => hit.matchedTerm === 'Beta'));
+  assert.ok(!linkUnlinkedMentionInNote(n, 'Beta', '[[@Beta]]'));
   const renamed = { ...source, citekey: 'Renamed' };
   const many = [...Array.from({ length: 32 }, (_, i) => ({ ...other, id: 'f' + i, citekey: 'F' + i })), other, renamed];
   const expected = linked ? [source.id] : [];
@@ -104,8 +107,12 @@ test('Writing to Notes shares one real paper across Preview, graph, linked notes
   const edges = () => buildVaultGraphModel({ ...obs, notes, graphShowPapers: true }, docs, library).edges
     .filter((edge) => edge.kind === 'wikilink' && edge.source === 'note:' + n.id);
   assert.equal(edges().length, 0);
-  n.body += '\n\nMy own [[Hidden link]].';
+  n.body += ' My own [[Hidden link]] and [[@Beta]].';
   assert.equal(edges().length, 1);
+  assert.equal(notesLinkedTo([vaultRecord(n)], other, docs, library).length, 1);
+  n.body = n.body.replace(' My own', '\n    My own');
+  assert.equal(edges().length, 0);
+  assert.equal(notesLinkedTo([vaultRecord(n)], other, docs, library).length, 0);
 });
 
 test('link suggestions cannot rewrite a quote or dislodge its protected ranges', () => {
@@ -113,6 +120,10 @@ test('link suggestions cannot rewrite a quote or dislodge its protected ranges',
   assert.ok(createResearchNote('Evidence', evidenceNote(project, [quote], byId, library), library));
   const saved = checkSavedSnapshot(true);
   assert.ok(!linkUnlinkedMentionInNote(saved, 'UniqueTerm', '[[UniqueTerm]]'));
+  const ideaBody = ideaNote(idea, { project, byId, options: { libraryId: library } } as Studio);
+  const edited = { ...saved, body: ideaBody + '\n\nMy notes on Beta.' };
+  assert.ok(linkUnlinkedMentionInNote(edited, 'Beta', '[[@Beta]]'));
+  assert.equal(edited.body, ideaBody + '\n\nMy notes on [[@Beta]].');
   const raw = 'AuthoredTerm\n\n' + phrase;
   const n = { ...saved, citationSource: 'draft' as const, body: raw,
     captured: [{ start: raw.indexOf(phrase), text: phrase }] };

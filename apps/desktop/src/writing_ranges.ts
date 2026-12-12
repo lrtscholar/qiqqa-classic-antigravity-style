@@ -253,10 +253,12 @@ export function moveCaptures(
   if (output.length) return compactCaptures(next, output);
 }
 
-export function literalMask(body: string, entries?: TextRange[]) {
+// A non-whitespace mask keeps authored text after a leading quotation out
+// of indented code. Preserve UTF-16 offsets and retain every line break.
+export function literalMask(body: string, entries?: TextRange[], fill: ' ' | '\uFFFC' = ' ') {
   let out = '', from = 0;
   for (const entry of verifiedCaptures(body, entries)) {
-    out += body.slice(from, entry.start) + entry.text.replace(/[^\r\n]/g, ' ');
+    out += body.slice(from, entry.start) + entry.text.replace(/[^\r\n]/g, fill);
     from = entry.start + entry.text.length;
   }
   return out + body.slice(from);

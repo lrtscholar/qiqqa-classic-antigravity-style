@@ -17,7 +17,11 @@ export interface UnlinkedMentionHit {
 }
 
 function stripWikiLinksForPlainScan(body: string): string {
-  return noteProse(body).replace(/!?\[\[[^\]]+\]\]|^#{1,6} .*$/gm, (m) => ' '.repeat(m.length));
+  // Generated snapshots escape the brackets and the at-sign. Hiding
+  // punctuation alone leaves the word inside a literal example editable.
+  const visible = body.replace(/\\\[\\\[[^\n]{0,1024}?\\\]\\\]|\\@[\p{L}\p{N}_.:-]+/gu,
+    (s) => '\uFFFC'.repeat(s.length));
+  return noteProse(visible).replace(/!?\[\[[^\]]+\]\]|^#{1,6} .*$/gm, (m) => ' '.repeat(m.length));
 }
 
 export function escapeRegExp(s: string): string {

@@ -100,7 +100,7 @@ export function vaultRecord(n: VaultNote): NoteRecord {
 
 /** Omit copied passages without shifting the offsets of the author's prose. */
 export function noteBody(note: VaultNote): string {
-  const body = literalMask(note.body, note.captured);
+  const body = literalMask(note.body, note.captured, '\uFFFC');
   // A saved Evidence quotation is already escaped for display. It must
   // never receive a one-click replacement from Unlinked mentions.
   return note.citationSource === 'snapshot' ? body.replace(/^>.*$/gm, (line) => ' '.repeat(line.length)) : body;
@@ -159,7 +159,7 @@ export function linkedNotePapers(
     if (b.docId && b.libraryId === libraryId && record.source_library_id === libraryId) add(index.byId(b.docId));
     protectedText.push({ start: b.start, text: b.text });
   }
-  const masked = literalMask(record.markdown_cache, protectedText.sort((a, b) => a.start - b.start));
+  const masked = literalMask(record.markdown_cache, protectedText.sort((a, b) => a.start - b.start), '\uFFFC');
   const body = record.source_kind === 'literature'
     ? record.generated_prefix && record.markdown_cache.startsWith(record.generated_prefix)
       ? masked.slice(record.generated_prefix.length) : ''
