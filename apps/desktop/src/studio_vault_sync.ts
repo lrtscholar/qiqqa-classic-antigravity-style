@@ -75,6 +75,15 @@ export class SuiteVaultSync {
    * vault's value (suites changed here keep theirs) and full saves are allowed from then on.
    */
   async hydrate(timeoutMs: number): Promise<{ state: HydrationState; written: number }> {
+    // Other windows can edit this storage even before our listener is installed.
+    let starting: Record<string, string>;
+    try {
+      starting = collectSuiteEntries(this.deps.store);
+    } catch {
+      this.hydration = 'failed';
+      this.deps.report('Cannot read saved work on this device. The desktop vault was left unchanged.');
+      return { state: this.hydration, written: 0 };
+    }
     const load: Promise<LoadOutcome> = this.deps.load().then(
       (bundle) => ({ bundle }),
       (err) => ({ error: describe(err) })
@@ -87,13 +96,13 @@ export class SuiteVaultSync {
       this.deps.report(
         'The desktop vault is taking a long time to load, so suites show what this window had saved. Nothing in the vault will be deleted until it has loaded.'
       );
-      this.lateLoad = load.then((late) => this.finishLate(late));
+      this.lateLoad = load.then((late) => this.finishLate(late, starting));
       return { state: this.hydration, written: 0 };
     }
-    return this.finish(first, 'merge-all');
+    return this.finish(first, starting);
   }
 
-  private async finish(outcome: LoadOutcome, mode: 'merge-all' | 'untouched-only'): Promise<{ state: HydrationState; written: number }> {
+  private async finish(outcome: LoadOutcome, starting: Record<string, string>): Promise<{ state: HydrationState; written: number }> {
     if ('error' in outcome) {
       this.hydration = 'failed';
       this.deps.report(
@@ -107,31 +116,28 @@ export class SuiteVaultSync {
       this.deps.report('The desktop vault answered without any suite data, so nothing in it will be deleted. Restart the app to try again.');
       return { state: this.hydration, written: 0 };
     }
-    let toApply = entries;
-    if (mode === 'untouched-only') {
-      toApply = Object.fromEntries(Object.entries(entries).filter(([k]) => !this.touched.has(k)));
-      this.keptOverVault = [...this.touched].filter((k) => k in entries && entries[k] !== this.deps.store.getItem(k));
-      if (this.keptOverVault.length > 0) this.backUpNextFullSave = true;
-    }
     // The device copy is durable before the debounced desktop save. A second
     // window can start from a snapshot taken before that save reached the vault.
     // Import the first stack under the normal writer. When both versions exist,
     // keep this device's stack and back up any differing vault copy on flush.
     const readClip = () => this.deps.store.getItem(CLIP_STACK_KEY);
     const apply = () => {
-      const device = readClip();
-      if (CLIP_STACK_KEY in toApply && device !== null && device !== toApply[CLIP_STACK_KEY]) {
-        toApply = { ...toApply };
-        delete toApply[CLIP_STACK_KEY];
-        this.backUpNextFullSave = true;
-        this.keptOverVault.push(CLIP_STACK_KEY);
-        if (mode === 'merge-all') {
-          this.deps.inform?.('Kept the clips saved on this device. The next desktop save will back up the different clipboard in the vault.');
-        }
+      // Compute the write set under the lock. Marked edits, new rows from a
+      // peer and deletions made while the vault or lock was pending all win.
+      const current = collectSuiteEntries(this.deps.store);
+      const toApply = { ...entries };
+      this.keptOverVault = [];
+      for (const key of Object.keys(entries)) {
+        const protectedKey = this.touched.has(key) || current[key] !== starting[key] ||
+          (key === CLIP_STACK_KEY && current[key] !== undefined);
+        if (!protectedKey || current[key] === entries[key]) continue;
+        delete toApply[key];
+        this.keptOverVault.push(key);
       }
+      if (this.keptOverVault.length) this.backUpNextFullSave = true;
       return applyBundleToStore(this.deps.store, { entries: toApply }, 'merge');
     };
-    const applied = CLIP_STACK_KEY in toApply && typeof window !== 'undefined' ?
+    const applied = CLIP_STACK_KEY in entries && typeof window !== 'undefined' ?
       await localRevisionWrite({
         name: 'folio-clip-stack', subject: 'the clipboard stack', currentRevision: () => stableHash(readClip()),
       }, apply, { written: 0, removed: 0, error: 'A different window is editing the clipboard. Reopen Folio to try again.' })
@@ -144,20 +150,20 @@ export class SuiteVaultSync {
       return { state: this.hydration, written: 0 };
     }
     this.hydration = 'ok';
+    if (this.keptOverVault.length) {
+      this.deps.inform?.(
+        `The desktop vault held a different copy of ${this.keptOverVault.length} suite(s). Your local changes are kept. The next full save will back up the vault copy.`
+      );
+    }
     return { state: this.hydration, written: applied.written };
   }
 
-  private async finishLate(outcome: LoadOutcome): Promise<void> {
-    const { state, written } = await this.finish(outcome, 'untouched-only');
+  private async finishLate(outcome: LoadOutcome, starting: Record<string, string>): Promise<void> {
+    const { state, written } = await this.finish(outcome, starting);
     if (state !== 'ok') return;
     if (written > 0) {
       this.deps.inform?.(
         `The desktop vault finished loading and updated ${written} suite(s) you had not changed in this window. Reopen them to see the saved data.`
-      );
-    }
-    if (this.keptOverVault.length > 0) {
-      this.deps.inform?.(
-        `The desktop vault held a different copy of ${this.keptOverVault.length} suite(s) you changed in this window. Your changes are kept, and the vault's copy is saved as a backup you can restore from Vault & Backup.`
       );
     }
   }

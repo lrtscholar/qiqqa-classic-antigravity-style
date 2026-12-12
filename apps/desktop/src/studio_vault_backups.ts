@@ -61,7 +61,16 @@ export async function restoreSuiteBackup(
   fileName: string,
   deps: RestoreSuiteBackupDeps
 ): Promise<{ ok: true; count: number } | { ok: false; message: string }> {
-  const read = await deps.read(fileName);
+  // Confirmation applies only to the versions the user could see then.
+  // Compare the same snapshot inside the writer after the desktop read.
+  let before: Record<string, string>;
+  let read: Awaited<ReturnType<RestoreSuiteBackupDeps['read']>>;
+  try {
+    before = collectSuiteEntries(deps.store);
+    read = await deps.read(fileName);
+  } catch {
+    return { ok: false, message: 'Could not read the backup or current suites. Nothing was restored.' };
+  }
   if (!read.ok) return { ok: false, message: `Could not read the backup: ${read.error}` };
   const entries = read.value?.entries ?? {};
   const keys = Object.keys(entries);
@@ -69,7 +78,6 @@ export async function restoreSuiteBackup(
   if (keys.some((key) => !isSyncableSuiteKey(key) || typeof entries[key] !== 'string')) {
     return { ok: false, message: 'That backup contains an invalid suite.' };
   }
-  const before = collectSuiteEntries(deps.store);
   const result = await commitSuiteRestore(deps.store, before, { ...before, ...entries }, async (write) => {
     write();
     if (!await deps.flush(keys)) throw new Error('The desktop vault did not save it.');

@@ -108,3 +108,22 @@ test('the confirm names the suites and when the backup was saved', () => {
   assert.match(q, /2026/);
   assert.match(q, /keeps a backup copy/);
 });
+
+test('a peer copy made after confirmation cancels even a successful delayed read of a suite backup', async () => {
+  const store = seeded();
+  const key = 'folio_clip_stack_v1';
+  const fresh = '{"clips":[{"id":"new","text":"Added after confirmation"}]}';
+  let saved = false;
+  const result = await restoreSuiteBackup('overwritten-1.json', {
+    store,
+    read: async () => {
+      await Promise.resolve();
+      store.setItem(key, fresh);
+      return { ok: true, value: { ...backup, entries: { [key]: '{"clips":[]}' } } };
+    },
+    flush: async () => { saved = true; return true; },
+  });
+  assert.equal(result.ok, false);
+  assert.equal(saved, false);
+  assert.equal(store.getItem(key), fresh);
+});
