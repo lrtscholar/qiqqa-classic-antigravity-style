@@ -396,6 +396,7 @@ function chooseNotionRow(clips: Clip[], formatted: string): void {
             <label>Database <select id="cs-n-db">${dbs.map((d) => html`<option value="${d.dbId}" ${d.dbId === db.dbId ? 'selected' : ''}>${d.dbName}</option>`)}</select></label>
             <label>Row <select id="cs-n-row"><option value="">+ New row</option>${db.rows.map((r) => html`<option value="${r.id}">${r.title}</option>`)}</select></label>
             <label>New row title <input id="cs-n-title" value="${defaultTitle}" /></label>
+            <div role="status" id="cs-n-result"></div>
             <div class="cs-edit-row"><button class="aug-small-btn primary" id="cs-n-go">Append to memo</button><button class="aug-small-btn" data-close-modal>Cancel</button></div>
           </div>`
         );
@@ -404,22 +405,38 @@ function chooseNotionRow(clips: Clip[], formatted: string): void {
           handle.rerender();
         });
         body.querySelector('[data-close-modal]')?.addEventListener('click', () => handle.close());
-        body.querySelector('#cs-n-go')?.addEventListener('click', () => {
+        const go = body.querySelector<HTMLButtonElement>('#cs-n-go')!;
+        go.addEventListener('click', async () => {
+          if (go.disabled) return;
           const rowId = body.querySelector<HTMLSelectElement>('#cs-n-row')?.value || null;
           const title = body.querySelector<HTMLInputElement>('#cs-n-title')?.value.trim() || defaultTitle;
-          const row = k.appendClipsToNotionRow(db.dbId, rowId, formatted, title);
-          handle.close();
+          const result = body.querySelector<HTMLElement>('#cs-n-result')!;
+          const controls = body.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLButtonElement>('input, select, #cs-n-go');
+          controls.forEach((control) => { control.disabled = true; });
+          result.textContent = 'Saving the memo…';
+          let row: string | null;
+          try {
+            row = await k.appendClipsToNotionRow(db.dbId, rowId, formatted, title);
+          } catch {
+            result.textContent = 'Could not confirm the save. Check the board before retrying.';
+            setToast(result.textContent);
+            return;
+          } finally {
+            controls.forEach((control) => { control.disabled = false; });
+          }
           if (row === null) {
-            setToast('That database no longer exists.');
+            result.textContent = 'Memo not saved. Check the selected row and storage, then retry.';
+            setToast(result.textContent);
             return;
           }
+          if (body.isConnected) handle.close();
           setToast(`Appended ${plural(clips.length)} to the memo of "${row}" in ${db.dbName}.`);
           shell.openKnowledgeSuiteNow('notion', 'top-right');
         });
       },
     });
     document.querySelector<HTMLSelectElement>('#cs-n-row')?.focus();
-  });
+  }).catch((error: unknown) => setToast(`Could not open the board chooser. ${String(error)}`));
 }
 
 // The clipboard spans libraries. Never turn a linked clip into a reference
@@ -444,11 +461,12 @@ const TARGETS: ClipTarget[] = [
       const papers = papersOf(clips);
       const linked = papers.length === 1 && state.docs.some((doc) => doc.id === papers[0].docId
         && (!papers[0].citekey || doc.citekey.toLowerCase() === papers[0].citekey.toLowerCase()));
-      return withSuite('knowledge', (k) => {
+      return withSuite('knowledge', async (k) => {
         if (libraryId !== state.activeLibraryId) return;
-        const res = k.appendClipsToVault(formatted, papers, clips.length, linked ? libraryId : undefined);
+        const res = await k.appendClipsToVault(formatted, papers, clips.length, linked ? libraryId : undefined);
+        if (res === null) return setToast('Note not saved. Your clips remain in the stack. Check storage and retry.');
         setToast(`${res.created ? 'Created' : 'Appended to'} "${res.noteTitle}" in the Obsidian vault.`);
-        shell.openKnowledgeSuiteNow('obsidian', 'top-right');
+        if (libraryId === state.activeLibraryId) shell.openKnowledgeSuiteNow('obsidian', 'top-right');
       }).then(() => undefined);
     },
   },
@@ -499,10 +517,11 @@ const TARGETS: ClipTarget[] = [
     label: '🃏 Anki cloze',
     title: 'One cloze card per clip in deck Clipboard::<citekey>',
     run: (clips) =>
-      withSuite('knowledge', (k) => {
-        const res = k.addClipClozeCards(
+      withSuite('knowledge', async (k) => {
+        const res = await k.addClipClozeCards(
           clips.map((c) => ({ text: c.text, citekey: c.citekey, page: c.page, contentType: c.contentType, docId: c.sourceDocId }))
         );
+        if (res === null) return setToast('Flashcards not saved. Your clips remain in the stack. Check storage and retry.');
         setToast(res.count ? `Created ${plural(res.count, 'card')} in ${res.deck}.` : 'No cards created: the clips are empty.');
         if (res.count) shell.openKnowledgeSuiteNow('anki', 'top-right');
       }).then(() => undefined),

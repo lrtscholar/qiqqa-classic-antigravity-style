@@ -10,7 +10,15 @@ import type { PdfHighlightItem } from './qiqqa_doc_extra';
 import { readLocal, saveLocal } from './local_store';
 import { openWebSearch, recordSearchQuery } from './web_search_links';
 import { markRawBibtexEdit } from './native_document_writes';
-import { readingNoteConflict } from './doc_extra_store';
+import { type DocExtraStore, readingNoteConflict } from './doc_extra_store';
+
+let notes: { store: DocExtraStore; save: () => void } | undefined;
+
+/** The shared panel has no shell imports. Both the desktop and browser bind the
+ * catalog's own store, including its existing locked save path. */
+export function bindReadingNotes(store: DocExtraStore, save: () => void) {
+  notes = { store, save };
+}
 
 export interface DocumentMetadataPanelState {
   activeTab: 'properties' | 'annotations' | 'preview';
@@ -468,13 +476,38 @@ export function renderDocumentMetadataControlsPanel(
       rerender();
     })
   );
-  bindChange('#dm-comments', (v) => {
-    extra.comments = v;
-    cb.onMutateDoc(doc);
-  });
   const comments = host.querySelector<HTMLTextAreaElement>('#dm-comments');
   const conflict = readingNoteConflict(extra);
-  if (comments) comments.dataset.catalogDoc = doc.id;
+  if (comments) {
+    comments.dataset.catalogDoc = doc.id;
+    // HTML parsers strip the first newline inside a textarea. Restore it on redraw.
+    comments.value = extra.comments ?? '';
+    let watching: MutationObserver | undefined;
+    const edit = (phase: 'typing' | 'submitted') => {
+      if (notes?.store.records[doc.id] === extra) notes.store.editNote(doc.id, comments.value, phase);
+      else extra.comments = comments.value;
+    };
+    const submit = () => {
+      if (!watching) return;
+      watching.disconnect();
+      watching = undefined;
+      // A replacement editor may already be showing a newer revision of this note.
+      if (comments.value !== extra.comments) return;
+      edit('submitted');
+      if (notes?.store.records[doc.id] === extra) notes.save();
+      else cb.onMutateDoc(doc);
+    };
+    comments.addEventListener('input', () => {
+      edit('typing');
+      if (watching) return;
+      // Replacing a panel or switching documents can remove the focused control
+      // without either change or blur. Save only this editor's original record.
+      watching = new MutationObserver(() => { if (!comments.isConnected) submit(); });
+      watching.observe(document.body, { childList: true, subtree: true });
+    });
+    comments.addEventListener('change', submit);
+    comments.addEventListener('blur', submit);
+  }
   if (comments && conflict) {
     const warning = document.createElement('div');
     setHtml(warning, html`

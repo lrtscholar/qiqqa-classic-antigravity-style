@@ -106,6 +106,7 @@ export function countPapersReadSince(isoDate: string): number {
 }
 
 export interface ResearchBusCtx {
+  catalogWriteBlocked: () => boolean;
   getDocs: () => DocRecord[];
   /** Absent while a native catalog is partial or the browser library is still opening. */
   getLibraryId: () => string | undefined;
@@ -169,6 +170,9 @@ export function observeResearchGraph() {
   if (observeTimer !== null) window.clearTimeout(observeTimer);
   observeTimer = window.setTimeout(() => {
     observeTimer = null;
+    // A committed browser retry schedules another observation. Leave the
+    // original snapshot intact until the write has actually succeeded.
+    if (ctxRef?.catalogWriteBlocked()) return;
     const next = snapshotNow();
     const previous = lastSnapshot;
     const libraryId = ctxRef?.getLibraryId();
@@ -339,7 +343,7 @@ async function propagate(events: ResearchEvent[], previous: ResearchSnapshot, li
     }
   }
 
-  if (journal.length) {
+  if (journal.length && !ctx.catalogWriteBlocked()) {
     const b = loadBus();
     b.journal = [...journal.reverse(), ...b.journal].slice(0, 150);
     saveBus(b);

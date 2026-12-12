@@ -117,3 +117,31 @@ test('a missed removal while queued cannot save evidence against a trashed recor
   await tab.close();
   expect(pageErrors).toEqual([]);
 });
+
+test('adding a different paper behind a note preserves the form focus and both memberships', async ({ page, pageErrors }) => {
+  await boot(page);
+  await clickToolbarButton(page, '#sp-btn-research');
+  await page.locator('[data-section-nav=papers]').click();
+  await holdWriter(page);
+  const first = page.locator('[data-rp-results] [data-rp-member=doc-asreview]');
+  await first.click();
+  await page.locator('[data-rp-view=doc-fsrs]').click();
+  await page.locator('[data-rp-note=doc-fsrs]').click();
+  const form = page.locator('#rs-editor form');
+  const field = form.locator('[name=text]');
+  await field.fill('The second source was added with its note.');
+  await unlock(page);
+  await expect(first).toHaveAttribute('aria-pressed', 'true');
+  await expect(field).toBeFocused();
+  await form.getByRole('button', { name: 'Save evidence' }).click();
+  await expect(form).toHaveCount(0);
+  await page.reload();
+  await expect(page.locator('#sp-btn-research').first()).toBeAttached();
+  await clickToolbarButton(page, '#sp-btn-research');
+  await page.locator('[data-section-nav=papers]').click();
+  await page.locator('[data-rp-scope=project]').click();
+  await expect(page.locator('[data-rp-view]')).toHaveCount(2);
+  await expect(page.locator('[data-rp-view=doc-asreview]')).toBeVisible();
+  await expect(page.locator('[data-rp-view=doc-fsrs]')).toBeVisible();
+  expect(pageErrors).toEqual([]);
+});

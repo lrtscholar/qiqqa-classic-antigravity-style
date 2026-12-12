@@ -174,8 +174,8 @@ test('literature notes keep provenance across duplicate IDs and never rewrite co
 test('clipped passages go to the matching library note and survive a subsequent literature refresh', async () => {
   const papers = [{ docId: docA.id, citekey: docA.citekey, title: docA.title }];
   const id = (await createOrUpdateLiteratureNoteForDoc(docA, [], { libraryId: first }))!.noteId;
-  assert.equal(appendClipsToVault('Clipped [@Old] passage.', papers, 1, second).created, true);
-  assert.equal(appendClipsToVault('More notes.', papers, 1, second).created, false);
+  assert.equal((await appendClipsToVault('Clipped [@Old] passage.', papers, 1, second))?.created, true);
+  assert.equal((await appendClipsToVault('More notes.', papers, 1, second))?.created, false);
   const other = (await createOrUpdateLiteratureNoteForDoc(docA, [], { libraryId: second }))!;
   assert.notEqual(id, other.noteId);
   const notes = loadSuiteState().obsidian.notes;

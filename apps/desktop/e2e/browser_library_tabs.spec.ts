@@ -1,5 +1,6 @@
 import type { Page } from '@playwright/test';
-import { boot, clickToolbarButton, expect, runPaletteAction, test } from './fixtures';
+import { audit, boot, clickToolbarButton, expect, expectAccessible, runPaletteAction, test } from './fixtures';
+import { mockNativeHydration } from './native_library_fixture';
 
 const first = 'Folio browser fixture alpha';
 const other = 'Independent browser fixture beta';
@@ -84,6 +85,182 @@ async function writeNote(page: Page, text: string) {
   await input.fill(text);
   await input.press('Tab');
 }
+
+const canClose = (page: Page) => page.evaluate(() => window.dispatchEvent(new Event('beforeunload', { cancelable: true })));
+
+async function cancelReload(page: Page) {
+  expect(await canClose(page)).toBe(false);
+  const opening = page.waitForEvent('dialog', { timeout: 5_000 });
+  await page.evaluate(() => setTimeout(() => location.reload(), 0));
+  const dialog = await opening;
+  expect(dialog.type()).toBe('beforeunload');
+  await dialog.dismiss();
+}
+
+test('a focused reading note stops reload until its exact edit is undone or committed', async ({ page, pageErrors }) => {
+  await boot(page);
+  await importReference(page, first);
+  await showTagEditor(page);
+  const note = page.getByLabel('Personal review comments');
+  const id = (await note.getAttribute('data-catalog-doc'))!;
+  await writeNote(page, readingNote);
+  await expect.poll(() => readDetails(page, id)).toMatchObject({ comments: readingNote });
+  await expect.poll(() => canClose(page)).toBe(true);
+  await note.fill('');
+  expect(await canClose(page)).toBe(false);
+  await note.fill(readingNote);
+  expect(await canClose(page)).toBe(true);
+  const draft = readingNote + '\nAdditional detail, still typing.';
+  await note.fill(draft);
+  await cancelReload(page);
+  await expect(note).toBeFocused();
+  await expect(note).toHaveValue(draft);
+  expect((await readDetails(page, id)).comments).toBe(readingNote);
+  await note.press('Tab');
+  await expect.poll(() => readDetails(page, id)).toMatchObject({ comments: draft });
+  await expect.poll(() => canClose(page)).toBe(true);
+  await page.reload();
+  await expect(page.locator('#status-toast')).toContainText('Loaded 1 reference');
+  await showTagEditor(page);
+  await expect(note).toHaveValue(draft);
+  expect(pageErrors).toEqual([]);
+});
+
+test('a queued note save cannot clear protection for later typing', async ({ page, pageErrors }) => {
+  await boot(page);
+  await importReference(page, first);
+  await showTagEditor(page);
+  const note = page.getByLabel('Personal review comments');
+  const id = (await note.getAttribute('data-catalog-doc'))!;
+  const lock = 'folio-document-details';
+  await page.evaluate((name) => new Promise<void>((held) => {
+    void navigator.locks.request(name, () => new Promise<void>((release) => {
+      window.addEventListener('release-test-writer', () => release(), { once: true });
+      held();
+    }));
+  }), lock);
+  await writeNote(page, readingNote);
+  const writers = () => page.evaluate(async (name) => {
+    const { pending = [], held = [] } = await navigator.locks.query();
+    return [...pending, ...held].filter((entry) => entry.name === name).length;
+  }, lock);
+  await expect.poll(writers).toBe(2);
+  const revised = readingNote + ' Later typing.';
+  await note.fill(revised);
+  await page.evaluate(() => window.dispatchEvent(new Event('release-test-writer')));
+  await expect.poll(writers).toBe(0);
+  await expect(note).toHaveValue(revised);
+  expect((await readDetails(page, id)).comments).not.toBe(revised);
+  expect(await canClose(page)).toBe(false);
+  await note.press('Tab');
+  await expect.poll(() => readDetails(page, id)).toMatchObject({ comments: revised });
+  await expect.poll(() => canClose(page)).toBe(true);
+  expect(pageErrors).toEqual([]);
+});
+
+test('replacing a focused inspector and switching rows preserves the original paper’s note', async ({ page, pageErrors }) => {
+  await boot(page);
+  await importReference(page, first);
+  await importReference(page, other);
+  await showTagEditor(page);
+  const note = page.getByLabel('Personal review comments');
+  const id = (await note.getAttribute('data-catalog-doc'))!;
+  const draft = '\nFirst line after a blank line.';
+  await note.fill(draft);
+  // A programmatic redraw does not move focus first, unlike a mouse click.
+  await page.locator('#dm-ann-refresh').evaluate((el: HTMLButtonElement) => el.click());
+  await expect(note).toHaveValue(draft);
+  await expect.poll(() => readDetails(page, id)).toMatchObject({ comments: draft });
+  await note.fill(readingNote);
+  await page.locator('#lc-listview').getByText(other, { exact: true }).first().evaluate((el: HTMLElement) => el.click());
+  await expect(note).not.toHaveAttribute('data-catalog-doc', id);
+  await expect(note).toHaveValue('');
+  await expect.poll(() => readDetails(page, id)).toMatchObject({ comments: readingNote });
+  await expect.poll(() => canClose(page)).toBe(true);
+  await page.reload();
+  await expect(page.locator('#status-toast')).toContainText('Loaded 2 references');
+  await showTagEditor(page);
+  await expect(note).toHaveValue(readingNote);
+  expect(pageErrors).toEqual([]);
+});
+
+test('the desktop close request is intercepted while typing a reading note and released on save', async ({ page, pageErrors }) => {
+  await mockNativeHydration(page);
+  await boot(page);
+  await showTagEditor(page, 'Different current study');
+  // Observe the real Tauri window API through the simulated bridge.
+  await page.evaluate(() => {
+    type Handler = (event: { id: number; event: string }) => void;
+    const tauri = (window as unknown as { __TAURI_INTERNALS__: {
+      transformCallback: (cb: Handler) => number;
+      invoke: (command: string, args: { event?: string; handler?: number }) => Promise<unknown>;
+    } }).__TAURI_INTERNALS__;
+    const transform = tauri.transformCallback, invoke = tauri.invoke;
+    const handlers = new Map<number, Handler>();
+    const state = { listening: false, destroyed: false, request: () => {} };
+    Object.assign(window, { noteClose: state });
+    if (!('__TAURI_EVENT_PLUGIN_INTERNALS__' in window)) {
+      Object.assign(window, { __TAURI_EVENT_PLUGIN_INTERNALS__: {
+        unregisterListener: (_event: string, id: number) => handlers.delete(id),
+      } });
+    }
+    tauri.transformCallback = (callback) => {
+      const id = transform(callback);
+      handlers.set(id, callback);
+      return id;
+    };
+    tauri.invoke = (command, args) => {
+      if (command === 'plugin:event|listen' && args.event === 'tauri://close-requested') {
+        const id = args.handler!;
+        state.listening = true;
+        state.request = () => handlers.get(id)!({ id, event: 'tauri://close-requested' });
+      }
+      if (command === 'plugin:event|unlisten' && args.event === 'tauri://close-requested') state.listening = false;
+      if (command === 'plugin:window|destroy') state.destroyed = true;
+      return invoke(command, args);
+    };
+  });
+  type CloseTest = Window & { noteClose: { listening: boolean; destroyed: boolean; request: () => void } };
+  const listening = () => page.evaluate(() => (window as CloseTest).noteClose.listening);
+  const note = page.getByLabel('Personal review comments');
+  await note.fill(readingNote);
+  expect(await canClose(page)).toBe(false);
+  await expect.poll(listening).toBe(true);
+  await page.evaluate(() => (window as CloseTest).noteClose.request());
+  await expect(page.locator('#status-toast')).toContainText('Save your reading note');
+  expect(await page.evaluate(() => (window as CloseTest).noteClose.destroyed)).toBe(false);
+  await expect(note).toHaveValue(readingNote);
+  await note.press('Tab');
+  await expect.poll(() => readDetails(page, 'current-native-paper')).toMatchObject({ comments: readingNote });
+  await expect.poll(listening).toBe(false);
+  expect(await canClose(page)).toBe(true);
+  const recovery = page.getByRole('dialog', { name: 'Unsaved reading note' });
+  for (const action of ['retry', 'discard']) {
+    await denyNextDetailsWrite(page);
+    const draft = `Failed write for ${action}`;
+    await note.fill(draft);
+    await expect.poll(listening).toBe(true);
+    await note.press('Tab');
+    await expect(page.locator('#status-toast')).toContainText('the storage area is full');
+    expect(await canClose(page)).toBe(false);
+    await page.evaluate(() => (window as CloseTest).noteClose.request());
+    await expect(recovery.getByLabel('Unsaved reading note')).toHaveValue(draft);
+    expectAccessible(await audit(page), 'Unsaved reading note');
+    if (action === 'retry') await recovery.getByRole('button', { name: 'Retry save' }).click();
+    else {
+      await recovery.getByRole('button', { name: 'Discard…' }).click();
+      expect(await canClose(page)).toBe(false);
+      expectAccessible(await audit(page), 'Confirm discarding a reading note');
+      await recovery.getByRole('button', { name: 'Discard unsaved note' }).click();
+    }
+    await expect(recovery).toHaveCount(0);
+    await expect.poll(listening).toBe(false);
+    await expect(note).toHaveValue('Failed write for retry');
+    expect((await readDetails(page, 'current-native-paper')).comments).toBe('Failed write for retry');
+    expect(await canClose(page)).toBe(true);
+  }
+  expect(pageErrors).toEqual([]);
+});
 
 for (const action of ['open', 'import'] as const) {
   test(`a reading note refreshes Papers and survives ${action} and reload in the other tab`, async ({ page, pageErrors }) => {
@@ -182,6 +359,58 @@ test('a missed permanent deletion cannot be undone by opening a stale copy and i
   expect(pageErrors).toEqual([]);
 });
 
+test('a permanently deleted paper leaves a recoverable draft without resurrecting the paper', async ({ page, pageErrors }) => {
+  await boot(page);
+  await importReference(page, first);
+  await showTagEditor(page);
+  const note = page.getByLabel('Personal review comments');
+  const id = (await note.getAttribute('data-catalog-doc'))!;
+  await writeNote(page, 'Earlier version');
+  await expect.poll(() => readDetails(page, id)).toMatchObject({ comments: 'Earlier version' });
+  const peer = await secondTab(page, pageErrors, true);
+  await showTagEditor(peer);
+  await note.fill(readingNote);
+  await peer.locator('#lc-listview').getByText(first, { exact: true }).first().click({ button: 'right' });
+  await peer.getByText('Move to trash').first().click();
+  const confirm = peer.locator('#del-ok');
+  if (await confirm.isVisible()) await confirm.click();
+  await expect(peer.locator('#status-toast')).toContainText('Moved 1 paper to the trash');
+  await peer.locator('[data-lm-scope="trash"]').click();
+  await peer.locator('[data-purge-doc]').click();
+  await peer.locator('#lm-confirm-ok').click();
+  await expect(peer.locator('#status-toast')).toContainText('Deleted 1 paper permanently');
+  await expect(note).toBeFocused();
+  await note.press('Tab');
+  const recovery = page.getByRole('dialog', { name: 'Unsaved reading note' });
+  await expect(recovery.getByLabel('Unsaved reading note')).toHaveValue(readingNote);
+  await expect(recovery).toContainText('permanently deleted');
+  await expect(recovery.getByRole('button', { name: 'Retry save' })).toHaveCount(0);
+  await expect(page.locator('#lc-listview')).not.toContainText(first);
+  expectAccessible(await audit(page), 'Recover note from deleted paper');
+  await recovery.getByRole('button', { name: 'Keep in this window' }).click();
+  await page.getByRole('button', { name: /Review note:/ }).click();
+  await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', {
+    value: { writeText: async (text: string) => { document.body.dataset.testCopy = text; } },
+  }));
+  await recovery.getByRole('button', { name: 'Copy note' }).click();
+  await expect(recovery.getByRole('status')).toContainText('copied');
+  expect(await page.locator('body').getAttribute('data-test-copy')).toBe(readingNote);
+  await recovery.getByRole('button', { name: 'Discard…' }).click();
+  expect(await canClose(page)).toBe(false);
+  await recovery.getByRole('button', { name: 'Discard unsaved note' }).click();
+  await expect(recovery).toHaveCount(0);
+  await expect.poll(() => canClose(page)).toBe(true);
+  await importReference(page, other);
+  await expect.poll(() => tagsOnDisk(page, other)).toEqual(['imported']);
+  await expect.poll(() => canClose(page)).toBe(true);
+  await page.reload();
+  await expect(page.locator('#status-toast')).toContainText('Loaded 1 reference');
+  expect(await tagsOnDisk(page)).toBeUndefined();
+  expect(await readDetails(page, id)).toBeUndefined();
+  await peer.close();
+  expect(pageErrors).toEqual([]);
+});
+
 test('the active reading note keeps its selection, then remains a local draft on conflict', async ({ page, pageErrors }) => {
   await boot(page);
   await importReference(page, first);
@@ -196,6 +425,7 @@ test('the active reading note keeps its selection, then remains a local draft on
   await expect.poll(() => readDetails(tab, id)).toMatchObject({ comments: readingNote });
   await addTag(page, remoteTag);
   await expect.poll(() => tagsOnDisk(tab)).toEqual(['imported', remoteTag]);
+  await cancelReload(tab);
   await expect(note).toBeFocused();
   await expect(note).toHaveValue(mine);
   expect(await note.evaluate((input: HTMLTextAreaElement) =>
@@ -203,6 +433,7 @@ test('the active reading note keeps its selection, then remains a local draft on
   await note.press('Tab');
   const warning = tab.getByRole('alert').filter({ hasText: 'Another tab changed this reading note' });
   await expect(warning).toBeVisible();
+  expect(await canClose(tab)).toBe(false);
   await expect(tab.locator(`[data-rm-tag="${remoteTag}"]`)).toBeVisible();
   await expect(note).toHaveValue(mine);
   await importReference(tab, other);
@@ -215,6 +446,7 @@ test('the active reading note keeps its selection, then remains a local draft on
   await tab.getByRole('button', { name: 'Keep both notes' }).click();
   await expect.poll(() => readDetails(tab, id)).toMatchObject({ comments: readingNote + '\n\n' + mine });
   await expect(warning).toHaveCount(0);
+  await expect.poll(() => canClose(tab)).toBe(true);
   await tab.close();
   await page.reload();
   await showAnnotations(page);
@@ -223,11 +455,7 @@ test('the active reading note keeps its selection, then remains a local draft on
   expect(pageErrors).toEqual([]);
 });
 
-test('a note save denied by storage keeps the draft and can be retried', async ({ page, pageErrors }) => {
-  await boot(page);
-  await importReference(page, first);
-  await showTagEditor(page);
-  const id = (await page.locator('#dm-tag-input').getAttribute('data-catalog-doc'))!;
+async function denyNextDetailsWrite(page: Page) {
   await page.evaluate(() => {
     const set = Storage.prototype.setItem;
     Storage.prototype.setItem = function (key, value) {
@@ -238,12 +466,22 @@ test('a note save denied by storage keeps the draft and can be retried', async (
       set.call(this, key, value);
     };
   });
+}
+
+test('a note save denied by storage keeps the draft and can be retried', async ({ page, pageErrors }) => {
+  await boot(page);
+  await importReference(page, first);
+  await showTagEditor(page);
+  const id = (await page.locator('#dm-tag-input').getAttribute('data-catalog-doc'))!;
+  await denyNextDetailsWrite(page);
   await writeNote(page, readingNote);
   await expect(page.locator('#status-toast')).toContainText('the storage area is full');
+  expect(await canClose(page)).toBe(false);
   await expect(page.getByLabel('Personal review comments')).toHaveValue(readingNote);
   expect((await readDetails(page, id)).comments).toBe('');
   await writeNote(page, readingNote + ' Revised.');
   await expect.poll(() => readDetails(page, id)).toMatchObject({ comments: readingNote + ' Revised.' });
+  await expect.poll(() => canClose(page)).toBe(true);
   expect(pageErrors).toEqual([]);
 });
 
@@ -342,7 +580,13 @@ test('concurrent edits to the same record keep the saved version and warn the st
   await showTagEditor(page);
   await addTag(page, remoteTag);
   await expect.poll(() => tagsOnDisk(page)).toEqual(['imported', remoteTag]);
+  await tab.clock.install();
   await addTag(tab, 'local-draft-tag');
+  await expect(tab.locator('#status-toast')).toContainText('Another tab changed the same paper');
+  expect(await canClose(tab)).toBe(false);
+  // Flush the research graph's delayed notification. It must not claim that
+  // the rejected tag synced or hide the explanation of how to recover it.
+  await tab.clock.fastForward(1500);
   await expect(tab.locator('#status-toast')).toContainText('Another tab changed the same paper');
   await expect(tab.locator('[data-rm-tag="local-draft-tag"]')).toBeVisible();
   expect(await tagsOnDisk(tab)).toEqual(['imported', remoteTag]);

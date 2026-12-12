@@ -47,7 +47,7 @@ import { hydrateFromNativeDesktop, ingestBrowserFileObjects, setupGlobalDragAndD
 import { registerBrowserAppShell } from './pwa_register';
 import { installWebCaptureHandler } from './main_web_capture';
 import { researchCatalogStatus } from './main_research';
-import { startBrowserLibrary } from './browser_library';
+import { catalogWriteBlocked, startBrowserLibrary } from './browser_library';
 import { isTauriRuntime } from './bridge';
 import { syncLibraryModel } from './main_library_model';
 import { configure as configureAttachmentScreens } from './main_attachments';
@@ -59,7 +59,6 @@ import {
   computeOcrStatusSummary,
   getDocExtra,
   importCrossrefJournalWork,
-  mountPendingUnifiedBackupLibrary,
   openDocInReader,
   openFeatureAtlasNow,
   openQuickAppearanceDrawerNow,
@@ -82,7 +81,7 @@ import {
   refreshChordLabels,
 } from './ui_customization';
 import { installSvgTextScaler } from './svg_text_scale';
-import { flashProvenanceRect, installResearchBus, rebaselineResearchGraph } from './research_bus';
+import { flashProvenanceRect, installResearchBus, observeResearchGraph, rebaselineResearchGraph } from './research_bus';
 import { renderApp } from './main_app_render';
 import { handleGlobalKeydown, rewriteCitekeyInMemory } from './main_shortcuts';
 import { installClipStackCapture } from './main_clip_stack';
@@ -203,7 +202,6 @@ if (isPortalWindowMode()) {
 
   setupGlobalDragAndDrop();
   installSvgTextScaler();
-  mountPendingUnifiedBackupLibrary();
   applyUiCustomizationToDom();
   installToolbarDisclosureEngine();
   onUiCustomizationChange(() => {
@@ -215,6 +213,7 @@ if (isPortalWindowMode()) {
     if (el) el.textContent = describeVaultSyncStatus(st);
   });
   installResearchBus({
+    catalogWriteBlocked,
     getLibraryId: () => researchCatalogStatus() === 'ready' ? state.activeLibraryId : undefined,
     getDocs: () => state.docs,
     getExtra: (d) => getDocExtra(d),
@@ -260,7 +259,7 @@ if (isPortalWindowMode()) {
   });
   // Fill the card and note mirrors from the vault (the desktop hydrate also adopts older data).
   void syncKnowledgeMirrors();
-  void startBrowserLibrary().then(() => {
+  void startBrowserLibrary(observeResearchGraph).then(() => {
     if (!isTauriRuntime()) {
       rebaselineResearchGraph();
       if (document.querySelector('[data-rs-loading]')) renderWorkspace();

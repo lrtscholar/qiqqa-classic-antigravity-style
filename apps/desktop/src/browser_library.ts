@@ -2,7 +2,7 @@
 // whenever it changes. Saving starts only after a successful restore, so a failed or slow load
 // can never make a save delete records the browser still holds.
 
-import { DOC_EXTRAS_STORAGE_KEY, docExtraStore, setToast, state } from './app_state';
+import { DOC_EXTRAS_STORAGE_KEY, docExtraStore, setToast, setToastAction, state } from './app_state';
 import { BROWSER_CATALOG_KEY, browserCatalogId, browserCatalogUrl, browserDirectory, catalogKey, catalogLibraries } from './browser_catalog';
 import { shell } from './app_shell';
 import { isTauriRuntime, type DocRecord } from './bridge';
@@ -26,6 +26,10 @@ import { SEED_DOCUMENTS } from './data';
 import { browserTrashDocs, setBrowserTrash, takeFromBrowserTrash } from './library_trash';
 import { localRevisionWrite } from './local_revision_lock';
 import { reportLocalStoreProblem } from './local_store';
+import { bindReadingNotes } from './qiqqa_doc_metadata_panel';
+import { html, setHtml } from './html_util';
+import { openStudioModal } from './ui_modal';
+import { copyTextReporting } from './copy_text';
 
 const SEED_IDS = new Set(SEED_DOCUMENTS.map((d) => d.id));
 const CHECK_EVERY_MS = 5000;
@@ -33,6 +37,14 @@ const CHECK_EVERY_MS = 5000;
 let restored = false;
 let saving: Promise<void> | null = null;
 let lastErrorAt = 0;
+let lastSaveError = '';
+let catalogWriting = false;
+let onCatalogSaved: (() => void) | undefined;
+
+/** A late sync summary must not mask a save conflict or publish a rejected edit. */
+export function catalogWriteBlocked(): boolean {
+  return catalogWriting || !!lastSaveError;
+}
 let askedPersist = false;
 /** Versions actually read or committed by this tab. A pending edit never advances its baseline. */
 let baseline = new Map<string, string>();
@@ -43,6 +55,21 @@ let status: BrowserLibraryStatus = isTauriRuntime() ? 'desktop' : 'loading';
 
 export function browserLibraryStatus(): BrowserLibraryStatus {
   return status;
+}
+
+/** A full backup or restore must never race an uncommitted paper or note. */
+export function requireSettledLibrary() {
+  if (docExtraStore.hasPendingNotes || unsavedDetails || pendingDetails.size || catalogWriteBlocked()) {
+    throw new Error('Save your open paper edits before backing up or restoring a library.');
+  }
+  if (isTauriRuntime()) {
+    if (state.citationLibraryLoad?.libraryId !== state.activeLibraryId
+      || state.nativeCatalogLoad === 'loading' || state.nativeCatalogLoad === 'error') {
+      throw new Error('Wait for the complete desktop library before backing up or restoring.');
+    }
+  } else if (!restored || browserCatalogId !== state.activeLibraryId || hasStoredChanges(persistedDocs(), baseline)) {
+    throw new Error('Wait for the browser library to finish loading and saving before trying again.');
+  }
 }
 
 /** The records this browser keeps: everything except the built-in sample papers. */
@@ -68,7 +95,18 @@ function splitTrashed(docs: DocRecord[]): DocRecord[] {
   return docs.filter((d) => typeof d.trashed_at_ms !== 'number');
 }
 
-export async function startBrowserLibrary(): Promise<void> {
+export async function startBrowserLibrary(afterCatalogSave?: () => void): Promise<void> {
+  onCatalogSaved = afterCatalogSave;
+  docExtraStore.onNoteProtectionChanged = () => {
+    protectDetails();
+    if (!docExtraStore.hasPendingNotes) orphanedNotes.clear();
+    if (isTauriRuntime()) void protectDesktopNotes();
+  };
+  bindReadingNotes(docExtraStore, () => {
+    // Reading notes live in document extras. Saving them should never issue a
+    // metadata write for a row that was just replaced or belongs to another tab.
+    if (shell.saveDocExtrasToStorage() === false) shell.renderWorkspace();
+  });
   if (isTauriRuntime()) return;
   window.addEventListener('storage', (event) => {
     if (event.key === DOC_EXTRAS_STORAGE_KEY || event.key === null) refreshExtras();
@@ -164,12 +202,108 @@ const pendingDetails = new Set<Promise<boolean>>();
 function guardDetails(event: BeforeUnloadEvent) {
   event.preventDefault();
   event.returnValue = true;
+  if (orphanedNotes.size) window.setTimeout(() => recoverNote(true), 0);
 }
 
 function protectDetails(unsaved = unsavedDetails) {
   unsavedDetails = unsaved;
-  if (unsaved || pendingDetails.size) window.addEventListener('beforeunload', guardDetails);
+  if (unsaved || pendingDetails.size || docExtraStore.hasPendingNotes || catalogWriteBlocked()) window.addEventListener('beforeunload', guardDetails);
   else window.removeEventListener('beforeunload', guardDetails);
+}
+
+let stopCloseListener: (() => void) | undefined;
+let registeringCloseListener = false;
+
+const orphanedNotes = new Set<string>();
+
+function checkDeletedNotes(deleted: ReadonlySet<string>) {
+  if (!docExtraStore.hasPendingNotes) return;
+  if (!docExtraStore.unsavedNote(deleted)) return;
+  for (const id of deleted) orphanedNotes.add(id);
+  recoverNote(true);
+}
+
+function recoverNote(deleted = false) {
+  const note = docExtraStore.unsavedNote(deleted ? orphanedNotes : undefined);
+  if (!note) {
+    if (!deleted) setToast('Save your reading note before closing Folio. Press Tab to save your edits.');
+    return;
+  }
+  if (document.getElementById('unsaved-reading-note')) return;
+  const title = state.docs.find((doc) => doc.id === note.id)?.title;
+  let confirming = false;
+  openStudioModal({
+    id: 'unsaved-reading-note', title: 'Unsaved reading note', width: '500px',
+    onClose() {
+      if (deleted && docExtraStore.unsavedNote(orphanedNotes)) {
+        setToastAction('An unsaved reading note belongs to a deleted paper.', 'Review note', () => recoverNote(true));
+      }
+    },
+    render(body, modal) {
+      setHtml(body, html`
+        <p>${deleted
+          ? 'Another window permanently deleted this paper. Its reading note is only in this window.'
+          : (title ?? 'This paper') + ' has a reading note that could not be saved.'} Copy it before discarding it.</p>
+        <textarea class="is-c57c25b" aria-label="Unsaved reading note" readonly></textarea>
+        <button type="button" class="aug-small-btn" data-return>${deleted ? 'Keep in this window' : 'Return to editing'}</button>
+        ${deleted ? html`<button type="button" class="aug-small-btn" data-copy>Copy note</button>`
+          : html`<button type="button" class="aug-small-btn" data-retry>Retry save</button>`}
+        <button type="button" class="aug-small-btn" data-discard>${confirming ? 'Discard unsaved note' : 'Discard…'}</button>
+        <p role="status"></p>
+      `);
+      body.querySelector('textarea')!.value = note.text;
+      body.querySelector('[data-return]')!.addEventListener('click', modal.close);
+      body.querySelector('[data-copy]')?.addEventListener('click', () => {
+        void copyTextReporting(note.text, 'Reading note copied.', (message) => {
+          body.querySelector('[role=status]')!.textContent = message;
+        });
+      });
+      body.querySelector('[data-retry]')?.addEventListener('click', () => {
+        if (shell.saveDocExtrasToStorage() === true) modal.close();
+        else body.querySelector('[role=status]')!.textContent = 'Save failed. Return to editing to review any conflicting notes.';
+      });
+      body.querySelector('[data-discard]')!.addEventListener('click', () => {
+        if (!confirming) {
+          confirming = true;
+          modal.rerender();
+          body.querySelector<HTMLButtonElement>('[data-return]')!.focus();
+          return;
+        }
+        if (!docExtraStore.discardNote(note)) setToast('The note changed again. Review the latest version before discarding.');
+        else orphanedNotes.delete(note.id);
+        modal.close();
+        if (deleted) refreshExtras();
+        shell.renderWorkspace();
+        if (deleted) recoverNote(true);
+      });
+    },
+  });
+}
+
+/** Tauri closes do not rely on beforeunload. Only intercept while notes are at
+ * risk, so a normal close can use the shell's other close handlers. */
+async function protectDesktopNotes() {
+  if (!docExtraStore.hasPendingNotes) {
+    stopCloseListener?.();
+    stopCloseListener = undefined;
+    return;
+  }
+  if (registeringCloseListener || stopCloseListener) return;
+  registeringCloseListener = true;
+  try {
+    const { getCurrentWindow } = await import('@tauri-apps/api/window');
+    if (!docExtraStore.hasPendingNotes) return;
+    const off = await getCurrentWindow().onCloseRequested((event) => {
+      event.preventDefault();
+      if (docExtraStore.hasPendingNotes) recoverNote();
+    });
+    if (docExtraStore.hasPendingNotes) stopCloseListener = off;
+    else off();
+  } catch {
+    reportLocalStoreProblem('Folio could not protect your reading note on close. Save or copy the note before closing.');
+  } finally {
+    registeringCloseListener = false;
+  }
 }
 
 function redrawExtras(changed: Set<string>) {
@@ -225,6 +359,7 @@ async function commitBrowserExtras(cleanup?: ReadonlySet<string>): Promise<boole
   if (!cleanup) detailsWriteFailed = !saved?.saved && !saved?.conflicts.size;
   if (!cleanup || saved?.conflicts.size) protectDetails(detailsWriteFailed || !!saved?.conflicts.size);
   if (saved) redrawExtras(saved.changed);
+  checkDeletedNotes(purged);
   return saved?.saved ?? false;
 }
 
@@ -281,6 +416,7 @@ function refreshFromOtherTab(deleted: string[]): Promise<void> {
     if (trashChanged) setBrowserTrash(nextTrash);
     baseline = merged.baseline;
     if (changed || trashChanged) redrawBrowserCatalog();
+    if (deleted.length) checkDeletedNotes(new Set(deleted));
   }).catch((err: unknown) => {
     // This tab's own records still save; only the other tab's changes are not shown yet.
     setToast(
@@ -296,7 +432,16 @@ function refreshFromOtherTab(deleted: string[]): Promise<void> {
 /** Saves when the records differ from the last save (cheap enough to call after any change). */
 export function saveBrowserLibraryIfChanged(): void {
   if (!restored) return;
-  if (saving || !hasStoredChanges(persistedDocs(), baseline)) return;
+  if (saving) return;
+  if (!hasStoredChanges(persistedDocs(), baseline)) {
+    // A user can undo an edit locally after a failed save.
+    if (lastSaveError) {
+      lastSaveError = '';
+      protectDetails();
+      onCatalogSaved?.();
+    }
+    return;
+  }
   void saveBrowserLibraryNow();
 }
 
@@ -312,8 +457,9 @@ export async function openBrowserCatalog(id: string): Promise<void> {
   }
   if (saving) await saving;
   if (pendingDetails.size) await Promise.all(pendingDetails);
-  if (unsavedDetails) {
+  if (unsavedDetails || docExtraStore.hasPendingNotes) {
     setToast('Some document edits are only in this window. Copy or save them before switching libraries.');
+    recoverNote(true);
     return;
   }
   if (!restored) {
@@ -424,6 +570,11 @@ export function saveBrowserLibraryNow(): Promise<BrowserSaveResult> {
   const current = new Set(docs.map((d) => d.id));
   const deleted = idsDeletedByThisTab(baseline.keys(), current);
   const pending = changedStoredDocs(docs, baseline);
+  const protect = !!(pending.length || deleted.length || lastSaveError);
+  if (protect) {
+    catalogWriting = true;
+    protectDetails();
+  }
   const run: Promise<BrowserSaveResult> = saveStoredDocs(pending, deleted, browserCatalogId, baseline)
     .then(async ({ written, purged }): Promise<BrowserSaveResult> => {
       // Acknowledge the snapshot, never a newer edit made while IndexedDB was writing it.
@@ -452,19 +603,26 @@ export function saveBrowserLibraryNow(): Promise<BrowserSaveResult> {
         const kept = await requestPersistentStorage();
         if (!kept) setToast('Saved in this browser. The browser may clear site data when space runs low, so export a backup now and then.');
       }
+      lastSaveError = '';
       return { saved: true };
     })
     .catch((err: unknown): BrowserSaveResult => {
       const reason = err instanceof Error ? err.message : String(err);
       const now = Date.now();
-      if (now - lastErrorAt > 30000) {
+      if (lastSaveError !== reason || now - lastErrorAt > 30000) {
         lastErrorAt = now;
         setToast(`Could not save your library in this browser (${reason}). Your changes are still open in this tab.`);
       }
+      if (protect) lastSaveError = reason;
       return { saved: false, reason };
     })
     .finally(() => {
       saving = null;
+      if (protect) {
+        catalogWriting = false;
+        protectDetails();
+        if (!lastSaveError) onCatalogSaved?.();
+      }
     });
   saving = run.then(() => undefined);
   return run;

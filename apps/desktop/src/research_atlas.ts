@@ -88,11 +88,13 @@ function mountMatches(
       });
       el.querySelector('[data-paper-details]')!.addEventListener('click', () => studio.navigate('papers', doc.id));
       el.querySelector('[data-add-paper]')?.addEventListener('click', async () => {
+        const trigger = document.activeElement;
         if (!await studio.save({ paperIds: projectPapers(studio.project.paperIds, [doc.id], true) })) return;
         inProject.add(doc.id);
         studio.options.onToast('Added this paper to the project.');
+        const restoreFocus = trigger === document.activeElement && !document.querySelector('[aria-modal="true"]');
         render();
-        list.querySelector<HTMLButtonElement>(`[data-result="${i}"] [data-paper-details]`)?.focus({ preventScroll: true });
+        if (restoreFocus) list.querySelector<HTMLButtonElement>(`[data-result="${i}"] [data-paper-details]`)?.focus({ preventScroll: true });
         const badge = host.closest('.rs-atlas')?.querySelector('[data-scope=project] span');
         if (badge) badge.textContent = studio.paperDocs.length.toLocaleString();
       });

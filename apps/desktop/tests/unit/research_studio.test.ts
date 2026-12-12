@@ -277,3 +277,17 @@ test('Classic Home stays the default, and invalid visual preferences fall back s
   memory.set('folio_research_layout_v1', '{"accent":"url(test)","layout":"unknown","home":"yes"}');
   assert.deepEqual(loadResearchLayout(), DEFAULT_RESEARCH_LAYOUT);
 });
+
+test('membership saves preserve independent additions and deliberate removals from the rendered snapshot', () => {
+  const initial = current();
+  assert.ok(patchProject(first, initial, { paperIds: ['a'] }).ok);
+  assert.ok(patchProject(first, initial, { paperIds: ['b'] }).ok);
+  assert.deepEqual(current().paperIds, ['a', 'b']);
+  const both = current();
+  assert.ok(patchProject(first, both, { paperIds: ['b'] }).ok);
+  assert.ok(patchProject(first, both, saveEvidencePatch(both, evidence)).ok);
+  assert.deepEqual(current().paperIds, ['b', doc.id]);
+  assert.equal(current().evidence[0].docId, doc.id);
+  assert.ok(patchProject(first, both, { paperIds: ['a'] }).ok);
+  assert.deepEqual(current().paperIds, [doc.id]);
+});

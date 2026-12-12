@@ -115,9 +115,9 @@ test('desktop notes are adopted once, empty ones skipped', () => {
   assert.equal(notes[0].nativeId, 'n1');
 });
 
-test('quotes go into the open note, or a new note when none is open', () => {
-  assert.equal(appendToActiveVaultNote('> “A quote”', 'Quotes'), 'Quotes');
-  assert.equal(appendToActiveVaultNote('> “Another”', 'Quotes'), 'Quotes');
+test('quotes go into the open note, or a new note when none is open', async () => {
+  assert.equal(await appendToActiveVaultNote('> “A quote”', 'Quotes'), 'Quotes');
+  assert.equal(await appendToActiveVaultNote('> “Another”', 'Quotes'), 'Quotes');
   const notes = loadSuiteState().obsidian.notes;
   assert.equal(notes.length, 1);
   assert.match(notes[0].body, /A quote[\s\S]*Another/);

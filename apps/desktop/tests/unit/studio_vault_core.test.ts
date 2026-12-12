@@ -5,11 +5,64 @@ import {
   buildStudioBundle,
   collectSuiteEntries,
   isSyncableSuiteKey,
+  libraryRestoreEntries,
+  privateBackupEntries,
   MemoryKeyValueStore,
   restoreSuiteEntries,
   summarizeSuiteEntries,
   validateStudioBundle,
 } from '../../src/studio_vault_core.ts';
+
+const extraKey = 'folio_qiqqa_doc_extra_v5';
+const ownedKey = extraKey + ':lib-test';
+const target = { libraryId: 'lib-test', native: false, ids: new Set(['match', 'new']), fallback: { new: { comments: 'legacy text' } }, isolated: false };
+
+test('a private snapshot retains full annotations without transferring PDF credentials', () => {
+  const marks = { comments: 'review', customBibFields: [{ key: 'number', value: '3' }], ocrPages: { 1: { text: 'OCR' } } };
+  const full = JSON.stringify({ match: { ...marks, pdfPassword: 'device-only' } });
+  const original = { [extraKey]: full, [ownedKey]: full, [ownedKey + '__unreadable_42']: 'device-only' };
+  const entries = privateBackupEntries(original);
+  assert.ok(!JSON.stringify(entries).includes('device-only'));
+  assert.equal(original[extraKey], full);
+  assert.deepEqual(JSON.parse(entries[extraKey]).match, marks);
+  assert.deepEqual(JSON.parse(entries[ownedKey]).match, marks);
+  assert.throws(() => privateBackupEntries({ [ownedKey]: '{"a":null}' }), /Unreadable/);
+});
+
+test('restoring scoped documents preserves sibling notes, other papers and local passwords', () => {
+  const existing = {
+    [extraKey]: '{"match":{"comments":"A"}}',
+    [ownedKey]: '{"match":{"comments":"B","pdfPassword":"local"},"later":{"comments":"unrelated"}}',
+    folio_library_collections_v1: 'A collections',
+    folio_removed_suite: 'obsolete',
+  };
+  const incoming = {
+    [extraKey]: '{"match":{"comments":"earlier A"}}',
+    [ownedKey]: '{"match":{"comments":"from backup","pdfPassword":"external"},"later":{"comments":"unowned"}}',
+    folio_library_collections_v1: 'earlier collections',
+    folio_new_suite: 'restored',
+  };
+  const result = libraryRestoreEntries(existing, incoming, target);
+  assert.equal(result[extraKey], existing[extraKey]);
+  assert.equal(result.folio_library_collections_v1, existing.folio_library_collections_v1);
+  assert.deepEqual(JSON.parse(result[ownedKey]), {
+    match: { comments: 'from backup', pdfPassword: 'local' }, new: { comments: 'legacy text' }, later: { comments: 'unrelated' },
+  });
+  assert.equal(result.folio_new_suite, 'restored');
+  assert.ok(!Object.hasOwn(result, 'folio_removed_suite'));
+  assert.throws(() => libraryRestoreEntries(existing, { [ownedKey]: '{broken' }, target));
+});
+
+test('a legacy recovery copies only portable references to a fresh catalog while the native vault restores by paper', () => {
+  const current = { [extraKey]: '{"other":{"comments":"keep"}}', folio_active: 'current' };
+  const incoming = { [extraKey]: '{"other":{"comments":"old"},"match":{"comments":"incoming"}}', folio_active: 'previous' };
+  const isolated = libraryRestoreEntries(current, incoming, { ...target, isolated: true });
+  assert.deepEqual(isolated, { ...current, [ownedKey]: '{"new":{"comments":"legacy text"}}' });
+  const native = libraryRestoreEntries(current, incoming, { ...target, native: true });
+  assert.deepEqual(JSON.parse(native[extraKey]), {
+    other: { comments: 'keep' }, match: { comments: 'incoming' }, new: { comments: 'legacy text' },
+  });
+});
 
 function seeded() {
   const s = new MemoryKeyValueStore();
