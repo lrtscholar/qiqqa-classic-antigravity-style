@@ -11,7 +11,7 @@ import {
 import { newId } from './new_id';
 import { matrixParts } from './matrix_highlights';
 import { isChapterSource } from './source_metadata';
-import { changedMatrixCell } from './matrix_authorship';
+import { matrixEditHistory } from './matrix_authorship';
 import { openStudioModal } from './ui_modal';
 import { icon } from './icons';
 import type { DocExtraUserMeta } from './qiqqa_widgets';
@@ -125,6 +125,9 @@ let activeModelFill: { colId: string; ctrl: AbortController } | null = null;
 
 
 function cellStatusText(cell: MatrixCellData): string {
+  if (cell.revisedModelAnswer && cell.value.trim()) {
+    return cell.verified ? '✓ Checked by you · Edited model answer' : 'Edited model answer. Verify it before capture.';
+  }
   if (cell.entries?.length) {
     const parts = matrixParts(cell);
     if (parts.length === 1) return cellStatusText(parts[0]);
@@ -627,14 +630,17 @@ export function renderSynthesisMatrixTab(
 
     // Cells show whole lines of their text (4 to 8), never a line cut in half.
     autoFitTextareas(container, '.q-matrix-cell-ta', 4, 8);
-    container.querySelectorAll<HTMLTextAreaElement>('.q-matrix-cell-ta').forEach((ta) =>
-      ta.addEventListener('input', () => {
-        const dId = ta.dataset.smDoc!;
-        const cId = ta.dataset.smCol!;
-        if (!st.cells[dId]) st.cells[dId] = {};
-        st.cells[dId][cId] = changedMatrixCell(st.cells[dId][cId], ta.value, cb.libraryId);
+    container.querySelectorAll<HTMLTextAreaElement>('.q-matrix-cell-ta').forEach((ta) => {
+      const dId = ta.dataset.smDoc!;
+      const cId = ta.dataset.smCol!;
+      let edit: ReturnType<typeof matrixEditHistory> | undefined;
+      const record = (inputType: string, composing = false) => {
+        edit ??= matrixEditHistory(cb.libraryId);
+        const previous = st.cells[dId][cId];
+        const updated = edit(previous, ta.value, inputType, composing);
+        if (previous === updated) return;
+        st.cells[dId][cId] = updated;
         saveCell(dId, cId);
-        const updated = st.cells[dId][cId];
         const links = ta.parentElement?.querySelector<HTMLElement>('[data-sm-sources]');
         const doc = cb.docs.find((d) => d.id === dId);
         if (links && doc) setHtml(links, matrixSourceLinks(doc, updated));
@@ -645,8 +651,10 @@ export function renderSynthesisMatrixTab(
           verBtn.textContent = updated.verified ? '✓ Verified' : 'Verify';
           verBtn.classList.toggle('primary', updated.verified);
         }
-      })
-    );
+      };
+      ta.addEventListener('input', (event) => record((event as InputEvent).inputType, (event as InputEvent).isComposing));
+      ta.addEventListener('compositionend', () => record('insertCompositionText'));
+    });
 
     container.querySelectorAll<HTMLButtonElement>('[data-sm-ver-doc]').forEach((b) =>
       b.addEventListener('click', () => {

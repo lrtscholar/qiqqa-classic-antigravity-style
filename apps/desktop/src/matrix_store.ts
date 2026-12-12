@@ -44,6 +44,9 @@ export interface MatrixCellData extends MatrixEntry {
   entries?: MatrixEntry[];
   /** Deduplicated lines retain every synchronized mark that supplied them. */
   contributors?: MatrixContributor[];
+  /** Prose edited from a model answer still needs review. It cannot inherit
+   * a matched quote from the previous wording or be replaced by a refill. */
+  revisedModelAnswer?: boolean;
 }
 
 export interface SynthesisMatrixPersistedState {
@@ -227,14 +230,16 @@ function same(a: unknown, b: unknown): boolean {
 type Delta = { doc: string; col: string; before?: MatrixCellData; next: MatrixCellData };
 export type MatrixResult = 'saved' | 'conflict' | 'failed';
 
-function mergeCell(state: SynthesisMatrixPersistedState, delta: Delta): boolean {
+function mergeCell(state: SynthesisMatrixPersistedState, delta: Delta, bulkFill = false): boolean {
   const { doc, col, before, next } = delta;
   const current = state.cells[doc]?.[col];
   if (same(current, next)) return true;
   if (!same(current, before)) {
     // A re-extraction or initial fill is expendable. A changed, authored cell
     // always wins over an automatic write from a stale pane.
-    if (next.autoExtracted && !next.verified) return true;
+    // Undoing an edit can also restore an unchecked suggestion. That is
+    // an explicit edit and must remain available to review on conflict.
+    if (bulkFill && next.autoExtracted && !next.verified) return true;
     return false;
   }
   put(state, doc, col, next);
@@ -320,7 +325,7 @@ export function saveSynthesisMatrixState(view: SynthesisMatrixPersistedState): P
         if (!change.next.autoExtracted) return false;
         continue;
       }
-      if (!mergeCell(state, change)) return false;
+      if (!mergeCell(state, change, true)) return false;
     }
     return true;
   });

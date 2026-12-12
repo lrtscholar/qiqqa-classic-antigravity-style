@@ -68,6 +68,71 @@ async function sendMetric(page: Page) {
 }
 
 for (const model of [false, true]) {
+  test('Matrix undo restores ' + (model ? 'an unsupported model answer and its review gate' : 'a Reader quote and its PDF'),
+    async ({ page, pageErrors }) => {
+      await setup(page);
+      const { id, fileId } = await saved(page);
+      if (model) {
+        await page.evaluate((id) => localStorage.setItem('folio_synthesis_matrix_v7', JSON.stringify({
+          columns: [{ id: 'metric', label: 'Key Metric & Finding', builtIn: true }],
+          cells: { [id]: { metric: { value: 'Unmatched model text', verified: false, autoExtracted: true,
+            fillMethod: 'local-model', unverifiedModelAnswer: true } } },
+        })), id);
+      } else {
+        await open(page);
+        await sendMetric(page);
+      }
+      const before = await metric(page, id);
+      const review = async () => {
+        await papers(page);
+        await page.locator('[data-rp-section=matrix]').click();
+      };
+      await review();
+      await page.locator('[data-rp-matrix]').click();
+      const cell = page.locator(`[data-sm-doc="${id}"][data-sm-col=metric]`);
+      const verify = page.locator(`[data-sm-ver-doc="${id}"][data-sm-ver-col=metric]`);
+      await expect(cell).toHaveValue(before.value);
+      await cell.press('Control+End');
+      await cell.press('Space');
+      await expect(verify).toHaveText('Verify');
+      await cell.press('Control+z');
+      await expect(cell).toHaveValue(before.value);
+      await cell.press('Control+Shift+z');
+      await expect(cell).toHaveValue(before.value + ' ');
+      await expect.poll(() => metric(page, id)).toMatchObject({ value: before.value + ' ', verified: false });
+      await cell.press('Control+z');
+      await expect.poll(() => metric(page, id)).toEqual(before);
+      await expect(page.locator('[data-sm-save]')).toBeEmpty();
+      await page.reload();
+      await loaded(page);
+      await review();
+      const card = page.locator('.rs-papers-source').filter({ hasText: before.value });
+      if (model) {
+        await expect(card).toContainText('Matrix suggestion · Local model answer');
+        await expect(card.locator('[data-rp-capture]')).toHaveCount(0);
+        await page.locator('[data-rp-matrix]').click();
+        await cell.fill(before.value + ' revised');
+        await expect.poll(() => metric(page, id)).toMatchObject({ revisedModelAnswer: true, verified: false });
+        await page.reload();
+        await loaded(page);
+        await review();
+        await expect(card).toContainText('revised');
+        await expect(card.locator('[data-rp-capture]')).toHaveCount(0);
+        await page.locator('[data-rp-matrix]').click();
+        await verify.click();
+        await expect.poll(() => metric(page, id)).toMatchObject({ revisedModelAnswer: true, verified: true });
+        await review();
+        await expect(card).toContainText('Verified matrix · Local model answer');
+        await expect(card.locator('[data-rp-capture]')).toBeVisible();
+      } else {
+        await expect(card.locator('[data-rp-page="1"]')).toHaveAttribute('data-rp-file', fileId);
+        await expect(card.locator('[data-rp-origin=saved] .rs-papers-passage')).toHaveText(originalText);
+      }
+      expect(pageErrors).toEqual([]);
+    });
+}
+
+for (const model of [false, true]) {
   test('erasing a temporary underline restores the ' + (model ? 'checked local model answer' : 'explicit Reader selection'),
     async ({ page, pageErrors }) => {
       await setup(page);
