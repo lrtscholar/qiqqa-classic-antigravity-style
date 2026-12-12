@@ -20,7 +20,8 @@ export function literalNoteText(text: string): string {
 export function literatureText(text: string): string {
   // Escape each opening delimiter. A single backslash before a run of
   // three brackets still leaves a wiki link. Preserve literal "&lt;" too.
-  return text.replace(/\\|\[|\((?=\()|(?<=\()\(|&(?=(?:lt|gt|amp);)/g, '\\$&');
+  return text.replace(/\\|\[{2,}|\({2,}|&(?=(?:lt|gt|amp);)|\[(?=(?:\\.|[^\]\\\n])*\]\(folio:\/\/doc\/)/g,
+    (sequence) => sequence.replace(/./g, '\\$&'));
 }
 
 /** A wiki alias displays the key the author copied. Its target remains the
