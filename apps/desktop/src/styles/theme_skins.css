@@ -94,6 +94,9 @@
   color: var(--sk-on-primary) !important;
   border-color: var(--sk-edge) !important;
   font-weight: 700 !important;
+  /* Swap ink and fill together. White ink on the previous orange paper
+     drops below AA during a background-only transition. */
+  transition-property: transform, box-shadow;
 }
 
 :root[data-skin]:not([data-skin='none']) :is(.aug-small-btn.primary, .dtl-unsplit-pill) :is(span, strong, svg) {

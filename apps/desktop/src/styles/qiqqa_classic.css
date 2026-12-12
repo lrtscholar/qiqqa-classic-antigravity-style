@@ -622,6 +622,8 @@ select option {
 }
 
 .aug-small-btn.primary {
+  /* Restore the text and background as a pair when leaving a skin. */
+  transition-property: border-color;
   background: linear-gradient(180deg, var(--q-light), var(--q-base));
   border-color: var(--q-link);
   color: var(--q-link);
@@ -2894,6 +2896,7 @@ button.q-hyperlink {
 
 /* Prominent 1-Click Unsplit Pill & Compact Split Group Actions */
 .dtl-unsplit-pill {
+  transition: border-color 110ms ease, transform 90ms ease;
   background: var(--q-link) !important;
   color: var(--q-on-link, #ffffff) !important;
   border-color: var(--q-link) !important;
