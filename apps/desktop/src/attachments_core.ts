@@ -6,7 +6,8 @@
 // "Set as primary" swaps an extra PDF or EPUB with it, keeping the old one as an attachment.
 
 import { base64ToBytes, bytesToBase64, desktopStep, invokeDesktop, isTauriRuntime, type DocRecord, type NativeDocumentDto } from './bridge';
-import { deleteBrowserAttachment, loadBrowserAttachmentBytes, loadBrowserAttachments, putBrowserAttachment } from './browser_attachments_store';
+import { deleteBrowserAttachment, loadBrowserAttachmentBytes, loadBrowserAttachments, preparePrimarySwap, putBrowserAttachment, type StoredAttachment } from './browser_attachments_store';
+import { readPrimaryForSwap, replaceStoredPrimary, undoStoredPrimary } from './browser_library_store';
 import { loadAttachmentBaseDir } from './attachment_prefs';
 import { newId } from './new_id';
 import type { ProxyRule } from './connector_proxies';
@@ -175,7 +176,7 @@ async function browserUpdate(id: string, change: (a: AttachmentRecord) => void):
   change(next);
   next.modified_at_ms = Date.now();
   try {
-    await putBrowserAttachment(next);
+    await putBrowserAttachment(next, undefined, a);
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : String(err) };
   }
@@ -276,7 +277,7 @@ export function restoreAttachment(a: AttachmentRecord, report: Report): Promise<
 export async function purgeAttachment(a: AttachmentRecord, report: Report): Promise<OpResult<boolean>> {
   if (isTauriRuntime()) return desktop<boolean>('purge_attachment', { attachmentId: a.id }, 'delete the attachment', report, a.library_id);
   try {
-    await deleteBrowserAttachment(a.id);
+    await deleteBrowserAttachment(a);
   } catch (err) {
     const error = err instanceof Error ? err.message : String(err);
     report(`Could not delete the attachment: ${error}`);
@@ -294,7 +295,7 @@ export async function purgeBrowserAttachmentsOf(docIds: readonly string[]): Prom
   // Auto-empty can run before the in-memory attachment index has loaded.
   const stored = await loadBrowserAttachments();
   for (const a of stored) {
-    if (gone.has(a.doc_id)) await deleteBrowserAttachment(a.id);
+    if (gone.has(a.doc_id)) await deleteBrowserAttachment(a);
   }
   setIndex([...byDoc.values(), ...trashedByDoc.values()].flat().filter((a) => !gone.has(a.doc_id)), Object.fromEntries(primaryBytes));
   changed();
@@ -312,7 +313,7 @@ export async function moveBrowserAttachments(fromIds: string[], keepId: string, 
     for (const a of attachmentsOf(id)) {
       const moved: AttachmentRecord = { ...a, doc_id: keepId, modified_at_ms: Date.now() };
       try {
-        await putBrowserAttachment(moved);
+        await putBrowserAttachment(moved, undefined, a);
       } catch (e) {
         report(`An attachment of the merged copy could not be moved (${e instanceof Error ? e.message : String(e)}); it stays with the copy in the trash.`);
         continue;
@@ -383,24 +384,43 @@ export function saveSnapshotHighlights(a: AttachmentRecord, highlights: Snapshot
   });
 }
 
-/** Browser build: makes a stored PDF/EPUB attachment the record's file, keeping the old one. */
-export async function setAttachmentPrimaryInBrowser(doc: DocRecord, a: AttachmentRecord, previousName: string, report: Report, saveDoc: () => Promise<boolean>): Promise<OpResult<true>> {
-  if (a.ext !== 'pdf') return { ok: false, error: 'in the browser, only a PDF can be the primary file' };
-  const bytes = await readAttachmentBytes(a);
-  if (!bytes.ok) {
-    report(`Could not read the attachment: ${bytes.error}`);
-    return bytes;
+/** The attachment and catalog databases cannot share a transaction. Always
+ * preserve both files before removing either, even if the window exits early. */
+export async function setAttachmentPrimaryInBrowser(
+  doc: DocRecord, source: AttachmentRecord, previousName: string, validate: () => void,
+): Promise<DocRecord> {
+  if (source.ext !== 'pdf' || source.kind !== 'stored' || source.deleted_hlc || source.doc_id !== doc.id) {
+    throw new Error('Choose a saved PDF attachment of this paper.');
   }
-  const old = doc.localPdfBytes;
-  if (doc.doc_kind !== 'vanilla' && old && old.byteLength) {
-    const kept = await addAttachmentBytes(doc, a.library_id, `${previousName || 'previous'}.pdf`, old, report, { title: previousName || 'Previous primary file' });
-    if (!kept.ok) return kept;
+  const original = await readPrimaryForSwap(doc);
+  const now = Date.now();
+  const keep: StoredAttachment | undefined = original && {
+    bytes: original,
+    record: {
+      id: newId('att'), library_id: source.library_id, doc_id: doc.id, kind: 'stored',
+      title: 'Previous: ' + previousName.replace(/\.pdf$/i, ''), file_name: doc.browserPdfName || previousName,
+      content_blake3: doc.content_blake3 ?? null, ext: 'pdf', link_path: null, link_relative: false,
+      mime: 'application/pdf', size_bytes: original.byteLength, source_url: '', highlights: [],
+      added_at_ms: now, modified_at_ms: now, deleted_hlc: null,
+    },
+  };
+  validate();
+  const bytes = await preparePrimarySwap(source, keep);
+  let next: DocRecord | undefined;
+  try {
+    next = await replaceStoredPrimary(doc, original, bytes, source.file_name, validate);
+    await deleteBrowserAttachment(source, bytes, keep);
+    return next;
+  } catch (error) {
+    try {
+      if (next) await undoStoredPrimary(doc, original, next);
+      if (keep) await deleteBrowserAttachment(keep.record, keep.bytes);
+    } catch {
+      // Interrupted rollback leaves extra copies. Never delete an unverified file.
+      throw new Error('The file exchange was interrupted. Reload and check the primary file and attachments before trying again.');
+    }
+    throw error;
   }
-  doc.doc_kind = 'pdf';
-  doc.localPdfBytes = bytes.value;
-  doc.browserStoredPdf = false;
-  if (!(await saveDoc())) return { ok: false, error: 'the record could not be saved in this browser' };
-  return purgeAttachment(a, report).then((r) => (r.ok ? { ok: true as const, value: true as const } : r));
 }
 
 // ---- the app around the attachment screens (set once by main_attachments.ts) ----
@@ -412,6 +432,7 @@ export interface AttachmentHost {
   saveExtras: () => void;
   /** Browser build: saves a record (and its PDF) in this browser. */
   persistDoc: (doc: DocRecord) => Promise<boolean>;
+  promotePdf?: (doc: DocRecord, source: AttachmentRecord, previousName: string) => Promise<OpResult<true>>;
   /** Desktop: reloads the records after the engine changed them. */
   hydrate: () => Promise<void>;
   openInReader: (docId: string) => void;
@@ -443,6 +464,7 @@ export function primaryFileNameOf(doc: DocRecord, extra: DocExtraUserMeta | null
   const ext = doc.doc_kind.startsWith('epub') ? 'epub' : 'pdf';
   const set = extra?.primaryFileName?.trim();
   if (set) return set;
+  if (doc.browserPdfName) return doc.browserPdfName;
   const stem = (doc.title || 'document').replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120);
   return `${stem || 'document'}.${ext}`;
 }

@@ -7,8 +7,7 @@ import { newId } from './new_id';
 
 export const KNOWLEDGE_KEY = 'folio_knowledge_suites_v1';
 
-function storedRevision(key: string, field: string, subject: string, receipt = false): string | undefined {
-  const raw = readLocal(key, undefined, subject);
+function storedRevision(raw: string | null, field: string, receipt = false): string | undefined {
   if (!raw) return;
   try {
     const saved = JSON.parse(raw);
@@ -22,12 +21,15 @@ function storedRevision(key: string, field: string, subject: string, receipt = f
 }
 
 export function knowledgeRevision(): string | undefined {
-  return storedRevision(KNOWLEDGE_KEY, 'knowledgeRevision', 'the knowledge suite');
+  return storedRevision(readLocal(KNOWLEDGE_KEY, undefined, 'the knowledge suite'), 'knowledgeRevision');
 }
 
-function currentRevision(): string | undefined {
-  const home = storedRevision('folio_home_hub_v10', 'homeRevision', 'Home');
-  const knowledge = storedRevision(KNOWLEDGE_KEY, 'knowledgeRevision', 'the knowledge suite', true);
+export function homeKnowledgeRevision(
+  homeRaw = readLocal('folio_home_hub_v10', undefined, 'Home'),
+  knowledgeRaw = readLocal(KNOWLEDGE_KEY, undefined, 'the knowledge suite'),
+): string | undefined {
+  const home = storedRevision(homeRaw, 'homeRevision');
+  const knowledge = storedRevision(knowledgeRaw, 'knowledgeRevision', true);
   return home || knowledge ? JSON.stringify([home, knowledge]) : undefined;
 }
 
@@ -36,7 +38,7 @@ export async function withHomeKnowledgeWrite<T>(edit: () => T, failure: T): Prom
   // Headless callers have no browser windows or IndexedDB.
   if (typeof window === 'undefined' && typeof indexedDB === 'undefined') return edit();
   return localRevisionWrite({
-    name: 'folio-home-knowledge-writes', subject: 'Home and the knowledge suite', currentRevision,
+    name: 'folio-home-knowledge-writes', subject: 'Home and the knowledge suite', currentRevision: homeKnowledgeRevision,
   }, edit, failure);
 }
 

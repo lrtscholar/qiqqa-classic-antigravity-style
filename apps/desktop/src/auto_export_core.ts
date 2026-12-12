@@ -112,6 +112,11 @@ export function textHash(text: string): string {
   return h.toString(16).padStart(8, '0');
 }
 
+/** The receipt for serialized Focus fields, including an intentional empty string. */
+export function textRevision(raw: string | null): string | undefined {
+  return raw === null ? undefined : `${raw.length}-${textHash(raw)}`;
+}
+
 /** Whether an export must be written: forced runs always, otherwise only when the text changed. */
 export function needsWrite(ae: AutoExport, text: string, force: boolean): boolean {
   return force || ae.lastHash !== textHash(text) || ae.lastError !== null;

@@ -7,6 +7,7 @@
 
 import type { DocRecord } from './bridge';
 import { browserCatalogId, catalogKey } from './browser_catalog';
+import { newId } from './new_id';
 
 const DB_NAME = 'folio-studio-browser-library';
 const DB_VERSION = 2;
@@ -153,6 +154,14 @@ export function mergeBrowserUpdate(
     const localVersion = storedVersion(local);
     const savedVersion = storedVersion(saved);
     if (needsPdfWrite(local) || (localVersion !== before && localVersion !== savedVersion)) {
+      // A local metadata draft cannot retain a superseded PDF. Keep its original
+      // write precondition so the next save still detects the competing edit.
+      if (!needsPdfWrite(local) && saved.browserStoredPdf && saved.browserPdfRevision !== local.browserPdfRevision) {
+        const { localPdfBytes: _oldPdf, ...draft } = local;
+        retained.push({ ...draft, browserStoredPdf: true, browserPdfRevision: saved.browserPdfRevision,
+          browserPdfName: saved.browserPdfName, doc_kind: saved.doc_kind, content_blake3: saved.content_blake3 });
+        continue;
+      }
       // A move keeps its place in the live/trash lists even while a local draft awaits resolution.
       if (local.trashed_at_ms !== saved.trashed_at_ms) {
         const { trashed_at_ms: _old, ...rest } = local;
@@ -165,7 +174,8 @@ export function mergeBrowserUpdate(
     next.set(id, savedVersion);
     if (localVersion === savedVersion) retained.push(local);
     else if (local.browserStoredPdf && saved.browserStoredPdf && local.localPdfBytes &&
-      local.content_blake3 === saved.content_blake3) {
+      local.browserPdfRevision === saved.browserPdfRevision && local.content_blake3 === saved.content_blake3
+      && (local.browserPdfRevision || local.content_blake3)) {
       retained.push({ ...saved, localPdfBytes: local.localPdfBytes });
     } else retained.push(saved);
   }
@@ -297,9 +307,103 @@ export async function restoreStoredReferences(
 /** Writes the document and any new PDF bytes, returning whether this write stored a PDF. */
 function storeDocument(doc: DocRecord, docs: IDBObjectStore, pdfs: IDBObjectStore): boolean {
   const writePdf = needsPdfWrite(doc);
-  if (writePdf) pdfs.put(doc.localPdfBytes!.slice(), doc.id);
+  if (writePdf) {
+    pdfs.put(doc.localPdfBytes!.slice(), doc.id);
+    doc.browserPdfRevision = newId('pdf');
+  }
   docs.put(toStoredDoc(doc, writePdf));
   return writePdf;
+}
+
+function pdfBytes(raw: unknown): Uint8Array | undefined {
+  const bytes = raw instanceof ArrayBuffer ? new Uint8Array(raw) : raw;
+  return bytes instanceof Uint8Array && bytes.length ? bytes : undefined;
+}
+
+/** Read the committed primary directly. Never substitute Reader cache bytes or
+ * treat a missing file on a PDF record as an empty reference. */
+export async function readPrimaryForSwap(doc: DocRecord): Promise<Uint8Array | undefined> {
+  const expected = storedVersion(doc);
+  const db = await openDb();
+  const tx = db.transaction([DOCS, PDFS], 'readonly');
+  const [row, raw] = await Promise.all([request(tx.objectStore(DOCS).get(doc.id)), request(tx.objectStore(PDFS).get(doc.id))]);
+  if (!isStoredDoc(row) || row.trashed_at_ms != null || storedVersion(row) !== expected) {
+    throw new Error('The saved paper changed. Reopen it before replacing its file.');
+  }
+  if (row.doc_kind === 'vanilla' && !row.browserStoredPdf && raw === undefined) return;
+  if (row.doc_kind !== 'pdf' || !row.browserStoredPdf || !pdfBytes(raw)) {
+    throw new Error('The original primary file could not be read. Both files were left in place.');
+  }
+  return pdfBytes(raw);
+}
+
+/** Only exchange the exact file already copied into durable attachment storage.
+ * The metadata, new revision and bytes commit together or all stay unchanged. */
+export async function replaceStoredPrimary(
+  doc: DocRecord, original: Uint8Array | undefined, bytes: Uint8Array, fileName: string, validate: () => void,
+): Promise<DocRecord> {
+  const db = await openDb();
+  const tx = db.transaction([DOCS, PDFS, PURGES], 'readwrite');
+  const docs = tx.objectStore(DOCS);
+  const pdfs = tx.objectStore(PDFS);
+  const read = docs.get(doc.id);
+  const previous = pdfs.get(doc.id);
+  const retired = tx.objectStore(PURGES).getKey(doc.id);
+  let failure: unknown;
+  let next: DocRecord;
+  retired.onsuccess = () => {
+    try {
+      validate();
+      const current = pdfBytes(previous.result);
+      const unchanged = original
+        ? current?.length === original.length && original.every((byte, i) => byte === current[i])
+        : previous.result === undefined;
+      if (!unchanged || !bytes.length || !isStoredDoc(read.result) || retired.result !== undefined
+        || read.result.trashed_at_ms != null || storedVersion(read.result) !== storedVersion(doc)) {
+        throw new Error('The paper or its primary file changed. Reload before trying again.');
+      }
+      next = { ...read.result, doc_kind: 'pdf', browserStoredPdf: false, browserPdfName: fileName,
+        content_blake3: null, localPdfBytes: bytes, page_or_spine_cnt: 1, ocr_status: 'none' };
+      storeDocument(next, docs, pdfs);
+      next.browserStoredPdf = true;
+    } catch (error) {
+      failure = error;
+      tx.abort();
+    }
+  };
+  try { await done(tx); } catch (error) { throw failure ?? error; }
+  return next!;
+}
+
+/** Attachment cleanup can fail after the catalog commit. Undo only our exact
+ * promotion. Never overwrite a newer primary or a later metadata edit. */
+export async function undoStoredPrimary(
+  previous: DocRecord, original: Uint8Array | undefined, promoted: DocRecord,
+): Promise<void> {
+  const db = await openDb();
+  const tx = db.transaction([DOCS, PDFS], 'readwrite');
+  const docs = tx.objectStore(DOCS);
+  const pdfs = tx.objectStore(PDFS);
+  const current = docs.get(promoted.id);
+  const file = pdfs.get(promoted.id);
+  let failure: unknown;
+  file.onsuccess = () => {
+    try {
+      const bytes = pdfBytes(file.result);
+      if (!isStoredDoc(current.result) || storedVersion(current.result) !== storedVersion(promoted)
+        || !bytes || bytes.length !== promoted.localPdfBytes?.length
+        || !bytes.every((byte, i) => byte === promoted.localPdfBytes![i])) {
+        throw new Error('The primary file changed again.');
+      }
+      docs.put(toStoredDoc(previous, false));
+      if (original) pdfs.put(original, previous.id);
+      else pdfs.delete(previous.id);
+    } catch (error) {
+      failure = error;
+      tx.abort();
+    }
+  };
+  try { await done(tx); } catch (error) { throw failure ?? error; }
 }
 
 /** Compare and write only this tab's edits in a single transaction. An omitted baseline is insert-only. */
@@ -498,7 +602,9 @@ export async function ensureBrowserPdfBytes(doc: DocRecord): Promise<PdfBytesRes
   if (doc.localPdfBytes && doc.localPdfBytes.byteLength > 0) return { ok: true };
   if (!doc.browserStoredPdf) return { ok: false, missing: true, reason: 'no PDF is saved for this record' };
   try {
+    const revision = doc.browserPdfRevision;
     const bytes = await loadStoredPdf(doc.id);
+    if (doc.browserPdfRevision !== revision) return ensureBrowserPdfBytes(doc);
     if (!bytes) return { ok: false, missing: true, reason: 'the saved PDF is no longer in this browser' };
     doc.localPdfBytes = bytes;
     return { ok: true };

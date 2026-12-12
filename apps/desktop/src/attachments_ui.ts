@@ -24,7 +24,6 @@ import {
   renameLinkedFile,
   restoreAttachment,
   setAttachmentPrimaryDesktop,
-  setAttachmentPrimaryInBrowser,
   showAttachmentFile,
   trashAttachment,
   type AttachmentRecord,
@@ -101,6 +100,7 @@ async function addFiles(doc: DocRecord, linked: boolean): Promise<void> {
       if (doc.doc_kind === 'vanilla' && /\.pdf$/i.test(f.name) && n === 0) {
         doc.doc_kind = 'pdf';
         doc.localPdfBytes = bytes;
+        doc.browserPdfName = f.name;
         doc.browserStoredPdf = false;
         if (await h.persistDoc(doc)) {
           nameNewPrimaryFile(doc);
@@ -205,12 +205,14 @@ async function toLinked(a: AttachmentRecord): Promise<void> {
 
 async function setPrimary(doc: DocRecord, a: AttachmentRecord): Promise<void> {
   const h = host();
-  const prev = primaryFileNameOf(doc, h.getExtra(doc)).replace(/\.(pdf|epub)$/i, '');
+  const name = primaryFileNameOf(doc, h.getExtra(doc));
+  const prev = name.replace(/\.(pdf|epub)$/i, '');
   if (isTauriRuntime()) {
     const r = await setAttachmentPrimaryDesktop(a, doc.doc_kind === 'vanilla' ? '' : `Previous: ${prev}`, h.toast);
     if (!r.ok) return;
   } else {
-    const r = await setAttachmentPrimaryInBrowser(doc, a, `Previous: ${prev}`, h.toast, () => h.persistDoc(doc));
+    if (!h.promotePdf) return h.toast('The browser library is not ready.');
+    const r = await h.promotePdf(doc, a, name);
     if (!r.ok) return h.toast(`Could not make it the primary file: ${r.error}`);
   }
   const ex = h.getExtra(doc);

@@ -33,6 +33,25 @@ test('a restore whose vault save fails puts every suite back', async () => {
   assert.deepEqual(collectSuiteEntries(store), before);
 });
 
+test('a failed desktop backup save keeps later edits, including new suites and deletions', async () => {
+  const store = seeded();
+  const res = await restoreSuiteBackup('removed-1.json', {
+    store,
+    read: async () => ({ ok: true, value: backup }),
+    flush: async () => {
+      store.setItem('folio_word_doc_v8', '{"blocks":["later edit"]}');
+      store.setItem('folio_scratch', 'newer note');
+      store.removeItem('folio_knowledge_suites_v1');
+      throw new Error('Vault could not write');
+    },
+  });
+  assert.equal(res.ok, false);
+  assert.match(!res.ok ? res.message : '', /Vault could not write/);
+  assert.deepEqual(collectSuiteEntries(store), {
+    folio_scratch: 'newer note', folio_word_doc_v8: '{"blocks":["later edit"]}',
+  });
+});
+
 test('a restore in a window that never loaded the vault sends the restored suites with backups, then rolls back on failure', async () => {
   const store = seeded();
   const before = collectSuiteEntries(store);
