@@ -11,7 +11,6 @@ import {
   triggerBrowserDownload,
 } from './bridge';
 import { renderQiqqaBrainstormView } from './qiqqa_discovery_modules';
-import { openAnnotationReportOptionsModal } from './qiqqa_incite_sniffer_config';
 import { withSuite } from './suite_loader';
 import { html, setHtml } from './html_util';
 import { protectDraft } from './focus_draft_guard';
@@ -201,12 +200,7 @@ export function renderBrainstormTabView(container: HTMLElement) {
     onMutateDoc: (doc, addTags) => void shell.persistDocMutation(doc, addTags),
     onOpenSniffer: (doc) => shell.openSnifferForDoc(doc),
     onAutoFindBibtex: (doc) => void shell.handleEnrichDoi(doc),
-    onOpenAnnotationReport: (doc) =>
-      openAnnotationReportOptionsModal([doc], (filtered, cfg) => {
-        state.annReportDocs = filtered;
-        state.annReportCfg = cfg;
-        shell.openToolMdiTab('annreport', 'Annotation Report', 'report');
-      }),
+    onOpenAnnotationReport: (doc) => void shell.handleGenerateAnnotationReport([doc]),
     onToast: setToast,
   });
   if (failed) {

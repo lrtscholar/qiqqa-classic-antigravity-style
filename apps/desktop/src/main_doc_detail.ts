@@ -12,8 +12,11 @@ import {
   type SearchHitDto,
 } from './bridge';
 import { shell } from './app_shell';
-import { activePdfId } from './pdf_file_details';
-import { nativeMarginNotes } from './reader_annotation_changes';
+import { activePdfId, NO_PDF, pdfRevision } from './pdf_file_details';
+import { currentAnnotationLocation, mergeReportHighlights, nativeMarginNotes,
+  type AnnotationReportSource, type ReportHighlight } from './reader_annotation_changes';
+import { openStudioModal } from './ui_modal';
+import { html, setHtml } from './html_util';
 
 const pendingDetails = new Map<string, Promise<void>>();
 
@@ -44,10 +47,8 @@ async function readNativeDetail(libraryId: string, docId: string, hash?: string 
     return;
   }
   if (detail.annotations && state.marginNotes[docId] === priorNotes) {
-    // Keep prior or unverified pages in the native report, never on the current file.
-    const current = detail.annotations.filter(([, { locator }]) => doc.doc_kind === 'pdf'
-      ? !!hash && (locator?.kind === 'pdf_region' || locator?.kind === 'pdf_rect') && locator.content_blake3 === hash
-      : locator?.kind === 'epub_cfi' && doc.doc_kind.startsWith('epub'));
+    // These short previews are for the sidebar only. Reports read the vault independently.
+    const current = detail.annotations.filter((row) => currentAnnotationLocation(libraryId, doc, row));
     state.marginNotes[docId] = nativeMarginNotes(current.map(([ann, anc]) => ({
       id: ann.id,
       text: anc.quote?.exact
@@ -94,6 +95,66 @@ async function readNativeDetail(libraryId: string, docId: string, hash?: string 
   doc.portals = [...mergedPortals, ...smart.filter((jump) =>
     !mergedPortals.some((pin) => pin.label === jump.label && pin.page === jump.page))];
   shell.renderWorkspace();
+}
+
+/** Resolve only the selected papers, without opening Reader tabs or replacing
+ * their portals, margin notes or highlights. A failed read cancels the export. */
+export async function readAnnotationReportSource(docs: DocRecord[]): Promise<AnnotationReportSource | undefined> {
+  const { activeLibraryId: libraryId, docs: catalog, usingNativeVaultDocs } = state;
+  const active = new Set(catalog);
+  if (!docs.length || docs.some((doc) => !active.has(doc) || doc.trashed_at_ms)) {
+    setToast('Choose papers in the active library before exporting annotations.');
+    return;
+  }
+  const native = usingNativeVaultDocs && isTauriRuntime();
+  const files = docs.map((doc) => ({
+    doc, id: doc.id, kind: doc.doc_kind, hash: doc.content_blake3, revision: pdfRevision(libraryId, doc),
+  }));
+  const changedLibrary = () => libraryId !== state.activeLibraryId || catalog !== state.docs ||
+    usingNativeVaultDocs !== state.usingNativeVaultDocs;
+  const changedFile = ({ doc, id, kind, hash, revision }: typeof files[number]) => doc.id !== id ||
+    !!doc.trashed_at_ms || doc.doc_kind !== kind || doc.content_blake3 !== hash || pdfRevision(libraryId, doc) !== revision;
+  const expired = () => {
+    const current = new Set(state.docs);
+    return changedLibrary() || files.some((file) => !current.has(file.doc) || changedFile(file));
+  };
+  const highlights = new Map<DocRecord, ReportHighlight[]>();
+  const progress = native && docs.length > 1 ? openStudioModal({
+    id: 'annotation-report-progress', title: 'Reading saved annotations', width: '420px',
+    render(body, modal) {
+      setHtml(body, html`<p role="status"></p><button type="button" class="aug-small-btn">Cancel</button>`);
+      body.querySelector('button')!.onclick = modal.close;
+    },
+  }) : undefined;
+  const stale = () => {
+    setToast('The library or file changed. Reopen the annotation report.');
+    return undefined;
+  };
+  try {
+    for (const file of files) {
+      if (changedLibrary() || changedFile(file)) return stale();
+      const { doc, id, hash, kind } = file;
+      let rows: NativeDocDetailPayload['annotations'] = [];
+      if (native && kind !== 'vanilla') {
+        if (progress) progress.body.querySelector('p')!.textContent = `Paper ${highlights.size + 1} of ${files.length}`;
+        const read = await desktopStep<NativeDocDetailPayload | null>('get_document_detail',
+          { docId: id, annotationsOnly: true }, 'read saved annotations for ' + doc.title, setToast);
+        if (!read.ok || (progress && !progress.root.isConnected)) return;
+        const detail = read.value, owner = detail?.document;
+        if (changedLibrary() || changedFile(file) || !detail || !owner || owner.id !== id ||
+            owner.library_id !== libraryId || owner.deleted_hlc || owner.doc_kind !== kind ||
+            owner.content_blake3 !== hash || !Array.isArray(detail.annotations)) return stale();
+        rows = detail.annotations;
+      }
+      const extra = shell.getDocExtra(doc);
+      if (extra.browserPdfId && extra.browserPdfId !== (activePdfId(doc) ?? NO_PDF)) return stale();
+      highlights.set(doc, mergeReportHighlights(libraryId, doc, extra.highlights ?? [], rows));
+    }
+    if (expired()) return stale();
+    return { highlights, native, expired };
+  } finally {
+    progress?.close();
+  }
 }
 
 export async function runGroundedSearchQa(stayOnCrossSearch = false) {

@@ -6,12 +6,14 @@ import { icon } from './icons';
 import { ensureDocExtraNormalized, formatDocBibtex, hexToRgba, QIQQA_READING_STAGES, renderToolbarButtonHtml, type DocExtraUserMeta } from './qiqqa_widgets';
 import { formatSingleAuthorShort } from './qiqqa_incite';
 import { copyTextReporting } from './copy_text';
+import type { AnnotationReportSource, ReportHighlight } from './reader_annotation_changes';
 
 // ============================================================================
 // 4. QIQQA ANNOTATION REPORT OPTIONS MODAL & VIEWER TAB
 // ============================================================================
 
 export interface AnnotationReportConfig {
+  source?: AnnotationReportSource;
   includeHighlights: boolean;
   includeBoxNotes: boolean;
   includeInks?: boolean;
@@ -31,21 +33,21 @@ export interface AnnotationReportConfig {
 export function openAnnotationReportOptionsModal(
   docs: DocRecord[],
   onGenerateReportTab: (filteredDocs: DocRecord[], cfg: AnnotationReportConfig) => void,
-  getExtra?: (d: DocRecord) => DocExtraUserMeta
+  getExtra: (d: DocRecord) => DocExtraUserMeta,
+  source: AnnotationReportSource
 ) {
   document.getElementById('qiqqa-annrep-modal')?.remove();
   const annotTagSet = new Set<string>();
   for (const d of docs) {
     for (const t of d.tags) annotTagSet.add(t);
-    if (getExtra) {
-      const ex = ensureDocExtraNormalized(getExtra(d));
-      for (const b of ex.boxAnnotations) for (const t of b.tags) annotTagSet.add(t);
-      for (const h of ex.highlights ?? []) if (!h.nativeDraft) for (const t of h.tags) annotTagSet.add(t);
-    }
+    const ex = ensureDocExtraNormalized(getExtra(d));
+    for (const b of ex.boxAnnotations) for (const t of b.tags) annotTagSet.add(t);
+    for (const h of source.highlights.get(d) ?? []) for (const t of h.tags) annotTagSet.add(t);
   }
   const allTags = Array.from(annotTagSet).sort();
 
   const cfg: AnnotationReportConfig = {
+    source,
     includeHighlights: true,
     includeBoxNotes: true,
     includeInks: true,
@@ -207,25 +209,20 @@ export function openAnnotationReportOptionsModal(
       if (cfg.onlyFavourites && !d.is_favourite) return false;
       if ((d.rating ?? 0) < cfg.minRating) return false;
       if (cfg.stageFilter && d.reading_stage !== cfg.stageFilter) return false;
-      if (getExtra && !cfg.includeAllDocs) {
-        const ex = ensureDocExtraNormalized(getExtra(d));
+      const ex = ensureDocExtraNormalized(getExtra(d));
+      const highlights = source.highlights.get(d) ?? [];
+      const matches = (tags: string[]) => !cfg.selectedTags.size || tags.some((tag) => cfg.selectedTags.has(tag));
+      const documentMatch = matches(d.tags);
+      const hasHighlights = cfg.includeHighlights && highlights.some((h) => documentMatch || matches(h.tags));
+      const hasBoxes = cfg.includeBoxNotes && ex.boxAnnotations.some((b) => matchesBox(b, cfg, documentMatch));
+      if (!cfg.includeAllDocs) {
         const hasAny =
-          ex.boxAnnotations.length > 0 ||
-          ex.highlights?.some((h) => !h.nativeDraft) ||
-          Object.values(ex.inkStrokes ?? {}).some((arr) => arr.length > 0) ||
-          Boolean(ex.comments);
+          hasBoxes || hasHighlights ||
+          (cfg.includeInks && Object.values(ex.inkStrokes ?? {}).some((arr) => arr.length > 0)) ||
+          (cfg.includeComments && Boolean(ex.comments));
         if (!hasAny) return false;
       }
-      if (cfg.selectedTags.size > 0) {
-        const docTags = new Set(d.tags);
-        if (getExtra) {
-          const ex = ensureDocExtraNormalized(getExtra(d));
-          for (const b of ex.boxAnnotations) for (const t of b.tags) docTags.add(t);
-          for (const h of ex.highlights ?? []) if (!h.nativeDraft) for (const t of h.tags) docTags.add(t);
-        }
-        if (!Array.from(cfg.selectedTags).some((t) => docTags.has(t))) return false;
-      }
-      return true;
+      return documentMatch || hasHighlights || hasBoxes;
     });
 
     closeModal();
@@ -233,6 +230,15 @@ export function openAnnotationReportOptionsModal(
   });
 
   document.body.appendChild(backdrop);
+}
+
+function matchesBox(box: DocExtraUserMeta['boxAnnotations'][number], cfg: AnnotationReportConfig, documentMatch: boolean) {
+  if (cfg.followUpAfter && (!box.followUpDate || box.followUpDate < cfg.followUpAfter)) return false;
+  return documentMatch || box.tags.some((tag) => cfg.selectedTags.has(tag));
+}
+
+function locationLabel(hl: ReportHighlight) {
+  return (hl.cfi || hl.epubSpineIndex !== undefined ? 'Chapter ' : 'Page ') + hl.page;
 }
 
 /** Preserve the displayed text as text, including literal links, markup and line breaks. */
@@ -259,9 +265,13 @@ export function renderAnnotationReportViewerTab(
   getExtra: (d: DocRecord) => DocExtraUserMeta,
   onOpenDocAtPage: (docId: string, page: number) => void,
   onExportMarkdown: (content: string, expired: () => boolean) => void,
-  onExportWord: (report: WordDocumentModelDto) => void,
+  onExportWord: (report: WordDocumentModelDto, expired: () => boolean) => void,
   onToast: (message: string) => void = () => {}
 ) {
+  if (cfg.source?.expired()) {
+    setHtml(container, html`<p role="status">The library or file changed. Generate a new annotation report.</p>`);
+    return;
+  }
   // Take a text snapshot alongside the viewer so exporting honors exactly
   // the selected papers, visibility settings, notes and page filters.
   const report: WordDocumentModelDto = { title: 'Qiqqa Annotation Report', blocks: [] };
@@ -292,7 +302,8 @@ export function renderAnnotationReportViewerTab(
               const ex = ensureDocExtraNormalized(getExtra(d));
               // Legacy margin text mirrors visual marks. Never use it to bypass a filter
               // when this paper has structured marks but none matched.
-              const notes = ex.highlights?.length || (cfg.selectedTags.size && !d.tags.some((tag) => cfg.selectedTags.has(tag)))
+              const documentMatch = !cfg.selectedTags.size || d.tags.some((tag) => cfg.selectedTags.has(tag));
+              const notes = cfg.source?.native || ex.highlights?.length || !documentMatch
                 ? [] : marginNotes[d.id] ?? [];
               const inkByPage = ex.inkStrokes ?? {};
               const inkPages = Object.keys(inkByPage)
@@ -303,18 +314,10 @@ export function renderAnnotationReportViewerTab(
                 (acc, pg) => acc + (inkByPage[pg]?.length ?? 0),
                 0
               );
-              const visualHls = (ex.highlights ?? []).filter(
-                (h) => !h.nativeDraft && (cfg.selectedTags.size === 0 || h.tags.some((t) => cfg.selectedTags.has(t)) || d.tags.some((t) => cfg.selectedTags.has(t)))
+              const visualHls = (cfg.source?.highlights.get(d) ?? []).filter(
+                (h) => documentMatch || h.tags.some((tag) => cfg.selectedTags.has(tag))
               );
-              const boxes = ex.boxAnnotations.filter((b) => {
-                if (cfg.followUpAfter && (!b.followUpDate || b.followUpDate < cfg.followUpAfter)) {
-                  return false;
-                }
-                if (cfg.selectedTags.size > 0) {
-                  return b.tags.some((t) => cfg.selectedTags.has(t)) || d.tags.some((t) => cfg.selectedTags.has(t));
-                }
-                return true;
-              });
+              const boxes = ex.boxAnnotations.filter((box) => matchesBox(box, cfg, documentMatch));
 
               report.blocks.push({ kind: 'heading', level: 1, text: d.title });
               line([d.year ?? 'n.d.', d.authors_display, d.venue].filter(Boolean).join(' · '));
@@ -335,9 +338,11 @@ export function renderAnnotationReportViewerTab(
               }
               if (cfg.includeHighlights) {
                 for (const hl of visualHls) {
-                  line([hl.semanticLabel || 'Highlight', 'Page ' + hl.page, ...hl.tags.map((t) => '#' + t)].join(' · '), true);
-                  report.blocks.push({ kind: 'quote', text: hl.text });
+                  line([hl.semanticLabel || 'Highlight', locationLabel(hl), ...hl.tags.map((t) => '#' + t)].join(' · '), true);
+                  if (hl.cfi) line(hl.cfi);
+                  if (hl.text) report.blocks.push({ kind: 'quote', text: hl.text });
                   if (hl.comment) line('Note: ' + hl.comment);
+                  if (hl.libraryComment) line('Library note: ' + hl.libraryComment);
                 }
                 if (!visualHls.length) for (const note of notes) line(note);
               }
@@ -444,11 +449,13 @@ export function renderAnnotationReportViewerTab(
                               (hl) => html`
                             <div style="padding:7px 11px;margin-bottom:6px;background:${hexToRgba(hl.color, 0.2)};border-left:5px solid ${hl.color};border-radius:3px;display:flex;justify-content:space-between;gap:10px;align-items:flex-start;">
                               <div>
-                                <div style="font-size:max(11px, calc(10.5px * var(--q-fs, 1)));font-weight:700;color:var(--q-muted);">${hl.semanticLabel || 'Highlight'}${hl.tags.length > 0 ? html` · #${hl.tags.join(' #')}` : ''}</div>
-                                <div style="font-size:12.5px;">"${hl.text}"</div>
+                                <div style="font-size:max(11px, calc(10.5px * var(--q-fs, 1)));font-weight:700;color:var(--q-muted);">${hl.semanticLabel || 'Highlight'}${hl.tags.length > 0 ? html` · #${hl.tags.join(' #')}` : ''}${hl.nativeLocator ? ' · Saved in library' : ''}</div>
+                                ${hl.cfi ? html`<small>${hl.cfi}</small>` : ''}
+                                ${hl.text ? html`<div style="font-size:12.5px;white-space:pre-wrap;overflow-wrap:anywhere;">"${hl.text}"</div>` : ''}
                                 ${hl.comment ? html`<div style="font-size:max(11px, calc(11.5px * var(--q-fs, 1)));font-style:italic;margin-top:3px;">Note: ${hl.comment}</div>` : ''}
+                                ${hl.libraryComment ? html`<div>Library note: ${hl.libraryComment}</div>` : ''}
                               </div>
-                              <button class="q-hyperlink" data-rep-open="${d.id}" data-rep-page="${hl.page}" style="flex-shrink:0;">Page ${hl.page}</button>
+                              <button class="q-hyperlink" data-rep-open="${d.id}" data-rep-page="${hl.page}" style="flex-shrink:0;">${locationLabel(hl)}</button>
                             </div>`
                             )
                             }
@@ -483,11 +490,12 @@ export function renderAnnotationReportViewerTab(
   const markdown = container.querySelector('#rep-md');
   markdown?.addEventListener('click', () => {
     if (!reportDocs.length) return onToast('Choose papers for the annotation report before exporting.');
-    onExportMarkdown(annotationMarkdown(report), () => !markdown.isConnected);
+    onExportMarkdown(annotationMarkdown(report), () => !markdown.isConnected || !!cfg.source?.expired());
   });
-  container.querySelector('#rep-word')?.addEventListener('click', () => {
+  const word = container.querySelector('#rep-word');
+  word?.addEventListener('click', () => {
     if (!reportDocs.length) return onToast('Choose papers for the annotation report before exporting.');
-    onExportWord(report);
+    onExportWord(report, () => !word.isConnected || !!cfg.source?.expired());
   });
   container.querySelectorAll<HTMLButtonElement>('[data-rep-open]').forEach((btn) =>
     btn.addEventListener('click', () =>

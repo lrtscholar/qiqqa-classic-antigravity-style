@@ -45,6 +45,7 @@ import { describeDesktopError } from './desktop_step';
 import { describeImport, importBibliographyFiles, importParsedRecords } from './library_import';
 import { openIdentifierLookupDialog } from './identifier_lookup_ui';
 import { findBrowserDuplicateClusters } from './main_library_actions';
+import { readAnnotationReportSource } from './main_doc_detail';
 import { doiUrl } from './doi_url';
 
 let ttsTimer: number | null = null;
@@ -350,14 +351,16 @@ export async function handleRunDuplicateAudit() {
   setToast(`Duplicate audit finished: ${state.duplicateClusters.length} potential pair(s)`);
 }
 
-export function handleGenerateAnnotationReport() {
-  const libraryId = state.activeLibraryId;
-  openAnnotationReportOptionsModal(state.docs, (filtered, cfg) => {
-    if (libraryId !== state.activeLibraryId) return setToast('The library changed. Open a new report.');
+export async function handleGenerateAnnotationReport(selected: DocRecord[] = state.docs) {
+  const docs = [...selected];
+  const source = await readAnnotationReportSource(docs);
+  if (!source) return;
+  openAnnotationReportOptionsModal(docs, (filtered, cfg) => {
+    if (source.expired()) return setToast('The library or file changed. Open a new report.');
     state.annReportDocs = filtered;
     state.annReportCfg = cfg;
     shell.openToolMdiTab('annreport', 'Annotation Report', 'report');
-  }, shell.getDocExtra);
+  }, shell.getDocExtra, source);
 }
 
 /** Save a frozen selection. Canceling never copies data or changes a working document. */
@@ -384,23 +387,19 @@ export async function saveAnnotationFile(content: string, format: 'md' | 'json',
   }
 }
 
-export function exportAnnotationsJson(docs: DocRecord[]) {
-  const current = new Set(state.docs);
-  if (!docs.length || docs.some((doc) => !current.has(doc))) {
-    return setToast('Choose papers in the active library before exporting annotations.');
-  }
-  const libraryId = state.activeLibraryId;
+export async function exportAnnotationsJson(selected: DocRecord[]) {
+  const docs = [...selected];
+  const source = await readAnnotationReportSource(docs);
+  if (!source || source.expired()) return;
   const rows = docs.map((doc) => {
     const extra = shell.getDocExtra(doc);
     return {
-      id: doc.id, title: doc.title, citekey: doc.citekey,
-      comments: extra.comments, highlights: (extra.highlights ?? []).filter((h) => !h.nativeDraft), boxes: extra.boxAnnotations,
-      ink: extra.inkStrokes ?? {}, notes: extra.highlights?.some((h) => h.nativeDraft) ? [] : state.marginNotes[doc.id] ?? [],
+      id: doc.id, title: doc.title, citekey: doc.citekey, tags: doc.tags,
+      comments: extra.comments, highlights: source.highlights.get(doc), boxes: extra.boxAnnotations,
+      ink: extra.inkStrokes ?? {}, notes: source.native || extra.highlights?.length ? [] : state.marginNotes[doc.id] ?? [],
     };
   });
-  const catalog = state.docs;
-  void saveAnnotationFile(JSON.stringify({ version: 1, documents: rows }, null, 2), 'json',
-    () => libraryId !== state.activeLibraryId || catalog !== state.docs);
+  await saveAnnotationFile(JSON.stringify({ version: 1, documents: rows }, null, 2), 'json', source.expired);
 }
 
 export async function handleOpenDocRefsSplit(docId: string) {
