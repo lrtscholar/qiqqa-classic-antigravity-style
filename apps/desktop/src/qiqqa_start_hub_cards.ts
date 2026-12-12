@@ -1,7 +1,6 @@
 // Home Hub card markup: one renderer per card id, sharing the per-render HubCardRenderCtx.
 import { sampleLibraryChip } from './sample_library';
 import {
-  getFocusSoundscapeState,
   loadFocusProductivityState,
   render365DayContributionHeatmapHtml,
 } from './home_library_reader_pro';
@@ -17,7 +16,6 @@ import { computeSmartReadingQueue } from './research_power_tools';
 import type { StartPageCtx, StartPageState } from './qiqqa_start';
 import { docKindLabel, renderLibraryStageChartHtml } from './qiqqa_start_format';
 import { type HomeHubCardId, type HomeHubPersistedState, RESEARCH_WISDOM_QUOTES } from './qiqqa_start_hub_state';
-import { formatPomoClock } from './qiqqa_start_format';
 import { renderCardTools, renderParkingLotBody, renderTodoSyncBar } from './home_hub_panels';
 import type { ParkedDistraction } from './focus_productivity';
 
@@ -29,8 +27,6 @@ export interface HubCardRenderCtx {
   smartQueue: ReturnType<typeof computeSmartReadingQueue>;
   visibleCards: HomeHubCardId[];
   focusProd: ReturnType<typeof loadFocusProductivityState>;
-  soundState: ReturnType<typeof getFocusSoundscapeState>;
-  pomoSecondsRemaining: number;
   pomoRunning: boolean;
   /** The parked thought just cleared, offered for undo. */
   parkUndo: ParkedDistraction | null;
@@ -42,7 +38,7 @@ function renderCardHeaderControls(hc: HubCardRenderCtx, cardId: HomeHubCardId, i
 }
 
 export function renderHomeHubCardHtml(hc: HubCardRenderCtx, cardId: HomeHubCardId, idx: number): SafeHtml {
-  const { ctx, s, hub, journalState, smartQueue, focusProd, soundState, pomoSecondsRemaining, pomoRunning } = hc;
+  const { ctx, s, hub, journalState, smartQueue, focusProd, pomoRunning } = hc;
   const span = hub.cardSpans[cardId] ?? 12;
   const gridColStyle = `grid-column: span ${span};`;
 
@@ -87,52 +83,14 @@ export function renderHomeHubCardHtml(hc: HubCardRenderCtx, cardId: HomeHubCardI
             <div class="is-771ba55">
               — <strong class="is-a3066b1">${q.author}</strong> · <em>${q.context}</em>
             </div>
-            <div class="is-c435a41">
-              <strong class="is-a3066b1">🎯 Sprint Goal:</strong>
-              <input id="sp-sprint-intention" aria-label="Focus sprint goal" value="${focusProd.sprintIntention}" placeholder="Declare your 25m/50m deep-work objective..." class="is-38faa21" />
-            </div>
           </div>
-
-          <!-- Focus Sprint / Pomodoro Timer + Offline WebAudio Soundscapes -->
+          <div data-ff-home-summary></div>
           <div class="q-focus-sprint-box">
             <div class="is-8d19d2c">
-              <span class="is-f44aaf5 q-focus-sprint-title">
-                ${icon('timer', 13)} Focus Sprint &amp; Soundscape
-              </span>
+              <span class="ff-heading">${icon('timer', 16)} Focus session</span>
               ${renderCardHeaderControls(hc, cardId, idx)}
             </div>
-            <div class="is-f06e76e">
-              <div id="sp-pomo-clock" class="is-30fc9d5">
-                ${formatPomoClock(pomoSecondsRemaining)}
-              </div>
-              <span class="is-bffffa7">${hub.focusMinutesLoggedToday}m · ${hub.focusSessionsCompleted} sprints</span>
-            </div>
-            <div class="is-066c2f0">
-              <button class="aug-small-btn primary" id="sp-pomo-toggle">${pomoRunning ? '⏸ Pause' : '▶ Start'}</button>
-              <button class="aug-small-btn" id="sp-pomo-reset" aria-label="Reset timer" title="Reset timer">↺</button>
-              ${([25, 50, 10] as const)
-                .map(
-                  (m) =>
-                    html`<button class="aug-small-btn ${hub.focusPresetMinutes === m ? 'primary' : ''}" data-pomo-min="${m}">${m}m</button>`
-                )
-                }
-            </div>
-            <div class="is-f1e6dcc">
-              ${(
-                [
-                  ['off', '🔇 Off'],
-                  ['brown_noise', '🌊 Brown'],
-                  ['library_rain', '🌧 Rain'],
-                  ['gamma_40hz', '〰 Hum'],
-                ] as const
-              )
-                .map(
-                  ([sid, lbl]) =>
-                    html`<button class="is-dadfae5 aug-small-btn ${soundState.mode === sid ? 'primary' : ''}" data-sp-sound="${sid}" title="Offline WebAudio procedural soundscape">${lbl}</button>`
-                )
-                }
-              <input type="range" id="sp-sound-vol" min="5" max="100" value="${Math.round(soundState.volume * 100)}" title="Focus Soundscape Volume" class="is-6966f93" />
-            </div>
+            <div class="ff-controls"></div>
           </div>
         </div>
       </section>
@@ -433,7 +391,7 @@ export function renderHomeHubCardHtml(hc: HubCardRenderCtx, cardId: HomeHubCardI
           </div>
         </div>
 
-        <div class="is-81aea12">
+        <div class="is-81aea12" data-ff-heat>
           ${render365DayContributionHeatmapHtml(focusProd.dailyActivityByYmd)}
         </div>
 

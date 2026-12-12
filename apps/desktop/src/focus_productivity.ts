@@ -21,7 +21,7 @@ export interface FocusProductivityPersisted {
   dailyWritingGoalWords: number;
 }
 
-const FOCUS_PROD_KEY = 'folio_focus_productivity_v10';
+export const FOCUS_PROD_KEY = 'folio_focus_productivity_v10';
 
 export type ParkedDistraction = FocusProductivityPersisted['distractionPark'][number];
 
@@ -62,6 +62,7 @@ export function loadFocusProductivityState(): FocusProductivityPersisted {
     return {
       ...def,
       ...parsed,
+      sprintIntention: typeof parsed.sprintIntention === 'string' ? parsed.sprintIntention : '',
       // Only the exact old sample is dropped; any edit makes it the user's own text.
       quickScratchpad:
         typeof parsed.quickScratchpad === 'string' && parsed.quickScratchpad !== SEEDED_SCRATCHPAD
@@ -81,13 +82,12 @@ export function loadFocusProductivityState(): FocusProductivityPersisted {
   }
 }
 
-export function saveFocusProductivityState(st: FocusProductivityPersisted) {
-  saveLocalJson(FOCUS_PROD_KEY, st, 'the focus and sprint data');
+export function saveFocusProductivityState(st: FocusProductivityPersisted): boolean {
+  return saveLocalJson(FOCUS_PROD_KEY, st, 'the focus and sprint data');
 }
 
-export function recordResearchActivityPulse(points = 1) {
+export function recordResearchActivityPulse(points = 1, today = localYmd()) {
   const st = loadFocusProductivityState();
-  const today = localYmd();
   st.dailyActivityByYmd[today] = (st.dailyActivityByYmd[today] ?? 0) + points;
   saveFocusProductivityState(st);
 }

@@ -184,7 +184,6 @@ export function loadHomeHubState(): HomeHubPersistedState {
     if (!raw) return def;
     const parsed = JSON.parse(raw) as Partial<HomeHubPersistedState>;
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('not a Start page state');
-    const sameDay = !parsed.focusDateYmd || parsed.focusDateYmd === todayYmd;
     const order = migrateCardOrder(parsed.cardOrder, DEFAULT_CARD_ORDER);
     const validField =
       parsed.homeJournalField === 'ALL_FIELDS' ||
@@ -195,13 +194,9 @@ export function loadHomeHubState(): HomeHubPersistedState {
       ...def,
       ...parsed,
       homeJournalField: validField,
-      focusDateYmd: todayYmd,
-      focusMinutesLoggedToday: sameDay
-        ? (parsed.focusMinutesLoggedToday ?? def.focusMinutesLoggedToday)
-        : 0,
-      focusSessionsCompleted: sameDay
-        ? (parsed.focusSessionsCompleted ?? def.focusSessionsCompleted)
-        : 0,
+      // Legacy fields now seed the weekly focus chart. Keep the recorded day even when
+      // someone first opens this version the morning after their last sprint.
+      focusDateYmd: parsed.focusDateYmd ?? todayYmd,
       cardOrder: order,
       hiddenCards: Array.isArray(parsed.hiddenCards)
         ? parsed.hiddenCards.filter((id) => DEFAULT_CARD_ORDER.includes(id))
