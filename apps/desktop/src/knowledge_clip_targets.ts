@@ -7,9 +7,12 @@ import { clozeifySentence } from './knowledge_actions';
 import { loadSuiteState, saveSuiteState, withKnowledgeWrite } from './knowledge_state';
 import { showSavedTransfer } from './knowledge_legacy_bridge';
 import type { VaultNote } from './knowledge_types';
+import { capturedNoteMarkdown, literaturePrefix } from './literature_source';
+import type { TextRange } from './writing_ranges';
 import { todayIsoDate, uid } from './knowledge_util';
 
 export interface ClipPaperRef {
+  libraryId?: string;
   docId: string | null;
   citekey: string;
   title: string;
@@ -35,32 +38,44 @@ function transfer<T>(stage: () => T | null, cards = false): Promise<T | null> {
  * "Clipped excerpts" heading in that paper's literature note (created if missing); clips from
  * several papers become a new excerpt-collection note in the inbox.
  */
-export function appendClipsToVault(markdown: string, papers: ClipPaperRef[], clipCount: number, libraryId?: string) {
-  return transfer(() => stageVaultClips(markdown, papers, clipCount, libraryId));
+export function appendClipsToVault(markdown: string, papers: ClipPaperRef[], clipCount: number, libraryId?: string, captured?: TextRange[]) {
+  const text = capturedNoteMarkdown(markdown, captured);
+  return transfer(() => stageVaultClips(text, papers, clipCount, libraryId));
 }
 
 function stageVaultClips(markdown: string, papers: ClipPaperRef[], clipCount: number, libraryId?: string) {
   const state = loadSuiteState();
   const now = new Date().toISOString();
   const day = todayIsoDate();
-  const single = papers.length === 1 && (papers[0].docId || papers[0].citekey) ? papers[0] : null;
+  const single = libraryId && papers.length === 1 && papers[0].docId &&
+    (!papers[0].libraryId || papers[0].libraryId === libraryId) ? papers[0] : null;
   const section = `## Clipped excerpts — ${day} (${clipCount})\n\n${markdown.trim()}\n`;
 
   if (single) {
     const existing = libraryId && single.docId && state.obsidian.notes.find((n) =>
       n.citationLibraryId === libraryId && n.citationSource === 'literature' && n.frontmatter.docId === single.docId);
     if (existing) {
-      existing.body = `${existing.body.replace(/\s+$/, '')}\n\n${section}`;
+      existing.body += '\n\n' + section;
       existing.updatedAt = now;
       state.obsidian.activeNoteId = existing.id;
       return { noteTitle: existing.title, created: false };
     }
     const shortTitle = single.title.length > 58 ? `${single.title.slice(0, 55)}...` : single.title;
+    const display = (single.title || `@${single.citekey}`).replace(/[\\[(]/g, (c) => '\\' + c);
+    const source = {
+      title: `LitNote — @${single.citekey || 'untitled'}${shortTitle ? `: ${shortTitle}` : ''}`,
+      beforeKey: `# ${display}\n\n` + (single.citekey ? '> [!note] Bibliographic Provenance\n> **Citekey**: [[@' : ''),
+      citekey: single.citekey,
+      afterKey: single.citekey ? ']]\n\n' : '',
+      tags: ['literature-note', 'clipboard'],
+      aliases: single.citekey ? [single.citekey, `@${single.citekey}`] : [],
+    };
     const note: VaultNote = {
       id: uid('litnote'),
       citationLibraryId: libraryId,
       citationSource: libraryId ? 'literature' : undefined,
-      title: `LitNote — @${single.citekey || 'untitled'}${shortTitle ? `: ${shortTitle}` : ''}`,
+      title: source.title,
+      literatureSource: source,
       folder: LIT_FOLDER,
       pinned: false,
       frontmatter: {
@@ -70,7 +85,7 @@ function stageVaultClips(markdown: string, papers: ClipPaperRef[], clipCount: nu
         citekey: single.citekey,
         ...(single.docId ? { docId: single.docId } : {}),
       },
-      body: `# ${single.title || `@${single.citekey}`}\n\n${single.citekey ? `> [!note] Bibliographic Provenance\n> **Citekey**: [[@${single.citekey}]]\n\n` : ''}## Personal Synthesis & Connections\n\n${section}`,
+      body: literaturePrefix(source) + '## Personal Synthesis & Connections\n\n' + section,
       createdAt: now,
       updatedAt: now,
     };
@@ -83,6 +98,9 @@ function stageVaultClips(markdown: string, papers: ClipPaperRef[], clipCount: nu
   const keys = papers.map((p) => p.citekey).filter(Boolean);
   const note: VaultNote = {
     id: uid('excerpts'),
+    citationLibraryId: libraryId,
+    citationSource: 'snapshot',
+    capturedPapers: papers.map((p) => ({ libraryId: p.libraryId ?? libraryId, docId: p.docId, citekey: p.citekey })),
     title: `Excerpt collection — ${day} (${clipCount} clips)`,
     folder: INBOX_FOLDER,
     pinned: false,

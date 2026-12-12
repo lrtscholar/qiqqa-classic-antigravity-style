@@ -323,7 +323,7 @@ async function propagate(events: ResearchEvent[], previous: ResearchSnapshot, li
       });
       if (ctx.getLibraryId() !== libraryId) return;
       if (!r) continue;
-      journal.push({ ts: Date.now(), summary: `@${doc.citekey}: literature note ${exists ? 'refreshed' : 'created'}`, targets: [`Obsidian · ${r.title}`] });
+      journal.push({ ts: Date.now(), summary: `@${doc.citekey}: literature note ${r.needsReview ? 'ready for source review' : exists ? 'refreshed' : 'created'}`, targets: [`Obsidian · ${r.title}`] });
     }
   }
 

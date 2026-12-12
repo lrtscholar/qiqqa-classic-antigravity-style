@@ -11,6 +11,7 @@ import { html, rawHtml, type SafeHtml } from './html_util';
 import { buildZip, readZip, xmlText, xmlUnescape } from './ooxml_zip';
 import { writingCitationGroups, writingInlineParts, writingLines } from './writing_citations';
 import { changeRange } from './writing_changes';
+import { verifiedCaptures, type TextRange } from './writing_ranges';
 
 interface Seg {
   text: string;
@@ -42,8 +43,8 @@ export interface DocxCslOutput {
 }
 
 /** Every citation cluster in a writer text, as citekey lists (same syntax as inlineSegments). */
-export function citationClustersOf(text: string): string[][] {
-  return writingCitationGroups(text).flatMap((part) => part.citations?.every((c) => c.supported)
+export function citationClustersOf(text: string, captured?: TextRange[]): string[][] {
+  return writingCitationGroups(text, captured).flatMap((part) => part.citations?.every((c) => c.supported)
     ? [part.citations.map((c) => c.key)] : []);
 }
 
@@ -55,8 +56,9 @@ function citationSeg(keys: string[], style: CitationStyleId, docs: DocRecord[], 
 }
 
 /** Turns one markdown line into formatted runs: **bold**, *italic*, $math$ and [@citations]. */
-export function inlineSegments(line: string, style: CitationStyleId, docs: DocRecord[], order: Map<string, number>, csl?: DocxCslOutput): Seg[] {
-  return writingInlineParts(line).map((piece) => {
+export function inlineSegments(line: string, style: CitationStyleId, docs: DocRecord[], order: Map<string, number>,
+  csl?: DocxCslOutput, start?: number, captured?: TextRange[]): Seg[] {
+  return writingInlineParts(line, start, captured).map((piece) => {
     const seg: Seg = piece.citations?.every((c) => c.supported)
       ? citationSeg(piece.citations.map((c) => c.key), style, docs, order, csl)
       : { text: piece.text };
@@ -170,9 +172,10 @@ export interface DocxBuildResult {
 
 /** Builds a Word .docx of the manuscript with its open comments and pending tracked changes. */
 export function buildWriterDocx(w: WriterState, docs: DocRecord[], sampleNote = '', csl?: DocxCslOutput): DocxBuildResult {
-  const { entries, order } = writerReferenceOrder(w.bodyMarkdown, docs, w.abstractText);
+  const captures = verifiedCaptures(w.bodyMarkdown, w.captured);
+  const { entries, order } = writerReferenceOrder(w.bodyMarkdown, docs, w.abstractText, captures);
   const style = w.citationStyle;
-  const seg = (line: string) => inlineSegments(line, style, docs, order, csl);
+  const seg = (line: string, start?: number) => inlineSegments(line, style, docs, order, csl, start, start === undefined ? undefined : captures);
 
   const paras: Para[] = [];
   if (sampleNote) paras.push({ kind: 'Normal', segs: [{ text: sampleNote, bold: true }] });
@@ -199,15 +202,16 @@ export function buildWriterDocx(w: WriterState, docs: DocRecord[], sampleNote = 
     const t = raw.trim();
     if (!t) continue;
     const prefix = /^(?:#{1,3}|>|[-*]) /.exec(t)?.[0] ?? '';
-    sources.push({ pi: paras.length, start: start + raw.indexOf(t) + prefix.length,
+    const at = start + raw.indexOf(t) + prefix.length;
+    sources.push({ pi: paras.length, start: at,
       raw: t.slice(prefix.length), bullet: /^[-*] /.test(t) });
     if (t.startsWith('$$') && t.endsWith('$$') && t.length > 4) paras.push({ kind: 'Equation', segs: [{ text: t.slice(2, -2).trim(), math: true, italic: true }] });
-    else if (t.startsWith('### ')) paras.push({ kind: 'Heading3', segs: seg(t.slice(4)) });
-    else if (t.startsWith('## ')) paras.push({ kind: 'Heading2', segs: seg(t.slice(3)) });
-    else if (t.startsWith('# ')) paras.push({ kind: 'Heading1', segs: seg(t.slice(2)) });
-    else if (t.startsWith('> ')) paras.push({ kind: 'Quote', segs: seg(t.slice(2)) });
-    else if (/^[-*] /.test(t)) paras.push({ kind: 'ListBullet', segs: [{ text: '•\t' }, ...seg(t.slice(2))] });
-    else paras.push({ kind: 'Normal', segs: seg(t) });
+    else if (t.startsWith('### ')) paras.push({ kind: 'Heading3', segs: seg(t.slice(4), at) });
+    else if (t.startsWith('## ')) paras.push({ kind: 'Heading2', segs: seg(t.slice(3), at) });
+    else if (t.startsWith('# ')) paras.push({ kind: 'Heading1', segs: seg(t.slice(2), at) });
+    else if (t.startsWith('> ')) paras.push({ kind: 'Quote', segs: seg(t.slice(2), at) });
+    else if (/^[-*] /.test(t)) paras.push({ kind: 'ListBullet', segs: [{ text: '•\t' }, ...seg(t.slice(2), at)] });
+    else paras.push({ kind: 'Normal', segs: seg(t, at) });
   }
   if (style === 'apa7' || style === 'amj' || style === 'chicago' || style === 'harvard') entries.sort((a, b) => a.authors.localeCompare(b.authors));
   if (csl && csl.entries.length) {
@@ -271,10 +275,10 @@ export function buildWriterDocx(w: WriterState, docs: DocRecord[], sampleNote = 
     // splitting it changes the formatting or citation, leave it unplaced.
     const src = range && sources.find((s) => s.start <= range.start && range.end <= s.start + s.raw.length);
     if (!src || !range) { unplaced++; continue; }
-    const format = (text: string) => src.code ? text : plain(seg(text));
+    const format = (text: string, at = src.start) => src.code ? text : plain(seg(text, at));
     const before = (src.bullet ? '•\t' : '') + format(src.raw.slice(0, range.start - src.start));
-    const selected = format(src.raw.slice(range.start - src.start, range.end - src.start));
-    const after = format(src.raw.slice(range.end - src.start));
+    const selected = format(src.raw.slice(range.start - src.start, range.end - src.start), range.start);
+    const after = format(src.raw.slice(range.end - src.start), range.end);
     if (texts[src.pi] !== before + selected + after) { unplaced++; continue; }
     if (tc.kind === 'delete' && tc.live) {
       const rv = attrs();

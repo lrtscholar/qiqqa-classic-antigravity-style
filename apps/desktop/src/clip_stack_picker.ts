@@ -3,7 +3,7 @@
 // Type to filter, ↑/↓ to move, Enter pastes the focused clip at the caret (and copies it),
 // Space marks clips, Ctrl+Enter pastes every marked clip at once, 1–9 paste by number.
 
-import { PASTE_FORMATS, filterClips, formatClips, type Clip, type PasteFormatId } from './clip_stack_core';
+import { PASTE_FORMATS, filterClips, formatClips, clipCaptures, type Clip, type PasteFormatId } from './clip_stack_core';
 import { renderClipList, type ClipStackCtx } from './clip_stack_list';
 import { commitClipStack, getClipStack, subscribeClipStack } from './clip_stack_store';
 import { html, setHtml } from './html_util';
@@ -48,7 +48,9 @@ export function openClipPicker(ctx: ClipStackCtx, opts: { onOpenPane: () => void
     close();
     // Copy first so the text is on the system clipboard even when no field is waiting for it.
     void ctx.copy(text, cursorAtOpen ? '' : `Copied ${plural} to the clipboard. Paste with Ctrl+V.`).then((copied) => {
-      if (cursorAtOpen && ctx.insertAtCursor(text)) {
+      const result = cursorAtOpen && ctx.insertAtCursor(text, clipCaptures(clips, s.format, text, s.separator), clips);
+      if (result === 'blocked') return;
+      if (result) {
         ctx.onToast(`Pasted ${plural} into ${cursorAtOpen}${copied ? ' (also on the clipboard)' : ''}.`);
       } else if (cursorAtOpen && copied) {
         ctx.onToast(`Copied ${plural} to the clipboard. Paste with Ctrl+V.`);

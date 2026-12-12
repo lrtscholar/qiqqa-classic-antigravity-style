@@ -1,5 +1,6 @@
 // One pass over the source, before formatting or injecting metadata. Keep absolute UTF-16
 // offsets so diagnostics, one-key repairs, renames and exports agree with the textarea.
+import { overlaps, verifiedCaptures, type TextRange } from './writing_ranges';
 export interface WritingCitation {
   key: string;
   /** Includes the @ sign. The end offset is exclusive. */
@@ -81,7 +82,7 @@ function atBoundary(raw: string, at: number): boolean {
 
 /** Tokenize one non-code line. Escaped mentions, addresses, inline code, links, and
  * formulas are never reparsed as citations, even when a renderer removes their delimiters. */
-export function writingInlineParts(raw: string, offset = 0): WritingPart[] {
+export function writingInlineParts(raw: string, offset = 0, captured?: TextRange[]): WritingPart[] {
   const parts: WritingPart[] = [];
   let cursor = 0;
   function textUntil(end: number) {
@@ -102,7 +103,7 @@ export function writingInlineParts(raw: string, offset = 0): WritingPart[] {
     } else if (g.bold || g.italic) {
       textUntil(at);
       // Emphasis has no inner asterisks, so this recursion is limited to one level.
-      const inner = writingInlineParts(g.bold || g.italic, start + (g.bold ? 2 : 1));
+      const inner = writingInlineParts(g.bold || g.italic, start + (g.bold ? 2 : 1), captured);
       for (const piece of inner) parts.push({ ...piece, bold: !!g.bold, italic: !!g.italic });
       cursor = end - offset;
       continue;
@@ -119,24 +120,27 @@ export function writingInlineParts(raw: string, offset = 0): WritingPart[] {
       part = { kind: 'citation', text: `@${key}`, start, end, citations: [citation] };
     }
     textUntil(at);
-    parts.push(part);
+    if (part.citations && captured && overlaps(captured, start, end)) {
+      parts.push({ kind: 'literal', start, end, text: raw.slice(at, end - offset) });
+    } else parts.push(part);
     cursor = end - offset;
   }
   textUntil(raw.length);
   return parts;
 }
 
-export function writingCitationGroups(markdown: string): WritingPart[] {
+export function writingCitationGroups(markdown: string, captured?: TextRange[]): WritingPart[] {
   const groups: WritingPart[] = [];
+  const protectedText = verifiedCaptures(markdown, captured);
   for (const { raw, start, code } of writingLines(markdown)) {
     if (code || !raw.includes('@')) continue;
-    for (const part of writingInlineParts(raw, start)) {
+    for (const part of writingInlineParts(raw, start, protectedText)) {
       if (part.citations) groups.push(part);
     }
   }
   return groups;
 }
 
-export function writingCitations(markdown: string): WritingCitation[] {
-  return writingCitationGroups(markdown).flatMap((part) => part.citations!);
+export function writingCitations(markdown: string, captured?: TextRange[]): WritingCitation[] {
+  return writingCitationGroups(markdown, captured).flatMap((part) => part.citations!);
 }

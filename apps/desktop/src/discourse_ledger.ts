@@ -1,6 +1,7 @@
 // Questions-Claims-Evidence (QCE) discourse and CiTO citation-intent ledger (discourse tab).
 
-import type { DocRecord } from './bridge';
+import type { DocRecord, WordBlockDto } from './bridge';
+import { isChapterSource } from './source_metadata';
 import { icon } from './icons';
 import type { DocExtraUserMeta } from './qiqqa_widgets';
 import { copyTextReporting } from './copy_text';
@@ -30,6 +31,7 @@ export const CITO_URI_BY_INTENT: Record<CitationIntentKind, string> = {
 
 export interface DiscourseEvidenceItem {
   id: string;
+  sourceLibraryId?: string;
   docId: string;
   citekey: string;
   pageOrLoc: string;
@@ -39,6 +41,7 @@ export interface DiscourseEvidenceItem {
 
 export interface DiscourseClaimItem {
   id: string;
+  sourceLibraryId?: string;
   questionText: string;
   claimText: string;
   evidence: DiscourseEvidenceItem[];
@@ -57,8 +60,9 @@ export function loadDiscourseClaims(docs: DocRecord[]): DiscourseClaimItem[] {
 }
 
 function sampleDiscourseClaims(docs: DocRecord[]): DiscourseClaimItem[] {
-  const fsrs = docs.find((d) => d.id === 'doc-fsrs') ?? docs[0];
-  const elas = docs.find((d) => d.id === 'doc-asreview') ?? docs[1] ?? docs[0];
+  const fsrs = docs.find((d) => d.id === 'doc-fsrs');
+  const elas = docs.find((d) => d.id === 'doc-asreview');
+  if (!fsrs && !elas) return [];
   return [
     {
       id: 'clm-1',
@@ -105,13 +109,42 @@ export function saveDiscourseClaims(claims: DiscourseClaimItem[]) {
   saveLocalJson(DISCOURSE_STORAGE_KEY, claims, 'the discourse claims');
 }
 
+/** Emit Word blocks while the exact source boundaries are known. Re-parsing
+ * Markdown cannot distinguish nested quotation marks or example citekeys. */
+export function discourseOutline(claims: DiscourseClaimItem[], docs: DocRecord[], libraryId: string) {
+  const citekeys = new Set<string>();
+  let allLinked = true;
+  const blocks: WordBlockDto[] = [];
+  const markdown = claims.map((claim) => {
+    const owned = claim.sourceLibraryId === libraryId;
+    if (!owned) allLinked = false;
+    const prose = (text: string) => owned ? { text } : { text, captured: [{ start: 0, text }] };
+    blocks.push({ kind: 'heading', level: 3, ...prose(claim.questionText) },
+      { kind: 'paragraph', ...prose(`Claim: ${claim.claimText}`) });
+    const lines = claim.evidence.map((item) => {
+      const content = `[${item.intent}] "${item.quote}" (${item.pageOrLoc})`;
+      const text = `${content} [@${item.citekey}]`;
+      const matching = docs.filter((doc) => doc.citekey.toLowerCase() === item.citekey.toLowerCase());
+      const linked = item.sourceLibraryId === libraryId && matching.length === 1 && matching[0].id === item.docId;
+      // Preserve an older entry's text but never bind its key to a new library.
+      blocks.push({ kind: 'bullet', text, captured: [{ start: 0, text: linked ? content : text }] });
+      if (linked) citekeys.add(item.citekey);
+      else allLinked = false;
+      return `- ${text}`;
+    });
+    return `### ${claim.questionText}\n**Claim:** ${claim.claimText}\n${lines.join('\n')}`;
+  }).join('\n\n');
+  return { markdown, citekeys: allLinked ? [...citekeys] : [], blocks };
+}
+
 export function renderDiscourseLedgerTab(
   container: HTMLElement,
   opts: {
     docs: DocRecord[];
+    libraryId: string;
     getExtra: (d: DocRecord) => DocExtraUserMeta;
     onOpenDoc: (docId: string) => void;
-    onSendOutlineToWord: (markdownOutline: string, citekeys: string[]) => void;
+    onSendOutlineToWord: (outline: ReturnType<typeof discourseOutline>) => void;
     onToast: (msg: string) => void;
   }
 ) {
@@ -204,7 +237,7 @@ export function renderDiscourseLedgerTab(
                         <div style="flex:1;">
                           <div style="display:flex;align-items:center;gap:6px;margin-bottom:3px;flex-wrap:wrap;">
                             <span style="font-size:max(11px, calc(10.5px * var(--q-fs, 1)));font-weight:700;padding:1px 6px;border-radius:999px;border:1px solid;${intentBadgeStyle(ev.intent)}">cito:${escapeHtml(ev.intent)}</span>
-                            <button class="q-hyperlink" data-dl-open="${escapeHtml(ev.docId)}" style="font-weight:700;">@${escapeHtml(ev.citekey)} (${escapeHtml(ev.pageOrLoc)})</button>
+                            <button class="q-hyperlink" data-dl-open="${escapeHtml(ev.docId)}" ${ev.sourceLibraryId === opts.libraryId && opts.docs.filter((d) => d.id === ev.docId).length === 1 ? '' : 'disabled title="Open the original library or relink this evidence"'} style="font-weight:700;">@${escapeHtml(ev.citekey)} (${escapeHtml(ev.pageOrLoc)})</button>
                           </div>
                           <div style="font-size:12px;font-style:italic;color:var(--q-text);">"${escapeHtml(ev.quote)}"</div>
                         </div>
@@ -241,11 +274,12 @@ export function renderDiscourseLedgerTab(
     `;
 
     container.querySelector('#dl-add-claim')?.addEventListener('click', () => {
-      const rq = window.prompt('Research Question (RQ):', 'RQ3: What factors govern multi-column document reading comprehension?') || '';
+      const rq = window.prompt('Research question') || '';
       if (!rq.trim()) return;
-      const clm = window.prompt('Testable Claim / Hypothesis:', 'Side-by-side reference splitting reduces context-switching latency during technical reading.') || '';
+      const clm = window.prompt('Testable claim or hypothesis') || '';
       if (!clm.trim()) return;
       claims.unshift({
+        sourceLibraryId: opts.libraryId,
         id: `clm-${Date.now()}`,
         questionText: rq.trim(),
         claimText: clm.trim(),
@@ -263,13 +297,14 @@ export function renderDiscourseLedgerTab(
       for (const d of opts.docs) {
         const ex = opts.getExtra(d);
         for (const hl of ex.highlights ?? []) {
-          if (!target.evidence.some((e) => e.quote === hl.text)) {
+          if (!target.evidence.some((e) => e.sourceLibraryId === opts.libraryId && e.docId === d.id && e.quote === hl.text)) {
             target.evidence.push({
+              sourceLibraryId: opts.libraryId,
               id: `ev-${Date.now()}-${added}`,
               docId: d.id,
               citekey: d.citekey,
-              pageOrLoc: `p.${hl.page}`,
-              quote: hl.text.slice(0, 220),
+              pageOrLoc: `${isChapterSource(d) ? 'ch.' : 'p.'} ${hl.page}`,
+              quote: hl.text,
               intent: hl.semanticLabel?.toLowerCase().includes('critique') ? 'Contrasts' : 'Supports',
             });
             added++;
@@ -316,6 +351,7 @@ export function renderDiscourseLedgerTab(
         const doc = opts.docs.find((d) => d.id === docId);
         if (!doc || !quote) return;
         clm.evidence.push({
+          sourceLibraryId: opts.libraryId,
           id: `ev-${Date.now()}`,
           docId: doc.id,
           citekey: doc.citekey,
@@ -333,19 +369,7 @@ export function renderDiscourseLedgerTab(
     );
 
     container.querySelector('#dl-send-word')?.addEventListener('click', () => {
-      const cks = new Set<string>();
-      const md = claims
-        .map((c) => {
-          const evLines = c.evidence
-            .map((e) => {
-              cks.add(e.citekey);
-              return `- [${e.intent}] "${e.quote}" (${e.pageOrLoc}) [@${e.citekey}]`;
-            })
-            .join('\n');
-          return `### ${c.questionText}\n**Claim:** ${c.claimText}\n${evLines}`;
-        })
-        .join('\n\n');
-      opts.onSendOutlineToWord(md, Array.from(cks));
+      opts.onSendOutlineToWord(discourseOutline(claims, opts.docs, opts.libraryId));
     });
 
     container.querySelector('#dl-copy-jsonld')?.addEventListener('click', () => {

@@ -146,7 +146,7 @@ export function wireObsidianVaultControls({
       litDocPicker.value = '';
       return ctx.onToast('Could not save the literature note. Choose the paper again to retry.');
     }
-    ctx.onToast(`Synced Literature Note: ${res.title}`);
+    ctx.onToast(res.needsReview ? 'Review the proposed source update. Your note was preserved.' : `Synced Literature Note: ${res.title}`);
   });
 
   // Mini-calendar controls

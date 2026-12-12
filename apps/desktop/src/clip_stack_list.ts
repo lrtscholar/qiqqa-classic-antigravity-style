@@ -16,11 +16,11 @@ import { html, safeUrl, setHtml, type SafeHtml } from './html_util';
 export interface ClipStackCtx {
   onToast(message: string): void;
   /** Opens the source paper at the clip's page. */
-  onJump(docId: string, page: number | null): void;
+  onJump(docId: string, page: number | null, libraryId?: string): void;
   /** Writes text to the system clipboard; resolves true only if the clipboard accepted it. */
   copy(text: string, success: string): Promise<boolean>;
   /** Inserts at the caret of the last text field used outside the clipboard views. */
-  insertAtCursor(text: string): boolean;
+  insertAtCursor(text: string, captured?: import('./writing_ranges').TextRange[], clips?: Clip[]): boolean | 'blocked';
   /** A short name for that field ("Notes editor"), or null when there is none. */
   cursorLabel(): string | null;
   /** Calls `cb` whenever the remembered caret field changes or is forgotten. Returns an unsubscribe. */
@@ -207,7 +207,7 @@ export function renderClipList(o: ClipListOptions): (id: string) => void {
         toggle(id, (e as MouseEvent).shiftKey);
         return;
       case 'jump':
-        if (clip.sourceDocId) o.ctx.onJump(clip.sourceDocId, clip.page);
+        if (clip.sourceDocId) o.ctx.onJump(clip.sourceDocId, clip.page, clip.sourceLibraryId);
         return;
       case 'copy':
         o.onCopyOne(clip);
@@ -324,7 +324,7 @@ export function renderClipList(o: ClipListOptions): (id: string) => void {
       case 'g':
         if (e.ctrlKey || e.metaKey || !clip.sourceDocId || !o.ctx.hasDoc(clip.sourceDocId)) return;
         e.preventDefault();
-        o.ctx.onJump(clip.sourceDocId, clip.page);
+        o.ctx.onJump(clip.sourceDocId, clip.page, clip.sourceLibraryId);
         return;
       case 'e':
       case 'F2':

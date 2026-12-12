@@ -513,7 +513,11 @@ export async function insertCitationIntoManuscriptAndWord(formatted: string, cit
   state.manuscriptBody += ` ${keyTokens}`;
   const inlineCitationText = `${formatted} ${citekeys.map((k) => `[@${k}]`).join(' ')}`;
   const copy = structuredClone(state.wordDoc);
-  insertTextIntoWordModelAtCursor(copy, inlineCitationText);
+  const docIds = citekeys.map((key) => {
+    const matches = state.docs.filter((doc) => doc.citekey.toLowerCase() === key.toLowerCase());
+    return matches.length === 1 ? matches[0].id : '';
+  });
+  insertTextIntoWordModelAtCursor(copy, inlineCitationText, citekeys, docIds);
   const [saved, copied] = await Promise.all([saveWordDocToStorage(copy), copyText(formatted)]);
   if (!saved) return;
   setToast(

@@ -1528,6 +1528,28 @@ body,
   border-bottom: 1px solid var(--border-hairline);
 }
 
+.fks-source-review {
+  padding: 6px 12px;
+  overflow: auto;
+  max-height: 45%;
+  flex: none;
+  background: var(--bg-surface-2);
+}
+
+.fks-source-review summary {
+  cursor: pointer;
+  line-height: 32px;
+}
+
+.fks-source-review textarea {
+  box-sizing: border-box;
+  width: 100%;
+  font: inherit;
+  padding: 6px;
+  color: inherit;
+  background: var(--bg-canvas);
+}
+
 .office-comparison {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr));

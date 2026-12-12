@@ -15,6 +15,7 @@ import type {
   PersistedKnowledgeSuitesState,
   VaultNote,
 } from './knowledge_types';
+import { literaturePrefix } from './literature_source';
 import { DEFAULT_ANKI_DECK, uid } from './knowledge_util';
 import { reportLocalStoreProblem } from './local_store';
 
@@ -264,6 +265,8 @@ export function vaultNoteRecords(): NoteRecord[] {
     ...(n.frontmatter.citekey && { source_citekey: n.frontmatter.citekey }),
     ...(n.citationLibraryId && { source_library_id: n.citationLibraryId }),
     ...(n.citationSource && { source_kind: n.citationSource }),
+      ...(n.literatureSource && { generated_prefix: literaturePrefix(n.literatureSource) }),
+      ...(n.capturedPapers && { captured_papers: n.capturedPapers }),
   }));
 }
 

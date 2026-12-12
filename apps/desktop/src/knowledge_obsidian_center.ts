@@ -274,6 +274,11 @@ export function renderObsidianCenterHtml({
           activeNote.frontmatter.citekey.trim() || activeNote.frontmatter.docId ? html`<span class="fks-citekey-missing" role="status">The linked paper is missing or ambiguous in this library.</span>` : ''}
       </div>
       ${obs.showRawYaml ? '' : renderNotePropsGridHtml(activeNote)}
+      ${activeNote.proposedSource ? html`<details class="fks-source-review">
+        <summary>Review source update · Your edited note was preserved</summary>
+        <p>Copy any new details you want to keep into your note. Changes here never replace your text.</p>
+        <textarea aria-label="Proposed source update" rows="5" readonly>${activeNote.proposedSource}</textarea>
+      </details>` : ''}
 
       <!-- Formatting & Slash Toolbar -->
       <div class="is-b121b66 fks-subbar">

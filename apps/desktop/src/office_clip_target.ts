@@ -4,6 +4,7 @@
 import type { DocRecord } from './bridge';
 import { changeOfficeState, previousOfficeFile, writerSnapshot } from './office_state';
 import { followUntrackedEdit } from './office_writer_track';
+import { verifiedCaptures, type TextRange } from './writing_ranges';
 
 /** Keep both manuscripts byte-for-byte. Only complete the paragraph break between them. */
 export function appendWriterMarkdown(body: string, markdown: string): string {
@@ -16,7 +17,7 @@ export function appendWriterMarkdown(body: string, markdown: string): string {
 
 export async function appendToWriterProManuscript(
   docs: DocRecord[], markdown: string, libraryId: string,
-  options: { expected?: ReturnType<typeof writerSnapshot>; isCurrent?: () => boolean } = {},
+  options: { expected?: ReturnType<typeof writerSnapshot>; isCurrent?: () => boolean; captures?: TextRange[] } = {},
 ): Promise<{ title: string; words: number }> {
   if (previousOfficeFile(libraryId)) throw new Error('Open Writer and choose the Office file for this library before appending.');
   let problem = 'Could not save the Writer manuscript. Your original text is still available.';
@@ -31,6 +32,11 @@ export async function appendToWriterProManuscript(
     }
     const next = appendWriterMarkdown(st.writer.bodyMarkdown, markdown);
     followUntrackedEdit(st.writer.trackedChanges, st.writer.bodyMarkdown, next);
+    if (options.captures?.length) {
+      const at = next.length - markdown.length;
+      st.writer.captured = [...verifiedCaptures(st.writer.bodyMarkdown, st.writer.captured),
+        ...verifiedCaptures(markdown, options.captures).map((span) => ({ ...span, start: span.start + at }))];
+    }
     st.writer.bodyMarkdown = next;
     st.activeSubSuite = 'writer';
     return { title: st.writer.title, words: markdown.trim().split(/\s+/).filter(Boolean).length };

@@ -2,6 +2,8 @@
 
 import { saveWordDocToStorage, setToast, state } from './app_state';
 import { isTauriRuntime } from './bridge';
+import { reformatWordReferences } from './word_citations';
+import { literalMask } from './writing_ranges';
 import { openBrowserCatalog } from './browser_library';
 import { chordLabel } from './ui_customization';
 import { shell } from './app_shell';
@@ -16,7 +18,7 @@ import {
 
 export function renderQiqqaInCiteTab(container: HTMLElement) {
   const wordPlainText = state.wordDoc.blocks
-    .map((b) => ('text' in b ? b.text : b.rows.flat().join(' ')))
+    .map((b) => (b.kind === 'table' || b.kind === 'quote' ? '' : literalMask(b.text, b.captured)))
     .join('\n');
   renderQiqqaInCiteView(container, {
     iState: state.inCiteState,
@@ -55,57 +57,19 @@ export function renderQiqqaInCiteTab(container: HTMLElement) {
       const copy = structuredClone(state.wordDoc);
       copy.blocks.push({ kind: 'heading', level: 2, text: 'References' });
       for (const line of bibLines) {
-        copy.blocks.push({ kind: 'paragraph', text: line });
+        copy.blocks.push({ kind: 'paragraph', text: line, captured: [{ start: 0, text: line }] });
       }
       if (!await saveWordDocToStorage(copy)) return;
       shell.openToolMdiTab('word', undefined, 'word', 'top-right');
       setToast(`Appended ${bibLines.length} formatted CSL references into built-in Word (.docx).`);
     },
     onReformatManuscript: async () => {
-      // Qiqqa Manual Ch. 9 "Wave the Magic Wand": format {CiteKey} placeholders while keeping [@CiteKey] tokens intact for re-styling!
-      let replacedCount = 0;
-      const citedDocIndices = new Set<number>();
       const copy = structuredClone(state.wordDoc);
-      for (const blk of copy.blocks) {
-        if ('text' in blk) {
-          blk.text = blk.text.replace(/\{@?([a-zA-Z0-9_:-]+)\}/g, (full, key) => {
-            const docIdx = state.docs.findIndex(
-              (d) => d.citekey.toLowerCase() === String(key).toLowerCase()
-            );
-            if (docIdx < 0) return full;
-            replacedCount += 1;
-            citedDocIndices.add(docIdx);
-            const d = state.docs[docIdx];
-            const formatted =
-              state.cslStyle === 'ieee' || state.cslStyle === 'nature'
-                ? `[${docIdx + 1}]`
-                : `(${(d.authors_display.split(/[,;]/)[0] || d.citekey).trim()}, ${d.year ?? 'n.d.'})`;
-            return `${formatted} [@${d.citekey}]`;
-          });
-          // Also re-style any previously inserted `(Author, Year) [@citekey]` or `[1] [@citekey]` clusters!
-          blk.text = blk.text.replace(
-            /(?:\([^)\n]+\)|\[[0-9,\s–-]+\])\s*\[@([a-zA-Z0-9_:-]+)\]/g,
-            (full, key) => {
-              const docIdx = state.docs.findIndex(
-                (d) => d.citekey.toLowerCase() === String(key).toLowerCase()
-              );
-              if (docIdx < 0) return full;
-              citedDocIndices.add(docIdx);
-              const d = state.docs[docIdx];
-              const formatted =
-                state.cslStyle === 'ieee' || state.cslStyle === 'nature'
-                  ? `[${docIdx + 1}]`
-                  : `(${(d.authors_display.split(/[,;]/)[0] || d.citekey).trim()}, ${d.year ?? 'n.d.'})`;
-              return `${formatted} [@${d.citekey}]`;
-            }
-          );
-        }
-      }
+      const count = reformatWordReferences(copy, state.docs, state.cslStyle);
+      if (!count) return setToast('No changes. Use {CiteKey} placeholders or insert citations with InCite to reformat them.');
       if (!await saveWordDocToStorage(copy)) return;
       void refreshRustCslBibliography();
-      setToast(
-        `Waved the Magic Wand (${state.cslStyle.toUpperCase()} CSL 1.0.2)${replacedCount > 0 ? ` — formatted ${replacedCount} {CiteKey} placeholder(s)` : ` — updated ${citedDocIndices.size} in-text citation(s)`}!`
-      );
+      setToast(`Updated ${count} Quick Word citation${count === 1 ? '' : 's'}.`);
       shell.renderWorkspace();
     },
     onFormatExternalDocx: () => void shell.handleFormatExternalDocx(),
