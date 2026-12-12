@@ -3,8 +3,9 @@
 // Type to filter, ↑/↓ to move, Enter pastes the focused clip at the caret (and copies it),
 // Space marks clips, Ctrl+Enter pastes every marked clip at once, 1–9 paste by number.
 
-import { PASTE_FORMATS, filterClips, formatClips, type Clip, type PasteFormatId } from './clip_stack_core';
+import { PASTE_FORMATS, filterClips, type Clip, type PasteFormatId } from './clip_stack_core';
 import { renderClipList, type ClipStackCtx } from './clip_stack_list';
+import { stackOutput } from './clip_stack_output';
 import { commitClipStack, getClipStack, latestClipStack, subscribeClipStack } from './clip_stack_store';
 import { html, setHtml } from './html_util';
 
@@ -44,14 +45,15 @@ export function openClipPicker(ctx: ClipStackCtx, opts: { onOpenPane: () => void
   const paste = (clips: Clip[]) => {
     if (clips.length === 0) return;
     const s = getClipStack();
-    const text = formatClips(clips, s.format, s.separator);
+    const output = stackOutput(clips, s);
+    const { text } = output;
     const plural = `${clips.length} clip${clips.length === 1 ? '' : 's'}`;
     close();
     // Check the receiving field while it is still the intended one. A
     // refused insertion keeps the clip in the stack without copying it.
     const inserted = cursorAtOpen && ctx.insertAtCursor(text, clips, s.format);
     if (inserted === 'refused') return;
-    void ctx.copy(text, cursorAtOpen ? '' : `Copied ${plural} to the clipboard. Paste with Ctrl+V.`).then((copied) => {
+    void ctx.copy(output, cursorAtOpen ? '' : `Copied ${plural} to the clipboard. Paste with Ctrl+V.`).then((copied) => {
       if (inserted) {
         ctx.onToast(`Pasted ${plural} into ${cursorAtOpen}${copied ? ' (also on the clipboard)' : ''}.`);
       } else if (cursorAtOpen && copied) {

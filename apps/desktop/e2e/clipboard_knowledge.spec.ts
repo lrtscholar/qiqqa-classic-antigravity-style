@@ -450,7 +450,7 @@ async function pasteHead(page: Page, selector: string, cancel?: 'paste' | 'befor
   }, cancel);
 }
 
-test('Stack transfer: a refused FIFO paste or drop keeps an ordinary note private after reload', async ({ page, pageErrors }) => {
+for (const changed of [false, true]) test(`Stack transfer: a refused FIFO paste or drop keeps an ordinary note private after reload (format change ${changed})`, async ({ page, pageErrors }) => {
   await boot(page);
   await runPaletteAction(page, 'Open Markdown Research Notes');
   await page.locator('#obs-empty-new').click();
@@ -459,8 +459,11 @@ test('Stack transfer: a refused FIFO paste or drop keeps an ordinary note privat
   await prepareTransfer(page, 'obsidian');
   await page.locator('#cs-queue').click();
   await expect.poll(() => fakeClipboard(page)).toContain('Foreign Smith excerpt');
+  const copied = await fakeClipboard(page);
+  if (changed) await page.locator('#cs-format').selectOption('bulleted');
   await note.press('Control+End');
   await pasteHead(page, '#obs-md-textarea');
+  expect(await fakeClipboard(page)).toBe(copied);
   await expect(page.locator('#status-toast')).toContainText('Clipboard Stack → Obsidian note');
   await expect(note).toHaveValue('Private commentary');
   await page.locator('.cs-grip').first().dragTo(note);
@@ -475,7 +478,7 @@ test('Stack transfer: a refused FIFO paste or drop keeps an ordinary note privat
   expect(pageErrors).toEqual([]);
 });
 
-test('Stack transfer: canceled FIFO paste holds the head and successful Writer edits preserve ownership after reload', async ({ page, pageErrors }) => {
+for (const changed of [false, true]) test(`Stack transfer: canceled FIFO paste and Writer ownership after reload (format change ${changed})`, async ({ page, pageErrors }) => {
   await boot(page);
   await runPaletteAction(page, 'Writer Pro');
   const body = page.locator('#aos-w-body-ta');
@@ -483,6 +486,8 @@ test('Stack transfer: canceled FIFO paste holds the head and successful Writer e
   await prepareTransfer(page, 'bulleted');
   await page.locator('#cs-queue').click();
   await expect.poll(() => fakeClipboard(page)).toContain('Foreign Smith excerpt');
+  const copied = await fakeClipboard(page);
+  if (changed) await page.locator('#cs-format').selectOption('plain');
   await body.press('Control+End');
   for (const cancel of ['paste', 'beforeinput'] as const) {
     await pasteHead(page, '#aos-w-body-ta', cancel);
@@ -490,8 +495,9 @@ test('Stack transfer: canceled FIFO paste holds the head and successful Writer e
     expect((await stack(page)).queue.index).toBe(0);
   }
   await pasteHead(page, '#aos-w-body-ta');
-  await expect(body).toHaveValue(/My draft.*Foreign Smith excerpt/);
+  await expect(body).toHaveValue('My draft. ' + copied);
   await expect.poll(() => fakeClipboard(page)).toContain('Local Ye excerpt');
+  if (changed) expect(await fakeClipboard(page)).toBe('Local Ye excerpt');
   const writer = () => page.evaluate(() => JSON.parse(localStorage.getItem('folio_office_stats_lab_v1')!).writer);
   await expect.poll(async () => (await writer()).passages?.length).toBe(1);
   await page.reload();
@@ -501,6 +507,7 @@ test('Stack transfer: canceled FIFO paste holds the head and successful Writer e
   await expect(body).toHaveValue(/Foreign Smith excerpt/);
   expect((await stack(page)).queue.index).toBe(1);
   await select(page, 'Foreign Smith excerpt', 'Local Ye excerpt');
+  if (changed) await page.locator('#cs-format').selectOption('bulleted');
   await page.locator('.cs-grip').first().dragTo(body);
   await expect(body).toHaveValue(/Local Ye excerpt/);
   await expect.poll(async () => (await writer()).passages?.length).toBe(3);
@@ -526,6 +533,43 @@ test('Stack transfer: real mixed canvas drag exposes only the scoped local paper
   await runPaletteAction(page, 'Open Markdown Research Notes');
   await expect(page.locator('[aria-label="Open the source paper"]')).toHaveCount(1);
   await expect(page.locator('[data-cnode-id="' + nodes[0].id + '"] [data-fks-open-doc]')).toHaveCount(0);
+  expect(pageErrors).toEqual([]);
+});
+
+test('Stack transfer: stopped FIFO and manually copied clips keep their original scope without stepping a queue', async ({ page, pageErrors }) => {
+  await boot(page);
+  await runPaletteAction(page, 'Open Markdown Research Notes');
+  await page.locator('#obs-empty-new').click();
+  const note = page.locator('#obs-md-textarea');
+  await note.fill('Private text.');
+  await prepareTransfer(page, 'obsidian');
+  await page.locator('#cs-queue').click();
+  await expect.poll(() => fakeClipboard(page)).toContain('Foreign Smith excerpt');
+  await page.locator('#cs-q-stop').click();
+  await expect.poll(async () => (await stack(page)).queue).toBeNull();
+  await page.locator('#cs-format').selectOption('plain');
+  await note.press('Control+End');
+  await pasteHead(page, '#obs-md-textarea');
+  await expect(page.locator('#status-toast')).toContainText('Clipboard Stack → Obsidian note');
+  await expect(note).toHaveValue('Private text.');
+  expect((await stack(page)).queue).toBeNull();
+
+  await page.locator('#cs-format').selectOption('obsidian');
+  await page.locator('#cs-queue').click();
+  await expect.poll(async () => (await stack(page)).queue?.index).toBe(0);
+  await select(page, 'Foreign Smith excerpt');
+  await page.locator('#cs-to-system').click();
+  await expect(page.locator('#status-toast')).toContainText('Copied 1 clip');
+  await note.press('Control+End');
+  await pasteHead(page, '#obs-md-textarea');
+  await expect(page.locator('#status-toast')).toContainText('Clipboard Stack → Obsidian note');
+  await expect(note).toHaveValue('Private text.');
+  await expect.poll(async () => (await notes(page))[0].body).toBe(await note.inputValue());
+  expect((await stack(page)).queue.index).toBe(0);
+  await installLocalNotesRequest(page);
+  await page.reload();
+  await expect(page.locator('.qiqqa-statusbar')).toBeVisible();
+  expect(await linkedNotes(page)).toEqual([]);
   expect(pageErrors).toEqual([]);
 });
 
