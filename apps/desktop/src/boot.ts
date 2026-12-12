@@ -21,6 +21,7 @@ import './styles/research_studio.css';
 import './styles/research_dashboard.css';
 import './styles/research_guide.css';
 import './styles/research_charts.css';
+import './styles/research_timeline.css';
 import './styles/research_topics.css';
 import './styles/research_brief.css';
 import './styles/research_workshop.css';

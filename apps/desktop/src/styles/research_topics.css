@@ -78,8 +78,12 @@
   box-shadow: 0 0 0 6px var(--rs-surface), 0 0 0 7px var(--rs-line), 0 5px 14px #0f1e2a24;
 }
 .rs-orbit-centre strong { font-size: var(--rs-lead); }
-.rs-orbit .rs-satellite { font-size: var(--rs-type); min-width: min(108px, 90%); }
-.rs-satellite > strong, .rs-orbit-centre > strong { max-width: 100%; text-wrap: balance; overflow-wrap: anywhere; }
+.rs-orbit .rs-satellite { font-size: var(--rs-type); min-width: min(108px, 90%); padding-inline: 7px; }
+/* A tag can be a single hyphenated word. Keep it on one line as type
+   scales, with the full accessible name, tooltip and table label intact. */
+.rs-satellite > strong, .rs-orbit-centre > strong {
+  max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
 .rs-satellite > span {
   display: grid; place-items: center; border-radius: 40px;
   min-height: 28px; min-width: 28px; padding-inline: 6px;

@@ -7,14 +7,14 @@ import { html, setHtml, type SafeHtml } from './html_util';
 import { icon } from './icons';
 import { isSampleDoc } from './sample_library';
 import type { AtlasFilter } from './research_atlas_core';
-import { activeProject, researchLibrary, sourceLocator } from './research_project';
+import { verifiedProject, sourceLocator } from './research_project';
 import type { Evidence, Idea, ProjectPatch, ResearchLayout, ResearchProject, ResearchSection, Source } from './research_project';
 
 export type ResearchTool = 'library' | 'matrix' | 'discourse' | 'discovery' | 'journals' | 'review' | 'copilot'
   | 'commands' | 'quick' | 'brainstorm' | 'notes' | 'anki' | 'writer' | 'themes' | 'submission' | 'clips';
 
 /** A one-shot destination within a section. Ordinary navigation retains the last view. */
-export type StudioStart = 'unchecked' | 'unassigned' | 'export' | 'decision' | 'missing' | 'choose';
+export type StudioStart = 'unchecked' | 'unassigned' | 'export' | 'decision' | 'missing' | 'choose' | 'timeline';
 
 /** A draft-only save can update the timestamp without refreshing the question,
  * evidence or brief on screen. Compare exactly what this action was based on. */
@@ -30,8 +30,8 @@ export function canFollowStep(studio: Studio, shown: ResearchProject, restore: s
       : 'The library changed. Reopen Research Studio to continue.');
     return false;
   }
-  const live = activeProject(researchLibrary(options.libraryId));
-  if (live.id === shown.id && live.updatedAt === shown.updatedAt && JSON.stringify(live) === JSON.stringify(shown)) return true;
+  const live = verifiedProject(options.libraryId, shown);
+  if (live && live.id === shown.id && live.updatedAt === shown.updatedAt && JSON.stringify(live) === JSON.stringify(shown)) return true;
   options.onToast('The project changed. Review the latest steps before continuing.');
   studio.refresh(restore);
   return false;

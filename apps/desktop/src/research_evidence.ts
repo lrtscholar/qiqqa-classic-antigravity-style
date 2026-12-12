@@ -9,6 +9,7 @@ import { downloadBlobFile } from './home_pro_util';
 import { groupEvidence, sourceLocator, STANCES, uniqueSourceCount, verbatimText, type Evidence, type ResearchProject } from './research_project';
 import { clipText, emptyPanel, formError, paperTitle, plural, sourceLink, type Studio } from './research_shared';
 import { mountClaimMap, selectMapClaim } from './research_map';
+import { mountTimeline } from './research_timeline';
 import { safeSpreadsheetText } from './research_map_core';
 import { recallAnswer, recallQuestion } from './research_recall';
 import type { DocRecord } from './bridge';
@@ -144,6 +145,12 @@ function bindEntry(el: HTMLElement, entry: Evidence, studio: Studio): void {
   });
 }
 
+function downloadRows(rows: string[][], filename: string) {
+  const csv = rows.map((row) => row.map((v) => `"${v.replaceAll('"', '""')}"`).join(',')).join('\r\n');
+  downloadBlobFile(filename, `\uFEFF${csv}`, 'text/csv;charset=utf-8');
+}
+
+let timelineProject: string | undefined;
 let mappedProject: string | undefined;
 type ListStart = 'unchecked' | 'unassigned';
 // Keep the exact scope across saves, removals and peer refreshes. A narrower
@@ -152,20 +159,23 @@ let guidedList: { key: string; filter: string; query: string; source: string; ti
 
 export function openClaimMap(studio: Studio, claim?: string) {
   guidedList = undefined;
+  timelineProject = undefined;
   mappedProject = JSON.stringify([studio.options.libraryId, studio.project.id]);
   selectMapClaim(studio, claim);
   studio.navigate('evidence');
 }
-export function mountEvidence(host: HTMLElement, studio: Studio, initialId?: string, start?: ListStart): void {
+export function mountEvidence(host: HTMLElement, studio: Studio, initialId?: string, start?: ListStart | 'timeline'): void {
   const { project, byId, options } = studio;
   const entries = project.evidence;
   const counts = groupEvidence(entries);
   const key = JSON.stringify([options.libraryId, project.id]);
   if (initialId || start || guidedList?.key !== key || !entries.length) guidedList = undefined;
-  if (start && entries.length) {
-    mappedProject = undefined;
+  if (initialId || start || !entries.length) mappedProject = timelineProject = undefined;
+  if (start === 'timeline' && entries.length) timelineProject = key;
+  else if (start && start !== 'timeline' && entries.length) {
     guidedList = { key, filter: start, query: '', source: '', title: '' };
   }
+  const time = !!entries.length && timelineProject === key;
   const map = !!entries.length && !initialId && mappedProject === key;
   const sources = Array.from(new Set(entries.map((e) => e.docId)));
   const priorSource = guidedList?.source || initialId;
@@ -187,14 +197,15 @@ export function mountEvidence(host: HTMLElement, studio: Studio, initialId?: str
         <p class="rs-muted">${plural([...counts.keys()].filter(Boolean).length, 'claim')} · ${plural(sources.length, 'source')}</p></div>
       <div class="rs-actions">
         ${entries.length > 0 && html`<div class="rs-view-pick" role="group" aria-label="Evidence view">
-          <button class="rs-button" data-view="list" aria-pressed="${String(!map)}">${icon('quote', 15)} Entries</button>
+          <button class="rs-button" data-view="list" aria-pressed="${String(!map && !time)}">${icon('quote', 15)} Entries</button>
           <button class="rs-button" data-view="map" aria-pressed="${String(map)}">${icon('chart', 15)} Claim map</button>
+          <button class="rs-button" data-view="timeline" aria-pressed="${String(time)}">${icon('calendar', 15)} Timeline</button>
         </div>`}
         <button class="rs-button" data-clip-import>${icon('copy', 15)} From clips</button>
         <button class="rs-button is-primary" data-add-evidence>${icon('plus', 16)} Add evidence</button>
       </div>
     </div>
-    ${map ? html`<div data-claim-map></div>` : entries.length ? html`<div class="rs-filter-row" role="group" aria-label="Evidence filters">
+    ${time ? html`<div data-timeline></div>` : map ? html`<div data-claim-map></div>` : entries.length ? html`<div class="rs-filter-row" role="group" aria-label="Evidence filters">
       ${filters.map(([value, label, count]) => html`<button class="rs-filter" data-filter="${value}" aria-pressed="${String(value === filter)}">${label} <span>${count}</span></button>`)}
     </div>
     <div class="rs-evidence-tools">
@@ -219,12 +230,22 @@ export function mountEvidence(host: HTMLElement, studio: Studio, initialId?: str
   if (!entries.length) return;
   const show = (view: string) => {
     guidedList = undefined;
+    timelineProject = view === 'timeline' ? key : undefined;
     mappedProject = view === 'map' ? key : undefined;
     mountEvidence(host, studio);
     host.querySelector<HTMLButtonElement>('[data-view][aria-pressed=true]')?.focus({ preventScroll: true });
   };
   host.querySelectorAll<HTMLButtonElement>('[data-view]').forEach((button) =>
     button.addEventListener('click', () => show(button.dataset.view!)));
+  if (time) {
+    mountTimeline(host.querySelector<HTMLElement>('[data-timeline]')!, studio, {
+      card: (entry) => evidenceCard(entry, studio), bind: (node, entry) => bindEntry(node, entry, studio),
+      rows: (items) => evidenceRows(items, byId),
+      note: (items) => evidenceNote(project, items, byId, options.libraryId),
+      csv: (rows) => downloadRows(rows, 'research-timeline.csv'),
+    });
+    return;
+  }
   if (map) {
     mountClaimMap(host.querySelector<HTMLElement>('[data-claim-map]')!, studio, {
       card: (entry) => evidenceCard(entry, studio), bind: (node, entry) => bindEntry(node, entry, studio),
@@ -306,8 +327,7 @@ export function mountEvidence(host: HTMLElement, studio: Studio, initialId?: str
   host.querySelector('[data-to-calc]')!.addEventListener('click', () =>
     options.onTable(`${project.title} evidence`, evidenceRows(filtered, byId)));
   host.querySelector('[data-csv]')!.addEventListener('click', () => {
-    const csv = evidenceRows(filtered, byId).map((row) => row.map((v) => `"${v.replaceAll('"', '""')}"`).join(',')).join('\r\n');
-    downloadBlobFile('research-evidence.csv', `\uFEFF${csv}`, 'text/csv;charset=utf-8');
+    downloadRows(evidenceRows(filtered, byId), 'research-evidence.csv');
   });
   render();
 }
