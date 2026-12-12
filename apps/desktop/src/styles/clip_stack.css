@@ -102,6 +102,12 @@
   border-radius: 6px;
   background: var(--q-light);
 }
+.cs-recovery {
+  max-inline-size: 100%;
+  max-block-size: 9rem;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
 .cs-body {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(260px, 340px);

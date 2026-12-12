@@ -15,6 +15,7 @@ import {
   clipTypeFromEvent,
   FOLIO_CLIP_EVENT,
   MAX_CLIPS,
+  imageOrNull,
   type Clip,
   type ClipContentType,
   type ClipInput,
@@ -23,7 +24,7 @@ import {
 import type { ClipStackCtx, ClipTarget } from './clip_stack_list';
 import { openClipPicker } from './clip_stack_picker';
 import { nativeSaveWarning } from './native_close';
-import { captureClip, commitClipStack, getClipStack, pendingClipWork, subscribeClipStack } from './clip_stack_store';
+import { captureClip, commitClipStack, getClipStack, latestClipStack, clipClosePending, subscribeClipStack, unsavedClips } from './clip_stack_store';
 import { copyQueueHead, renderClipStackPane } from './clip_stack_view';
 import { copyText, onTextCopied } from './copy_text';
 import { openStudioModal } from './ui_modal';
@@ -196,7 +197,7 @@ function collectionText(): string {
   return formatClips(collectionClips(s), s.format, s.separator);
 }
 
-// A queued copy has a per-tab recovery copy while the shared writer runs.
+// A queued copy is saved on this device before its shared stack write.
 type RecordResult = 'queued' | 'unsaved' | 'full' | 'empty';
 
 function record(input: ClipInput, via: 'copy' | 'explicit' | 'event', at = Date.now()): RecordResult {
@@ -216,7 +217,7 @@ function record(input: ClipInput, via: 'copy' | 'explicit' | 'event', at = Date.
     return 'unsaved';
   }
   void res.saved.then((ok) => {
-    if (!ok) setToast('Clip could not be saved. Open Clipboard Stack to retry or copy the passage before closing.');
+    if (!ok) setToast('The passage is saved for recovery on this device. Open Clipboard Stack to retry adding it.');
   });
   const s = getClipStack();
   const total = s.collectionMode ? collectionClips(s).length : s.clips.length;
@@ -238,7 +239,7 @@ function onCopyEvent(e: ClipboardEvent): void {
   const anchorEl = anchor instanceof Element ? anchor : anchor?.parentElement ?? null;
   // Copies made inside the Clipboard Stack itself are not recorded again.
   if (field ? isClipUi(field) : isClipUi(anchorEl ?? target)) return;
-  const s = getClipStack();
+  const s = latestClipStack();
   if (!s.captureAll && !s.collectionMode) return;
   const sel = selectedTextNow();
   const fromData = e.clipboardData?.getData('text/plain') ?? '';
@@ -254,7 +255,7 @@ function onCopyEvent(e: ClipboardEvent): void {
 
 function onProgrammaticCopy(text: string): void {
   if (internalCopy) return;
-  const s = getClipStack();
+  const s = latestClipStack();
   if (!s.captureAll && !s.collectionMode) return;
   const ctx = contextAt(document.activeElement);
   if (looksLikeCitation(text)) ctx.contentType = 'citation';
@@ -271,6 +272,10 @@ function onClipEvent(e: Event): void {
   const d = (e as CustomEvent<ReaderClipDetail>).detail;
   if (!d || typeof d !== 'object') return;
   const type = clipTypeFromEvent(d.contentType);
+  if (d.imageDataUrl && !imageOrNull(d.imageDataUrl)) {
+    setToast('Clipboard Stack could not keep this image. Use a smaller PNG, JPEG or WebP crop.');
+    return;
+  }
   const docId = str(d.sourceDocId) ?? null;
   const owner = str(d.sourceLibraryId);
   const prov = owner && owner !== state.activeLibraryId ? { sourceLibraryId: owner } : docProvenance(docId);
@@ -284,7 +289,7 @@ function onClipEvent(e: Event): void {
   }
   const pageEnd = typeof d.pageEnd === 'number' && Number.isFinite(d.pageEnd) && page != null && d.pageEnd > page ? d.pageEnd : null;
   if (!text.trim() && type === 'image') text = `Snapshot${str(d.citekey) ? ` from @${str(d.citekey)}` : ''}${page != null ? `, p. ${page}` : ''}`;
-  // Leave the sender's fallback enabled if the tab cannot even stage the passage.
+  // Do not cancel the sender fallback unless the full clip is durably saved.
   const accepted = 'queued' === record(
     {
       ...prov,
@@ -299,7 +304,7 @@ function onClipEvent(e: Event): void {
       highlightColor: str(d.highlightColor) ?? null,
       imageDataUrl: str(d.imageDataUrl) ?? null,
       origin: str(d.origin) ?? 'Reader',
-      note: str(d.note)?.slice(0, 2000),
+      note: str(d.note),
     },
     'event',
     clipTimeFromEvent(d.createdAt, Date.now())
@@ -529,9 +534,16 @@ let installed = false;
 export function installClipStackCapture(): void {
   if (installed) return;
   installed = true;
-  const protect = nativeSaveWarning('Wait for the clipboard save or review your unsaved clips in Clipboard Stack before closing.', pendingClipWork);
-  subscribeClipStack(protect);
-  protect();
+  const protect = nativeSaveWarning('Wait for the clipboard save or review your unsaved clips in Clipboard Stack before closing.', clipClosePending);
+  let showedPending = false;
+  const checkRecovery = () => {
+    protect();
+    const waiting = unsavedClips().length;
+    if (waiting && !showedPending) setToast('Open Clipboard Stack (Ctrl+Alt+V) to review a pending clip.');
+    showedPending = waiting > 0;
+  };
+  subscribeClipStack(checkRecovery);
+  checkRecovery();
   document.addEventListener('copy', onCopyEvent);
   document.addEventListener('paste', onPasteEvent);
   window.addEventListener(FOLIO_CLIP_EVENT, onClipEvent);

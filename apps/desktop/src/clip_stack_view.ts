@@ -34,6 +34,7 @@ import { TYPE_BADGE, renderClipList, type ClipStackCtx } from './clip_stack_list
 import { canUndoClipStack, commitClipStack, discardUnsavedClip, getClipStack, latestClipStack,
   retryUnsavedClip, subscribeClipStack, undoClipStack, unsavedClips } from './clip_stack_store';
 import { html, setHtml } from './html_util';
+import { openStudioModal } from './ui_modal';
 import { newId } from './new_id';
 import { nativeSaveWarning } from './native_close';
 
@@ -151,7 +152,7 @@ export function renderClipStackPane(container: HTMLElement, ctx: ClipStackCtx): 
           </div>
         </header>
         ${unsavedClips().map((clip) => html`<div class="cs-queue" role="alert">
-          <div>Unsaved clip <span class="cs-text">${clip.text}</span>${clip.note ? html`<div>${clip.note}</div>` : ''}</div>
+          <div class="cs-recovery"><b>Pending clip</b> <span class="cs-text">${clip.text}</span>${clip.note ? html`<div>${clip.note}</div>` : ''}</div>
           <button class="aug-small-btn" data-cs-retry="${clip.id}">Retry save</button>
           <button class="aug-small-btn" data-cs-discard="${clip.id}">Discard unsaved clip</button>
         </div>`)}
@@ -300,7 +301,24 @@ export function renderClipStackPane(container: HTMLElement, ctx: ClipStackCtx): 
       };
     }
     for (const button of root.querySelectorAll<HTMLButtonElement>('[data-cs-discard]')) {
-      button.onclick = () => discardUnsavedClip(button.dataset.csDiscard!);
+      button.onclick = () => {
+        const id = button.dataset.csDiscard!;
+        openStudioModal({
+          id: 'cs-forget-recovery', title: 'Discard this unsaved clip?', width: '420px',
+          render: (body, handle) => {
+            setHtml(body, html`
+              <p>This removes the recovery copy from this device, including other windows. You cannot undo this.</p>
+              <button type="button" class="aug-small-btn" data-cs-keep>Keep clip</button>
+              <button type="button" class="aug-small-btn" data-cs-forget>Discard clip</button>`);
+            body.querySelector('[data-cs-keep]')!.addEventListener('click', handle.close);
+            body.querySelector('[data-cs-forget]')!.addEventListener('click', () => {
+              handle.close();
+              discardUnsavedClip(id);
+              root.querySelector<HTMLElement>('[data-cs-retry], #cs-collection')?.focus();
+            });
+          },
+        });
+      };
     }
     if (focusKey) {
       const byId = root.querySelector<HTMLElement>(`#${CSS.escape(focusKey)}`);
