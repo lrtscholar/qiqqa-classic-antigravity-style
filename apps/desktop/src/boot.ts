@@ -31,6 +31,7 @@ import './styles/research_papers.css';
 import './styles/research_writing.css';
 import './styles/word_workspace.css';
 import './styles/looseleaf_paper.css';
+import './styles/looseleaf_shell.css';
 import { reportLocalStoreProblem } from './local_store';
 import { hydrateSuitesFromNativeVault, installSuiteAutosave } from './studio_vault';
 

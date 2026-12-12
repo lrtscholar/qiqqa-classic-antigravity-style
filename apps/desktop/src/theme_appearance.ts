@@ -144,6 +144,55 @@ function resolveRawPalette(s: AppearanceSettings): ThemePaletteTokens {
   };
 }
 
+/**
+ * Keep stationery colors in one place. Every ink must work on the desk,
+ * inside a field, and on a selected or hovered row. Leave a little headroom
+ * for the translucent fibers on the sheets. Filled actions have their own ink.
+ */
+export function looseleafColors(pal: ThemePaletteTokens): Record<string, string> {
+  const dark = pal.scheme === 'dark';
+  const sage = pal.id === 'looseleaf';
+  const marker = pal.llMarker ?? pal.link;
+  const paper = pal.surface;
+  const shade = sage ? '#ece6da' : mixHex(paper, pal.text, 0.08);
+  const card = sage ? '#fbf6e9' : mixHex(paper, pal.light, 0.35);
+  const photo = sage ? '#fffdf6' : mixHex(paper, '#ffffff', dark ? 0.05 : 0.65);
+  const hi = pal.llHi ?? (dark ? mixHex(marker, paper, 0.68) : '#f8dc4c');
+  const hover = sage ? '#fdf2ba' : mixHex(hi, dark ? paper : '#ffffff', dark ? 0.38 : 0.55);
+  const sticky = sage ? '#f7e38a' : dark ? mixHex('#fbbf24', paper, 0.72) : mixHex(hi, '#ffffff', 0.25);
+  const surfaces = [pal.base, paper, shade, pal.light, pal.verylight, card, photo, hi, hover, sticky];
+  const ink = ensureContrast(pal.text, surfaces, 5);
+  const pencil = sage ? '#6b6660' : mixHex(ink, paper, dark ? 0.45 : 0.42);
+  const actionInk = contrastRatio(ink, marker) >= 4.55
+    ? ink
+    : contrastRatio('#ffffff', marker) > contrastRatio('#000000', marker) ? '#ffffff' : '#000000';
+
+  return {
+    '--ll-desk': pal.base,
+    '--ll-desk-deep': sage ? '#93b4a7' : mixHex(pal.base, dark ? '#000000' : '#1f2937', 0.14),
+    '--ll-paper': paper,
+    '--ll-paper-shade': shade,
+    '--ll-slip': pal.verylight,
+    '--ll-card': card,
+    '--ll-pad': pal.light,
+    '--ll-photo': photo,
+    '--ll-check': pal.bibtexOk,
+    '--ll-ink': ink,
+    '--ll-ink-soft': ensureContrast(pal.muted, surfaces, 5),
+    '--ll-ink-you': ensureContrast(pal.link, surfaces, 5),
+    '--ll-pencil-mark': pencil,
+    '--ll-control-color': ensureContrast(pencil, surfaces, 3.25),
+    '--ll-marker': marker,
+    '--ll-hi': hi,
+    '--ll-hover-wash': hover,
+    '--ll-action-color': marker,
+    '--ll-action-text': actionInk,
+    '--ll-sticky-yellow': sticky,
+    '--ll-rule-blue': pal.llRuleBlue ?? (dark ? '#3c5a78' : '#8fb0d4'),
+    '--ll-rule-red': pal.llRuleRed ?? (dark ? '#9e514b' : '#d9776a'),
+  };
+}
+
 const FONT_STACKS: Record<UiFontFamilyId, string> = {
   system:
     "-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Inter', Roboto, 'Helvetica Neue', Arial, sans-serif",
@@ -226,54 +275,15 @@ export function applyAppearanceSettingsToDom(s: AppearanceSettings) {
   );
   root.style.setProperty('--q-info-text', ensureContrast(pal.scheme === 'dark' ? '#93c5fd' : '#1d4ed8', statusBgs, statusTarget));
 
-  // Looseleaf Stationer CSS tokens (--ll-*) so all 24 Looseleaf combinations render matching paper/desk/ink/marker!
   if (isLl) {
-    const marker = pal.llMarker ?? pal.link;
-    const hi = pal.llHi ?? (isDark ? mixHex(marker, pal.surface, 0.68) : '#f8dc4c');
     const penPx = s.llPenWeight === 'fine' ? '1.15px' : s.llPenWeight === 'bold' ? '2.15px' : '1.55px';
-    root.style.setProperty('--ll-desk', pal.base);
-    root.style.setProperty('--ll-desk-deep', mixHex(pal.base, isDark ? '#000000' : '#1f2937', 0.14));
-    root.style.setProperty('--ll-paper', pal.surface);
-    root.style.setProperty('--ll-paper-shade', mixHex(pal.surface, pal.text, 0.08));
-    root.style.setProperty('--ll-slip', pal.verylight);
-    root.style.setProperty('--ll-card', mixHex(pal.surface, pal.light, 0.35));
-    root.style.setProperty('--ll-pad', pal.light);
-    root.style.setProperty('--ll-photo', isDark ? mixHex(pal.surface, '#ffffff', 0.05) : mixHex(pal.surface, '#ffffff', 0.65));
-    root.style.setProperty('--ll-ink', pal.text);
-    root.style.setProperty('--ll-ink-soft', pal.muted);
-    root.style.setProperty('--ll-ink-you', pal.link);
-    root.style.setProperty('--ll-pencil-mark', isDark ? mixHex(pal.text, pal.surface, 0.45) : mixHex(pal.text, pal.surface, 0.42));
-    root.style.setProperty('--ll-marker', marker);
-    root.style.setProperty('--ll-hi', hi);
-    root.style.setProperty('--ll-hover-wash', isDark ? mixHex(hi, pal.surface, 0.38) : mixHex(hi, '#ffffff', 0.55));
-    // Every stop of the primary-button marker gradient keeps the ink at ≥ 4.5:1, so button labels stay readable.
-    const towards = isDark ? pal.surface : '#ffffff';
-    const legibleStop = (c: string) => {
-      let w = 0;
-      let out = c;
-      while (contrastRatio(pal.text, out) < 4.6 && w < 1) {
-        w += 0.06;
-        out = mixHex(c, towards, w);
-      }
-      return out;
-    };
-    const stops = isDark
-      ? [mixHex(marker, pal.surface, 0.56), mixHex(marker, pal.surface, 0.44), mixHex(hi, pal.surface, 0.3)]
-      : [mixHex(marker, '#ffffff', 0.48), mixHex(marker, '#ffffff', 0.34), mixHex(hi, '#ffffff', 0.36)];
-    const [g0, g1, g2] = stops.map(legibleStop);
-    root.style.setProperty('--ll-primary-grad', `linear-gradient(104deg, ${g0} 0%, ${g1} 52%, ${g2} 100%)`);
-    root.style.setProperty('--ll-sticky-yellow', isDark ? mixHex('#fbbf24', pal.surface, 0.72) : mixHex(hi, '#ffffff', 0.25));
-    root.style.setProperty('--ll-rule-blue', pal.llRuleBlue ?? (isDark ? '#3c5a78' : '#8fb0d4'));
-    root.style.setProperty('--ll-rule-red', pal.llRuleRed ?? (isDark ? '#9e514b' : '#d9776a'));
+    for (const [name, value] of Object.entries(looseleafColors(pal))) root.style.setProperty(name, value);
     root.style.setProperty('--ll-pen-w', penPx);
-    root.style.setProperty(
-      '--ll-radius-hand',
-      s.llHandCorners !== false ? '3px 8px 4px 7px / 7px 4px 8px 3px' : '4px'
-    );
-    root.style.setProperty(
-      '--ll-radius-card',
-      s.llHandCorners !== false ? '4px 9px 5px 8px / 8px 5px 9px 4px' : '6px'
-    );
+    root.style.setProperty('--ll-radius-hand', s.llHandCorners !== false ? '3px 8px 4px 7px / 7px 4px 8px 3px' : '4px');
+    root.style.setProperty('--ll-radius-card', s.llHandCorners !== false ? '2px 3px 2px 3px / 3px 2px 3px 2px' : '1px');
+  } else {
+    // Never let the previous ink, paper or pen settings leak into another theme.
+    for (const k of Array.from(root.style)) if (k.startsWith('--ll-')) root.style.removeProperty(k);
   }
 
   // Studio Extended CSS tokens (--bg-*, --ink-*, --accent-*, --paper-*) so Word, Excel, Notes, Ink & FSRS match seamlessly!
