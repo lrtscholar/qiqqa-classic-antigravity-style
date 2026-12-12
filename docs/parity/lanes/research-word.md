@@ -14,6 +14,12 @@ Local branch `codex/research-native` for `codex/research-studio`. This lane cove
 - If a key now identifies another paper, review the source titles. Restore the saved source under its current unique key or explicitly accept the current key owner. If the original match was ambiguous, making the key unique still requires review. Choose **Use current key owner** or **Keep as literal text**. Text inside quotation marks or captured ranges stays literal. Removing quotation marks from a previously cited passage rechecks the saved paper.
 - **Annotation Report → Export to Word** writes a separate DOCX of the selected text. It leaves the Quick Word draft unchanged. The export includes requested comments, abstracts, visible box text, ink counts, highlights and BibTeX. Use Print / Save PDF for snapshots.
 
+## Tenth Word review follow-up
+
+The independent review passed the documented scope with one minor finding. **Done.** Identical hand-edited labels in the same block now have distinct occurrence numbers in the review controls. The dialog shows the surrounding sentence and highlights the selected label. `wordOccurrence` counts a damaged label by its saved key and verified position alongside visible spellings. The parser continues to mask the entire edited label. Citation resolution and export behavior are unchanged.
+
+All 85 focused Node tests passed serially across the four Word suites. Two new `word_roundtrip.test.ts` cases cover changing both page labels by hand, keeping one literal and restoring the other in either order, and showing context without counting an affix as another marker. This follow-up used no browser or build.
+
 ## Ninth Word review repairs
 
 | Finding | Repair and verification path |

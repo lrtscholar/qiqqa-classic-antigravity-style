@@ -8,7 +8,7 @@ import { insertTextIntoWordModelAtCursor } from '../../src/office_word_pane.ts';
 import { clipInputEvent, replaceWriterBody, setWordText, watchWritingInput, type WritingOrigins } from '../../src/writing_ranges.ts';
 import { keepClusterLabel } from '../../src/qiqqa_incite_state.ts';
 import { changedParts, writingProposal } from '../../src/writing_versions.ts';
-import { reviewedWord } from '../../src/word_review.ts';
+import { reviewedWord, wordReviewContext } from '../../src/word_review.ts';
 import { buildQuickWordFile } from '../../src/word_browser.ts';
 import { renameWordBatch } from '../../src/research_bus_core.ts';
 import { readZip } from '../../src/ooxml_zip.ts';
@@ -686,6 +686,61 @@ test('InCite leaves TeX command arguments unchanged while reformatting a standal
   const doc = model(commands + ' and {Ann}.');
   assert.equal(reformatWordReferences(doc, papers, 'ieee'), 1);
   assert.equal((doc.blocks[0] as { text: string }).text, commands + ' and [1] [@Ann].');
+});
+
+test('identical hand-edited labels retain their review numbers and context through either decision order', () => {
+  const original = 'Example. See [@Ann, p. 4]. Evidence. See [@Ann, p. 4].';
+  let doc = model(original);
+  pinWordReferences(doc, papers);
+  for (const index of [0, 1]) {
+    const site = wordCitationPlan(doc, papers).spans[index];
+    doc = reviewedWord(doc, site, papers, 'original', true, site.cluster)!;
+  }
+  const block = doc.blocks[0];
+  assert.ok(block.kind === 'paragraph');
+  const edit = edited(block);
+  for (const prefix of ['Example', 'Evidence']) {
+    const at = block.text.indexOf('4', block.text.indexOf(prefix));
+    assert.ok(at >= 0);
+    edit(at, at + 1, block.text.slice(0, at) + '5' + block.text.slice(at + 1), 'insertText');
+    pinWordReferences(doc, papers);
+  }
+  const damaged = '[1, page 5] ' + marker;
+  const plan = wordCitationPlan(doc, papers);
+  assert.deepEqual(plan.spans, []);
+  assert.deepEqual(plan.unresolved.map((s) => s.text), [damaged, damaged]);
+  for (const [i, site] of plan.unresolved.entries()) {
+    assert.ok(site.damaged);
+    const passage = wordReviewContext(doc, site);
+    assert.equal(wordOccurrence(block, site, site.name), 'occurrence ' + (i + 1) + ' of 2');
+    assert.equal(passage.occurrence, wordOccurrence(block, site, site.name));
+    assert.ok(passage.before.endsWith((i ? 'Evidence' : 'Example') + '. See '));
+    assert.equal(passage.before + site.text + passage.after, block.text);
+  }
+  for (const first of [0, 1]) {
+    let copy = structuredClone(doc);
+    for (const i of [first, 1 - first]) {
+      const pending = wordCitationPlan(copy, papers).unresolved;
+      const site = pending[pending.length === 2 ? i : 0];
+      assert.equal(wordReviewContext(copy, site).occurrence, 'occurrence ' + (i + 1) + ' of 2');
+      copy = reviewedWord(copy, site, papers, i ? 'original' : 'literal', true, site.cluster)!;
+      assert.ok(copy);
+    }
+    const after = wordCitationPlan(copy, papers);
+    assert.deepEqual(after.issues, []);
+    assert.deepEqual(after.spans.map((s) => [s.docIds, s.keepLabel]), [[['a'], '[1, page 4]']]);
+    assert.deepEqual(copy.blocks[0].captured, [{ start: 'Example. See '.length, text: damaged }]);
+  }
+});
+
+test('a single damaged label shows its sentence without counting its affix as another citation', () => {
+  const label = 'See @Ann [1, page 5] ' + marker;
+  const text = 'Evidence. ' + label + ' in this study.';
+  const doc = model(text, { formatted: [{ start: text.indexOf(label), text: label, keys: ['Ann'], docIds: ['a'], damaged: true }] });
+  const plan = wordCitationPlan(doc, papers);
+  assert.equal(plan.spans.length, 0);
+  assert.equal(plan.unresolved.length, 1);
+  assert.deepEqual(wordReviewContext(doc, plan.unresolved[0]), { occurrence: '', before: 'Evidence. ', after: ' in this study.' });
 });
 
 test('editing a generated locator or separator blocks formatting until review or literal conversion', () => {

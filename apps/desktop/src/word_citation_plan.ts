@@ -51,17 +51,23 @@ function wordProse(block: WordBlockDto) {
   return result + text.slice(cursor);
 }
 
-/** Count visible spellings, including already reviewed literals. The second
- * instance stays second after the first decision removes a warning. */
+/** The parser masks a damaged label together with its marker. For review
+ * only, count its saved keys alongside visible markers and literal examples. */
 export function wordOccurrence(block: WordBlockDto, site: WordSite, key = site.keys[0]) {
-  let index = 1, count = 0;
   const name = key.toLowerCase();
+  const positions = new Set<number>();
   for (const token of wordSpellings(wordProse(block))) {
-    if (token.key.toLowerCase() !== name) continue;
-    if (token.start < site.start) index++;
-    count++;
+    if (token.key.toLowerCase() === name) positions.add(token.start);
   }
-  return count > 1 && index <= count ? `occurrence ${index} of ${count}` : '';
+  if (block.kind !== 'table' && Array.isArray(block.formatted)) for (const ref of block.formatted) {
+    if (!ref?.damaged || ref.markerOnly || !Number.isSafeInteger(ref.start) || ref.start < 0 ||
+        typeof ref.text !== 'string' || !ref.text || !block.text.startsWith(ref.text, ref.start) ||
+        !Array.isArray(ref.keys) || !ref.keys.some((k) => typeof k === 'string' && k.toLowerCase() === name)) continue;
+    positions.add(ref.start);
+  }
+  let index = 1;
+  for (const start of positions) if (start < site.start) index++;
+  return positions.size > 1 && index <= positions.size ? `occurrence ${index} of ${positions.size}` : '';
 }
 
 /** Quotations and verbatim environments can span Word paragraphs. Parse
