@@ -1,7 +1,7 @@
 // EPUB reader card, safe EPUB highlights and the camera action chooser.
 import { safeUrl } from './html_util';
 import type { DocRecord } from './bridge';
-import { renderEpubChapterHtml } from './epub_reader';
+import { epubHighlightRuns, renderEpubChapterHtml, type EpubTextRun } from './epub_reader';
 import type { EpubChapterPayload } from './epub_reader';
 import type { PdfReaderTabState, QiqqaReaderCtx } from './qiqqa_reader_types';
 import { openHighlightInspectorPopover } from './qiqqa_reader_highlights';
@@ -27,7 +27,21 @@ export function renderEpubReaderCardHtml(
   `;
 }
 
-// Safely highlights text inside EPUB DOM Text nodes via TreeWalker without ever corrupting HTML attributes!
+/** A previous highlight may already have split the paragraph into several
+ * text nodes. Snapshot all intersections before wrapping any of them. */
+function textIntersections(paragraph: HTMLElement, run: EpubTextRun) {
+  const walker = document.createTreeWalker(paragraph, NodeFilter.SHOW_TEXT);
+  const parts: { node: Text; start: number; end: number }[] = [];
+  let offset = 0;
+  while (offset < run.end && walker.nextNode()) {
+    const node = walker.currentNode as Text;
+    const start = Math.max(0, run.start - offset), end = Math.min(node.length, run.end - offset);
+    if (end > start) parts.push({ node, start, end });
+    offset += node.length;
+  }
+  return parts;
+}
+
 export function applySafeEpubHighlights(
   epubHost: HTMLElement,
   highlights: PdfHighlightItem[],
@@ -36,48 +50,42 @@ export function applySafeEpubHighlights(
   extra?: DocExtraUserMeta,
   refreshRightMetadataInPlace?: () => void
 ) {
-  const chHighlights = highlights.filter((h) => h.page === chapterNum && h.text.trim().length >= 3);
-  if (chHighlights.length === 0) return;
+  const chHighlights = highlights.filter((h) => h.page === chapterNum);
+  const flow = epubHost.querySelector<HTMLElement>('.epub-flow-content');
+  if (!flow || !chHighlights.length) return;
+  const paragraphs = [...flow.querySelectorAll<HTMLElement>('[data-para-idx]')];
+  const contents = paragraphs.map((p) => p.textContent ?? '');
 
   for (const hl of chHighlights) {
-    const needle = hl.text.trim();
-    const walker = document.createTreeWalker(epubHost, NodeFilter.SHOW_TEXT);
-    const textNodes: Text[] = [];
-    let cur = walker.nextNode();
-    while (cur) {
-      if (cur instanceof Text && cur.nodeValue && cur.nodeValue.includes(needle)) {
-        textNodes.push(cur);
-      }
-      cur = walker.nextNode();
-    }
-    for (const tn of textNodes) {
-      const val = tn.nodeValue || '';
-      const idx = val.indexOf(needle);
-      if (idx < 0) continue;
-      const before = document.createTextNode(val.slice(0, idx));
+    const runs = epubHighlightRuns(contents, Number(flow.dataset.spineIndex), flow.dataset.cfiPrefix, hl);
+    const fragments: HTMLElement[] = [];
+    const paintMark = (mark: HTMLElement) => {
+      const st = hl.style || 'highlight';
+      mark.dataset.markStyle = st;
+      mark.style.background = st === 'highlight' ? hl.color : 'transparent';
+      mark.style.textDecoration = st === 'underline' ? `underline 2px ${hl.color}`
+        : st === 'strike' ? `line-through 2px ${hl.color}` : st === 'squiggly' ? `underline wavy 1.5px ${hl.color}` : '';
+      mark.style.color = st === 'highlight' ? '#0f172a' : 'inherit';
+      mark.title = `${hl.semanticLabel || 'Highlight'} (click to edit or erase)`;
+    };
+    for (const { node, start, end } of runs.flatMap((run) => textIntersections(paragraphs[run.paragraph], run))) {
+      if (end < node.length) node.splitText(end);
+      const selected = start ? node.splitText(start) : node;
       const mark = document.createElement('mark');
       mark.dataset.hlId = hl.id;
-      const paintMark = () => {
-        const st = hl.style || 'highlight';
-        mark.dataset.markStyle = st;
-        mark.style.background = st === 'highlight' ? hl.color : 'transparent';
-        mark.style.textDecoration =
-          st === 'underline' ? `underline 2px ${hl.color}` : st === 'strike' ? `line-through 2px ${hl.color}` : st === 'squiggly' ? `underline wavy 1.5px ${hl.color}` : '';
-        mark.style.color = st === 'highlight' ? '#0f172a' : 'inherit';
-      };
-      paintMark();
-      mark.style.padding = '1px 2px';
+      paintMark(mark);
       mark.style.borderRadius = '2px';
       mark.style.cursor = 'pointer';
-      mark.title = `${hl.semanticLabel || 'Highlight'} (click to edit or erase)`;
-      mark.textContent = needle;
+      selected.replaceWith(mark);
+      mark.append(selected);
+      fragments.push(mark);
       if (ctx && extra) {
         mark.addEventListener('click', (ev) => {
           ev.stopPropagation();
           const remove = async (message: string) => {
             if (!await ctx.onChangeAnnotations(['hl:' + hl.id])) return false;
             if (mark.isConnected) {
-              mark.replaceWith(document.createTextNode(mark.textContent || ''));
+              for (const part of fragments) part.replaceWith(...part.childNodes);
               refreshRightMetadataInPlace?.();
             }
             ctx.onToast(message);
@@ -91,14 +99,14 @@ export function applySafeEpubHighlights(
             onRecolor: (hex, label) => {
               hl.color = hex;
               hl.semanticLabel = label;
-              paintMark();
+              fragments.forEach(paintMark);
               ctx.onMutateDoc(ctx.doc);
               refreshRightMetadataInPlace?.();
             },
             onRestyle: (style) => {
               if (style === 'highlight') delete hl.style;
               else hl.style = style;
-              paintMark();
+              fragments.forEach(paintMark);
               ctx.onMutateDoc(ctx.doc);
               refreshRightMetadataInPlace?.();
             },
@@ -125,11 +133,6 @@ export function applySafeEpubHighlights(
           });
         });
       }
-      const after = document.createTextNode(val.slice(idx + needle.length));
-      tn.parentNode?.replaceChild(after, tn);
-      after.parentNode?.insertBefore(mark, after);
-      after.parentNode?.insertBefore(before, mark);
-      break;
     }
   }
 }

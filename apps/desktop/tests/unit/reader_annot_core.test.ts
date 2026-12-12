@@ -20,9 +20,10 @@ import {
   userOutlineTree,
   type OutlineNode,
 } from '../../src/reader_annot_core.ts';
-import { parseProvenanceUrl } from '../../src/research_bus_core.ts';
+import { buildResearchSnapshot, parseProvenanceUrl } from '../../src/research_bus_core.ts';
+import { epubHighlightRuns } from '../../src/epub_reader.ts';
 import {
-  changeMarginNotes, nativeMarginNotes, readerHighlightRef, stageAnnotationChange, updatedHighlightRefs,
+  canRetryHighlight, changeMarginNotes, nativeMarginNotes, readerHighlightRef, stageAnnotationChange, updatedHighlightRefs,
 } from '../../src/reader_annotation_changes.ts';
 
 function sampleExtra(): DocExtraUserMeta {
@@ -38,6 +39,43 @@ function sampleExtra(): DocExtraUserMeta {
     inkStrokes: { 2: [{ color: '#dc2626', width: 2, points: [{ x: 0.1, y: 0.1 }, { x: 0.2, y: 0.15 }] }, { color: '#000', points: [{ x: 0.3, y: 0.3 }] }] },
   };
 }
+
+test('EPUB ranges resolve the measured repeated phrase and all paragraphs of a selection', () => {
+  const paragraphs = ['Early: same phrase was rejected.', 'Later: same phrase was accepted.', 'This is a new paragraph.'];
+  const resolve = (text: string, cfi?: string) => epubHighlightRuns(paragraphs, 2, '/6/6!', { page: 3, text, cfi });
+  assert.deepEqual(resolve('same phrase', 'epubcfi(/6/6!/4/4,/1:7,/1:18)'), [{ paragraph: 1, start: 7, end: 18 }]);
+  assert.deepEqual(resolve('accepted. This is a', 'epubcfi(/6/6!/4,/4/1:23,/6/1:9)'), [
+    { paragraph: 1, start: 23, end: 32 }, { paragraph: 2, start: 0, end: 9 },
+  ]);
+  assert.deepEqual(resolve('same phrase'), []);
+  assert.deepEqual(resolve('accepted.'), [{ paragraph: 1, start: 23, end: 32 }]);
+  assert.deepEqual(resolve('accepted.', 'epubcfi(/6/6!/4/2,/1:23,/1:32)'), []);
+  assert.deepEqual(resolve('accepted.', 'epubcfi(/6/2!/4/4,/1:23,/1:32)'), []);
+  assert.deepEqual(resolve('accepted.', 'epubcfi(/6/6!/4/4,/1:23,/1:500)'), []);
+  assert.deepEqual(epubHighlightRuns(['aaaa'], 0, '', { page: 1, text: 'aa' }), []);
+});
+
+test('retry is scoped to rejected marks on the original file and research receives only confirmed annotations', () => {
+  const mark = sampleExtra().highlights![0];
+  mark.nativeDraft = { status: 'failed', libraryId: 'library', docId: 'book', contentBlake3: 'a' };
+  const eligible = (library = 'library', doc = 'book', hash = 'a') => canRetryHighlight(mark, library, doc, hash);
+  const snapshot = () => buildResearchSnapshot([{ id: 'book', citekey: 'study', tags: [], reading_stage: 'Unread' }],
+    () => ({ highlights: [mark] })).book.highlights;
+  assert.deepEqual(snapshot(), {});
+  assert.equal(eligible(), true);
+  assert.equal(eligible('other'), false);
+  assert.equal(eligible('library', 'other'), false);
+  assert.equal(eligible('library', 'book', 'replacement'), false);
+  mark.nativeDraft.status = 'pending';
+  assert.equal(eligible(), false);
+  mark.nativeDraft.status = 'unknown';
+  assert.equal(eligible(), false);
+  mark.nativeDraft.status = 'failed';
+  mark.nativeAnnotation = { id: 'saved', anchor_id: 'a', modified_at_ms: 1 };
+  assert.equal(eligible(), false);
+  delete mark.nativeDraft;
+  assert.equal(snapshot().h1.text, mark.text);
+});
 
 test('staging a mixed erase or undo leaves live annotations intact until persistence succeeds', () => {
   const extra = sampleExtra(), before = structuredClone(extra);

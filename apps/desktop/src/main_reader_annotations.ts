@@ -5,7 +5,7 @@ import { saveBrowserExtras } from './browser_library';
 import { activePdfId, pdfRevision } from './pdf_file_details';
 import type { PdfHighlightItem, ReaderHighlightRef } from './qiqqa_doc_extra';
 import type { AnnotationDeletion } from './reader_annot_core';
-import { changeMarginNotes, readerHighlightRef, stageAnnotationChange, updatedHighlightRefs } from './reader_annotation_changes';
+import { canRetryHighlight, changeMarginNotes, readerHighlightRef, stageAnnotationChange, updatedHighlightRefs } from './reader_annotation_changes';
 import { observeResearchGraph } from './research_bus';
 
 const pendingInserts = new Map<string, Promise<void>>();
@@ -23,8 +23,16 @@ async function insertHighlights(doc: DocRecord, libraryId: string, marks: PdfHig
       m.epubSpineIndex! < 0 || m.epubSpineIndex! >= 0xffffffff)) {
     return setToast('Select a passage in the current EPUB chapter before highlighting.');
   }
-  let confirmed = true;
   if (isTauriRuntime() && state.usingNativeVaultDocs && doc.content_blake3) {
+    const contentBlake3 = doc.content_blake3;
+    const liveMarks = state.docExtras[doc.id]?.highlights;
+    if (!currentFile(doc, libraryId) || marks.some((mark) => !liveMarks?.includes(mark) || mark.nativeAnnotation ||
+        pendingInserts.has(mark.id) || (mark.nativeDraft && !canRetryHighlight(mark, libraryId, doc.id, contentBlake3)))) {
+      return setToast('The highlight or file changed. Reopen the paper before saving.');
+    }
+    // Mark the entire selection before sending the first command. A sibling
+    // reply or an unrelated metadata save may persist these marks at any time.
+    for (const mark of marks) mark.nativeDraft = { libraryId, docId: doc.id, contentBlake3, status: 'pending' };
     await Promise.all(marks.map(async (mark) => {
       const result = await desktopStep<ReaderHighlightRef & { library_id: string }>('add_document_annotation', {
         libraryId, docId: doc.id, kind: 'highlight',
@@ -33,37 +41,41 @@ async function insertHighlights(doc: DocRecord, libraryId: string, marks: PdfHig
         quads: mark.rects.map(({ left, top, width, height }) => ({ x: left, y: top, w: width, h: height })),
         quote: mark.text, comment: '', colorArgb: hexToArgb(mark.color),
       }, `save the highlight on ${book ? 'chapter' : 'page'} ${mark.page} to the library database`, setToast);
-      if (!result.ok) {
-        confirmed = false;
-        return;
-      }
-      const ref = readerHighlightRef(result.value);
-      if (!ref || result.value.library_id !== libraryId) {
-        confirmed = false;
-        return setToast('Could not confirm the saved annotation. Check the native report before editing it.');
-      }
       // A primary promotion may have moved this mark into an archived file.
       const extra = state.docExtras[doc.id], file = activePdfId(doc);
       const details = file && extra?.browserPdfId !== file ? extra?.otherPdfFiles?.[file] : extra;
       const live = details?.highlights?.find((entry) => entry.id === mark.id);
-      if (live) live.nativeAnnotation = ref;
-      mark.nativeAnnotation = ref;
+      const ref = result.ok && result.value?.library_id === libraryId && readerHighlightRef(result.value);
+      for (const item of new Set([mark, live])) {
+        if (!item) continue;
+        if (ref) {
+          item.nativeAnnotation = ref;
+          delete item.nativeDraft;
+        } else {
+          item.nativeDraft = { libraryId, docId: doc.id, contentBlake3, status: result.ok ? 'unknown' : 'failed' };
+        }
+      }
+      if (result.ok && !ref) setToast('Could not confirm the saved annotation. Check the native report before editing it.');
     }));
   }
-  if (!await shell.saveDocExtrasToStorage() || !confirmed || !currentFile(doc, libraryId)) return;
-  state.marginNotes[doc.id] = changeMarginNotes(state.marginNotes[doc.id], marks, false);
+  if (!await shell.saveDocExtrasToStorage() || !currentFile(doc, libraryId)) return;
+  const confirmed = marks.filter((mark) => !mark.nativeDraft);
+  if (confirmed.length) state.marginNotes[doc.id] = changeMarginNotes(state.marginNotes[doc.id], confirmed, false);
+  if (state.tab !== 'reader') shell.renderWorkspace();
+  if (confirmed.length !== marks.length) return;
   const location = marks.length > 1 ? `pp.${marks[0].page}–${marks.at(-1)!.page}` : `${book ? 'ch.' : 'p.'}${marks[0].page}`;
   setToast(`Highlighted on @${doc.citekey} (${location}).`);
-  if (state.tab !== 'reader') shell.renderWorkspace();
 }
 
 export async function saveHighlightAndNote(doc: DocRecord, marks: PdfHighlightItem[]) {
+  if (marks.some((mark) => pendingInserts.has(mark.id))) return;
   const saving = insertHighlights(doc, state.activeLibraryId, marks);
   for (const mark of marks) pendingInserts.set(mark.id, saving);
   try {
     await saving;
   } finally {
     for (const mark of marks) pendingInserts.delete(mark.id);
+    document.querySelectorAll('[data-reader-drafts]').forEach((slot) => slot.dispatchEvent(new Event('folio:highlight-status')));
   }
 }
 
@@ -142,7 +154,8 @@ export async function changeReaderAnnotations(libraryId: string, doc: DocRecord,
     }
     if (updated) applyVersions(marks, updated);
     if (!native) observeResearchGraph();
-    if (current()) state.marginNotes[doc.id] = changeMarginNotes(state.marginNotes[doc.id], marks, deleted);
+    if (current()) state.marginNotes[doc.id] = changeMarginNotes(state.marginNotes[doc.id], marks.filter((m) => !m.nativeDraft), deleted);
+    document.querySelectorAll('[data-reader-drafts]').forEach((slot) => slot.dispatchEvent(new Event('folio:highlight-status')));
     return deletion;
   } catch (error) {
     setToast(`Could not save the annotation change. ${String(error)}`);

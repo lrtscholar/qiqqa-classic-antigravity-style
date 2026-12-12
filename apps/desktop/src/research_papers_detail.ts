@@ -92,7 +92,7 @@ function sourceCard(sheet: PaperSheet, source: PaperSource, register: DetailOpti
     ? 'The PDF for this older source could not be verified.'
     : sheet.entry.doc.browserStoredPdf || sheet.entry.doc.content_blake3
       ? UNAVAILABLE_PDF : 'The original PDF is unavailable. Attach the matching file to open this source.');
-  const action = !available || cell?.unsupported ? undefined : register(source);
+  const action = !available || cell?.unsupported || source.nativeDraft ? undefined : register(source);
   const unit = isChapterSource(sheet.entry.doc) ? 'chapter' : 'p.';
   return html`<article class="rs-papers-source">
     <div class="rs-papers-source-label">
@@ -101,6 +101,7 @@ function sourceCard(sheet: PaperSheet, source: PaperSource, register: DetailOpti
     </div>
     <div data-rp-origin="${cell ? 'answer' : 'source'}">
       <p class="rs-papers-passage">${source.text}</p>
+      ${source.nativeDraft && html`<p class="rs-papers-muted">Library save unconfirmed. Open this file in the desktop Reader to check the highlight before capturing it.</p>`}
       ${!available && html`<p class="rs-papers-muted">${source.pdfName && html`${source.pdfName} · `}${source.page && html`${unit} ${source.page} · `}${unavailable}</p>`}
       ${cell?.unsupported && html`<p class="rs-papers-muted">The model could not match a quote. Check this answer in the matrix before using it.</p>`}
       <div class="rs-papers-actions">

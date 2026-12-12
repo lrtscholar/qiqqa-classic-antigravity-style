@@ -27,6 +27,13 @@ export interface PdfHighlightItem {
   cfi?: string;
   epubSpineIndex?: number;
   nativeAnnotation?: ReaderHighlightRef;
+  /** Unconfirmed desktop writes remain visible drafts, never new evidence. */
+  nativeDraft?: {
+    libraryId: string;
+    docId: string;
+    contentBlake3: string;
+    status: 'pending' | 'failed' | 'unknown';
+  };
   rects: NormalizedPageRect[];
   color: string;
   semanticLabel: string;

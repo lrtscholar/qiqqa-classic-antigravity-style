@@ -14,6 +14,37 @@ import {
 import type { ReaderSession } from './qiqqa_reader_types';
 import { html, rawHtml, setHtml } from './html_util';
 import { renderReaderRetractionBanner } from './reader_retraction_banner';
+import { canRetryHighlight } from './reader_annotation_changes';
+import { isTauriRuntime } from './bridge';
+
+function mountHighlightDrafts(slot: HTMLElement, { doc, extra, ctx, isEpub }: ReaderSession) {
+  const render = () => {
+    const drafts = extra.highlights?.filter((mark) => mark.nativeDraft) ?? [];
+    if (!drafts.length) {
+      slot.replaceChildren();
+      return;
+    }
+    const failed = drafts.filter((mark) => mark.nativeDraft?.status === 'failed');
+    const retry = isTauriRuntime() ? failed.filter((mark) =>
+      canRetryHighlight(mark, ctx.libraryId, doc.id, doc.content_blake3)) : [];
+    const places = [...new Set(failed.map((mark) => mark.page))].sort((a, b) => a - b);
+    setHtml(slot, html`<div class="reader-highlight-drafts" role="alert">
+      ${failed.length > 0 && html`<span>Library save failed for ${failed.length === 1 ? 'a highlight' : failed.length + ' highlights'}
+        on ${isEpub ? 'chapter' : 'page'}${places.length === 1 ? '' : 's'} ${places.join(', ')}.
+        The Reader kept a local draft. Native reports omit it.</span>`}
+      ${failed.length > retry.length && html`<span>Reopen the original file in its desktop library to retry.</span>`}
+      ${drafts.length > failed.length && html`<span>A highlight save is unconfirmed. Check the library report before adding another copy.</span>`}
+      ${retry.length > 0 && html`<button type="button" class="aug-small-btn">Retry saving ${retry.length === 1 ? 'highlight' : retry.length + ' highlights'}</button>`}
+    </div>`);
+    const button = slot.querySelector('button');
+    button?.addEventListener('click', () => {
+      button.disabled = true;
+      ctx.onSaveHighlight(doc, retry);
+    });
+  };
+  slot.addEventListener('folio:highlight-status', render);
+  render();
+}
 
 export function mountReaderLayout(rv: ReaderSession, left: { sectionsMeta: SidebarSectionMeta[]; accordionMap: Record<string, string> }) {
   const { container, ctx, doc, rs, extra, isEpub, hasPdfPayload, epubChapters } = rv;
@@ -217,6 +248,7 @@ export function mountReaderLayout(rv: ReaderSession, left: { sectionsMeta: Sideb
         <div class="is-44376d3">
           <div id="pr-subtoolbar-slot">${rawHtml(renderFloatingSubToolbarHtml(rs, isEpub, epubChapters))}</div>
           <div id="pr-retraction-banner-slot"></div>
+          <div data-reader-drafts></div>
           <div id="pr-ocr-banner-slot"></div>
 
           <div
@@ -322,6 +354,7 @@ export function mountReaderLayout(rv: ReaderSession, left: { sectionsMeta: Sideb
         </div>
       `);
       renderReaderRetractionBanner(centerHost.querySelector<HTMLElement>('#pr-retraction-banner-slot'), doc);
+      mountHighlightDrafts(centerHost.querySelector<HTMLElement>('[data-reader-drafts]')!, rv);
     },
     sidebars: [
       {

@@ -182,12 +182,17 @@ export async function mockNativeHydration(page: Page, large = false, remoteCatal
             sessionStorage.setItem('book-annotations', JSON.stringify([...marks, args]));
             return { id: 'book-' + marks.length, anchor_id: 'epub-' + marks.length, library_id: libraryA.id, modified_at_ms: 1 };
           }
+          if (book && cmd === 'set_document_annotations_deleted') {
+            const { marks } = args as { marks: { id: string; anchor_id: string; modified_at_ms: number }[] };
+            sessionStorage.setItem('book-deletion', JSON.stringify(args));
+            return marks.map((m) => ({ ...m, modified_at_ms: m.modified_at_ms + 1 }));
+          }
           if (book && cmd === 'get_document_detail') {
             if (!controls.bookReady) return null;
             return {
               document: { ...newest.document }, annotations: [], portals: [], epub_chapters: [0, 1, 2].map((spine_index) => ({
                 spine_index, title: `Book part ${spine_index + 1}`, href: `chapter-${spine_index}.xhtml`, cfi_prefix: '',
-                plain_text: `Distinctive paragraph in part ${spine_index + 1}`,
+                plain_text: sessionStorage.getItem('book-paragraphs') || `Distinctive paragraph in part ${spine_index + 1}`,
               })),
             };
           }

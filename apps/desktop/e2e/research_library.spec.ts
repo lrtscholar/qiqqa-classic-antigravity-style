@@ -134,6 +134,66 @@ test('EPUB popup and toolbar pass distinct zero-based spine indexes and intact C
   expect(pageErrors).toEqual([]);
 });
 
+test('EPUB highlights return to the selected repeated words and wrap every paragraph in one range', async ({ page, pageErrors }) => {
+  await mockNativeHydration(page, false, false, true);
+  const text = ['Early: same phrase was rejected.', 'Later: same phrase was accepted.', 'This is a new paragraph.'];
+  await boot(page);
+  await page.evaluate((text) => {
+    sessionStorage.setItem('book-paragraphs', text.join('\n\n'));
+    window.__folioHydrationTest.bookReady = true;
+  }, text);
+  await runPaletteAction(page, 'Open Active Research Library');
+  await page.locator('[data-cat-open]').first().click();
+  const chapter = page.locator('#pr-epub-ch-sel');
+  await chapter.selectOption('2');
+  const paras = page.locator('#pr-epub-host p[data-para-idx]');
+  await expect(paras).toHaveText(text);
+  const select = async (cross: boolean) => {
+    await paras.nth(1).evaluate((paragraph, cross) => {
+      const node = paragraph.lastChild as Text;
+      const start = node.data.indexOf(cross ? 'accepted.' : 'same phrase');
+      const range = document.createRange();
+      range.setStart(node, start);
+      if (cross) range.setEnd(paragraph.nextElementSibling!.firstChild!, 'This is a'.length);
+      else range.setEnd(node, start + 'same phrase'.length);
+      const sel = getSelection()!;
+      sel.removeAllRanges();
+      sel.addRange(range);
+      const rect = range.getBoundingClientRect();
+      paragraph.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, clientX: rect.left + 1, clientY: rect.top + 2 }));
+    }, cross);
+    await page.locator('.aug-menu-item').filter({ hasText: 'Highlight:' }).first().click();
+  };
+  await select(false);
+  await expect(paras.nth(0).locator('mark')).toHaveCount(0);
+  await expect(paras.nth(1).locator('mark')).toHaveText('same phrase');
+  await select(true);
+  await expect(paras.locator('mark')).toHaveText(['same phrase', 'accepted.', 'This is a']);
+  const rows = await page.evaluate(() => JSON.parse(sessionStorage.getItem('book-annotations')!));
+  expect(rows).toMatchObject([
+    { page: 2, quote: 'same phrase', epubCfi: 'epubcfi(/6/6!/4/4,/1:7,/1:18)' },
+    { page: 2, quote: 'accepted. This is a', epubCfi: 'epubcfi(/6/6!/4,/4/1:23,/6/1:9)' },
+  ]);
+  await chapter.selectOption('0');
+  await chapter.selectOption('2');
+  await expect(paras.nth(0).locator('mark')).toHaveCount(0);
+  await expect(paras.locator('mark')).toHaveText(['same phrase', 'accepted.', 'This is a']);
+  const ids = await paras.locator('mark').evaluateAll((marks) => marks.map((m) => m.getAttribute('data-hl-id')));
+  expect(ids[0]).not.toBe(ids[1]);
+  expect(ids[1]).toBe(ids[2]);
+  await paras.nth(2).locator('mark').click();
+  await page.locator('[data-hlp-style=strike]').click();
+  await expect(paras.locator('mark[data-mark-style=strike]')).toHaveCount(2);
+  await paras.nth(2).locator('mark').click();
+  await page.locator('#hlp-del').click();
+  await expect(paras.locator('mark')).toHaveText(['same phrase']);
+  await expect(paras).toHaveText(text);
+  expect(await page.evaluate(() => JSON.parse(sessionStorage.getItem('book-deletion')!))).toMatchObject({
+    deleted: true, marks: [{ id: 'book-1' }],
+  });
+  expect(pageErrors).toEqual([]);
+});
+
 async function previewTestBundle(page: Page) {
   await clickToolbarButton(page, '#sp-btn-libraries');
   await page.getByText('Open / Build a Bundle Library (.qiqqa-bundle)', { exact: true }).click();

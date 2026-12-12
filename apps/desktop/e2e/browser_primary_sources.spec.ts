@@ -373,23 +373,62 @@ for (const native of [false, true]) {
 const changes = (page: Page) => page.evaluate(() => JSON.parse(sessionStorage.getItem('annotation-changes') || '[]'));
 const removed = (page: Page) => page.evaluate(() => JSON.parse(sessionStorage.getItem('deleted-marks') || '[]'));
 
-async function nativeUnderlines(page: Page, held = false) {
+async function nativeUnderlines(page: Page, held = false, rejected = false) {
   const { id, hashA } = await nativePdfPair(page, report);
   await boot(page);
   await loaded(page, true);
   await inspect(page);
   await open(page, start);
   if (held) await page.evaluate(() => sessionStorage.setItem('hold-insert', 'yes'));
+  if (rejected) await page.evaluate(() => sessionStorage.setItem('reject-annotation-page', '2'));
   await select(page, start, end, 2);
   await popup(page);
   await page.locator('.aug-popup-menu').getByRole('button', { name: 'Underline', exact: true }).click();
   await expect(page.locator('[data-pdf-hl-layer="1"] .pdf-mark-underline')).toBeVisible();
-  if (!held) await expect.poll(async () => (await details(page, id))?.highlights).toMatchObject([
+  if (!held && !rejected) await expect.poll(async () => (await details(page, id))?.highlights).toMatchObject([
     { nativeAnnotation: { id: 'mark-0', anchor_id: 'anchor-0' } },
     { nativeAnnotation: { id: 'mark-1', anchor_id: 'anchor-1' } },
   ]);
   return { id, hashA };
 }
+
+test('a split annotation retries only the rejected page and Papers blocks capture until it succeeds', async ({ page, pageErrors }) => {
+  const { id, hashA } = await nativeUnderlines(page, false, true);
+  const warning = page.locator('[data-reader-drafts]');
+  await expect(warning).toContainText('Library save failed');
+  await expect(warning).toContainText('page 2');
+  const marks = (await details(page, id)).highlights;
+  expect(marks).toMatchObject([
+    { page: 1, nativeAnnotation: { id: 'mark-0' } },
+    { page: 2, nativeDraft: { libraryId: 'library-native', docId: id, contentBlake3: hashA, status: 'failed' } },
+  ]);
+  await page.reload();
+  await loaded(page, true);
+  await papers(page);
+  await page.locator('[data-rp-section=annotations]').click();
+  const card = page.locator('.rs-papers-source').filter({ hasText: end });
+  await expect(card).toContainText('Library save unconfirmed');
+  await expect(card.locator('[data-rp-capture]')).toHaveCount(0);
+  await expect(page.locator('.rs-papers-source').filter({ hasText: start }).locator('[data-rp-capture]')).toBeVisible();
+  await card.locator('[data-rp-open]').click();
+  await expect(warning).toContainText('page 2');
+  await page.evaluate(() => sessionStorage.removeItem('reject-annotation-page'));
+  await warning.getByRole('button', { name: 'Retry saving highlight' }).click();
+  await expect(warning).toBeEmpty();
+  expect(await page.evaluate(() => JSON.parse(sessionStorage.getItem('annotations')!))).toMatchObject([
+    { page: 1, quote: start }, { page: 2, quote: end, expectedBlake3: hashA },
+  ]);
+  const saved = (await details(page, id)).highlights;
+  expect(saved).toMatchObject([
+    { id: marks[0].id, nativeAnnotation: { id: 'mark-0' } },
+    { id: marks[1].id, nativeAnnotation: { id: 'mark-1' } },
+  ]);
+  expect(saved[1].nativeDraft).toBeUndefined();
+  await papers(page);
+  await page.locator('[data-rp-section=annotations]').click();
+  await expect(card.locator('[data-rp-capture]')).toBeVisible();
+  expect(pageErrors).toEqual([]);
+});
 
 test('native eraser waits for inserts and removes only the first page from the report', async ({ page, pageErrors }) => {
   const { id, hashA } = await nativeUnderlines(page, true);
