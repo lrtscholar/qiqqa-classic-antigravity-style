@@ -287,7 +287,7 @@ function copyStackEvent(event: ClipboardEvent, selection?: StackOutput, cut?: HT
   const reservation = protectOlderQueue(before) && reserveOutput(output, true);
   if (!reservation) {
     if (cut) event.preventDefault();
-    setToast(selection ? 'Could not save the clipboard source check. Check storage and retry.'
+    setToast(selection ? 'Could not save the clipboard source check. Check storage and retry, or use the clip’s Copy button.'
       : 'Could not check the collection sources. Only the ordinary copy is available. Review Clipboard Stack and retry.');
     return;
   }

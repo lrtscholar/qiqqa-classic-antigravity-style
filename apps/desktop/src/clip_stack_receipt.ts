@@ -9,6 +9,10 @@ import { newId } from './new_id';
 
 export const OUTPUT_PREFIX = 'folio_clip_output/';
 const subject = 'the clipboard source check';
+// Older profiles can contain ten native events awaiting confirmation.
+// Cap new events separately from the evidence a successful button copy
+// must carry, including simultaneous reservations from other windows.
+const MAX_NATIVE_EVENTS = 10;
 const lines = (s: string) => s.replace(/\r\n?/g, '\n');
 const digest = (revision: string, text: string) => stableHash([revision, lines(text)]);
 const valid = (v: unknown) => typeof v === 'string' && /^[a-f0-9]{16}$/.test(v);
@@ -50,7 +54,7 @@ function receipts(): Receipt[] | undefined {
           !['pending', 'event', 'confirmed', 'legacy'].includes(r.status) ||
           !Array.isArray(r.sources) || r.sources.length > MAX_CLIPS || !r.sources.every(valid) ||
           (r.alternatives !== undefined && (!Array.isArray(r.alternatives) ||
-            r.alternatives.length > PASTE_FORMATS.length || !r.alternatives.every((v) =>
+            r.alternatives.length > MAX_CLIPS || !r.alternatives.every((v) =>
               /^(queue|copy)-[a-f0-9-]{32,36}$/.test(v.revision) && valid(v.digest))))) return;
       result.push(r);
     } catch { return; }
@@ -92,7 +96,7 @@ export function reserveOutput(output: StackOutput, event = false) {
   const revision = output.queue?.receipt?.revision ?? newId('copy');
   const key = OUTPUT_PREFIX + revision;
   const events = previous.filter((r) => r.status === 'event');
-  if (events.length > PASTE_FORMATS.length) return;
+  if (events.length > MAX_CLIPS || (event && events.length >= MAX_NATIVE_EVENTS)) return;
   const receipt: Receipt = {
     revision, digest: digest(revision, output.text), format: output.format,
     sources: output.clips.map((clip) => source(revision, clip)), status: event ? 'event' : 'pending',

@@ -176,6 +176,28 @@ test('a refused draft cut leaves the confirmed value and its queue permission in
   }
 });
 
+test('Copy can recover after ten interrupted native events without dropping any possible earlier output', () => {
+  const { initial, receipts } = library();
+  const interrupted = Array.from({ length: 10 }, (_, i) => 'Draft ' + i + ' [@ye2022stochastic]');
+  for (const text of interrupted) assert.ok(reserveOutput(selectedOutput(text), true));
+  assert.equal(reserveOutput(selectedOutput('Another selection'), true), undefined);
+  const prior = receipts();
+  const verified = stackOutput([initial.clips.find((c) => c.id === 'local')!], initial);
+  assert.equal(reserveOutput(verified)!.reject(), true);
+  assert.deepEqual(receipts(), prior);
+  for (const text of interrupted) unlinked(text, reloadClipStack());
+  assert.equal(reserveOutput(verified)!.confirm(), true);
+  assert.equal(receipts().length, 1);
+  assert.doesNotMatch(JSON.stringify(receipts()), /Draft|ye2022stochastic|doc-fsrs/);
+  const peer = reloadClipStack();
+  for (const text of interrupted) unlinked(text, peer);
+  const match = new StackOutputs().match(verified.text, peer)!;
+  assert.equal(match.clips[0].sourceLibraryId, 'default');
+  assert.equal(match.queue, null);
+  assert.equal(reserveOutput(selectedOutput('Another selection'), true)!.confirm(), true);
+  unlinked('Another selection', reloadClipStack());
+});
+
 test('a manual replacement with identical text cannot grant the peer queue a link or a step', async () => {
   const { initial } = library(true);
   const { output, saved } = await first(initial);

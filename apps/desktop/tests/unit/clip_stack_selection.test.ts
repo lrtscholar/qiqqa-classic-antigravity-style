@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  addClip, createClipStackState, formatClips, PASTE_FORMATS, type Clip, type PasteFormatId,
+  addClip, CLIP_DRAG_MIME, createClipStackState, formatClips, PASTE_FORMATS, type Clip, type PasteFormatId,
 } from '../../src/clip_stack_core';
+import { setClipDragData } from '../../src/clip_stack_list';
 import { canPasteInNote, selectedOutput, stackOutput } from '../../src/clip_stack_output';
 
 const quote = addClip(createClipStackState(), {
@@ -62,4 +63,27 @@ test('a partial selection cannot complete a citation across the caret or borrow 
   assert.equal(canPasteInNote('[title]]', [], 'plain', owns, 'Draft ['), false);
   assert.equal(canPasteInNote('Ordinary prose', [], 'plain', owns, unrelated + ' ', ' [@authored]'), true);
   assert.equal(canPasteInNote(preview.text, preview.clips, preview.format, owns, unrelated + '\n', ' [@authored]'), true);
+});
+
+test('a card handle cannot send loose text if the transfer drops or refuses the source type', () => {
+  const clips = [quote, { ...quote, id: 'peer', sourceLibraryId: 'peer-B' }];
+  for (const failure of ['none', 'silent', 'throws', 'plain refused', 'source lost']) {
+    const payload = new Map<string, string>();
+    const data = {
+      get types() { return Array.from(payload.keys()); },
+      setData(type: string, value: string) {
+        if (type === CLIP_DRAG_MIME && failure === 'throws') throw new DOMException('Unavailable');
+        if (type === CLIP_DRAG_MIME && failure === 'silent') return;
+        if (type === 'text/plain' && failure === 'plain refused') return;
+        if (type === 'text/plain' && failure === 'source lost') payload.clear();
+        payload.set(type, value);
+      },
+      clearData() { payload.clear(); },
+    };
+    assert.equal(setClipDragData(data, clips, 'obsidian', '\n'), failure === 'none', failure);
+    if (failure === 'none') {
+      assert.equal(payload.get('text/plain'), formatClips(clips, 'obsidian'));
+      assert.deepEqual(JSON.parse(payload.get(CLIP_DRAG_MIME)!).map((c: Clip) => c.sourceLibraryId), ['default', 'peer-B']);
+    } else assert.equal(payload.size, 0, failure);
+  }
 });
