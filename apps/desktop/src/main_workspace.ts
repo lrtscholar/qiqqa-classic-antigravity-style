@@ -45,7 +45,7 @@ import { buildNamedLayoutMenuEntries, buildPaletteActions } from './main_palette
 import { refreshRustCslBibliography, renderPublishView } from './main_publish_view';
 import { refreshReviewTabFromRust, renderReviewView } from './main_study_views';
 import { desktopStep, isTauriRuntime } from './bridge';
-import { mountSpreadsheetPane, mountWordEditorPane } from './office_panes';
+import { mountSpreadsheetPane, mountWordEditorPane, saveWordCopy } from './office_panes';
 import { renderMassDuplicateCheckingView, renderQiqqaPivotView } from './qiqqa_discovery_modules';
 import { openDuplicateMergeDialog } from './library_dupes_ui';
 import { isNotDuplicatePair, markNotDuplicates, withoutNotDuplicates } from './library_marks';
@@ -87,7 +87,7 @@ import { doiUrl } from './doi_url';
 
 function renderSplitStudioView(container: HTMLElement) {
   const libraryId = state.activeLibraryId;
-  let openWord = state.wordDoc;
+  const docs = state.docs;
   mountSplitWorkspace(container, {
     libraryId: state.activeLibraryId,
     theme: state.theme === 'dark' ? 'dark' : 'light',
@@ -95,25 +95,21 @@ function renderSplitStudioView(container: HTMLElement) {
     docs: state.docs,
     notes: state.notesList,
     notebooks: state.notebooks,
-    wordDoc: openWord,
-    isWordCurrent: () => state.wordDoc === openWord && state.activeLibraryId === libraryId,
+    get wordDoc() { return state.wordDoc; },
+    isWordCurrent: (model) => state.activeLibraryId === libraryId && docs === state.docs && state.wordDoc === model,
     numeric: state.cslStyle === 'ieee' || state.cslStyle === 'nature',
     onWordOpenSource: (id) => openDocInReader(id),
     onWordReplace: async (next) => {
-      if (state.wordDoc !== openWord || state.activeLibraryId !== libraryId || !await saveWordDocToStorage(next)) return;
-      openWord = state.wordDoc;
-      return openWord;
+      if (state.activeLibraryId !== libraryId || docs !== state.docs || !await saveWordDocToStorage(next)) return;
+      return state.wordDoc;
     },
     onWordMount: (root) => mountWritingRecovery(root, 'word', libraryId, wordRecovery(libraryId, renderWorkspace)),
     workbook: state.workbook,
     citationNet: state.liveCitationNet,
     wsState: state.splitWorkspace,
     onWordChange: (next) => {
-      if (state.activeLibraryId !== libraryId) return;
-      if (state.wordDoc !== openWord) return setToast('Quick Word changed. Copy this edit before reopening the document.');
-      openWord = next;
-      state.wordDoc = next;
-      void saveWordDocToStorage(state.wordDoc);
+      if (state.activeLibraryId !== libraryId || docs !== state.docs || state.wordDoc !== next) return;
+      void saveWordDocToStorage(next);
     },
     onWorkbookChange: (next) => {
       state.workbook = next;
@@ -165,26 +161,22 @@ export function renderWordTabView(container: HTMLElement) {
     container.querySelector('[data-word-new]')!.addEventListener('click', () => choose(false));
     return;
   }
-  let openWord = state.wordDoc;
+  const docs = state.docs;
   mountWordEditorPane(container, {
     libraryId: state.activeLibraryId,
     docs: state.docs,
-    docModel: openWord,
+    docModel: state.wordDoc,
     onReplace: async (next) => {
-      if (state.wordDoc !== openWord || state.activeLibraryId !== libraryId || !await saveWordDocToStorage(next)) return;
-      openWord = state.wordDoc;
-      return openWord;
+      if (state.activeLibraryId !== libraryId || docs !== state.docs || !await saveWordDocToStorage(next)) return;
+      return state.wordDoc;
     },
     onOpenDoc: (id) => openDocInReader(id),
     numeric: state.cslStyle === 'ieee' || state.cslStyle === 'nature',
-    isCurrent: () => state.wordDoc === openWord && state.activeLibraryId === libraryId,
+    isCurrent: (model) => state.activeLibraryId === libraryId && docs === state.docs && state.wordDoc === model,
     onMount: (root) => mountWritingRecovery(root, 'word', libraryId, wordRecovery(libraryId, renderWorkspace)),
     onChange: (next) => {
-      if (state.activeLibraryId !== libraryId) return;
-      if (state.wordDoc !== openWord) return setToast('Quick Word changed. Copy this edit before reopening the document.');
-      openWord = next;
-      state.wordDoc = next;
-      void saveWordDocToStorage(state.wordDoc);
+      if (state.activeLibraryId !== libraryId || docs !== state.docs || state.wordDoc !== next) return;
+      void saveWordDocToStorage(next);
     },
     onToast: (msg) => setToast(msg),
   });
@@ -416,40 +408,22 @@ function renderPaneByDockTab(container: HTMLElement, tab: DockTab) {
         }
       );
       break;
-    case 'annreport':
+    case 'annreport': {
+      const activeDocs = new Set(state.docs);
       renderAnnotationReportViewerTab(
         container,
-        state.annReportDocs.length > 0 ? state.annReportDocs : state.docs,
+        state.annReportDocs.filter((d) => activeDocs.has(d)),
         state.annReportCfg,
         state.marginNotes,
         getDocExtra,
         (docId, page) => openDocInReader(docId, page),
         () => void handleGenerateAnnotationReport(),
-        async (docs) => {
-          const copy = structuredClone(state.wordDoc);
-          copy.title = 'Qiqqa Annotation Report';
-          copy.blocks = [
-            { kind: 'heading', level: 1, text: 'Qiqqa Annotation Report' },
-            ...docs.flatMap((d) => [
-              { kind: 'heading' as const, level: 2, text: `${d.title} (${d.year ?? 'n.d.'})` },
-              {
-                kind: 'paragraph' as const,
-                text: `${d.authors_display} — ${d.venue} (@${d.citekey}) · Stage: ${d.reading_stage}`,
-                italic: true,
-              },
-              {
-                kind: 'quote' as const,
-                text: (state.marginNotes[d.id] ?? [d.abstract_text]).join(' | '),
-              },
-            ]),
-          ];
-          if (!await saveWordDocToStorage(copy)) return;
-          openToolMdiTab('word');
-          setToast('Sent Annotation Report into built-in Word (.docx) editor.');
-        },
+        (report) => void saveWordCopy(report, libraryId, () =>
+          !container.isConnected || state.activeLibraryId !== libraryId || !container.querySelector('#rep-word'), setToast),
         setToast
       );
       break;
+    }
     case 'crosssearch':
       renderCrossLibrarySearchView(
         container,

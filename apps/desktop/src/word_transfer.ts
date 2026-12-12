@@ -38,7 +38,7 @@ export function writerToWord(w: WriterState): WordBlockDto[] {
   const protectedText = verifiedCaptures(w.bodyMarkdown, w.captured);
   for (const { raw, syntax, start, code } of writingLines(w.bodyMarkdown, protectedText)) {
     if (!syntax.trim()) continue;
-    const heading = !code && /^ {0,3}(#{1,6})[ \t]+/.exec(syntax);
+    const heading = !code && /^ {0,3}(#{1,9})[ \t]+/.exec(syntax);
     const quote = !code && /^\s*>[ \t]?/.exec(syntax);
     const bullet = !code && /^\s*[-+*][ \t]+/.exec(syntax);
     const prefix = heading || quote || bullet;

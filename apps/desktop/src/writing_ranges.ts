@@ -32,6 +32,8 @@ export interface GeneratedReference extends TextRange {
   cluster?: WordCluster;
   /** The author supplied pages, affixes, or a narrative form to keep during export. */
   keepLabel?: boolean;
+  /** Part of a generated label or its separator was edited by hand. */
+  damaged?: boolean;
 }
 export interface WordCluster {
   narrative: boolean;
@@ -273,15 +275,25 @@ export function quotedText(body: string): TextRange[] {
 
 type WordSnapshot = WritingOrigins & { text: string; selection?: { start: number; end: number } };
 type WordRename = { from: string; to: string; docId?: string };
-const wordHistory = new WeakMap<EventTarget, { past: WordSnapshot[]; future: WordSnapshot[] }>();
+interface WordHistory {
+  past: WordSnapshot[];
+  future: WordSnapshot[];
+  run?: { type: string; at: number; value: string };
+}
+const wordHistory = new WeakMap<EventTarget, WordHistory>();
 const managedHistory = new WeakSet<Field>();
 
-/** setRangeText clears Chromium's native undo stack. Only take over for
- * fields where the editor rewrote a generated label or inserted a clip.
- * Restorations follow the same input/save path as a browser undo. */
+/** One text operation owns both its text and its source metadata. Browser
+ * history may be cleared by renumbering, or group hundreds of keystrokes. */
 export function useWordHistory(field: Field) {
   if (managedHistory.has(field)) return;
   managedHistory.add(field);
+  const endRun = () => {
+    const versions = wordHistory.get(field);
+    if (versions) delete versions.run;
+  };
+  field.addEventListener('blur', endRun);
+  field.addEventListener('pointerdown', endRun);
   const restore = (event: Event, redo: boolean) => {
     event.preventDefault();
     const version = wordHistory.get(field)?.[redo ? 'future' : 'past'][0];
@@ -293,6 +305,7 @@ export function useWordHistory(field: Field) {
   };
   field.addEventListener('keydown', (event) => {
     const key = event as KeyboardEvent;
+    if (/^(Arrow|Home|End|Page)/.test(key.key) || key.metaKey || key.ctrlKey) endRun();
     if (key.isComposing || key.altKey || !(key.metaKey || key.ctrlKey)) return;
     const name = key.key.toLowerCase();
     if (name === 'z' || name === 'y') restore(event, name === 'y' || key.shiftKey);
@@ -306,16 +319,17 @@ export function useWordHistory(field: Field) {
 /** Browser undo can combine keystrokes. Walk only the requested direction and
  * restore the closest matching version, including the exact source ids and
  * InCite options. New input discards the redo branch. */
-function wordUndo(event: Event, block: WordSnapshot, next: string) {
+function wordUndo(event: Event, block: WordSnapshot, next: string, edit?: Replacement) {
   const field = event.target;
   if (!field) return;
-  const versions = wordHistory.get(field) ?? { past: [], future: [] };
+  const versions: WordHistory = wordHistory.get(field) ?? { past: [], future: [] };
   const at = selections.get(field);
   const prior: WordSnapshot = { text: block.text, captured: block.captured, formatted: block.formatted };
   if (at?.prior === block.text) prior.selection = { start: at.start, end: at.end };
   const type = (event as InputEvent).inputType;
   const redo = type === 'historyRedo';
   if (redo || type === 'historyUndo') {
+    delete versions.run;
     const from = redo ? versions.future : versions.past;
     const to = redo ? versions.past : versions.future;
     const at = from.findIndex((item) => item.text === next);
@@ -323,13 +337,121 @@ function wordUndo(event: Event, block: WordSnapshot, next: string) {
       to.unshift(...from.splice(0, at).reverse(), prior);
       return from.shift();
     }
+    // If an OS or IME restoration bypasses our history, text alone cannot
+    // tell an example from a citation. Keep the restored text verbatim.
+    versions.past.length = versions.future.length = 0;
+    return { text: next, captured: next ? [{ start: 0, text: next }] : [], unverified: true };
   }
   if (block.text !== next || transfers.has(event)) {
     versions.future.length = 0;
-    versions.past.unshift(prior);
-    versions.past.splice(Math.max(2, Math.min(80, Math.floor(2_000_000 / Math.max(1, block.text.length)))));
+    const { run } = versions;
+    const contiguous = edit && !transfers.has(event) && (type === 'insertText' ||
+      type === 'deleteContentBackward' || type === 'deleteContentForward');
+    const continuation = contiguous && run?.type === type && run.value === block.text &&
+      at?.start === at?.end && at?.start === run.at;
+    if (!continuation) {
+      versions.past.unshift(prior);
+      let size = 0;
+      for (let i = 0; i < versions.past.length; ++i) {
+        size += versions.past[i].text.length;
+        if (i >= 80 || i >= 2 && size > 2_000_000) { versions.past.length = i; break; }
+      }
+    }
+    versions.run = contiguous ? { type, at: edit.start + edit.replacement.length, value: next } : undefined;
     wordHistory.set(field, versions);
   }
+}
+
+/** A grouped citation is a presentation choice. Its unchanged @tokens own
+ * the source IDs even while punctuation or quoting disables the group. */
+export function wordMarkerTokens(ref: Pick<GeneratedReference, 'start' | 'text' | 'keys' | 'docIds' | 'source'>): GeneratedReference[] {
+  const matches = [...ref.text.matchAll(/@[A-Za-z0-9_:-]+/g)];
+  if (matches.length !== ref.keys.length || !matches.every((m, i) => m[0] === '@' + ref.keys[i])) return [];
+  return matches.map((m, i) => ({
+    start: ref.start + m.index!, text: m[0], markerOnly: true, keys: [ref.keys[i]],
+    docIds: [ref.docIds?.[i] ?? ''], ...(ref.source && ref.keys.length === 1 && { source: ref.source }),
+  }));
+}
+
+// A select-all transformation can retain whole markers even when the
+// minimal string diff trims a coincidentally identical part of a key.
+function survivingWordTokens(before: string, after: string) {
+  function positions(body: string) {
+    const byName = new Map<string, number[]>();
+    for (const m of body.matchAll(/@[A-Za-z0-9_:-]+/g)) {
+      const name = m[0].toLowerCase();
+      const offsets = byName.get(name) ?? [];
+      offsets.push(m.index!);
+      byName.set(name, offsets);
+    }
+    return byName;
+  }
+  const locations = new Map<number, number>();
+  const current = positions(after);
+  const embedded = after.indexOf(before);
+  const unique = embedded >= 0 && embedded === after.lastIndexOf(before);
+  for (const [name, prior] of positions(before)) {
+    const next = current.get(name);
+    if (unique) prior.forEach((start) => locations.set(start, embedded + start));
+    else if (next?.length === prior.length) prior.forEach((start, i) => locations.set(start, next[i]));
+  }
+  return locations;
+}
+
+function moveWordTokens(ref: GeneratedReference, after: string, edits: Replacement[], recover: (start: number, token: string) => number) {
+  const kept: GeneratedReference[] = [];
+  for (const token of wordMarkerTokens(ref)) {
+    const end = token.start + token.text.length;
+    let start = token.start;
+    for (const e of edits) {
+      if (e.start >= end) break;
+      if (e.end <= token.start) { start += e.replacement.length - (e.end - e.start); continue; }
+      start = recover(token.start, token.text);
+      break;
+    }
+    const text = after.slice(start, start + token.text.length);
+    if (start >= 0 && text.toLowerCase() === token.text.toLowerCase()) {
+      kept.push({ ...token, start, text, keys: [text.slice(1)] });
+    }
+  }
+  return kept;
+}
+
+/** A partially edited generated label no longer authorizes a substitution.
+ * Remember its remaining extent so a live marker cannot be formatted twice.
+ * Deleting or replacing the complete cluster removes it normally. */
+function damagedLabel(ref: GeneratedReference, after: string, edits: Replacement[]) {
+  let start = ref.start, end = start + ref.text.length;
+  for (const edit of [...edits].reverse()) {
+    if (edit.start >= end) continue;
+    const delta = edit.replacement.length - (edit.end - edit.start);
+    if (edit.end <= start) {
+      start += delta;
+      end += delta;
+    } else {
+      if (edit.start <= start && edit.end >= end) return;
+      if (edit.start < start) start = edit.start + edit.replacement.length;
+      end = edit.end > end ? edit.start : end + delta;
+    }
+  }
+  if (start < end) return { ...ref, start, text: after.slice(start, end), damaged: true };
+}
+
+function renamedWordKeys(ref: GeneratedReference, edits: Replacement[], renames: readonly WordRename[]) {
+  // A batch can change @X in one sentence while leaving a quoted @X in the
+  // same block alone. Only a replacement of this exact key changes its pin.
+  const tokens = ref.keys.map((key) => '[@' + key + ']').join(' ');
+  const offset = ref.text.endsWith(tokens) ? ref.text.length - tokens.length : 0;
+  const names = [...ref.text.slice(offset).matchAll(/@([A-Za-z0-9_:-]+)/g)];
+  return ref.keys.map((key, index) => {
+    const token = names[index];
+    if (token?.[1] !== key) return key;
+    const start = ref.start + offset + token.index! + 1;
+    const change = renames.find((r) => key.toLowerCase() === r.from.toLowerCase() &&
+      (!r.docId || !ref.docIds || r.docId === ref.docIds[index]));
+    return change && edits.some((e) => e.start === start && e.end === start + key.length && e.replacement === change.to)
+      ? change.to : key;
+  });
 }
 
 export function setWordText(
@@ -339,15 +461,15 @@ export function setWordText(
   const prior = block.text;
   const transfer = transferAt(event, prior, next);
   if (event) {
-    const selected = inputReplacement(prior, next, event);
+    const selected = inputReplacement(prior, next, event, block.captured);
     if (selected) edits = [selected];
-    const restored = wordUndo(event, block, next);
+    const restored = wordUndo(event, block, next, selected);
     if (event.target) selections.delete(event.target);
     if (restored) {
       block.text = restored.text;
       block.captured = restored.captured;
-      block.formatted = restored.formatted;
-      return;
+      block.formatted = 'formatted' in restored ? restored.formatted : undefined;
+      return 'unverified' in restored ? 'unverified' : undefined;
     }
   }
   if (transfer) {
@@ -357,6 +479,14 @@ export function setWordText(
   if (block.formatted) {
     const renames: readonly WordRename[] = !rename ? [] : 'from' in rename ? [rename] : rename;
     const moved: GeneratedReference[] = [];
+    let retained: Map<number, number> | undefined;
+    const uncertain = new Set<string>();
+    const recover = (start: number, token?: string) => {
+      if (transfer) return -1;
+      const match = (retained ??= survivingWordTokens(prior, next)).get(start);
+      if (match === undefined && token) uncertain.add(token.toLowerCase());
+      return match ?? -1;
+    };
     if (Array.isArray(block.formatted)) for (const ref of block.formatted) {
       if (!Number.isSafeInteger(ref?.start) || ref.start < 0 || !ref.text || !Array.isArray(ref.keys) ||
           !prior.startsWith(ref.text, ref.start)) continue;
@@ -369,10 +499,46 @@ export function setWordText(
         else if (rename && edit.start >= ref.start && edit.end <= end) length += delta;
         else { valid = false; break; }
       }
-      if (!valid) continue;
-      const keys = rename ? ref.keys.map((key, index) => renames.find((r) =>
-        key.toLowerCase() === r.from.toLowerCase() && (!r.docId || !ref.docIds || r.docId === ref.docIds[index]))?.to ?? key) : ref.keys;
-      moved.push({ ...ref, start, text: next.slice(start, start + length), keys });
+      if (!valid) {
+        if (!ref.damaged && (ref.markerOnly || ref.text === ref.keys.map((key) => '[@' + key + ']').join(' '))) {
+          moved.push(...moveWordTokens(ref, next, edits, recover));
+        } else {
+          // Wrapping an intact cluster (including its label) in punctuation
+          // is not an edit to that label. Keep its immutable IDs and options.
+          const marker = ref.text.lastIndexOf('[@') + 1;
+          let at = marker ? recover(ref.start + marker) - marker : -1;
+          if (at < 0 && !transfer && !ref.damaged && edits.some((e) => e.replacement.includes('@')) &&
+              prior.indexOf(ref.text) === prior.lastIndexOf(ref.text)) {
+            const first = next.indexOf(ref.text);
+            if (first === next.lastIndexOf(ref.text)) at = first;
+          }
+          if (at >= 0 && next.startsWith(ref.text, at)) {
+            moved.push({ ...ref, start: at });
+            continue;
+          }
+          const damaged = damagedLabel(ref, next, edits);
+          if (damaged) moved.push(damaged);
+        }
+        continue;
+      }
+      const text = next.slice(start, start + length);
+      const keys = rename && ref.text !== text ? renamedWordKeys(ref, edits, renames) : ref.keys;
+      moved.push({ ...ref, start, text, keys });
+    }
+    // A bulk replacement can repeat a previously owned spelling a different
+    // number of times. Never choose a new paper for an ambiguous occurrence.
+    if (uncertain.size) {
+      const occupied = new Set(moved.flatMap((ref) => wordMarkerTokens(ref).map((token) => token.start)));
+      let shift = 0;
+      for (const edit of edits) {
+        for (const m of edit.replacement.matchAll(/@[A-Za-z0-9_:-]+/g)) {
+          const start = edit.start + shift + m.index!;
+          if (uncertain.has(m[0].toLowerCase()) && !occupied.has(start)) {
+            moved.push({ start, text: m[0], keys: [m[0].slice(1)], docIds: [], markerOnly: true });
+          }
+        }
+        shift += edit.replacement.length - (edit.end - edit.start);
+      }
     }
     block.formatted = moved;
   }

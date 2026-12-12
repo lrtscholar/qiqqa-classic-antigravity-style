@@ -4,6 +4,7 @@ import type { DocRecord, WordBlockDto, WordDocumentModelDto } from './bridge';
 import { html, type SafeHtml } from './html_util';
 import { readZip, xmlText } from './ooxml_zip';
 import { packageWordDocument } from './word_package';
+import { visibleWordParagraph, wordParagraphs } from './word_xml';
 import type { WordCitationPlan } from './word_citation_plan';
 import { plainWordLabel, wordFormattingReview } from './word_citations';
 
@@ -75,34 +76,15 @@ export function buildQuickWordFile(model: WordDocumentModelDto, plan?: WordCitat
   return packageWordDocument(body, model.title);
 }
 
-function mainElements(root: Element, ns: string, name: string) {
-  return Array.from(root.getElementsByTagNameNS(ns, name));
-}
-
-function readParagraph(node: Element, ns: string) {
-  let text = '';
-  for (const part of mainElements(node, ns, '*')) {
-    if (part.localName === 't') text += part.textContent ?? '';
-    else if (part.localName === 'tab') text += '\t';
-    else if (part.localName === 'br' || part.localName === 'cr') text += '\n';
-  }
-  return text;
-}
-
-function blockFromParagraph(node: Element, ns: string, text: string, style: string): WordBlockDto {
+function blockFromParagraph({ text, styleId: style, numbered, bold, italic }: ReturnType<typeof visibleWordParagraph>): WordBlockDto {
   const level = /^heading\s*([1-9])$/i.exec(style);
   if (level) return { kind: 'heading', level: Number(level[1]), text };
   if (/quote/i.test(style)) return { kind: 'quote', text };
   if (/^FolioListBullet$/i.test(style)) {
-    return { kind: 'bullet', text: text.replace(/^• /, '') };
+    return { kind: 'bullet', text: text.replace(/^•[ \t]/, '') };
   }
-  if (/^list/i.test(style) || mainElements(node, ns, 'numPr').length) return { kind: 'bullet', text };
-  const runs = mainElements(node, ns, 'r').filter((run) => mainElements(run, ns, 't').length);
-  const enabled = (prop: string) => !!runs.length && runs.every((run) => {
-    const value = mainElements(run, ns, prop)[0];
-    return value && !/^(?:0|false|off)$/.test(value.getAttributeNS(ns, 'val') ?? '');
-  });
-  return { kind: 'paragraph', text, bold: enabled('b'), italic: enabled('i') };
+  if (/^list/i.test(style) || numbered) return { kind: 'bullet', text };
+  return { kind: 'paragraph', text, bold, italic };
 }
 
 /** Import the supported block structure into a new draft, never modify the file. */
@@ -135,17 +117,16 @@ export async function readQuickWordFile(file: File): Promise<WordDocumentModelDt
   for (const item of Array.from(body.children)) {
     if (item.namespaceURI !== ns) continue;
     if (item.localName === 'p') {
-      const text = readParagraph(item, ns);
-      supported ||= !!text || !!item.getElementsByTagNameNS(ns, 't').length;
-      const style = mainElements(item, ns, 'pStyle')[0]?.getAttributeNS(ns, 'val') || '';
-      if (title === undefined && !blocks.length && style.toLowerCase() === 'title') title = text;
-      else blocks.push(blockFromParagraph(item, ns, text, style));
+      const p = visibleWordParagraph(item, ns);
+      supported ||= p.supported;
+      if (title === undefined && !blocks.length && p.styleId.toLowerCase() === 'title') title = p.text;
+      else blocks.push(blockFromParagraph(p));
     } else if (item.localName === 'tbl') {
       cells += item.getElementsByTagNameNS(ns, 'tc').length;
       if (cells > 10000) throw new Error('This document has more than 10,000 table cells.');
       const rows = Array.from(item.children).filter((row) => row.namespaceURI === ns && row.localName === 'tr')
         .map((row) => Array.from(row.children).filter((c) => c.namespaceURI === ns && c.localName === 'tc')
-          .map((c) => mainElements(c, ns, 'p').map((p) => readParagraph(p, ns)).join('\n')))
+          .map((c) => Array.from(wordParagraphs(c, ns), (p) => visibleWordParagraph(p, ns).text).join('\n')))
         .filter((row) => row.length > 0);
       if (rows.length) {
         blocks.push({ kind: 'table', rows });

@@ -49,6 +49,69 @@ fn runs_are_adjacent_and_cell_paragraphs_are_distinct() {
 }
 
 #[test]
+fn read_visible_ranges_not_settings_or_deleted_runs() {
+    let p = r#"<w:p><w:pPr><w:tabs><w:tab w:pos="540"/></w:tabs></w:pPr>
+      <w:r><w:t>10</w:t><w:noBreakHyphen/></w:r>
+      <w:del><w:r><w:t>11</w:t><w:br/></w:r></w:del>
+      <w:moveFrom><w:r><w:t>13</w:t></w:r></w:moveFrom>
+      <w:r><w:rPr><w:vanish/></w:rPr><w:t>14</w:t></w:r>
+      <w:ins><w:hyperlink><w:r><w:t>12</w:t><w:tab/><w:t>out</w:t><w:softHyphen/><w:t>come</w:t></w:r></w:hyperlink></w:ins>
+      </w:p>"#;
+    let model = parse_body(&format!("{p}<w:tbl><w:tr><w:tc>{p}</w:tc></w:tr></w:tbl>")).unwrap();
+    let expected = "10\u{2011}12\tout\u{ad}come";
+    assert!(matches!(&model.blocks[0], WordBlock::Paragraph {text,..} if text == expected));
+    assert_eq!(
+        model.blocks[1],
+        WordBlock::Table {
+            rows: vec![vec![expected.to_owned()]]
+        }
+    );
+    assert_eq!(
+        import_docx_bytes(&export_docx_bytes(&model).unwrap(), "").unwrap(),
+        model
+    );
+    assert!(parse_body("<w:p><w:pPr><w:tabs><w:tab/></w:tabs></w:pPr></w:p>").is_err());
+}
+
+#[test]
+fn each_heading_references_a_defined_style_and_outline_level() {
+    let model = WordDocumentModel {
+        title: String::new(),
+        blocks: (1..=9)
+            .map(|level| WordBlock::Heading {
+                level,
+                text: format!("Section {level}"),
+            })
+            .collect(),
+    };
+    let bytes = export_docx_bytes(&model).unwrap();
+    assert_eq!(import_docx_bytes(&bytes, "").unwrap(), model);
+    let mut zip = zip::ZipArchive::new(Cursor::new(&bytes)).unwrap();
+    let mut xml = String::new();
+    zip.by_name("word/styles.xml")
+        .unwrap()
+        .read_to_string(&mut xml)
+        .unwrap();
+    let styles = Document::parse(&xml).unwrap();
+    for level in 1..=9 {
+        let id = format!("Heading{level}");
+        let matches: Vec<_> = styles
+            .descendants()
+            .filter(|n| n.attribute((MAIN, "styleId")) == Some(id.as_str()))
+            .collect();
+        assert_eq!(matches.len(), 1);
+        let outline = matches[0]
+            .descendants()
+            .find(|n| tagged(*n, MAIN, "outlineLvl"))
+            .unwrap();
+        assert_eq!(
+            outline.attribute((MAIN, "val")),
+            Some((level - 1).to_string().as_str())
+        );
+    }
+}
+
+#[test]
 fn two_cycles_preserve_blanks_authored_bullets_title_whitespace_and_breaks() {
     let mut model = parse_body(
         r#"<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Heading</w:t></w:r></w:p>

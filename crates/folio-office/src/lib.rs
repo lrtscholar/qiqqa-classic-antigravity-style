@@ -363,6 +363,14 @@ fn word_text(text: &str) -> Result<String> {
     Ok(out)
 }
 
+fn heading_size(level: u8) -> u8 {
+    match level {
+        1 => 34,
+        2 => 26,
+        _ => 22,
+    }
+}
+
 /// Serializes a [`WordDocumentModel`] into a valid Microsoft Word `.docx` OOXML archive.
 pub fn export_docx_bytes(doc: &WordDocumentModel) -> Result<Vec<u8>> {
     let mut body_xml = String::new();
@@ -377,11 +385,7 @@ pub fn export_docx_bytes(doc: &WordDocumentModel) -> Result<Vec<u8>> {
         match block {
             WordBlock::Heading { level, text } => {
                 let lvl = (*level).clamp(1, 9);
-                let sz = match lvl {
-                    1 => 34,
-                    2 => 26,
-                    _ => 22,
-                };
+                let sz = heading_size(lvl);
                 body_xml.push_str(&format!(
                     r#"<w:p><w:pPr><w:pStyle w:val="Heading{lvl}"/><w:spacing w:before="200" w:after="100"/></w:pPr><w:r><w:rPr><w:b/><w:sz w:val="{sz}"/></w:rPr>{}</w:r></w:p>"#,
                     word_text(text)?
@@ -466,15 +470,20 @@ pub fn export_docx_bytes(doc: &WordDocumentModel) -> Result<Vec<u8>> {
   <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
 </Relationships>"#;
 
-    let styles_xml = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+    let headings: String = (1..=9).map(|level| {
+        let outline = level - 1;
+        let size = heading_size(level);
+        format!(r#"<w:style w:type="paragraph" w:styleId="Heading{level}"><w:name w:val="heading {level}"/><w:qFormat/><w:pPr><w:keepNext/><w:outlineLvl w:val="{outline}"/></w:pPr><w:rPr><w:b/><w:sz w:val="{size}"/></w:rPr></w:style>"#)
+    }).collect();
+    let styles_xml = format!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
   <w:style w:type="paragraph" w:styleId="Title"><w:name w:val="Title"/><w:rPr><w:b/><w:sz w:val="36"/></w:rPr></w:style>
-  <w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:rPr><w:b/><w:sz w:val="34"/></w:rPr></w:style>
-  <w:style w:type="paragraph" w:styleId="Heading2"><w:name w:val="heading 2"/><w:rPr><w:b/><w:sz w:val="26"/></w:rPr></w:style>
-  <w:style w:type="paragraph" w:styleId="Heading3"><w:name w:val="heading 3"/><w:rPr><w:b/><w:sz w:val="22"/></w:rPr></w:style>
+  {headings}
   <w:style w:type="paragraph" w:styleId="FolioListBullet"><w:name w:val="List Paragraph"/></w:style>
   <w:style w:type="paragraph" w:styleId="Quote"><w:name w:val="Quote"/><w:rPr><w:i/></w:rPr></w:style>
-</w:styles>"#;
+</w:styles>"#
+    );
 
     let mut cursor = Cursor::new(Vec::new());
     {
@@ -501,7 +510,7 @@ pub fn word_document_to_markdown(doc: &WordDocumentModel) -> String {
     for block in &doc.blocks {
         match block {
             WordBlock::Heading { level, text } => {
-                let hashes = "#".repeat((*level).clamp(1, 3) as usize);
+                let hashes = "#".repeat((*level).clamp(1, 9) as usize);
                 out.push_str(&format!("{hashes} {text}\n\n"));
             }
             WordBlock::Paragraph { text, bold, italic } => {

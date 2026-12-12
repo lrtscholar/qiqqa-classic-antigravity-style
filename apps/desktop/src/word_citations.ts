@@ -60,8 +60,8 @@ export function reformatWordReferences(
     const papers = site.docIds.map((id) => byId.get(id)!);
     const keys = site.keys;
     const tokens = keys.map((key) => `[@${key}]`).join(' ');
-    const keepLabel = !!site.keepLabel;
-    if (labelsOnly && site.text === tokens) continue;
+    const keepLabel = !!site.keepLabel || !!site.cluster;
+    if (labelsOnly && site.text === tokens && !site.cluster) continue;
     const label = plainWordLabel(site, papers, plan, numeric);
     const replacement = `${label} ${tokens}`;
     if (site.text === replacement) continue;
@@ -83,6 +83,10 @@ export function reformatWordReferences(
       next += edit.replacement;
       cursor = edit.end;
     }
+    // The new generated span will own these tokens. Do not preserve an
+    // overlapping raw token pin as if the author had edited a delimiter.
+    const replaced = new Set(changes.map((change) => change.start));
+    block.formatted = block.formatted?.filter((r) => !replaced.has(r.start));
     setWordText(block, next + block.text.slice(cursor), changes);
     (block.formatted ??= []).push(...changes.map((change) => change.reference));
     block.formatted.sort((a, b) => a.start - b.start);

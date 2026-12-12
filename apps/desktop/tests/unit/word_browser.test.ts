@@ -5,6 +5,9 @@ import { buildZip, readZip } from '../../src/ooxml_zip.ts';
 import { buildQuickWordFile, plainReferences } from '../../src/word_browser.ts';
 import { wordCitationPlan } from '../../src/word_citation_plan.ts';
 import { findWordSources, wordDistribution } from '../../src/word_sources.ts';
+import { buildWriterDocx, readDocxFile } from '../../src/office_docx.ts';
+import { createDefaultState } from '../../src/office_state.ts';
+import { writerToWord } from '../../src/word_transfer.ts';
 
 const doc = (id: string) => ({
   id, citekey: id, authors_display: 'Pérez, L.', title: 'Paper ' + id, venue: 'Review',
@@ -69,4 +72,31 @@ test('reading selected Office text has size and integrity checks and ignores unr
   await assert.rejects(readZip(broken, short), /damaged/);
   const duplicate = buildZip([{ name: part, data: 'one' }, { name: part, data: 'two' }]);
   await assert.rejects(readZip(duplicate, short), /duplicate/);
+});
+
+test('all nine heading styles are defined, keep their outline depth and survive the Writer exchange', async () => {
+  const headings = Array.from({ length: 9 }, (_, i) => ({ kind: 'heading' as const, level: i + 1, text: 'Section ' + (i + 1) }));
+  const bytes = buildQuickWordFile({ title: '', blocks: headings });
+  const incoming = await readDocxFile(bytes);
+  const w = { ...createDefaultState([]).writer, title: '', authors: '', affiliation: '', abstractText: '',
+    bodyMarkdown: incoming.markdown, captured: incoming.captured, trackedChanges: [], marginComments: [] };
+  assert.deepEqual(writerToWord(w).map((b) => b.kind === 'heading' && b.level), headings.map((h) => h.level));
+  for (const data of [bytes, buildWriterDocx(w, []).bytes]) {
+    const files = await readZip(data);
+    const styles = new TextDecoder().decode(files.get('word/styles.xml'));
+    const xml = new TextDecoder().decode(files.get(part));
+    for (const { level } of headings) {
+      const style = styles.split('<w:style ').filter((s) => s.includes('w:styleId="Heading' + level + '"'));
+      assert.equal(style.length, 1);
+      assert.ok(style[0].includes('<w:outlineLvl w:val="' + (level - 1) + '"/>'));
+      assert.ok(xml.includes('<w:pStyle w:val="Heading' + level + '"/>'));
+    }
+  }
+});
+
+test('Writer reads inline hyphens and real tabs without tab settings and deleted text', async () => {
+  const data = '<w:p><w:pPr><w:tabs><w:tab w:pos="700"/></w:tabs></w:pPr><w:r><w:t>10</w:t><w:noBreakHyphen/></w:r>' +
+    '<w:del><w:r><w:t>11</w:t></w:r></w:del><w:r><w:t>12</w:t><w:tab/><w:t>out</w:t><w:softHyphen/><w:t>come</w:t></w:r></w:p>';
+  const incoming = await readDocxFile(buildZip([{ name: part, data }]));
+  assert.equal(incoming.markdown, '10\u201112\tout\u00adcome');
 });

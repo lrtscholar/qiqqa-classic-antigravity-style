@@ -2,7 +2,7 @@
 // here, before those origins disappear in the Rust WordDocumentModel.
 import type { DocRecord, WordBlockDto, WordDocumentModelDto } from './bridge';
 import { writingInlineParts, writingLines, WRITER_KEY } from './writing_citations';
-import { overlaps, quotedText, verifiedCaptures, type TextRange, type WordCluster } from './writing_ranges';
+import { overlaps, quotedText, verifiedCaptures, wordMarkerTokens, type TextRange, type WordCluster } from './writing_ranges';
 
 export interface WordCitationSpan extends TextRange {
   block: number;
@@ -11,27 +11,53 @@ export interface WordCitationSpan extends TextRange {
   keepLabel?: string;
   cluster?: WordCluster;
 }
-interface Site extends TextRange {
+export interface WordSite extends TextRange {
   kind: 'author' | 'generated' | 'placeholder';
   keys: string[];
   docIds?: string[];
+  owners?: (string | undefined)[];
+  damaged?: boolean;
   keepLabel?: string;
   cluster?: WordCluster;
 }
 export interface WordCitationPlan {
   cited: DocRecord[];
   issues: string[];
-  unresolved: (TextRange & { block: number; name: string })[];
-  spans: (WordCitationSpan & { kind: Site['kind'] })[];
+  unresolved: (WordSite & { block: number; name: string })[];
+  spans: (WordCitationSpan & { kind: WordSite['kind'] })[];
   order: Map<string, number>;
+}
+
+/** Standalone {key} is InCite syntax. TeX arguments, including nested
+ * braces, optional arguments and starred commands, belong to the author. */
+function commandArguments(body: string): TextRange[] {
+  const ranges: TextRange[] = [];
+  const command = /\\[A-Za-z@]+\*?[ \t]*/g;
+  for (let m = command.exec(body); m; m = command.exec(body)) {
+    let pos = command.lastIndex;
+    while (body[pos] === '[' || body[pos] === '{') {
+      const open = body[pos++], close = open === '{' ? '}' : ']';
+      let depth = 1;
+      while (depth && pos < body.length && body[pos] !== '\n') {
+        const token = body[pos++];
+        if (token === '\\' && pos < body.length) pos++;
+        else if (token === open) depth++;
+        else if (token === close) depth--;
+      }
+      if (open === '[') while (body[pos] === ' ' || body[pos] === '\t') pos++;
+    }
+    if (pos > command.lastIndex) ranges.push({ start: m.index, text: body.slice(m.index, pos) });
+    command.lastIndex = pos;
+  }
+  return ranges;
 }
 
 function candidates(block: WordBlockDto, placeholders: boolean) {
   if (block.kind === 'quote' || block.kind === 'table' || block.generatedList) return [];
   const body = block.text;
   const captured = verifiedCaptures(body, block.captured);
-  const frozen: TextRange[] = [...captured, ...quotedText(body)];
-  const hits: Site[] = [];
+  const frozen: TextRange[] = [...captured, ...quotedText(body), ...commandArguments(body)];
+  const hits: WordSite[] = [];
   for (const { raw, syntax, start, code } of writingLines(body, captured)) {
     if (code || /^\s*>/.test(syntax)) {
       frozen.push({ start, text: raw });
@@ -54,18 +80,25 @@ function candidates(block: WordBlockDto, placeholders: boolean) {
       }
     }
   }
-  const generated: Site[] = [];
-  const byStart = new Map(hits.map((hit) => [hit.start, hit]));
+  const generated: WordSite[] = [];
+  const pinned = new Map<string, string>();
   if (Array.isArray(block.formatted)) for (const ref of block.formatted) {
     if (!Number.isSafeInteger(ref?.start) || ref.start < 0 || typeof ref.text !== 'string' ||
         !ref.text || !body.startsWith(ref.text, ref.start) || !Array.isArray(ref.keys) || !ref.keys.length ||
         ref.keys.some((name) => typeof name !== 'string' || !WRITER_KEY.test(name))) continue;
+    if (ref.damaged) {
+      generated.push({ start: ref.start, text: ref.text, keys: ref.keys, docIds: ref.docIds,
+        cluster: ref.cluster, damaged: true, kind: 'generated' });
+      frozen.push(ref);
+      continue;
+    }
     if (ref.markerOnly) {
-      // A pinned bare or grouped marker must still parse at its exact location.
-      // Quoting or escaping it suppresses formatting without discarding its id.
-      const hit = byStart.get(ref.start);
-      if (hit?.text === ref.text && hit.keys.length === ref.keys.length &&
-          hit.keys.every((name, index) => name === ref.keys[index])) hit.docIds = ref.docIds;
+      for (const token of wordMarkerTokens(ref)) {
+        const id = token.docIds![0];
+        const name = token.start + token.text;
+        const existing = pinned.get(name);
+        pinned.set(name, existing !== undefined && existing !== id ? '' : id);
+      }
       continue;
     }
     const tokens = ref.keys.map((name) => `[@${name}]`).join(' ');
@@ -79,6 +112,9 @@ function candidates(block: WordBlockDto, placeholders: boolean) {
     // Never treat the markers in an old generated cluster as a second, new
     // citation after one of its document ids has been removed or reassigned.
     frozen.push(ref);
+  }
+  for (const hit of hits) if (hit.kind === 'author' && pinned.size) {
+    hit.owners = wordMarkerTokens(hit).map((token) => pinned.get(token.start + token.text));
   }
   return [...generated, ...hits.filter((hit) => !overlaps(frozen, hit.start, hit.start + hit.text.length))]
     .sort((a, b) => a.start - b.start);
@@ -101,10 +137,16 @@ export function pinWordReferences(model: WordDocumentModelDto, library: DocRecor
   for (const block of model.blocks) {
     if (block.formatted !== undefined && !Array.isArray(block.formatted)) continue;
     for (const site of candidates(block, false)) {
-      if (site.kind !== 'author' || site.docIds) continue;
+      if (site.kind !== 'author' || site.owners?.every((id) => id !== undefined)) continue;
       const ids = site.keys.map((key) => byKey.get(key.toLowerCase())?.id);
-      if (!ids.every((id): id is string => !!id)) continue;
-      (block.formatted ??= []).push({ start: site.start, text: site.text, keys: site.keys, docIds: ids, markerOnly: true });
+      if (!site.owners?.some((id) => id !== undefined) && ids.every((id): id is string => !!id)) {
+        (block.formatted ??= []).push({ start: site.start, text: site.text, keys: site.keys, docIds: ids, markerOnly: true });
+      } else {
+        for (const [i, token] of wordMarkerTokens(site).entries()) {
+          const id = ids[i];
+          if (id && site.owners?.[i] === undefined) (block.formatted ??= []).push({ ...token, docIds: [id] });
+        }
+      }
     }
   }
 }
@@ -114,12 +156,12 @@ export function pinWordReferences(model: WordDocumentModelDto, library: DocRecor
 export function wordMarkerCopy(model: WordDocumentModelDto) {
   const stripped = wordWithoutList(model);
   // With no remaining markers the list cannot be rebuilt by the recipient.
-  const copy = structuredClone(stripped && stripped !== model && stripped.blocks.some((b) => candidates(b, false).length)
+  const copy = structuredClone(stripped && stripped !== model && stripped.blocks.some((b) => candidates(b, false).some((s) => !s.damaged))
     ? stripped : model);
   for (const block of copy.blocks) {
     if (block.kind === 'table' || block.kind === 'quote') continue;
     for (const site of candidates(block, false).reverse()) {
-      if (site.kind !== 'generated') continue;
+      if (site.kind !== 'generated' || site.damaged) continue;
       const markers = '[' + site.keys.map((key) => '@' + key).join('; ') + ']';
       block.text = block.text.slice(0, site.start) + markers + block.text.slice(site.start + site.text.length);
     }
@@ -161,8 +203,10 @@ export function wordCitationPlan(
       const found: DocRecord[] = [];
       for (const [i, name] of site.keys.entries()) {
         const doc = byKey.get(name.toLowerCase());
-        if (!doc || site.docIds && (site.docIds.length !== site.keys.length || site.docIds[i] !== doc.id)) {
-          unresolved.push({ block: index, start: site.start, text: site.text, name });
+        const owner = site.owners?.[i];
+        if (!doc || site.damaged || owner !== undefined && owner !== doc.id ||
+            site.docIds && (site.docIds.length !== site.keys.length || site.docIds[i] !== doc.id)) {
+          unresolved.push({ ...site, block: index, name });
           issues.add(name);
         } else found.push(doc);
       }
@@ -172,7 +216,8 @@ export function wordCitationPlan(
         cited.push(doc);
         order.set(doc.id, cited.length);
       }
-      spans.push({ ...site, block: index, docIds: found.map((doc) => doc.id) });
+      const { owners: _owners, ...span } = site;
+      spans.push({ ...span, block: index, docIds: found.map((doc) => doc.id) });
     }
   });
   return { cited, spans, order, unresolved, issues: [...issues] };
@@ -181,6 +226,13 @@ export function wordCitationPlan(
 export function wordReferenceWarning(issues: string[]) {
   const extra = issues.length > 3 ? ` and ${issues.length - 3} more` : '';
   return `Check ${issues.slice(0, 3).map((x) => '@' + x).join(', ')}${extra}. A source is missing, ambiguous or has changed. You can save the current text with Format Citations off.`;
+}
+
+export function wordReviewWarning(plan: WordCitationPlan) {
+  if (plan.unresolved.some((site) => site.damaged)) {
+    return 'A citation label was edited. Choose Review in the Cited panel to check its locator, or save an exact text copy.';
+  }
+  if (plan.issues.length) return wordReferenceWarning(plan.issues);
 }
 
 /** Only a complete, unchanged, explicitly generated list can be refreshed

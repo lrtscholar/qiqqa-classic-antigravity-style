@@ -93,7 +93,7 @@ export function mountCitationMapSplitPane(
         ctx.onToast('Select a paper with a unique citation key in this library before citing it.');
         return;
       }
-      if (!ctx.onWordReplace || ctx.isWordCurrent?.() === false) {
+      if (!bodyEl.isConnected || !ctx.onWordReplace || ctx.isWordCurrent?.(ctx.wordDoc) === false) {
         ctx.onToast('The draft changed. Reopen Quick Word to continue.');
         return;
       }
@@ -104,7 +104,6 @@ export function mountCitationMapSplitPane(
         kind: 'paragraph', text: token, formatted: [{ start: 0, text: token, keys: [citekey], docIds: [source.id] }],
       });
       const [next, copied] = await Promise.all([ctx.onWordReplace(draft), copyText(token)]);
-      if (next) ctx.wordDoc = next;
       ctx.onToast(`${next ? 'Inserted ' + token + ' in Word.' : 'The draft changed. No citation was inserted.'} ${
         copied.ok ? 'Copied the citation.' : 'Could not copy the citation.'}`);
       rerenderWorkspace();

@@ -106,7 +106,7 @@ export function previousWordDocument() {
 }
 
 export function wordRecovery(libraryId: string, reopen: () => void) {
-  return words.recovery(libraryId, reopen);
+  return words.recovery(libraryId, reopen, state.docs);
 }
 
 export function saveWordDocToStorage(doc: WordDocumentModelDto) {

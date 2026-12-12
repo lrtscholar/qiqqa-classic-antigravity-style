@@ -23,7 +23,8 @@ ${pStyle('Title', 'Title', html`<w:pPr><w:jc w:val="center"/></w:pPr><w:rPr><w:b
 ${pStyle('Subtitle', 'Subtitle', html`<w:pPr><w:jc w:val="center"/></w:pPr><w:rPr><w:i/></w:rPr>`)}
 ${pStyle('Heading1', 'heading 1', html`<w:pPr><w:keepNext/><w:spacing w:before="240"/><w:outlineLvl w:val="0"/></w:pPr><w:rPr><w:b/><w:sz w:val="28"/></w:rPr>`)}
 ${pStyle('Heading2', 'heading 2', html`<w:pPr><w:keepNext/><w:spacing w:before="200"/><w:outlineLvl w:val="1"/></w:pPr><w:rPr><w:b/><w:sz w:val="26"/></w:rPr>`)}
-${pStyle('Heading3', 'heading 3', html`<w:pPr><w:keepNext/><w:outlineLvl w:val="2"/></w:pPr><w:rPr><w:b/><w:i/></w:rPr>`)}
+${Array.from({ length: 7 }, (_, i) => pStyle(`Heading${i + 3}`, `heading ${i + 3}`,
+  html`<w:pPr><w:keepNext/><w:outlineLvl w:val="${i + 2}"/></w:pPr><w:rPr><w:b/><w:i/></w:rPr>`))}
 ${pStyle('Quote', 'Quote', html`<w:pPr><w:ind w:left="720" w:right="720"/></w:pPr><w:rPr><w:i/></w:rPr>`)}
 ${pStyle('Equation', 'Equation', html`<w:pPr><w:jc w:val="center"/></w:pPr>`)}
 ${pStyle('ListBullet', 'List Bullet', html`<w:pPr><w:ind w:left="720" w:hanging="360"/></w:pPr>`)}

@@ -1,0 +1,156 @@
+import type { DocRecord, WordDocumentModelDto } from './bridge';
+import { html, setHtml } from './html_util';
+import { openStudioModal } from './ui_modal';
+import { CSL_LOCATOR_TYPES } from './qiqqa_incite_state';
+import { wordCitationPlan, wordSourceIndex, type WordSite } from './word_citation_plan';
+import { reformatWordReferences } from './word_citations';
+import { compactCaptures, overlaps, setWordText, verifiedCaptures, type WordCluster } from './writing_ranges';
+import { WRITER_KEY } from './writing_citations';
+
+export type ReviewSite = WordSite & { block: number };
+type Choice = 'original' | 'current' | 'literal';
+
+function owners(site: ReviewSite, docs: DocRecord[]) {
+  const byKey = wordSourceIndex(docs);
+  const byId = new Map(docs.map((doc) => [doc.id, doc]));
+  return site.keys.map((key, i) => {
+    const id = site.docIds?.[i] ?? site.owners?.[i];
+    const current = byKey.get(key.toLowerCase());
+    const known = id === undefined ? current : byId.get(id);
+    const original = known && WRITER_KEY.test(known.citekey) && byKey.get(known.citekey.toLowerCase())?.id === known.id
+      ? known : undefined;
+    return { key, original, current, conflict: id !== undefined && current?.id !== id };
+  });
+}
+
+/** Build the exact replacement on a copy. A failed review must leave both
+ * the author's text and all other citation origins intact. */
+export function reviewedWord(
+  model: WordDocumentModelDto, site: ReviewSite, docs: DocRecord[], choice: Choice, numeric: boolean, cluster?: WordCluster,
+) {
+  const draft = structuredClone(model);
+  const block = draft.blocks[site.block];
+  const { start, text } = site;
+  const end = start + text.length;
+  if (!block || block.kind === 'table' || block.kind === 'quote' || block.generatedList ||
+      start < 0 || !text || !block.text.startsWith(text, start)) return;
+  const captured = verifiedCaptures(block.text, block.captured);
+  const existing = block.formatted ?? [];
+  const active = existing.filter((r) => overlaps([r], start, end));
+  if (active.some((r) => r.start < start || r.start + r.text.length > end)) return;
+  block.formatted = existing.filter((r) => !active.includes(r));
+  if (choice === 'literal') {
+    // Keep any evidence already pasted into a damaged label independently.
+    const literal = [...captured];
+    let cursor = start;
+    for (const range of captured) {
+      if (range.start >= end) break;
+      if (range.start > cursor) literal.push({ start: cursor, text: block.text.slice(cursor, range.start) });
+      cursor = Math.max(cursor, range.start + range.text.length);
+    }
+    if (cursor < end) literal.push({ start: cursor, text: block.text.slice(cursor, end) });
+    block.captured = compactCaptures(block.text, literal.sort((a, b) => a.start - b.start));
+    return draft;
+  }
+  if (overlaps(captured, start, end)) return;
+  const sources = owners(site, docs).map((c) => c[choice]);
+  if (!sources.every((d): d is DocRecord => !!d && WRITER_KEY.test(d.citekey))) return;
+  const keys = sources.map((d) => d.citekey);
+  const docIds = sources.map((d) => d.id);
+  const generated = !!cluster || site.kind === 'generated';
+  const replacement = generated ? keys.map((k) => '[@' + k + ']').join(' ')
+    : '[' + keys.map((k) => '@' + k).join('; ') + ']';
+  setWordText(block, block.text.slice(0, start) + replacement + block.text.slice(end), [{ start, end, replacement }]);
+  const source = active.length === 1 && active[0].source?.docId === docIds[0] ? active[0].source : undefined;
+  (block.formatted ??= []).push({ start, text: replacement, keys, docIds, ...(source && { source }),
+    ...(!generated && { markerOnly: true }), ...(cluster && { keepLabel: true, cluster }) });
+  block.formatted.sort((a, b) => a.start - b.start);
+  if (!wordCitationPlan(draft, docs).spans.some((s) => s.block === site.block && s.start === start &&
+      s.text === replacement && s.docIds.length === docIds.length && s.docIds.every((id, i) => docIds[i] === id))) return;
+  reformatWordReferences(draft, docs, numeric ? 'ieee' : 'apa', true);
+  return draft;
+}
+
+export function reviewWordCitation(
+  model: WordDocumentModelDto, site: ReviewSite, docs: DocRecord[], numeric: boolean,
+  current: () => boolean, apply: (draft: WordDocumentModelDto) => void,
+) {
+  const rows = owners(site, docs);
+  const signature = JSON.stringify(rows.map((r) => [r.original?.id, r.original?.citekey, r.current?.id]));
+  const conflict = rows.some((r) => r.conflict);
+  const restore = rows.every((r) => !!r.original);
+  const reassign = conflict && rows.every((r) => !!r.current);
+  const editable = restore || reassign;
+  openStudioModal({
+    id: 'ww-review', title: conflict || site.damaged ? 'Review citation' : 'Edit citation', width: '580px',
+    render: (body, modal) => {
+      body.classList.add('rs-scope', 'ww-review');
+      setHtml(body, html`
+        <p>Block ${site.block + 1} · Current text</p>
+        <blockquote>${site.text}</blockquote>
+        ${site.damaged && html`<p role="alert">The label was edited by hand. Check the saved details below before replacing the text shown above.</p>`}
+        ${site.keepLabel && !site.cluster && html`<p role="alert">This custom label has no saved locator fields. Enter its details below or keep the text literal.</p>`}
+        ${conflict && html`<p role="alert">A key changed or belongs to another paper. Check each title before choosing a source.</p>`}
+        ${rows.map((row, i) => {
+          const item = site.cluster?.items?.[i];
+          return html`<fieldset data-ww-item="${i}">
+            <legend>@${row.key}</legend>
+            <strong>${row.original ? row.original.title : 'No unique saved source'}</strong>
+            ${row.conflict && html`<p>Current key owner · ${row.current?.title || 'Missing or ambiguous'}</p>`}
+            ${editable && html`<div class="ww-review-row">
+              <label>Locator type<select data-ww-type>${CSL_LOCATOR_TYPES.map((type) => html`
+                <option value="${type}" ${type === item?.locatorType && html`selected`}>${type}</option>`)}</select></label>
+              <label>Locator<input data-ww-locator value="${item?.locatorValue ?? ''}"></label>
+              <label>Prefix<input data-ww-prefix value="${item?.prefix ?? ''}"></label>
+              <label>Suffix<input data-ww-suffix value="${item?.suffix ?? ''}"></label>
+            </div>
+            <label><input type="checkbox" data-ww-omit ${item?.suppressAuthor && html`checked`}> Omit author in parentheses</label>`}
+          </fieldset>`;
+        })}
+        ${editable && rows.length === 1 && html`<label><input type="checkbox" data-ww-narrative ${site.cluster?.narrative && html`checked`}> Narrative citation in author–year style</label>`}
+        <p role="status"></p>
+        <div class="rs-actions">
+          <button class="rs-button" data-ww-cancel>Cancel</button>
+          <button class="rs-button" data-ww-choice="literal">Keep as literal text</button>
+          ${reassign && html`<button class="rs-button" data-ww-choice="current">Use current key owner</button>`}
+          ${restore && html`<button class="rs-button is-primary" data-ww-choice="original">${conflict ? 'Restore saved source' : 'Apply citation'}</button>`}
+        </div>`);
+      body.querySelector('[data-ww-cancel]')!.addEventListener('click', modal.close);
+      const status = body.querySelector('[role=status]')!;
+      body.querySelectorAll<HTMLButtonElement>('[data-ww-choice]').forEach((button) => {
+        button.addEventListener('click', () => {
+          if (!current() || signature !== JSON.stringify(owners(site, docs).map((r) => [r.original?.id, r.original?.citekey, r.current?.id]))) {
+            status.textContent = 'The draft or library changed. Close this dialog and review the citation again.';
+            return;
+          }
+          const choice = button.dataset.wwChoice as Choice;
+          let cluster: WordCluster | undefined;
+          if (choice !== 'literal') {
+            const items = Array.from(body.querySelectorAll('[data-ww-item]'), (field) => ({
+              locatorType: field.querySelector<HTMLSelectElement>('[data-ww-type]')!.value,
+              locatorValue: field.querySelector<HTMLInputElement>('[data-ww-locator]')!.value.trim(),
+              prefix: field.querySelector<HTMLInputElement>('[data-ww-prefix]')!.value,
+              suffix: field.querySelector<HTMLInputElement>('[data-ww-suffix]')!.value,
+              suppressAuthor: field.querySelector<HTMLInputElement>('[data-ww-omit]')!.checked,
+            }));
+            if (items.some((it) => [it.locatorValue, it.prefix, it.suffix].some((s) => s.includes('[@')))) {
+              status.textContent = 'Remove nested citation markers from the locator, prefix and suffix.';
+              return;
+            }
+            const narrative = !!body.querySelector<HTMLInputElement>('[data-ww-narrative]')?.checked;
+            if (site.kind === 'generated' || narrative || items.some((it) => it.locatorValue || it.prefix || it.suffix || it.suppressAuthor)) {
+              cluster = { narrative, items };
+            }
+          }
+          const next = reviewedWord(model, site, docs, choice, numeric, cluster);
+          if (!next) {
+            status.textContent = 'Check the source and surrounding text, or keep this passage literal.';
+            return;
+          }
+          modal.close();
+          apply(next);
+        });
+      });
+    },
+  });
+}
