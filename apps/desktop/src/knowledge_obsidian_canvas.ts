@@ -121,7 +121,7 @@ export function wireObsidianCanvasControls({
       const scale = obs.canvasZoom || 1;
       const x = (ev.clientX - rect.left - obs.canvasPanX) / scale;
       const y = (ev.clientY - rect.top - obs.canvasPanY) / scale;
-      const nodes = canvasNodesFromDrop(readCanvasDrop(ev.dataTransfer), ctx.docs, obs.notes, x, y);
+      const nodes = canvasNodesFromDrop(readCanvasDrop(ev.dataTransfer), ctx.docs, obs.notes, x, y, ctx.libraryId);
       if (nodes.length === 0) {
         ctx.onToast('Nothing on the canvas can be made from that drop. Drag papers, clips, notes, links or text.');
         return;

@@ -3,6 +3,8 @@
 import type { DocRecord } from './bridge';
 import { CLIPS_MIME, DOC_IDS_MIME } from './drag_mime';
 import type { JsonCanvasNode, VaultNote } from './knowledge_types';
+import { notePaperIndex } from './note_sources';
+import { pdfSourceAvailable, validPdfId } from './pdf_file_details';
 import { newId } from './new_id';
 
 export interface CanvasDropPayload {
@@ -18,6 +20,8 @@ interface DroppedClip {
   note?: string;
   citekey?: string;
   sourceDocId?: string;
+  sourceLibraryId?: string;
+  sourcePdfId?: string;
   title?: string;
   page?: number;
   pageEnd?: number;
@@ -53,27 +57,52 @@ function parseArray<T>(raw: string | undefined): T[] {
   }
 }
 
+/** An old text card with a bare docId cannot establish which library owned it. */
+export function canvasClipPaper(
+  source: Pick<JsonCanvasNode, 'sourceLibraryId' | 'sourceDocId' | 'sourceCitekey' | 'sourcePdfId' | 'sourcePage'>,
+  docs: DocRecord[], libraryId?: string, index = notePaperIndex(docs, libraryId),
+) {
+  if (!libraryId || source.sourceLibraryId !== libraryId || !source.sourceDocId ||
+      typeof source.sourceCitekey !== 'string' || !source.sourceCitekey) return;
+  const doc = index.byId(source.sourceDocId);
+  if (!doc || index.resolve(undefined, source.sourceCitekey) !== doc ||
+      doc.citekey?.toLowerCase() !== source.sourceCitekey.toLowerCase()) return;
+  if (source.sourcePdfId !== undefined && !validPdfId(source.sourcePdfId)) return;
+  return pdfSourceAvailable(doc, { pdfId: source.sourcePdfId, page: source.sourcePage }) ? doc : undefined;
+}
+
 /** Cards for a drop at canvas coordinates (x, y), stacked so they do not cover each other. */
 export function canvasNodesFromDrop(
   p: CanvasDropPayload,
   docs: DocRecord[],
   notes: VaultNote[],
   x: number,
-  y: number
+  y: number,
+  libraryId?: string,
 ): JsonCanvasNode[] {
   const out: JsonCanvasNode[] = [];
   const at = (i: number) => ({ x: Math.max(0, Math.round(x + i * 28)), y: Math.max(0, Math.round(y + i * 28)) });
 
   const clips = parseArray<DroppedClip>(p.clipsJson).filter((c) => c && typeof c.text === 'string' && c.text.trim());
   if (clips.length > 0) {
+    const index = notePaperIndex(docs, libraryId);
     clips.forEach((c, i) => {
-      const doc = c.sourceDocId ? docs.find((d) => d.id === c.sourceDocId) : undefined;
-      const key = c.citekey || doc?.citekey || '';
+      const key = typeof c.citekey === 'string' ? c.citekey : '';
+      const source = {
+        sourceLibraryId: typeof c.sourceLibraryId === 'string' ? c.sourceLibraryId : undefined,
+        sourceDocId: typeof c.sourceDocId === 'string' ? c.sourceDocId : undefined,
+        sourceCitekey: key,
+        sourcePdfId: typeof c.sourcePdfId === 'string' ? c.sourcePdfId : undefined,
+        sourcePage: typeof c.page === 'number' ? c.page : undefined,
+      };
+      const doc = c.sourcePdfId !== undefined && !validPdfId(c.sourcePdfId)
+        ? undefined : canvasClipPaper(source, docs, libraryId, index);
       const pages = c.page ? (c.pageEnd && c.pageEnd !== c.page ? `pp. ${c.page}–${c.pageEnd}` : `p. ${c.page}`) : '';
-      const cite = key ? `[[@${key}${c.page ? `#p${c.page}` : ''}]]${pages ? ` ${pages}` : ''}` : pages;
+      const label = doc ? `[[@${key}${c.page ? `#p${c.page}` : ''}]]` : key;
+      const cite = [label, pages].filter(Boolean).join(' ');
       const quote = c.text!.trim().split(/\r?\n/).map((l) => `> ${l}`).join('\n');
-      const text = [quote, cite, c.note?.trim() ?? ''].filter(Boolean).join('\n\n');
-      out.push({ id: newId('cnode'), type: 'text', ...at(i), width: 280, height: 160, text, docId: doc?.id, color: '2' });
+      const text = [quote, cite, typeof c.note === 'string' ? c.note.trim() : ''].filter(Boolean).join('\n\n');
+      out.push({ id: newId('cnode'), type: 'text', ...at(i), width: 280, height: 160, text, ...source, docId: doc?.id, color: '2' });
     });
     return out;
   }

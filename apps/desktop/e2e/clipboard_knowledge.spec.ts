@@ -27,12 +27,12 @@ async function peerOf(page: Page, errors: string[]) {
   return peer;
 }
 
-async function capture(page: Page, text: string, source = 'ye2022stochastic') {
-  expect(await page.evaluate(({ text, source }) => !window.dispatchEvent(new CustomEvent('folio:clip', {
+async function capture(page: Page, text: string, source = 'ye2022stochastic', library = 'default') {
+  expect(await page.evaluate(({ text, source, library }) => !window.dispatchEvent(new CustomEvent('folio:clip', {
     cancelable: true, detail: source ? {
-      text, contentType: 'quote', sourceLibraryId: 'default', sourceDocId: 'doc-fsrs', citekey: source, page: 3,
+      text, contentType: 'quote', sourceLibraryId: library, sourceDocId: 'doc-fsrs', citekey: source, page: 3,
     } : { text },
-  })), { text, source })).toBe(true);
+  })), { text, source, library })).toBe(true);
   await expect.poll(() => page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('folio_clip_pending/')))).toEqual([]);
 }
 
@@ -318,6 +318,175 @@ async function linkedNotes(page: Page) {
   expect(result.status).toBe(200);
   return result.body.notes;
 }
+
+const stack = (page: Page) => page.evaluate(() => JSON.parse(localStorage.getItem('folio_clip_stack_v1')!));
+const fakeClipboard = (page: Page) => page.evaluate(() => navigator.clipboard.readText());
+
+async function prepareTransfer(page: Page, format: string) {
+  await capture(page, 'Foreign Smith excerpt', 'ye2022stochastic', 'peer-B');
+  await capture(page, 'Local Ye excerpt with literal [@ahrens2022smart]');
+  await select(page, 'Foreign Smith excerpt', 'Local Ye excerpt');
+  await page.locator('#cs-format').selectOption(format);
+  await expect.poll(async () => (await stack(page)).format).toBe(format);
+}
+
+async function pasteHead(page: Page, selector: string, cancel?: 'paste' | 'beforeinput') {
+  await page.locator(selector).evaluate(async (el, cancel) => {
+    const data = new DataTransfer();
+    data.setData('text/plain', (await navigator.clipboard.readText()).replace(/\n/g, '\r\n'));
+    if (cancel) el.addEventListener(cancel, (e) => e.preventDefault(), { once: true });
+    const paste = new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: data });
+    if (el.dispatchEvent(paste)) document.execCommand('insertText', false, data.getData('text/plain'));
+  }, cancel);
+}
+
+test('Stack transfer: a foreign FIFO passage and mixed drop keep an ordinary note private after reload', async ({ page, pageErrors }) => {
+  await boot(page);
+  await runPaletteAction(page, 'Open Markdown Research Notes');
+  await page.locator('#obs-empty-new').click();
+  const note = page.locator('#obs-md-textarea');
+  await note.fill('Private commentary');
+  await prepareTransfer(page, 'obsidian');
+  await page.locator('#cs-queue').click();
+  await expect.poll(() => fakeClipboard(page)).toContain('Foreign Smith excerpt');
+  await note.press('Control+End');
+  await pasteHead(page, '#obs-md-textarea');
+  await expect(note).toHaveValue(/Private commentary.*Foreign Smith excerpt/);
+  await expect.poll(() => fakeClipboard(page)).toContain('Local Ye excerpt');
+  await page.locator('.cs-grip').first().dragTo(note);
+  await expect(note).toHaveValue(/Local Ye excerpt/);
+  await expect.poll(async () => (await notes(page))[0].body).toContain('Local Ye excerpt');
+  const written = (await notes(page))[0];
+  expect(written.captured?.map((r) => r.text).join('')).toContain('Foreign Smith excerpt');
+  await installLocalNotesRequest(page);
+  await page.reload();
+  await expect(page.locator('.qiqqa-statusbar')).toBeVisible();
+  expect((await stack(page)).queue.index).toBe(1);
+  expect((await notes(page))[0].body).toBe(written.body);
+  expect((await notes(page))[0].captured).toEqual(written.captured);
+  expect(await linkedNotes(page)).toEqual([]);
+  expect(pageErrors).toEqual([]);
+});
+
+test('Stack transfer: canceled FIFO paste holds the head and successful Writer edits preserve ownership after reload', async ({ page, pageErrors }) => {
+  await boot(page);
+  await runPaletteAction(page, 'Writer Pro');
+  const body = page.locator('#aos-w-body-ta');
+  await body.fill('My draft. ');
+  await prepareTransfer(page, 'bulleted');
+  await page.locator('#cs-queue').click();
+  await expect.poll(() => fakeClipboard(page)).toContain('Foreign Smith excerpt');
+  await body.press('Control+End');
+  await pasteHead(page, '#aos-w-body-ta');
+  await expect(page.locator('#status-toast')).toContainText('Check the original library');
+  await expect(body).toHaveValue('My draft. ');
+  expect((await stack(page)).queue.index).toBe(0);
+  await page.locator('.cs-grip').first().dragTo(body);
+  await expect(body).toHaveValue('My draft. ');
+  await page.locator('#cs-q-next').click();
+  await expect.poll(() => fakeClipboard(page)).toContain('Local Ye excerpt');
+  await body.press('Control+End');
+  for (const cancel of ['paste', 'beforeinput'] as const) {
+    await pasteHead(page, '#aos-w-body-ta', cancel);
+    await expect(body).toHaveValue('My draft. ');
+    expect((await stack(page)).queue.index).toBe(1);
+  }
+  await pasteHead(page, '#aos-w-body-ta');
+  await expect(body).toHaveValue(/My draft.*Local Ye excerpt/);
+  await expect.poll(async () => (await stack(page)).queue).toBeNull();
+  const writer = () => page.evaluate(() => JSON.parse(localStorage.getItem('folio_office_stats_lab_v1:default')!).writer);
+  await expect.poll(async () => (await writer()).bindings?.[0]?.docId).toBe('doc-fsrs');
+  const first = await writer();
+  expect(first.captured.map((c: { text: string }) => c.text).join('')).toContain('[@ahrens2022smart]');
+  await body.press('Control+z');
+  await expect(body).toHaveValue('My draft. ');
+  await body.press('Control+y');
+  await expect.poll(async () => (await writer()).bindings).toEqual(first.bindings);
+  await page.reload();
+  await expect(page.locator('.qiqqa-statusbar')).toBeVisible();
+  await runPaletteAction(page, 'Writer Pro');
+  await expect(body).toHaveValue(first.bodyMarkdown);
+  await select(page, 'Local Ye excerpt');
+  await page.locator('.cs-card').filter({ hasText: 'Local Ye excerpt' }).locator('.cs-grip').dragTo(body);
+  await expect.poll(async () => (await writer()).bindings?.length).toBe(2);
+  expect((await writer()).bindings.every((b: { docId: string }) => b.docId === 'doc-fsrs')).toBe(true);
+  await body.blur();
+  await expect(page.locator('.aos-root')).toContainText('1 cited');
+  expect(pageErrors).toEqual([]);
+});
+
+test('Stack transfer: Quick Word retains only the verified generated labels across FIFO paste and drop', async ({ page, pageErrors }) => {
+  const word = 'folio_word_doc_v8:default';
+  await page.addInitScript((word) => {
+    if (!localStorage.getItem(word)) localStorage.setItem(word, JSON.stringify({
+      libraryId: 'default', title: 'Notes', blocks: [{ kind: 'paragraph', text: 'Original paragraph.' }],
+    }));
+  }, word);
+  await boot(page);
+  await runPaletteAction(page, 'Open Built-In Word');
+  const field = page.locator('[data-wblock="0"]');
+  await prepareTransfer(page, 'bulleted');
+  await page.locator('#cs-queue').click();
+  await expect.poll(() => fakeClipboard(page)).toContain('Foreign Smith excerpt');
+  await field.press('Control+End');
+  await pasteHead(page, '[data-wblock="0"]');
+  await expect(field).toHaveValue('Original paragraph.');
+  expect((await stack(page)).queue.index).toBe(0);
+  await page.locator('#cs-q-next').click();
+  await expect.poll(() => fakeClipboard(page)).toContain('Local Ye excerpt');
+  await field.press('Control+End');
+  await pasteHead(page, '[data-wblock="0"]');
+  const block = () => page.evaluate((word) => JSON.parse(localStorage.getItem(word)!).blocks[0], word);
+  await expect.poll(async () => (await block()).formatted?.[0]?.docIds).toEqual(['doc-fsrs']);
+  await select(page, 'Local Ye excerpt');
+  await page.locator('.cs-card').filter({ hasText: 'Local Ye excerpt' }).locator('.cs-grip').dragTo(field);
+  await expect.poll(async () => (await block()).formatted?.length).toBe(2);
+  const written = await block();
+  expect(written.formatted.map((r: { docIds: string[] }) => r.docIds)).toEqual([['doc-fsrs'], ['doc-fsrs']]);
+  expect(written.captured.map((r: { text: string }) => r.text).join('')).toContain('[@ahrens2022smart]');
+  await page.reload();
+  await expect(page.locator('.qiqqa-statusbar')).toBeVisible();
+  expect(await block()).toEqual(written);
+  expect(pageErrors).toEqual([]);
+});
+
+test('Stack transfer: a split note cannot silently adopt a foreign citation through FIFO or drag', async ({ page, pageErrors }) => {
+  await boot(page);
+  await runPaletteAction(page, 'Open Split Studio');
+  await page.locator('[data-pkind]').first().selectOption('note');
+  const split = page.locator('[data-nbody]').first();
+  await split.fill('Private split note');
+  await prepareTransfer(page, 'obsidian');
+  await expect(split).toHaveValue('Private split note');
+  await page.locator('#cs-queue').click();
+  await expect.poll(() => fakeClipboard(page)).toContain('Foreign Smith excerpt');
+  await split.press('Control+End');
+  await pasteHead(page, '[data-nbody]');
+  await expect(page.locator('#status-toast')).toContainText('Clipboard Stack → Obsidian note');
+  await page.locator('.cs-grip').first().dragTo(split);
+  await expect(split).toHaveValue('Private split note');
+  expect((await stack(page)).queue.index).toBe(0);
+  expect(pageErrors).toEqual([]);
+});
+
+test('Stack transfer: real mixed canvas drag exposes only the scoped local paper after reload', async ({ page, pageErrors }) => {
+  await boot(page);
+  await runPaletteAction(page, 'Open Markdown Research Notes');
+  await page.locator('[data-obs-mode=canvas]').first().click();
+  await prepareTransfer(page, 'obsidian');
+  await page.locator('.cs-grip').first().dragTo(page.locator('#obs-canvas-viewport'));
+  await expect.poll(async () => (await saved(page))?.obsidian.canvases[0].nodes.length).toBe(2);
+  const nodes = (await saved(page))!.obsidian.canvases[0].nodes;
+  expect(nodes[0].sourceLibraryId).toBe('peer-B');
+  expect(nodes[0].docId).toBeUndefined();
+  expect(nodes[1].docId).toBe('doc-fsrs');
+  await page.reload();
+  await expect(page.locator('.qiqqa-statusbar')).toBeVisible();
+  await runPaletteAction(page, 'Open Markdown Research Notes');
+  await expect(page.locator('[aria-label="Open the source paper"]')).toHaveCount(1);
+  await expect(page.locator('[data-cnode-id="' + nodes[0].id + '"] [data-fks-open-doc]')).toHaveCount(0);
+  expect(pageErrors).toEqual([]);
+});
 
 async function foreignNote(page: Page) {
   await boot(page);

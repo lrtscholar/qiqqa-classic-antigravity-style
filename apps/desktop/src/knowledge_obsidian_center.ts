@@ -10,6 +10,7 @@ import { escapeHtml } from './knowledge_util';
 import { renderNotePropsGridHtml } from './knowledge_note_props';
 import { html } from './html_util';
 import { inNoteLibrary, notePaperIndex } from './note_sources';
+import { canvasClipPaper } from './knowledge_canvas_drop';
 
 /** Builds the centre workspace (editor/preview, graph or canvas) for the active note. */
 export function renderObsidianCenterHtml({
@@ -159,7 +160,8 @@ export function renderObsidianCenterHtml({
                <button class="is-55cec09 fks-btn fks-btn-xs" data-fks-open-doc="${escapeHtml(linkedDoc.id)}">↗ Open PDF</button>`
             : `<div>${escapeHtml(cn.url || 'Paper Card')}</div>`;
         } else {
-          const srcDoc = cn.docId && inNoteLibrary(cn, ctx.libraryId) ? papers.byId(cn.docId) : undefined;
+          const srcDoc = cn.docId && cn.docId === cn.sourceDocId && inNoteLibrary(cn, ctx.libraryId)
+            ? canvasClipPaper(cn, ctx.docs, ctx.libraryId, papers) : undefined;
           hdrTitle = srcDoc ? `❝ @${srcDoc.citekey || 'Clip'}` : '🟨 Sticky Synthesis';
           if (srcDoc) openDocId = srcDoc.id;
           innerContent = `<textarea class="is-e04f1df fks-textarea" data-cnode-text="${escapeHtml(cn.id)}" aria-label="Card text">${escapeHtml(cn.text || '')}</textarea>`;
