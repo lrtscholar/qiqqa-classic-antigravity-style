@@ -274,25 +274,34 @@ export function quotedText(body: string, uncertain?: (start: number, end: number
   // unclosed quotation marks. Apostrophes in words never close a quotation.
   const ends: Record<string, string> = { '“': '”', '‘': '’', '«': '»', '「': '」', '『': '』', '"': '"', "'": "'" };
   const pending = new Map<string, number[]>();
-  // A trailing s' can be either a possessive or the end of a quotation.
-  // Keep it as a fallback until a clearer closing mark or the next opener.
-  const possible = new Map<string, number>();
+  // Defer possessives and inch marks until a definite close or the next
+  // opening mark. A later possessive cannot erase an earlier possible end.
+  const possible = new Map<string, number[]>();
   const pairs: { start: number; end: number }[] = [];
   function close(mark: string, end: number) {
     const start = pending.get(mark)?.pop();
     if (start !== undefined) pairs.push({ start, end });
     possible.delete(mark);
   }
-  function closePossessive(mark: string, until: number) {
-    const end = possible.get(mark);
-    if (end === undefined) return;
-    close(mark, end);
-    // Without a later closing mark the following sentence may still be
-    // part of the example. Let the author verify a proposed DOCX match.
-    if (uncertain) {
-      const stop = body.slice(end, until).search(/[.!?](?:["”’']|\s|$)/);
-      uncertain(end, stop < 0 ? until : end + stop);
+  function finish(mark: string, until: number) {
+    const candidate = possible.get(mark);
+    if (!candidate) return;
+    const first = candidate[0];
+    const start = pending.get(mark)!.at(-1)!;
+    close(mark, first);
+    if (!uncertain) return;
+    const stop = body.slice(first, until).search(/[.!?](?:["”’']|\s|$)/);
+    const end = stop < 0 ? until : first + stop;
+    let last = first;
+    for (const at of candidate) {
+      if (at > end) break;
+      last = at;
     }
+    const competing = last !== first;
+    // A quoted heading or a chapter number can end in s or a digit. A
+    // second plausible end in the same sentence merits an explicit choice.
+    if (!competing && (mark === '"' || /^[\p{L}\p{M}\p{N}-]+$/u.test(body.slice(start + 1, first - 1)))) return;
+    uncertain(first, competing ? last : end);
   }
   const letter = /[\p{L}\p{N}]/u;
   for (const m of body.matchAll(/\\[\s\S]|[“”‘’«»「」『』"']/gu)) {
@@ -301,13 +310,19 @@ export function quotedText(body: string, uncertain?: (start: number, end: number
     const left = letter.test(body[at - 1] ?? ''), right = letter.test(body[at + 1] ?? '');
     const single = mark === "'" || mark === '’';
     if (left && right && single) continue;
-    if (mark === '‘' || mark === "'" && /[\s([{—]/.test(body[at - 1] ?? '') && /\S/.test(body[at + 1] ?? '')) {
-      closePossessive(ends[mark], at);
+    if (mark === '‘' || (mark === "'" || mark === '"') &&
+        /[\s([{—]/.test(body[at - 1] ?? '') && /\S/.test(body[at + 1] ?? '')) {
+      finish(ends[mark], at);
     }
     const open = pending.get(mark);
     if (open?.length && (mark !== "'" || !right)) {
-      if (single && /[sS]/.test(body[at - 1] ?? '') && /\s/.test(body[at + 1] ?? '')) possible.set(mark, at + 1);
-      else close(mark, at + 1);
+      const possessive = single && /[sS]/.test(body[at - 1] ?? '') && /\s/.test(body[at + 1] ?? '');
+      const inches = mark === '"' && /\p{Nd}/u.test(body[at - 1] ?? '');
+      if (possessive || inches) {
+        const candidates = possible.get(mark) ?? [];
+        candidates.push(at + 1);
+        possible.set(mark, candidates);
+      } else close(mark, at + 1);
     } else if (ends[mark] && (mark !== "'" || !left)) {
       // An inch mark cannot open a quotation. A quotation already open
       // can still end with a number, as in "see chapter 12".
@@ -317,7 +332,7 @@ export function quotedText(body: string, uncertain?: (start: number, end: number
       pending.set(ends[mark], starts);
     }
   }
-  for (const mark of possible.keys()) closePossessive(mark, body.length);
+  for (const mark of possible.keys()) finish(mark, body.length);
   const spans: TextRange[] = [];
   for (const { start, end } of pairs.sort((a, b) => a.start - b.start)) {
     const prev = spans.at(-1);
@@ -466,7 +481,7 @@ export function wordMarkerTokens(ref: Pick<GeneratedReference, 'start' | 'text' 
 
 // A select-all transformation can retain whole markers even when the
 // minimal string diff trims a coincidentally identical part of a key.
-function survivingWordTokens(before: string, after: string) {
+function survivingWordTokens(before: string, after: string, pins: readonly (GeneratedReference | CitationBinding)[]) {
   function positions(body: string) {
     const byName = new Map<string, WordSpelling[]>();
     for (const m of wordSpellings(body)) {
@@ -481,12 +496,72 @@ function survivingWordTokens(before: string, after: string) {
   const current = positions(after);
   const embedded = after.indexOf(before);
   const unique = embedded >= 0 && embedded === after.lastIndexOf(before);
+  // If every occurrence already carries the same identity and provenance,
+  // regrouping them cannot change a source. An unbound example, even with
+  // the same spelling, rules out this shortcut.
+  function identities() {
+    const ids = new Map<number, string>();
+    for (const pin of pins) {
+      if (!pin || typeof pin.text !== 'string' || !before.startsWith(pin.text, pin.start)) continue;
+      if ('libraryId' in pin) ids.set(pin.start, JSON.stringify([pin.libraryId, pin.docId, pin.pdfId, pin.page]));
+      else if (pin.markerOnly && !pin.damaged && !pin.cluster && Array.isArray(pin.keys)) {
+        for (const token of wordMarkerTokens(pin)) ids.set(token.start, JSON.stringify([token.docIds, token.source]));
+      }
+    }
+    return ids;
+  }
+  // An ordinal is unsafe when two sentences trade places. An old pin may
+  // have a literal twin in an example, or a different locator elsewhere.
+  // Index the bounded surrounding prose once per occurrence. Leave ties
+  // unmapped so the edit path records an unresolved owner for review.
+  function passages(text: string, tokens: WordSpelling[], quotes: TextRange[]) {
+    const found = new Map<string, WordSpelling | null>();
+    const boundary = /[.!?\r\n“”‘’«»「」『』"'\x60$|]/;
+    for (const token of tokens) {
+      const end = token.start + token.text.length;
+      const quoted = sliceCaptures(quotes, token.start, end).length !== 0;
+      const left = text.slice(Math.max(0, token.start - 96), token.start).split(boundary).at(-1)!.trim();
+      const right = text.slice(end, end + 96).split(boundary, 1)[0].trim();
+      const context = JSON.stringify([quoted, left, right]);
+      found.set(context, found.has(context) ? null : token);
+    }
+    return found;
+  }
+  let oldQuotes: TextRange[] | undefined, newQuotes: TextRange[] | undefined, ids: Map<number, string> | undefined;
   for (const [name, prior] of positions(before)) {
     const next = current.get(name);
     if (unique) prior.forEach((m) => locations.set(m.start, { ...m, start: embedded + m.start }));
-    else if (next?.length === prior.length) prior.forEach((m, i) => locations.set(m.start, next[i]));
+    else if (next?.length === prior.length) {
+      if (prior.length === 1) locations.set(prior[0].start, next[0]);
+      else {
+        const known = ids ??= identities();
+        const first = known.get(prior[0].start);
+        if (first !== undefined && prior.every((token) => known.get(token.start) === first)) {
+          prior.forEach((m, i) => locations.set(m.start, next[i]));
+          continue;
+        }
+        const original = passages(before, prior, oldQuotes ??= quotedText(before));
+        const revised = passages(after, next, newQuotes ??= quotedText(after));
+        for (const [context, token] of original) {
+          const match = revised.get(context);
+          if (token && match) locations.set(token.start, match);
+        }
+      }
+    }
   }
   return locations;
+}
+
+// A minimal diff may trim an unchanged final marker from a whole-paragraph
+// replacement. If a second copy was rewritten inside that replacement,
+// retaining the final pin is insufficient to authorize the other copy.
+function replacedKeys(before: string, edits: readonly Replacement[]) {
+  const keys = new Set<string>();
+  for (const edit of edits) {
+    if (edit.end - edit.start < 2 || !edit.replacement.includes('@')) continue;
+    for (const token of wordSpellings(before.slice(edit.start, edit.end))) keys.add(token.key.toLowerCase());
+  }
+  return keys;
 }
 
 function moveWordTokens(ref: GeneratedReference, after: string, edits: Replacement[], recover: (start: number, key: string) => WordSpelling | undefined) {
@@ -640,10 +715,11 @@ export function setWordText(
     const moved: GeneratedReference[] = [];
     let retained: Map<number, WordSpelling> | undefined;
     const uncertain = new Set<string>();
+    const replaced = !rename && !transfer && replacedKeys(prior, edits);
     const ambiguousLabels = new Map<string, GeneratedReference[]>();
     const recover = (start: number, token?: string) => {
       if (transfer) return;
-      const match = (retained ??= survivingWordTokens(prior, next)).get(start);
+      const match = (retained ??= survivingWordTokens(prior, next, block.formatted!)).get(start);
       if (match === undefined && token) uncertain.add(token.toLowerCase());
       return match;
     };
@@ -704,6 +780,9 @@ export function setWordText(
       }
       const text = next.slice(start, start + length);
       const keys = rename && ref.text !== text ? renamedWordKeys(ref, edits, renames) : ref.keys;
+      if (replaced && replaced.size) for (const key of keys) {
+        if (typeof key === 'string' && replaced.has(key.toLowerCase())) uncertain.add(key.toLowerCase());
+      }
       moved.push({ ...ref, start, text, keys });
     }
     // A bulk replacement can repeat a previously owned spelling a different
@@ -721,7 +800,7 @@ export function setWordText(
         if (!uncertain.has(name) || overlaps(moved, start, end) ||
             !changes.some((change) => change.start < end && change.end > start)) continue;
         const labels = ambiguousLabels.get(name);
-        const token: GeneratedReference = { start, text, keys: [key], docIds: [], markerOnly: true };
+        const token: GeneratedReference = { start, text, keys: [key], docIds: [''], markerOnly: true };
         if (!labels) { moved.push(token); continue; }
         const ids = new Set(labels.flatMap((label) => label.keys.flatMap((k, i) =>
           k.toLowerCase() === name ? [label.docIds?.[i] ?? ''] : [])));
@@ -777,18 +856,24 @@ export function editBindings(
 ) {
   transfer ??= transferAt(event, before, after);
   const edit = transfer?.edit ?? inputReplacement(before, after, event, ranges);
-  const kept = moveBindings(before, after, bindings, edit && [edit]);
+  if (!bindings?.length && !transfer?.bindings?.length) return;
+  const changes = edit ? [edit] : textEdit(before, after);
+  const kept = moveBindings(before, after, bindings, changes);
   // A whole-sentence revision in Writer or Project Writing can leave a
   // marker intact inside the replacement. Reuse its paper and PDF. A
   // transfer, by contrast, always supplies its own independent origins.
-  if (!transfer && Array.isArray(bindings) && bindings.length > (kept?.length ?? 0) && after.includes('@')) {
-    const changes = edit ? [edit] : textEdit(before, after);
+  if (!transfer && Array.isArray(bindings) && after.includes('@')) {
+    const replaced = replacedKeys(before, changes);
+    if (!replaced.size && bindings.length === (kept?.length ?? 0)) return kept;
     const affected = bindings.filter((b) => typeof b?.text === 'string' && b.text.startsWith('@') && before.startsWith(b.text, b.start) &&
       changes.some((e) => e.start < b.start + b.text.length && e.end > b.start));
-    if (affected.length) {
-      const moved = survivingWordTokens(before, after);
+    if (affected.length || replaced.size) {
+      const moved = affected.length ? survivingWordTokens(before, after, bindings) : new Map<number, WordSpelling>();
       const byStart = new Map(kept?.map((b) => [b.start, b]));
       const ambiguous = new Map<string, string>();
+      if (replaced.size) for (const b of kept ?? []) {
+        if (replaced.has(b.text.slice(1).toLowerCase())) ambiguous.set(b.text.toLowerCase(), b.libraryId);
+      }
       for (const prior of affected) {
         const found = moved.get(prior.start);
         if (!found) ambiguous.set(prior.text.toLowerCase(), prior.libraryId);

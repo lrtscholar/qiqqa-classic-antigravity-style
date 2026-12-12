@@ -234,6 +234,51 @@ test('a colon after a revised bare key preserves saved and unresolved owners thr
   }
 });
 
+test('a live citation keeps its owner when its sentence moves past a quoted copy, through undo and redo', () => {
+  const manual = 'The manual says “Use ' + marker + '.”';
+  const live = 'Compare the findings ' + marker + '.';
+  const collision = { ...papers[1], citekey: 'Ann' };
+  const swapped = [{ ...papers[0], citekey: 'NewKey' }, collision];
+  for (const known of [false, true]) for (const reverse of [false, true]) {
+    const pair = [manual + ' ' + live, live + ' ' + manual];
+    const [original, next] = reverse ? pair.reverse() : pair;
+    const doc = importedWordDraft(model(''), model(original), false, true);
+    const block = doc.blocks[0];
+    assert.ok(block.kind === 'paragraph');
+    pinWordReferences(doc, known ? papers : [...papers, collision]);
+    const change = edited(block);
+    for (const [text, type] of [[next, 'insertText'], [original, 'historyUndo'], [next, 'historyRedo']]) {
+      change(0, block.text.length, text, type);
+      pinWordReferences(doc, swapped);
+      const plan = wordCitationPlan(doc, swapped);
+      assert.deepEqual(plan.cited, []);
+      assert.deepEqual(plan.unresolved.map((s) => [s.start, s.owners]), [[text.indexOf(live) + live.indexOf(marker), [known ? 'a' : '']]]);
+      assert.equal(block.formatted?.length, 1);
+      assert.throws(() => buildQuickWordFile(doc, plan, true));
+      const fixed = reviewedWord(doc, plan.unresolved[0], swapped, known ? 'original' : 'current', true)!;
+      assert.deepEqual(wordCitationPlan(fixed, swapped).cited, [swapped[known ? 0 : 1]]);
+      assert.ok((fixed.blocks[0] as { text: string }).text.includes(manual));
+    }
+  }
+});
+
+test('moving two real occurrences with the same spelling keeps each paper and page with its sentence', () => {
+  const one = 'The first result ' + marker + ' (p. 4).';
+  const two = 'The second result ' + marker + ' (p. 9).';
+  const original = one + ' ' + two;
+  const doc = model(original, { formatted: [one, two].map((sentence, i) => ({
+    start: original.indexOf(sentence) + sentence.indexOf(marker), text: marker, markerOnly: true,
+    keys: ['Ann'], docIds: [papers[i].id], source: { ...source, docId: papers[i].id, page: i ? 9 : 4 },
+  })) });
+  const block = doc.blocks[0];
+  assert.ok(block.kind === 'paragraph');
+  setWordText(block, two + ' ' + one);
+  pinWordReferences(doc, papers);
+  const plan = wordCitationPlan(doc, papers);
+  assert.deepEqual(plan.unresolved.map((s) => [s.owners, s.source?.page]), [[['b'], 9]]);
+  assert.deepEqual(plan.spans.map((s) => [s.docIds, s.source?.page]), [[['a'], 4]]);
+});
+
 test('moving delimiters and splitting a quoted group preserves the ID of each surviving token', () => {
   const doc = model('[@Ann; @Ben]');
   const block = doc.blocks[0];

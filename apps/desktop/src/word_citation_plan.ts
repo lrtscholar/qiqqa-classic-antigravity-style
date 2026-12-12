@@ -17,6 +17,7 @@ export interface WordSite extends TextRange {
   keys: string[];
   docIds?: string[];
   owners?: (string | undefined)[];
+  possibleQuote?: boolean;
   damaged?: boolean;
   checkExtent?: boolean;
   keepLabel?: string;
@@ -66,7 +67,9 @@ export function wordContexts(blocks: WordBlockDto[]) {
     return { start, text, captures };
   });
   const body = texts.join('\n\n');
-  const { quotes, commands, literals, opaque, lines } = writingProtection(body, spans);
+  const uncertain: TextRange[] = [];
+  const { quotes, commands, literals, opaque, lines } = writingProtection(body, spans, undefined, undefined, uncertain);
+  const tentative = compactCaptures(body, uncertain.sort((a, b) => a.start - b.start));
   const code = lines.flatMap(({ code, raw, start }) => code && raw ? [{ start, text: raw }] : []);
   const protectedText = code.length ? compactCaptures(body, [...opaque, ...code].sort((a, b) => a.start - b.start)) : opaque;
   const commandStarts = new Set(commands.map((c) => c.start));
@@ -74,6 +77,7 @@ export function wordContexts(blocks: WordBlockDto[]) {
     start, text, captures, commandStarts, quotes: sliceCaptures(quotes, start, start + text.length),
     opaque: sliceCaptures(protectedText, start, start + text.length),
     literals: sliceCaptures(literals, start, start + text.length),
+    uncertain: sliceCaptures(tentative, start, start + text.length),
   }));
 }
 
@@ -154,6 +158,9 @@ function candidates(block: WordBlockDto, placeholders: boolean, context = wordCo
     hit.owners = owners.map((entry) => entry?.id);
     if (owners.length === 1 && owners[0]?.source) hit.source = owners[0].source;
   }
+  for (const hit of hits) {
+    if (!hit.owners?.every(Boolean) && overlaps(context.uncertain, hit.start, hit.start + hit.text.length)) hit.possibleQuote = true;
+  }
   return [...generated, ...hits.filter((hit) =>
     (placeholders || hit.kind !== 'placeholder' || hit.owners?.[0] !== undefined) &&
     !overlaps(frozen, hit.start, hit.start + hit.text.length))]
@@ -184,6 +191,7 @@ export function pinWordReferences(model: WordDocumentModelDto, library: DocRecor
       // it cannot be filled in automatically when the collision disappears.
       // Leave incomplete bare keys alone while the author is typing.
       const ids = site.keys.map((key) => {
+        if (site.possibleQuote) return '';
         const doc = byKey.get(key.toLowerCase());
         return doc === undefined && site.kind === 'author' && !site.text.startsWith('[') ? undefined : doc?.id ?? '';
       });
@@ -251,6 +259,7 @@ export function wordCitationPlan(
   const contexts = wordContexts(model.blocks);
   model.blocks.forEach((block, index) => {
     for (const site of candidates(block, placeholders, contexts[index])) {
+      if (site.possibleQuote) site.owners = site.keys.map((_, i) => site.owners?.[i] ?? '');
       // A still-valid placeholder is not a formatted citation until the
       // author chooses Reformat. A changed owner must be reviewable here.
       if (!placeholders && site.kind === 'placeholder') {
@@ -288,6 +297,9 @@ export function wordReferenceWarning(issues: string[]) {
 }
 
 export function wordReviewWarning(plan: WordCitationPlan) {
+  if (plan.unresolved.some((site) => site.possibleQuote)) {
+    return 'A marker may be part of a quotation. Choose Review in the Cited panel before formatting it.';
+  }
   if (plan.unresolved.some((site) => site.damaged)) {
     return 'A citation label was edited. Choose Review in the Cited panel to check its locator, or save an exact text copy.';
   }

@@ -1,6 +1,6 @@
 # Quick Word and source-linked writing
 
-Local branch `codex/research-native` for `codex/research-studio`. This lane covers findings 5 and 6 of the sixth writing review, the [first](judge-research-word-r1.md), [second](judge-research-word-r2.md), [third](judge-research-word-r3.md), [fourth](judge-research-word-r4.md) and [fifth](judge-research-word-r5.md) Quick Word reviews, and the Quick Word paths in findings 4 and 7 of the eighth Project Writing review. The latest repairs await independent review.
+Local branch `codex/research-native` for `codex/research-studio`. This lane covers findings 5 and 6 of the sixth writing review, the [first](judge-research-word-r1.md), [second](judge-research-word-r2.md), [third](judge-research-word-r3.md), [fourth](judge-research-word-r4.md), [fifth](judge-research-word-r5.md) and [sixth](judge-research-word-r6.md) Quick Word reviews, and the Quick Word paths in findings 4 and 7 of the eighth Project Writing review. The latest repairs await independent review.
 
 ## Workflow
 
@@ -14,6 +14,20 @@ Local branch `codex/research-native` for `codex/research-studio`. This lane cove
 - If a key now identifies another paper, review the source titles. Restore the saved source under its current unique key or explicitly accept the current key owner. If the original match was ambiguous, making the key unique still requires review. Choose **Use current key owner** or **Keep as literal text**. Text inside quotation marks or captured ranges stays literal. Removing quotation marks from a previously cited passage rechecks the saved paper.
 - **Annotation Report → Export to Word** writes a separate DOCX of the selected text. It leaves the Quick Word draft unchanged. The export includes requested comments, abstracts, visible box text, ink counts, highlights and BibTeX. Use Print / Save PDF for snapshots.
 
+## Sixth Word review repairs
+
+| Finding | Repair and verification path |
+| --- | --- |
+| 1 | **Done.** `writing_ranges.ts` checks the prose around repeated keys and their position inside or outside a quotation. Move a sentence containing a live citation across a quoted copy of the same key. The citation keeps its saved or unresolved identity through undo, redo and transfer. Two different sources with the same key keep their respective page numbers. If the passages cannot be distinguished, the changed markers require review. |
+| 2 | **Done.** The quote scanner retains competing apostrophes. In “The term ‘Results’ in [@key] reflects the reviewers’ concerns,” Writer asks before matching the marker. Quick Word shows the passage and proposed source in **Review citation**. Choose **Use current key owner** or **Keep as literal text** before formatted export. An ordinary quoted heading with a single closing mark leaves the following citation active. Matching and review use `office_writer.ts`, `word_citation_plan.ts` and `word_review.ts`. |
+| 3 | **Done.** A possible inch mark inside a straight quotation stays provisional while the scanner checks for a closing mark. One or several measurements can precede a quoted example across paragraphs. The following citation stays active. An ordinary quotation ending with a chapter number still closes at that number. |
+
+## Sixth review checks
+
+- The new cases in `word_integrity.test.ts` and `word_roundtrip.test.ts` cover reordered and indistinguishable occurrences, distinct source pages, competing apostrophes, measurements, confirmation, literal retention, blocked export and DOCX XML. All 180 tests across 14 focused Word, writing and InCite suites passed serially under Node 22.24.0.
+- Additional in-memory checks passed 1,920 sentence reorderings and 672 quotation and measurement cases. They included straight and curly quotes, CJK quotation marks, inline code, TeX, math, bare keys, page locators, LF and CRLF. No reordered live occurrence silently acquired the new owner.
+- `e2e/word_integrity.spec.ts` adds a browser case for each finding. Browser and build checks are coordinated separately. This lane used synthetic records, left the OS clipboard alone and ran no native software. Matching uses bounded surrounding text and punctuation. Indistinguishable passages can require manual review.
+
 ## Fifth Word review repairs
 
 | Finding | Repair and verification path |
@@ -26,7 +40,7 @@ Local branch `codex/research-native` for `codex/research-studio`. This lane cove
 
 - Node 22.24.0 passed all 174 tests serially across the four Word suites, nine `research_writing*` suites and `qiqqa_incite_state.test.ts`. The new regressions in `word_integrity.test.ts` and `word_roundtrip.test.ts` cover source IDs, undo and redo, review, blocked exports, selected Word matches and DOCX XML.
 - An in-memory probe passed 1,728 revision cases for saved and unresolved owners across bare, grouped, placeholder, locator and emphasized spellings. It checked Quick Word and the shared Writer and Project binding path for supported markers.
-- `e2e/word_integrity.spec.ts` adds five browser cases for these findings, including confirmation and cancellation. Browser verification and the production build are coordinated separately. This repair used synthetic data and did not access the OS clipboard, run native software or modify Rust. Quote detection is a punctuation heuristic. The manuscript text remains editable when an author needs to clarify a boundary.
+- The integration run passed all five new `e2e/word_integrity.spec.ts` cases on the Mateo and Arthur production layouts, including confirmation and cancellation. This repair used synthetic data and did not access the OS clipboard, run native software or modify Rust. Quote detection is a punctuation heuristic. The manuscript text remains editable when an author needs to clarify a boundary.
 
 ## Fourth Word review repairs
 

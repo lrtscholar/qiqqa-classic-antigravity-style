@@ -320,6 +320,88 @@ for (const known of [false, true]) test('a bare colon preserves the ' + (known ?
     expect(pageErrors).toEqual([]);
   });
 
+test('reordering a citation and a quoted copy preserves the unresolved owner through undo and redo', async ({ page, pageErrors }) => {
+  await start(page);
+  await changeKey(page, 'doc-asreview', key);
+  const manual = 'The manual says “Use ' + marker + '.”';
+  const live = 'Compare the findings ' + marker + '.';
+  const original = manual + ' ' + live, revised = live + ' ' + manual;
+  await openWord(page, [original], true);
+  await rename(page);
+  await runPaletteAction(page, 'Open Built-In Word');
+  const warnings = page.locator('[data-ww-warnings]');
+  await expect(warnings).toContainText('1 to check');
+  await field(page).press('Control+a');
+  await page.keyboard.insertText(revised);
+  for (const [keyPress, text] of [['', revised], ['Control+z', original], ['Control+y', revised]]) {
+    if (keyPress) await field(page).press(keyPress);
+    await savedText(page).toBe(text);
+    await expect(warnings).toContainText('1 to check');
+    const pins = (await draft(page)).blocks[0].formatted;
+    expect(pins).toHaveLength(1);
+    expect(pins[0].docIds).toEqual(['']);
+    expect(pins[0].start + pins[0].text.indexOf('@')).toBe(text.indexOf(live) + live.indexOf('@'));
+  }
+  await page.locator('[data-wact=toggle-num]').first().check();
+  await page.locator('[data-wact=save-docx]').first().click();
+  await expect(page.locator('#status-toast')).toContainText('Check @' + key);
+  await warnings.click();
+  await page.locator('[data-ww-review]').first().click();
+  await expect(page.locator('#ww-review')).toContainText('Machine Learning Framework');
+  await page.locator('[data-ww-choice=current]').click();
+  await expect(warnings).toBeHidden();
+  const output = await download(page);
+  expect(output).toContain('Compare the findings [1].');
+  expect(output).toContain(manual);
+  expect(output).toContain('Machine Learning Framework');
+  expect(pageErrors).toEqual([]);
+});
+
+test('competing possessives let the author verify the real Word citation and keep numbering in order', async ({ page, pageErrors }) => {
+  await start(page);
+  const text = 'The term ‘Results’ in ' + marker + ' reflects the reviewers’ concerns. Then see ' + other + '.';
+  await openWord(page, [text], true);
+  await page.locator('[data-wact=toggle-num]').first().check();
+  const warnings = page.locator('[data-ww-warnings]');
+  await expect(warnings).toContainText('1 to check');
+  await page.locator('[data-wact=save-docx]').first().click();
+  await expect(page.locator('#status-toast')).toContainText('part of a quotation');
+  await warnings.click();
+  await page.locator('[data-ww-review]').first().click();
+  await expect(page.locator('#ww-review blockquote')).toContainText('‘Results’ in ' + marker);
+  await expect(page.locator('#ww-review')).toContainText('Stochastic Shortest Path');
+  await page.locator('[data-ww-choice=current]').click();
+  await expect(warnings).toBeHidden();
+  const output = await download(page);
+  expect(output).toContain('‘Results’ in [1] reflects the reviewers’ concerns. Then see [2].');
+  expect(output).toContain('Stochastic Shortest Path');
+  expect(output).toContain('How to Take Smart Notes');
+  expect(pageErrors).toEqual([]);
+});
+
+test('an inch mark inside a quotation keeps the example literal in both Word exports', async ({ page, pageErrors }) => {
+  await start(page);
+  const text = 'The editor wrote "Use a 12" display ' + marker + ' in the study." Then cite ' + other + '.';
+  await openWord(page, [text], true);
+  await page.locator('[data-wact=toggle-num]').first().check();
+  const quick = await download(page);
+  await runPaletteAction(page, 'Writer Pro');
+  await page.locator('#aos-w-docx-in').setInputFiles(documentFile([text]));
+  const body = page.locator('#aos-w-body-ta');
+  await expect(body).toHaveValue(text);
+  await body.press('Control+a');
+  await page.locator('#aos-w-match-docx').click();
+  await expect(page.locator('#status-toast')).toContainText('Matched 1 imported citation.');
+  const writer = await download(page, '[data-wexp=docx]');
+  for (const output of [quick, writer]) {
+    expect(output).toContain(marker);
+    expect(output).toContain('How to Take Smart Notes');
+    expect(output).not.toContain('Stochastic Shortest Path');
+  }
+  expect(quick).toContain('Then cite [1].');
+  expect(pageErrors).toEqual([]);
+});
+
 test('inch marks preserve both citations and a quotation ending in a number stays literal', async ({ page, pageErrors }) => {
   await start(page);
   const measurements = 'Participants used 12" displays ' + marker + ' and 24" displays ' + other + '.';
