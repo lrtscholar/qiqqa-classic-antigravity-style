@@ -51,7 +51,7 @@ const DOCK_TAB_DEFAULTS: Record<
   pivot: { title: 'Pivot', iconName: 'pivot' },
   duplicates: { title: 'Find Duplicates', iconName: 'duplicate' },
   annreport: { title: 'Annotation Report', iconName: 'report' },
-  crosssearch: { title: 'Cross-Library Search', iconName: 'search' },
+  crosssearch: { title: 'Library search', iconName: 'search' },
   manual: { title: 'The Qiqqa Manual', iconName: 'book' },
   settings: { title: 'Configuration (Shift-F1)', iconName: 'settings' },
   word: { title: 'Word (.docx)', iconName: 'word' },

@@ -37,6 +37,7 @@ import './styles/looseleaf_overlays.css';
 import './styles/looseleaf_settings.css';
 import './styles/looseleaf_reading.css';
 import './styles/looseleaf_reference.css';
+import './styles/looseleaf_search.css';
 import './styles/looseleaf_tools.css';
 import './styles/looseleaf_expedition.css';
 import './styles/looseleaf_library.css';

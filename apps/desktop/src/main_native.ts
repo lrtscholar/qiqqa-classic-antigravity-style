@@ -249,6 +249,9 @@ async function applyNativeHydrationRead(silent: boolean, targetLibraryId: string
     state.libraries = boot.libraries;
   }
   if (boot.active_library_id !== previousLibraryId) {
+    state.searchSheet = undefined;
+    state.groundedDrawerOpen = false;
+    state.groundedExcerpts = [];
     state.duplicateClusters = [];
     state.liveExpedition = null;
     state.expeditionState = createDefaultQiqqaExpeditionState('');

@@ -127,7 +127,7 @@ function focusScopedSearchBox(): boolean {
   const focusedHost = document.querySelector(
     `[data-dtl-content="${state.dockLayout.focusedGroup}"]`
   ) as HTMLElement | null;
-  const sel = '#pr-pdf-search, #lc-quick-search, #sm-filter, #inc-search-input, #web-q-input, #sp-global-search, #od-filter';
+  const sel = '#pr-pdf-search, #lc-quick-search, #sm-filter, #inc-search-input, #web-q-input, #cls-input, #sp-global-search, #od-filter';
   const searchTarget =
     (focusedHost?.querySelector(sel) as HTMLInputElement | null) ||
     (document.querySelector(sel) as HTMLInputElement | null);

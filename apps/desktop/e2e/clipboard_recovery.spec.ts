@@ -213,7 +213,8 @@ test('a clip highlights its own primary reader when another page bears the same 
   await page.locator('.cs-card [data-act="jump"]').click();
   const mark = page.locator('[data-reader-document-id="doc-fsrs"] [data-page-sheet="2"][data-pane="primary"] .folio-prov-flash');
   await expect(mark).toBeVisible();
-  expect(await mark.evaluate((el) => [el.style.left, el.style.top, getComputedStyle(el).animationName])).toEqual(['12%', '50%', 'none']);
+  await expect.poll(() => mark.evaluate((el) =>
+    [el.style.left, el.style.top, getComputedStyle(el).animationName])).toEqual(['12%', '50%', 'none']);
   await expect(page.locator('[data-reader-library-id="another-library"] .folio-prov-flash')).toHaveCount(0);
   expect(pageErrors).toEqual([]);
 });

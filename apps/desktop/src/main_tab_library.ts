@@ -99,7 +99,7 @@ export function renderQiqqaLibraryTab(container: HTMLElement) {
     onLibraryLookup: (doc) => libraryLookupNow(doc),
     onSearchChange: (q) => {
       state.searchQuery = q;
-      if (!q) state.groundedDrawerOpen = false;
+      state.groundedDrawerOpen = false;
       shell.renderWorkspace();
     },
     onRunGroundedQa: (q) => {

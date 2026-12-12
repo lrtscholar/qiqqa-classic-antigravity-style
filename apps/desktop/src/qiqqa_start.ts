@@ -80,7 +80,7 @@ export interface StartPageCtx {
   onOpenWebBrowser: () => void;
   onOpenConfig: () => void;
   onOpenBackgroundActivities: () => void;
-  onConvertDocxToPdf: () => void;
+  onOpenPublisher: () => void;
   onBackupRestore: () => void;
   onOpenAbout: () => void;
   onOpenManualTab?: () => void;
@@ -245,8 +245,8 @@ export function renderQiqqaStartPage(container: HTMLElement, ctx: StartPageCtx) 
             <input
               id="sp-global-search"
               class="aug-search-input"
-              placeholder="Search all libraries" title="Search all libraries (Ctrl+K)"
-              title="Enter your search query and press ENTER, or press Ctrl+K for Command Finder!"
+              placeholder="Search this library" aria-label="Search this library"
+              title="Press Enter to search this library. Ctrl+K opens the command finder."
             />
             <button aria-label="Show Search Syntax &amp; Grounded Q&amp;A Help" class="aug-small-btn" id="sp-search-help" title="Show Search Syntax &amp; Grounded Q&amp;A Help" style="padding:1px 5px;">?</button>
           </div>
@@ -554,9 +554,9 @@ export function renderQiqqaStartPage(container: HTMLElement, ctx: StartPageCtx) 
       { label: 'Multi-Pane Split Workspace (2×2)', iconName: 'split', onClick: ctx.onOpenSplitWorkspace },
       { kind: 'separator' },
       {
-        label: 'Convert DOC and DOCX files to PDF',
+        label: 'Write and publish · Typst, PDF and DOCX',
         iconName: 'pdf',
-        onClick: ctx.onConvertDocxToPdf,
+        onClick: ctx.onOpenPublisher,
       },
       {
         label: s.ocrPaused ? 'Resume OCR (currently paused)' : 'Pause/resume OCR',
@@ -621,7 +621,7 @@ export function renderQiqqaStartPage(container: HTMLElement, ctx: StartPageCtx) 
 
   const sInput = container.querySelector<HTMLInputElement>('#sp-global-search');
   sInput?.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' && sInput.value.trim()) {
+    if (e.key === 'Enter' && !e.isComposing && sInput.value.trim()) {
       ctx.onCrossLibrarySearch(sInput.value.trim());
     }
   });
