@@ -32,11 +32,11 @@ import {
   type FolioClipDetail,
   type PasteFormatId,
 } from './clip_stack_core';
-import type { ClipStackCtx, ClipTarget } from './clip_stack_list';
+import { dragCard, type ClipStackCtx, type ClipTarget } from './clip_stack_list';
 import { openClipPicker } from './clip_stack_picker';
 import { nativeSaveWarning } from './native_close';
 import { advanceQueueCopy, captureClip, committedClipStack, confirmQueueCopy, getClipStack, clipClosePending, publishClipView, subscribeClipStack, unsavedClips } from './clip_stack_store';
-import { copyQueueHead, queueAction, renderClipStackPane, stackTextSelection } from './clip_stack_view';
+import { copyQueueHead, queueAction, renderClipStackPane, STACK_UI, stackTextSelection } from './clip_stack_view';
 import { canPasteInNote, matchesQueueWrite, reservedQueueCopy, selectedOutput, stackOutput, StackOutputs, type StackOutput } from './clip_stack_output';
 import { deviceQueueMatches, protectOlderQueue, reserveOutput, withOutputWriter } from './clip_stack_receipt';
 import { copyText, onTextCopied, type CopyOrigin } from './copy_text';
@@ -64,7 +64,12 @@ function setLastField(next: FieldMemo | null): void {
 }
 
 function isClipUi(el: Element | null): boolean {
-  return Boolean(el?.closest('.cs-pane, #cs-picker'));
+  return Boolean(el?.closest(STACK_UI));
+}
+
+function eventElement(event: Event): Element | null {
+  const node = event.target;
+  return node instanceof Element ? node : node instanceof Node ? node.parentElement : null;
 }
 
 function editableOf(el: Element | null): HTMLElement | null {
@@ -268,11 +273,12 @@ function collectionOutput() {
   return stackOutput(collectionClips(s), s);
 }
 
-function copyStackEvent(event: ClipboardEvent, selection?: StackOutput) {
+function copyStackEvent(event: ClipboardEvent, selection?: StackOutput, cut?: HTMLTextAreaElement | HTMLInputElement) {
   // Do not fall back to an unguarded copy of a Stack preview if storage
   // refuses the check. A collection failure can still copy the original text.
-  if (selection) event.preventDefault();
+  if (selection && !cut) event.preventDefault();
   if (!event.clipboardData || !event.cancelable) {
+    if (cut) event.preventDefault();
     setToast('Cannot copy this selection here. Use Copy in Clipboard Stack.');
     return;
   }
@@ -280,8 +286,25 @@ function copyStackEvent(event: ClipboardEvent, selection?: StackOutput) {
   const before = committedClipStack();
   const reservation = protectOlderQueue(before) && reserveOutput(output, true);
   if (!reservation) {
+    if (cut) event.preventDefault();
     setToast(selection ? 'Could not save the clipboard source check. Check storage and retry.'
       : 'Could not check the collection sources. Only the ordinary copy is available. Review Clipboard Stack and retry.');
+    return;
+  }
+  const confirm = () => {
+    outputs.begin(output)();
+    if (!reservation.confirm()) setToast('Could not confirm the copied sources. Review Clipboard Stack and retry.');
+    if (selection && before.queue?.receipt) void confirmQueueCopy(output, before.queue.receipt);
+  };
+  if (cut) {
+    // Let the editor do its own cut, including cancellation and native Undo.
+    // Until its deletion is observed, both possible outputs remain guarded.
+    const expected = cut.value.slice(0, cut.selectionStart!) + cut.value.slice(cut.selectionEnd!);
+    const deleted = (e: Event) => {
+      if (e instanceof InputEvent && e.inputType === 'deleteByCut' && cut.value === expected) confirm();
+    };
+    cut.addEventListener('input', deleted, { once: true });
+    window.setTimeout(() => cut.removeEventListener('input', deleted), 0);
     return;
   }
   try {
@@ -303,9 +326,7 @@ function copyStackEvent(event: ClipboardEvent, selection?: StackOutput) {
       return;
     }
   }
-  outputs.begin(output)();
-  if (!reservation.confirm()) setToast('Could not confirm the copied sources. Review Clipboard Stack and retry.');
-  if (selection && before.queue?.receipt) void confirmQueueCopy(output, before.queue.receipt);
+  confirm();
 }
 
 // A queued copy is saved on this device before its shared stack write.
@@ -347,17 +368,26 @@ function replaceQueuedCopy() {
   void confirmQueueCopy();
 }
 
-function onCopyEvent(e: ClipboardEvent): void {
+function onClipboardEvent(e: ClipboardEvent): void {
   const reader = readerCopies.get(e);
-  const field = selectingTextField(document.activeElement);
+  if (reader === undefined && e.defaultPrevented) return;
+  const target = eventElement(e);
+  const field = selectingTextField(target) ?? selectingTextField(document.activeElement);
   // Capture the visible selection before invalidating the queue can rerender
   // this pane. Manual copies never enter capture or Collection Mode again.
-  if (reader === undefined && !e.defaultPrevented) {
+  if (reader === undefined) {
     const selected = !field ? stackTextSelection(window.getSelection())
-      : field.closest('.cs-edit') ? selectedOutput(field.value.slice(field.selectionStart!, field.selectionEnd!)) : undefined;
-    if (selected?.text) return copyStackEvent(e, selected);
+      : isClipUi(field) ? selectedOutput(field.value.slice(field.selectionStart!, field.selectionEnd!)) : undefined;
+    if (selected?.text) {
+      if (e.type !== 'cut') return copyStackEvent(e, selected);
+      if (field && !field.readOnly && !field.disabled) return copyStackEvent(e, selected, field);
+      e.preventDefault();
+      setToast('This selection is read-only. Use Copy to transfer the text.');
+      return;
+    }
   }
   replaceQueuedCopy();
+  if (e.type === 'cut') return;
   if (reader !== undefined) {
     readerCopies.delete(e);
     if (reader && automaticClipMode() === 'collection' && e.clipboardData) {
@@ -365,7 +395,6 @@ function onCopyEvent(e: ClipboardEvent): void {
     }
     return;
   }
-  const target = e.target instanceof Element ? e.target : null;
   const anchor = window.getSelection()?.anchorNode ?? null;
   const anchorEl = anchor instanceof Element ? anchor : anchor?.parentElement ?? null;
   // Copies made inside the Clipboard Stack itself are not recorded again.
@@ -521,10 +550,11 @@ async function publishOutput(output: StackOutput): Promise<boolean> {
 /** Identify a Stack write before the large-paste shortcut runs. At
  * the end of bubbling, respect cancellations and the actual destination. */
 function onPasteEvent(e: ClipboardEvent): void {
-  if (e.defaultPrevented || !e.cancelable || !(e.target instanceof Element)) return;
+  const destination = eventElement(e);
+  if (e.defaultPrevented || !e.cancelable || !destination) return;
   const output = outputs.match(e.clipboardData?.getData('text/plain') ?? '', committedClipStack(), getClipStack());
   if (!output) return;
-  const target = editableOf(e.target);
+  const target = editableOf(destination);
   if (!target) return;
   pendingStackPastes.set(e, () => {
     if (e.defaultPrevented) return;
@@ -543,11 +573,63 @@ function onPasteEvent(e: ClipboardEvent): void {
   });
 }
 
-/** Boards handle Stack drags themselves before they reach the window. */
+// Browser selection drags can start on a Text node and carry just plain
+// text and HTML. Only whole-card gestures supply the verified clip payload.
+const EDIT_DRAG = 'application/x-folio-stack-editor';
+let dragEditor: Element | null = null;
+let dragNotice = false;
+
+function endStackDrag() {
+  dragEditor = null;
+  dragNotice = false;
+}
+
+function onStackDragStart(e: DragEvent) {
+  endStackDrag();
+  if (e.defaultPrevented) return;
+  const source = eventElement(e);
+  const data = e.dataTransfer;
+  if (dragCard(e.target) && data && !data.types.includes('text/plain') && !data.types.includes('text/html')) return;
+  if (!isClipUi(source) && !stackTextSelection(window.getSelection())) return;
+  const field = selectingTextField(source);
+  if (field && isClipUi(field) && data) {
+    // Keep native repositioning and Undo inside the same draft. A peer
+    // sees only the marker, so it cannot mistake the drag for ordinary text.
+    try {
+      data.setData(EDIT_DRAG, '1');
+      if (data.types.includes(EDIT_DRAG)) {
+        dragEditor = field.closest('.cs-edit') ?? field;
+        return;
+      }
+    } catch { /* If the marker cannot travel, cancel the selection drag. */ }
+  }
+  e.preventDefault();
+  try { data?.clearData(); } catch { /* Cancellation also covers read-only payloads. */ }
+  setToast('Use Copy for selected text, or drag the clip handle to transfer the whole clip.');
+}
+
+function guardEditorDrag(e: DragEvent) {
+  const data = e.dataTransfer;
+  if (!data?.types.includes(EDIT_DRAG) && !dragEditor) return;
+  const target = eventElement(e);
+  if (dragEditor?.isConnected && target && dragEditor.contains(target) &&
+      (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement)) return;
+  e.preventDefault();
+  e.stopPropagation();
+  if (data) data.dropEffect = 'none';
+  if (!dragNotice && !dragEditor?.contains(target)) {
+    dragNotice = true;
+    setToast('Use Copy to transfer selected text outside the clip editor.');
+  }
+}
+
+/** Retain the supplied source identity on cross-window Stack drops. A board
+ * with its own handler has already consumed the event before it reaches us. */
 function onClipDrag(e: DragEvent): void {
   const data = e.dataTransfer;
-  if (e.defaultPrevented || !data?.types.includes(CLIP_DRAG_MIME) || !(e.target instanceof Element)) return;
-  const target = editableOf(e.target);
+  const destination = eventElement(e);
+  if (e.defaultPrevented || !data?.types.includes(CLIP_DRAG_MIME) || !destination) return;
+  const target = editableOf(destination);
   if (!target) return;
   e.preventDefault();
   if (e.type === 'dragover') {
@@ -830,8 +912,12 @@ export function installClipStackCapture(): void {
   subscribeClipStack(checkRecovery);
   subscribeClipStack((next) => outputs.observe(next));
   checkRecovery();
-  document.addEventListener('copy', onCopyEvent);
-  document.addEventListener('cut', replaceQueuedCopy);
+  document.addEventListener('copy', onClipboardEvent);
+  document.addEventListener('cut', onClipboardEvent);
+  document.addEventListener('dragstart', onStackDragStart, true);
+  document.addEventListener('dragend', endStackDrag, true);
+  document.addEventListener('dragover', guardEditorDrag, true);
+  document.addEventListener('drop', guardEditorDrag, true);
   window.addEventListener('paste', onPasteEvent, true);
   window.addEventListener('paste', (event) => pendingStackPastes.get(event)?.());
   window.addEventListener('dragover', onClipDrag);
