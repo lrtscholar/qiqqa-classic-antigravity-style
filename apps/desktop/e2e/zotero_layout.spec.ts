@@ -72,3 +72,122 @@ test('Zotero-familiar layout: three panes, item pane, tag selector and switching
   await expect(page.locator('#lc-listview')).toContainText('Sensemaking');
   expect(pageErrors).toEqual([]);
 });
+
+test('the live item owns expansion, attachments and child notes, even across a queued vault write', async ({ page, pageErrors }) => {
+  await boot(page);
+  await runPaletteAction(page, 'Open Active Research Library');
+  await runPaletteAction(page, 'Library layout: switch to Zotero-familiar');
+  await page.locator('#lm-confirm-cancel').click();
+
+  const fsrs = page.locator('tr[data-cat-id="doc-fsrs"]');
+  const review = page.locator('tr[data-cat-id="doc-asreview"]');
+  const reference = page.locator('tr[data-cat-id="doc-vanilla"]');
+  const zone = page.locator('#lc-catalog-zone');
+  const attach = page.locator('#zl-attach');
+  const child = page.locator('.aug-menu-item', { hasText: 'New child note on' });
+  const parents = () => page.evaluate(() => {
+    const vault = JSON.parse(localStorage.getItem('folio_knowledge_suites_v1') ?? '{}').obsidian;
+    const notes: { frontmatter?: { docId?: string; citekey?: string } }[] = vault?.notes ?? [];
+    return notes.filter((n) => n.frontmatter?.docId).map((n) => [n.frontmatter?.docId, n.frontmatter?.citekey]);
+  });
+
+  await fsrs.click();
+  await review.click();
+  await zone.press('ArrowRight');
+  await expect(review).toHaveAttribute('aria-expanded', 'true');
+  await expect(fsrs).toHaveAttribute('aria-expanded', 'false');
+  await expect(zone).toBeFocused();
+  await page.keyboard.press('ArrowLeft');
+  await expect(review).toHaveAttribute('aria-expanded', 'false');
+  await expect(attach).toBeDisabled();
+  await page.locator('#zl-folio-tools').click();
+  await page.locator('.aug-menu-item', { hasText: 'BibTeX Sniffer' }).click();
+  await expect(page.locator('#snf-f-key')).toHaveValue('vandeschoot2021open');
+  await page.locator('#snf-f-pdf').check();
+  await runPaletteAction(page, 'Open Active Research Library');
+  await reference.click();
+  await page.locator('#zl-folio-tools').click();
+  await page.locator('.aug-menu-item', { hasText: 'BibTeX Sniffer' }).click();
+  await expect(page.locator('#snf-f-key')).toHaveValue('tufte2001visual');
+  await expect(page.locator('#snf-f-pdf')).toBeChecked();
+  await expect(page.locator('#snf-query-input')).toHaveValue(/The Visual Display/);
+  await runPaletteAction(page, 'Open Active Research Library');
+
+  // A filtered-out selection cannot open a paper, attach a file or create a child.
+  await reference.click();
+  await expect(attach).toBeEnabled();
+  await page.locator('[data-lm-scope="retracted"]').click();
+  await expect(page.locator('tr[data-cat-id]')).toHaveCount(0);
+  await expect(attach).toBeDisabled();
+  await zone.press('Enter');
+  await page.locator('#zl-new-note').click();
+  await expect(page.locator('.aug-menu-item', { hasText: 'New standalone note' })).toBeVisible();
+  await expect(child).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await page.locator('[data-lm-scope="library"]').click();
+
+  await fsrs.click();
+  await expect(attach).toBeDisabled();
+  await reference.click();
+  await expect(attach).toBeEnabled();
+  await expect(page.locator('.zl-pane-title')).toContainText('The Visual Display');
+  const before = await parents();
+  const lock = 'folio-home-knowledge-writes';
+  await page.evaluate((name) => new Promise<void>((held) => {
+    void navigator.locks.request(name, () => new Promise<void>((release) => {
+      window.addEventListener('release-note-writer', () => release(), { once: true });
+      held();
+    }));
+  }), lock);
+  try {
+    await page.locator('#zl-new-note').click();
+    await expect(child).toContainText('The Visual Display');
+    await child.click();
+    await expect.poll(() => page.evaluate(async (name) =>
+      (await navigator.locks.query()).pending?.some((l) => l.name === name), lock)).toBe(true);
+    await fsrs.click();
+  } finally {
+    await page.evaluate(() => window.dispatchEvent(new Event('release-note-writer')));
+  }
+  await expect(page.locator('#status-toast')).toContainText('selected paper changed');
+  expect(await parents()).toEqual(before);
+
+  // Clicking the correct item again must really save to that item, including its key.
+  await reference.click();
+  await page.locator('#zl-new-note').click();
+  await expect(child).toContainText('The Visual Display');
+  await child.click();
+  await expect.poll(parents).toEqual(expect.arrayContaining([['doc-vanilla', 'tufte2001visual']]));
+  expect(await parents()).toHaveLength(before.length + 1);
+  expect(pageErrors).toEqual([]);
+});
+
+test('Then by Creator determines the displayed order, arrow keys and Shift range', async ({ page, pageErrors }) => {
+  await boot(page);
+  const tied = `@article{barney1991,title={Firm Resources and Sustained Competitive Advantage},author={Barney, Jay},year={1991}}
+@article{grant1991,title={The Resource-Based Theory of Competitive Advantage: Implications for Strategy Formulation},author={Grant, Robert M.},year={1991}}
+@article{march1991,title={Exploration and Exploitation in Organizational Learning},author={March, James G.},year={1991}}
+@article{rumelt1991,title={How Much Does Industry Matter?},author={Rumelt, Richard P.},year={1991}}`;
+  await page.locator('#hidden-file-picker').setInputFiles([{ name: 'ties.bib', mimeType: 'text/plain', buffer: Buffer.from(tied) }]);
+  await expect(page.locator('#status-toast')).toContainText('Imported 4 references', { timeout: 10000 });
+  await runPaletteAction(page, 'Open Active Research Library');
+  await runPaletteAction(page, 'Library layout: switch to Zotero-familiar');
+  await page.locator('#lm-confirm-cancel').click();
+  await page.locator('#zl-secondary').selectOption('author');
+  const rows = page.locator('tr[data-cat-id]', { hasText: '1991' });
+  await expect(rows).toHaveText([/Firm Resources/, /The Resource-Based/, /Exploration and/, /How Much/]);
+  await rows.nth(1).click();
+  await page.locator('#lc-catalog-zone').press('ArrowDown');
+  await expect(rows.nth(2)).toHaveAttribute('aria-selected', 'true');
+  await rows.first().click();
+  await rows.last().click({ modifiers: ['Shift'] });
+  await expect(page.locator('tr.zl-checked')).toHaveCount(4);
+  await expect(page.locator('#zl-item-pane')).toContainText('4 items selected');
+  await expect(page.locator('#zl-attach')).toBeDisabled();
+  await page.locator('[data-lm-scope="retracted"]').click();
+  await expect(page.locator('#zl-item-pane')).toContainText('0 items in this view');
+  await page.locator('#lc-catalog-zone').press('Delete');
+  await expect(page.locator('#lc-delete-confirm')).toHaveCount(0);
+  await expect(page.locator('#zl-item-pane')).toContainText('0 items in this view');
+  expect(pageErrors).toEqual([]);
+});

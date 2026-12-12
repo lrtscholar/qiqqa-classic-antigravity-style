@@ -15,6 +15,8 @@ import { markRawBibtexEdit } from './native_document_writes';
 
 export interface QiqqaSnifferState {
   currentDocId: string;
+  /** Keep an explicitly opened Library item until the user navigates or edits the pool. */
+  libraryTargetId?: string;
   pdfPage: number;
   rawMode: boolean;
   wizardAutoForward: boolean;
@@ -99,11 +101,20 @@ export function renderQiqqaBibTexSnifferView(container: HTMLElement, ctx: QiqqaS
     if (isMissing) return st.poolMissing;
     return st.poolValidated || isValidated;
   });
-  const effectivePool = pool.length > 0 ? pool : ctx.docs;
+  const requested = st.libraryTargetId === st.currentDocId ? st.libraryTargetId : undefined;
+  const selected = requested ? ctx.docs.find((d) => d.id === requested) : null;
+  if (requested && !selected) {
+    setHtml(container, html`<div class="is-010cbaa">This item is no longer available. Choose another paper from the Library.</div>`);
+    return;
+  }
+  const direct = selected && !pool.includes(selected) ? selected : null;
+  const effectivePool = direct ? [direct, ...pool] : pool.length > 0 ? pool : ctx.docs;
   let poolIdx = effectivePool.findIndex((d) => d.id === st.currentDocId);
   if (poolIdx < 0) {
     poolIdx = 0;
     if (effectivePool[0]) st.currentDocId = effectivePool[0].id;
+    st.query = '';
+    st.candidates = [];
   }
   const doc = effectivePool[poolIdx] ?? ctx.docs[0] ?? null;
   if (!doc) {
@@ -121,6 +132,7 @@ export function renderQiqqaBibTexSnifferView(container: HTMLElement, ctx: QiqqaS
   const advanceNext = () => {
     const nextDoc = effectivePool[(poolIdx + 1) % effectivePool.length];
     if (nextDoc) {
+      st.libraryTargetId = undefined;
       st.currentDocId = nextDoc.id;
       st.pdfPage = 1;
       st.query = `${nextDoc.title} ${nextDoc.authors_display.split(';')[0] ?? ''}`.trim();
@@ -147,7 +159,7 @@ export function renderQiqqaBibTexSnifferView(container: HTMLElement, ctx: QiqqaS
             tooltip: 'Next document in Sniffer pool.',
           })}
           <div class="is-f187c2d">
-            <div class="is-e3ec02a">Document ${poolIdx + 1} of ${effectivePool.length} in Sniffer Pool</div>
+            <div class="is-e3ec02a">${direct ? 'Library item outside current filters' : `Document ${poolIdx + 1} of ${effectivePool.length} in Sniffer Pool`}</div>
             <div class="is-775ec20">Select any title/author text on the left to auto-sniff BibTeX below!</div>
           </div>
           <span class="aug-spacer"></span>
@@ -352,6 +364,7 @@ export function renderQiqqaBibTexSnifferView(container: HTMLElement, ctx: QiqqaS
   container.querySelector('#snf-prev')?.addEventListener('click', () => {
     const prev = effectivePool[(poolIdx - 1 + effectivePool.length) % effectivePool.length];
     if (prev) {
+      st.libraryTargetId = undefined;
       st.currentDocId = prev.id;
       st.query = `${prev.title} ${prev.authors_display.split(';')[0] ?? ''}`.trim();
       st.candidates = [];
@@ -412,6 +425,7 @@ export function renderQiqqaBibTexSnifferView(container: HTMLElement, ctx: QiqqaS
   // Pool checkboxes
   const bindPoolChk = (id: string, key: 'poolMissing' | 'poolValidated' | 'poolSkipped' | 'poolHasPdfOnly') => {
     container.querySelector<HTMLInputElement>(id)?.addEventListener('change', (e) => {
+      st.libraryTargetId = undefined;
       st[key] = (e.target as HTMLInputElement).checked;
       ctx.onRerender();
     });

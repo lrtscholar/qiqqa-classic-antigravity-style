@@ -93,8 +93,11 @@ export function showNotionDatabase(id: string): Promise<void> {
   return withKnowledgeWrite(() => selectDatabase(id), undefined);
 }
 
-export function upsertVaultNotes(...args: Parameters<typeof upsertNotes>) {
-  return withKnowledgeWrite(() => upsertNotes(...args), { added: 0, updated: 0, saved: false, conflicts: [] });
+export function upsertVaultNotes(...args: [...Parameters<typeof upsertNotes>, stillCurrent?: () => boolean]) {
+  const [notes, activeId, choices, stillCurrent] = args;
+  const failure: ReturnType<typeof upsertNotes> = { added: 0, updated: 0, saved: false, conflicts: [] };
+  // A child note can wait for another window's vault write. Validate its paper at commit time.
+  return withKnowledgeWrite(() => stillCurrent && !stillCurrent() ? failure : upsertNotes(notes, activeId, choices), failure);
 }
 
 /** All public inserts share the same transaction as the local capture bar and Notes renames. */
