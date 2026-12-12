@@ -83,7 +83,7 @@ import {
 } from './ui_customization';
 import { installSvgTextScaler } from './svg_text_scale';
 import { flashProvenanceRect, installResearchBus, observeResearchGraph, rebaselineResearchGraph } from './research_bus';
-import { renderApp } from './main_app_render';
+import { refreshShellAppearance, renderApp } from './main_app_render';
 import { handleGlobalKeydown, rewriteCitekeyInMemory } from './main_shortcuts';
 import { installClipStackCapture } from './main_clip_stack';
 import { installCiteWiring } from './main_cite';
@@ -171,6 +171,7 @@ bindAppShell({
   popOutDocFloating,
   popOutPortalWindow,
   refreshExpeditionFromRust,
+  refreshShellAppearance,
   renderApp,
   renderWordTabView,
   renderWorkspace,

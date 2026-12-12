@@ -256,13 +256,17 @@ export function openQuickAppearanceDrawer(opts: {
         </div>
       </div>
     `);
-    const commit = (patch: Partial<AppearanceSettings>) => {
-      const next: AppearanceSettings = { ...opts.appearance, ...patch };
+    const commit = (patch: Partial<AppearanceSettings>, redraw = true) => {
+      const next = { ...opts.appearance, ...patch };
+      if (!saveAppearanceSettings(next)) {
+        // Leave both the drawer and the workspace on the last saved choice.
+        applyAppearanceSettingsToDom(opts.appearance);
+        renderDrawer();
+        return;
+      }
       opts.appearance = next;
-      saveAppearanceSettings(next);
-      applyAppearanceSettingsToDom(next);
       opts.onApplyAppearance(next);
-      renderDrawer();
+      if (redraw) renderDrawer();
     };
     backdrop.querySelector('#qad-close')?.addEventListener('click', closeDrawer);
     backdrop.querySelector('#qad-full-cfg')?.addEventListener('click', () => {
@@ -318,15 +322,8 @@ export function openQuickAppearanceDrawer(opts: {
           ...opts.appearance.customColors,
           [key]: (e.target as HTMLInputElement).value,
         };
-        const next: AppearanceSettings = {
-          ...opts.appearance,
-          themeId: 'custom',
-          customColors: nextCustom,
-        };
-        opts.appearance = next;
-        saveAppearanceSettings(next);
-        applyAppearanceSettingsToDom(next);
-        opts.onApplyAppearance(next);
+        // Keep the native color chooser mounted while its value changes.
+        commit({ themeId: 'custom', customColors: nextCustom }, false);
       });
     };
     bindCustomColor('#qad-c-base', 'base');
@@ -381,7 +378,7 @@ export function openQuickAppearanceDrawer(opts: {
     // Closing never keeps an unsaved preview: repaint the saved appearance.
     applyAppearanceSettingsToDom(opts.appearance);
     backdrop.remove();
-    // Applying a new theme rebuilds the dock along with the original button.
+    // A workspace preset can rebuild the dock and replace the original button.
     const target = trigger?.isConnected ? trigger : trigger?.id ? document.getElementById(trigger.id) : null;
     target?.focus({ preventScroll: true });
   };

@@ -96,10 +96,10 @@ export function loadAppearanceSettings(): AppearanceSettings {
   }
 }
 
-export function saveAppearanceSettings(s: AppearanceSettings) {
-  if (saveLocalJson(APPEARANCE_STORAGE_KEY, s, 'the appearance settings')) {
-    saveLocal(LOOSELEAF_DEFAULT_MIGRATION_KEY, '1', 'the appearance settings');
-  }
+export function saveAppearanceSettings(s: AppearanceSettings): boolean {
+  if (!saveLocalJson(APPEARANCE_STORAGE_KEY, s, 'the appearance settings')) return false;
+  saveLocal(LOOSELEAF_DEFAULT_MIGRATION_KEY, '1', 'the appearance settings');
+  return true;
 }
 
 /**
@@ -224,6 +224,21 @@ const FONT_STACKS: Record<UiFontFamilyId, string> = {
   mono: "'JetBrains Mono', 'Cascadia Code', 'Fira Code', 'Consolas', monospace",
   dyslexic: "'Verdana', 'Trebuchet MS', 'Comic Sans MS', sans-serif",
 };
+
+// Only canvases and non-CSS controls need an explicit repaint. Their
+// callbacks live as long as their host element, with no window listeners.
+const appearanceHosts = new WeakMap<HTMLElement, (settings: AppearanceSettings) => void>();
+
+export function onAppearanceChange(host: HTMLElement, paint: (settings: AppearanceSettings) => void) {
+  host.dataset.appearanceHost = '';
+  appearanceHosts.set(host, paint);
+}
+
+export function repaintAppearanceHosts(settings: AppearanceSettings) {
+  document.querySelectorAll<HTMLElement>('[data-appearance-host]').forEach((host) => {
+    appearanceHosts.get(host)?.(settings);
+  });
+}
 
 export function applyAppearanceSettingsToDom(s: AppearanceSettings) {
   const pal = resolveActivePalette(s);

@@ -82,6 +82,7 @@ export interface QiqqaConfigurationCtx {
 
   onRerender: () => void;
   onApplyAppearance: () => void;
+  onChangePalette: () => void;
   onToggleTouchMode: () => void;
   onResetDismissedBanners: () => void;
 
@@ -504,7 +505,7 @@ export function renderQiqqaConfigurationView(container: HTMLElement, ctx: QiqqaC
       cur.themeId = nextId;
       saveAppearanceSettings(cur);
       c.darkMode = findTheme(nextId)?.scheme === 'dark';
-      ctx.onApplyAppearance();
+      ctx.onChangePalette();
     },
     onPreview: (id: ThemeId) => applyAppearanceSettingsToDom({ ...loadAppearanceSettings(), themeId: id }),
     onRevert: () => applyAppearanceSettingsToDom(loadAppearanceSettings()),
@@ -516,7 +517,7 @@ export function renderQiqqaConfigurationView(container: HTMLElement, ctx: QiqqaC
     const current = resolveActivePalette(cur);
     if ((current.scheme === 'dark') !== checked) cur.themeId = toggledThemeId(current);
     saveAppearanceSettings(cur);
-    ctx.onApplyAppearance();
+    ctx.onChangePalette();
   });
   container.querySelector<HTMLInputElement>('#cfg-invert')?.addEventListener('change', (e) => {
     c.smartDarkInvert = (e.target as HTMLInputElement).checked;

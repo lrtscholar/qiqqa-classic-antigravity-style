@@ -52,6 +52,70 @@ test('Paper, pen and density carry across the workspace and leave Classic untouc
   expect(pageErrors).toEqual([]);
 });
 
+test('a refused appearance save keeps the last paper on screen and on reopening', async ({ page, pageErrors }) => {
+  await openDesktop(page);
+  await paper(page);
+  await page.locator('[data-qad-ll-rule=graph]').click();
+  await expect(page.locator('html')).toHaveAttribute('data-ll-rule', 'graph');
+  await page.evaluate(() => {
+    const setItem = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (key === 'folio_appearance_v7') {
+        Storage.prototype.setItem = setItem;
+        throw new DOMException('Full', 'QuotaExceededError');
+      }
+      setItem.call(this, key, value);
+    };
+  });
+  await page.locator('#qad-featured-qiqqa').click();
+  await expect(page.locator('[data-qad-ll-rule=graph]')).toHaveAttribute('aria-pressed', 'true');
+  await page.keyboard.press('Escape');
+  await expect(page.locator('html')).toHaveAttribute('data-q-theme', 'looseleaf');
+  await boot(page);
+  await expect(page.locator('html')).toHaveAttribute('data-ll-rule', 'graph');
+  await expect(page.locator('html')).toHaveAttribute('data-q-theme', 'looseleaf');
+  expect(pageErrors).toEqual([]);
+});
+
+test('appearance changes keep the ink transcript, source page and open editor mounted', async ({ page, pageErrors }) => {
+  await openDesktop(page);
+  await page.setViewportSize({ width: 1540, height: 930 });
+  await paper(page);
+  await page.keyboard.press('Escape');
+  await runPaletteAction(page, 'Open Stylus Vector Ink');
+  const transcript = page.locator('#input-ink-transcript');
+  await transcript.fill('Unfinished ink transcript');
+  const canvas = await page.locator('#ink-canvas').elementHandle();
+  await page.locator('#dtl-btn-themes').click();
+  await page.locator('[data-qad-density=compact]').click();
+  await page.keyboard.press('Escape');
+  await expect(transcript).toHaveValue('Unfinished ink transcript');
+  await page.locator('#sb-dark-btn').click();
+  await expect(page.locator('html')).toHaveAttribute('data-q-theme', 'll-night-library');
+  await expect(transcript).toHaveValue('Unfinished ink transcript');
+  expect(await canvas!.evaluate((el) => el.isConnected)).toBe(true);
+
+  await page.keyboard.press('Shift+F1');
+  await page.locator('#sb-dark-btn').click();
+  await expect(page.locator('#cfg-dark')).not.toBeChecked();
+  await expect(page.locator('[data-cfg-theme-id=looseleaf]')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('[data-cfg-theme-id=ll-night-library]')).toHaveAttribute('aria-pressed', 'false');
+
+  await runPaletteAction(page, 'Open Active Research Library');
+  await page.locator('[data-cat-open="doc-fsrs"]').first().click();
+  const source = page.locator('.pdf-page-sheet').first();
+  await expect(source).toBeVisible();
+  const original = await source.elementHandle();
+  await page.locator('#dtl-btn-themes').click();
+  await page.locator('#qad-ruler').check();
+  await page.locator('#qad-minimap').uncheck();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#pr-reading-ruler')).toBeVisible();
+  await expect(page.locator('#pr-minimap-gutter')).toBeHidden();
+  expect(await original!.evaluate((el) => el.isConnected)).toBe(true);
+  expect(pageErrors).toEqual([]);
+});
+
 test('Configuration index reopens a closed section and keeps the destination visible', async ({ page, pageErrors }) => {
   await openDesktop(page);
   await page.keyboard.press('Shift+F1');

@@ -489,10 +489,9 @@ export function buildPaletteActions(): PaletteActionItem[] {
       onExecute: () => {
         const cur = loadAppearanceSettings();
         cur.readingRulerEnabled = !cur.readingRulerEnabled;
-        saveAppearanceSettings(cur);
-        state.appearance = cur;
+        if (!saveAppearanceSettings(cur)) return;
+        shell.refreshShellAppearance();
         setToast(`Sioyek Focus Reading Ruler: ${cur.readingRulerEnabled ? 'ON' : 'OFF'}`);
-        shell.renderApp();
       },
     },
     // Sidebars & Layout Customization
@@ -564,9 +563,8 @@ export function buildPaletteActions(): PaletteActionItem[] {
       onExecute: () => {
         const cur = loadAppearanceSettings();
         cur.pdfPaperTint = tintId;
-        saveAppearanceSettings(cur);
-        state.appearance = cur;
-        shell.renderApp();
+        if (!saveAppearanceSettings(cur)) return;
+        shell.refreshShellAppearance();
         setToast(`Applied ${label}`);
       },
     })),
@@ -581,11 +579,8 @@ export function buildPaletteActions(): PaletteActionItem[] {
       onExecute: () => {
         const cur = loadAppearanceSettings();
         cur.themeId = t.id;
-        saveAppearanceSettings(cur);
-        state.appearance = cur;
-        state.qConfig.darkMode = t.scheme === 'dark';
-        state.theme = t.scheme === 'dark' ? 'dark' : 'qiqqa';
-        shell.renderApp();
+        if (!saveAppearanceSettings(cur)) return;
+        shell.refreshShellAppearance();
         setToast(`Activated Theme: ${t.name}`);
       },
     })),

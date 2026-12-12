@@ -26,6 +26,7 @@ export function renderQiqqaConfigTab(container: HTMLElement) {
     learnedProxies: state.connectorProxies,
 
     onRerender: () => shell.renderWorkspace(),
+    onChangePalette: () => shell.refreshShellAppearance(),
     onApplyAppearance: () => {
       state.theme = state.qConfig.darkMode ? 'dark' : 'qiqqa';
       state.smartDarkInvert = state.qConfig.smartDarkInvert;

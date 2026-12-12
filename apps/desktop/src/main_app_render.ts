@@ -17,9 +17,9 @@ import {
 import { persistQiqqaConfig, setToast, state } from './app_state';
 import { icon } from './icons';
 import { describeVaultSyncStatus } from './studio_vault';
-import { chordLabel, loadUiCustomization, openToolbarModeMenu } from './ui_customization';
+import { chordLabel, loadUiCustomization, openToolbarModeMenu, scheduleToolbarPass } from './ui_customization';
 import { TOOLBAR_MODES } from './ui_customization_core';
-import { applyAppearanceSettingsToDom, loadAppearanceSettings, toggledThemeId, saveAppearanceSettings } from './theme_and_layout';
+import { applyAppearanceSettingsToDom, loadAppearanceSettings, toggledThemeId, saveAppearanceSettings, repaintAppearanceHosts, resolveActivePalette } from './theme_and_layout';
 import { openUnifiedVaultNow } from './main_suite_openers';
 import { renderWorkspace } from './main_workspace';
 import { openResearchStudio } from './main_research';
@@ -51,12 +51,47 @@ export function mountFirstRunModeChoice(container: HTMLElement) {
   container.prepend(card);
 }
 
-export function renderApp() {
-  persistQiqqaConfigIfChosen();
+function applySavedAppearance() {
   state.appearance = loadAppearanceSettings();
   const activePalette = applyAppearanceSettingsToDom(state.appearance);
   state.qConfig.darkMode = activePalette.scheme === 'dark';
   state.theme = activePalette.scheme === 'dark' ? 'dark' : 'qiqqa';
+  return activePalette;
+}
+
+/** Repaint instead of unmounting open editors. The dock, text selections,
+ * audio, scrolling and unsaved form values all belong to the current session. */
+export function refreshShellAppearance() {
+  const pal = applySavedAppearance();
+  persistQiqqaConfigIfChosen();
+  const theme = document.getElementById('sb-theme-btn');
+  if (theme) {
+    theme.title = `Theme: ${pal.name}. Switch 24 Looseleaf Color Combinations, Customize Sidebars & Workspace Presets`;
+    const name = theme.querySelector('.sb-ellipsis');
+    if (name) name.textContent = pal.name.replace(/^\d+\.\s*/, '');
+  }
+  const night = document.getElementById('sb-dark-btn');
+  if (night) setHtml(night, icon(pal.scheme === 'dark' ? 'sun' : 'moon', 12));
+  const toggle = document.querySelector<HTMLInputElement>('#cfg-dark');
+  if (toggle) toggle.checked = pal.scheme === 'dark';
+  document.querySelectorAll<HTMLElement>('[data-cfg-theme-id]').forEach((card) => {
+    const active = card.dataset.cfgThemeId === pal.id;
+    card.classList.toggle('active', active);
+    card.setAttribute('aria-pressed', String(active));
+  });
+  repaintAppearanceHosts(state.appearance);
+  scheduleToolbarPass();
+  fitStatusBarByPriority();
+  // The newly chosen face can change caption widths after the first fit.
+  void document.fonts?.ready.then(() => {
+    scheduleToolbarPass();
+    fitStatusBarByPriority();
+  });
+}
+
+export function renderApp() {
+  persistQiqqaConfigIfChosen();
+  const activePalette = applySavedAppearance();
   document.documentElement.setAttribute('data-touch', String(state.touchMode));
   ensureReadingRulerElement();
 
@@ -148,10 +183,8 @@ export function renderApp() {
   });
   document.getElementById('sb-dark-btn')?.addEventListener('click', () => {
     const cur = loadAppearanceSettings();
-    cur.themeId = toggledThemeId(activePalette);
-    saveAppearanceSettings(cur);
-    state.appearance = cur;
-    renderApp();
+    cur.themeId = toggledThemeId(resolveActivePalette(cur));
+    if (saveAppearanceSettings(cur)) refreshShellAppearance();
   });
 
   renderWorkspace();

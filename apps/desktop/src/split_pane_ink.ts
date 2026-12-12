@@ -8,6 +8,7 @@ import {
   type InkNoteHitDto,
   type InkStrokeItem,
 } from './bridge';
+import { onAppearanceChange } from './theme_appearance';
 import { renderInkCanvasSurface } from './ink';
 import { type SplitPaneConfig, type SplitWorkspaceHostCtx } from './split_workspace_state';
 import { escapeHtml } from './html_util';
@@ -200,6 +201,7 @@ export function mountInkSplitPane(
         audioPlayheadMs: 999999,
       });
     };
+    onAppearanceChange(canvas, draw);
     requestAnimationFrame(draw);
 
     let activeStroke: InkStrokeItem | null = null;
