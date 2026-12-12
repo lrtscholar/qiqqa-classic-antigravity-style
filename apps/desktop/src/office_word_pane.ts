@@ -25,7 +25,7 @@ import {
   canFormatWordReference, insideWordReference, pinWordReferences, wordCitationPlan, wordMarkerCopy, wordReviewWarning,
   wordContexts, wordWithoutList, wordSourceIndex, type WordCitationPlan,
 } from './word_citation_plan';
-import { reformatWordReferences, wordFormattingReview } from './word_citations';
+import { formatWordExport, reformatWordReferences, wordFormattingReview } from './word_citations';
 
 export interface WordPaneContext {
   libraryId: string;
@@ -492,9 +492,8 @@ export function mountWordEditorPane(host: HTMLElement, ctx: WordPaneContext) {
         if (pending.unresolved.some((s) => s.damaged)) return ctx.onToast(wordReviewWarning(pending)!);
       }
       const document = !formatCslOnSave && markerCopy ? wordMarkerCopy(draft) : structuredClone(draft);
-      if (formatCslOnSave) reformatWordReferences(document, ctx.docs, numericStyle ? 'ieee' : 'apa', 'export');
-      const plan = formatCslOnSave ? wordCitationPlan(document, ctx.docs) : undefined;
-      if (plan?.issues.length) return ctx.onToast(wordReviewWarning(plan)!);
+      const plan = formatCslOnSave ? formatWordExport(document, ctx.docs, numericStyle) : undefined;
+      if (typeof plan === 'string') return ctx.onToast(plan);
       const warning = plan && wordFormattingReview(plan, numericStyle);
       if (warning) return ctx.onToast(warning);
       if (draft !== ctx.docModel && !plan?.spans.length) {

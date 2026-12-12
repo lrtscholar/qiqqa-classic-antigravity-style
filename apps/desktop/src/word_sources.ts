@@ -2,7 +2,7 @@ import type { DocRecord, WordDocumentModelDto } from './bridge';
 import { html, setHtml } from './html_util';
 import { icon } from './icons';
 import { isSampleDoc } from './sample_library';
-import { wordCitationPlan, type wordSourceIndex, type WordCitationPlan } from './word_citation_plan';
+import { wordCitationPlan, wordOccurrence, type wordSourceIndex, type WordCitationPlan } from './word_citation_plan';
 import type { ReviewSite } from './word_review';
 
 type Tool = 'cited' | 'find' | 'outline';
@@ -109,10 +109,14 @@ function showCited(host: HTMLElement, doc: WordDocumentModelDto, plan: WordCitat
     ${warnings.length > 0 && html`<section class="ww-problems">
       <strong>Check ${amount(plan.unresolved.length, 'citation')}</strong>
       <p>Review edited labels or missing, changed and ambiguous sources.</p>
-      ${warnings.map((site, i) => html`<div class="ww-ref-actions">
-        <button class="rs-link" data-ww-problem="${i}">@${site.name} · Block ${site.block + 1} ${icon('arrow_right', 13)}</button>
-        <button class="rs-link" data-ww-review="${i}" aria-label="Review ${site.damaged ? 'edited label' : 'citation'} for @${site.name} in block ${site.block + 1}">Review${site.damaged ? ' label' : ''}</button>
-      </div>`)}
+      ${warnings.map((site, i) => {
+        const occurrence = wordOccurrence(doc.blocks[site.block], site, site.name);
+        const detail = occurrence ? ' · ' + occurrence : '';
+        return html`<div class="ww-ref-actions">
+          <button class="rs-link" data-ww-problem="${i}">@${site.name} · Block ${site.block + 1}${detail} ${icon('arrow_right', 13)}</button>
+          <button class="rs-link" data-ww-review="${i}" aria-label="Review ${site.damaged ? 'edited label' : 'citation'} for @${site.name} in block ${site.block + 1}${detail}">Review${site.damaged ? ' label' : ''}</button>
+        </div>`;
+      })}
       ${plan.unresolved.length > 5 && html`<div class="ww-panel-row">
         <button class="rs-button" data-ww-issues="-1" ${!issueStart && html`disabled`}>Previous issues</button>
         <button class="rs-button" data-ww-issues="1" ${issueStart + 5 >= plan.unresolved.length && html`disabled`}>Next issues</button>

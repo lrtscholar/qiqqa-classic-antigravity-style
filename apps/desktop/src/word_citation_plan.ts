@@ -3,7 +3,7 @@
 import type { DocRecord, WordBlockDto, WordDocumentModelDto } from './bridge';
 import { locatorValue, texCitationCalls, writingInlineParts, writingLines, writingProtection, WRITER_KEY } from './writing_citations';
 import { isChapterSource } from './source_metadata';
-import { compactCaptures, overlaps, sliceCaptures, verifiedCaptures, wordMarkerRanges, wordMarkerTokens, type TextRange, type WordCluster } from './writing_ranges';
+import { compactCaptures, overlaps, sliceCaptures, verifiedCaptures, wordMarkerRanges, wordMarkerTokens, wordSpellings, type TextRange, type WordCluster } from './writing_ranges';
 
 export interface WordCitationSpan extends TextRange {
   block: number;
@@ -49,6 +49,19 @@ function wordProse(block: WordBlockDto) {
     cursor = end;
   }
   return result + text.slice(cursor);
+}
+
+/** Count visible spellings, including already reviewed literals. The second
+ * instance stays second after the first decision removes a warning. */
+export function wordOccurrence(block: WordBlockDto, site: WordSite, key = site.keys[0]) {
+  let index = 1, count = 0;
+  const name = key.toLowerCase();
+  for (const token of wordSpellings(wordProse(block))) {
+    if (token.key.toLowerCase() !== name) continue;
+    if (token.start < site.start) index++;
+    count++;
+  }
+  return count > 1 && index <= count ? `occurrence ${index} of ${count}` : '';
 }
 
 /** Quotations and verbatim environments can span Word paragraphs. Parse
