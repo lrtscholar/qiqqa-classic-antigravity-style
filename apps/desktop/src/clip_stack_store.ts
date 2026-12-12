@@ -157,6 +157,7 @@ function write(edit: Edit, label?: string): Promise<boolean> {
       reportLocalStoreProblem('Another window changed the same clips. Review the saved stack before retrying.');
       return false;
     }
+    if (next === saved) return true;
     if (!saveLocalJson(CLIP_STACK_KEY, next, SUBJECT)) return false;
     if (label) {
       undoStack.push({ label, change: diffClipChange(saved, next) });
@@ -183,6 +184,27 @@ function write(edit: Edit, label?: string): Promise<boolean> {
     }
   });
   return tail;
+}
+
+/** Update only the owning document's key. Excerpts, annotations and captured
+ * links are historical evidence, even if their text contains the old key. */
+export async function renameClipSources(
+  libraryId: string, changes: readonly { docId: string; from: string; to: string }[], isCurrent: () => boolean,
+): Promise<number | null> {
+  if (!libraryId || !changes.length) return 0;
+  const byId = new Map(changes.map((c) => [c.docId, c]));
+  let count = 0;
+  const ok = await write((saved) => {
+    if (!isCurrent()) return saved;
+    const clips = saved.clips.map((clip) => {
+      const change = clip.sourceLibraryId === libraryId && clip.sourceDocId && byId.get(clip.sourceDocId);
+      if (!change || !change.from || !change.to || clip.citekey !== change.from || change.from === change.to) return clip;
+      count++;
+      return { ...clip, citekey: change.to };
+    });
+    return count ? { ...saved, clips } : saved;
+  });
+  return ok ? count : null;
 }
 
 /** The snapshot that produced the action is the edit baseline, including

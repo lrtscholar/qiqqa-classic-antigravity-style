@@ -139,17 +139,22 @@ export function renderQiqqaReaderTab(container: HTMLElement, tab: DockTab) {
     onSendTableToExcel: (d, lines) =>
       shell.sendMatrixToIronCalcTab(`Table Snapshot (@${d.citekey})`, lines),
     onSendToObsidianLitNote: (d) => {
+      const libraryId = state.activeLibraryId;
       const hls = (shell.getDocExtra(d).highlights ?? []).map((h) => ({
         page: h.page,
         text: h.text,
         semanticLabel: h.semanticLabel,
         comment: h.comment,
       }));
-      void withSuite('knowledge', (k) => {
-        const created = k.createOrUpdateLiteratureNoteForDoc(d, hls);
+      void withSuite('knowledge', async (k) => {
+        const isCurrent = () => state.activeLibraryId === libraryId && state.docs.includes(d);
+        if (!isCurrent()) return;
+        const created = await k.createOrUpdateLiteratureNoteForDoc(d, hls, { libraryId, isCurrent });
+        if (!isCurrent()) return;
+        if (!created) return setToast('Could not save the literature note. Try again from the Reader.');
         recordResearchActivityPulse(2);
         shell.openKnowledgeSuiteNow('obsidian', 'top-right');
-        setToast(`Synced "${created.title}" into Obsidian Vault (${hls.length} highlights).`);
+        setToast(created.needsReview ? 'The source section has changed. Your note is unchanged.' : `Synced "${created.title}" into Obsidian Vault (${hls.length} highlights).`);
       });
     },
     onGenerateAnkiFromHighlights: (d) => {

@@ -18,8 +18,14 @@ async function reader(page: Page, captureAll = true, dedupe = true) {
 
 async function nativeCopy(page: Page) {
   const span = page.locator('#pr-stage [data-pdf-text-layer="1"] span').nth(3);
-  await span.selectText();
   return span.evaluate((target) => {
+    // Select and dispatch in a single renderer turn. A PDF repaint can
+    // replace the text layer while the test crosses process boundaries.
+    const selected = window.getSelection()!;
+    const range = document.createRange();
+    range.selectNodeContents(target);
+    selected.removeAllRanges();
+    selected.addRange(range);
     const data = new DataTransfer();
     target.dispatchEvent(new ClipboardEvent('copy', { bubbles: true, cancelable: true, clipboardData: data }));
     return {
@@ -131,6 +137,8 @@ test('a failed image decoder keeps both crop fallbacks and still allows a plain 
   await page.locator('#eq-latex').fill('S = a + b');
   await page.locator('#eq-stack').click();
   await expect(page.locator('.qiqqa-statusbar')).toContainText('Equation not saved. The image could not be read.');
+  await expect(page.locator('#eq-latex')).toHaveValue('S = a + b');
+  await expect(page.locator('#eq-source')).toContainText('Your edited LaTeX');
   await page.locator('#eq-copy').click();
   await expect(page.locator('body')).toHaveAttribute('data-test-copied', 'S = a + b');
   expect(await page.locator('body').getAttribute('data-test-emitted')).toBeNull();
@@ -246,6 +254,10 @@ test('a matching document ID from another library cannot append to the wrong lit
     const clear = page.locator('#cs-sel-none');
     if (await clear.isEnabled()) await clear.click();
     await page.locator('.cs-card').filter({ hasText: text }).locator('.cs-check').click();
+    if (sourceLibraryId === 'default') {
+      await page.locator('#cs-format').selectOption('obsidian');
+      await expect.poll(async () => (await saved(page)).format).toBe('obsidian');
+    }
     await page.locator('[data-target="vault"]').click();
     await expect.poll(async () => (await notes()).some((n) => n.body.includes(text))).toBe(true);
   };
@@ -258,5 +270,8 @@ test('a matching document ID from another library cannot append to the wrong lit
   expect(foreign.body).not.toContain('First library passage');
   expect(foreign.capturedPapers).toMatchObject([{ libraryId: 'peer-B', docId: 'doc-fsrs' }]);
   expect(after.find((n) => n.id === before.id)?.body).toBe(before.body);
+  await expect(page.locator('#obs-live-preview')).toContainText('Second library passage');
+  await expect(page.locator('[data-fks-open-doc="doc-fsrs"], [data-clip-doc="doc-fsrs"]')).toHaveCount(0);
+  await expect(page.locator('#obs-live-preview [data-folio-prov]')).toHaveCount(0);
   expect(pageErrors).toEqual([]);
 });

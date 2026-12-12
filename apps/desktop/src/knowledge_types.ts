@@ -18,6 +18,8 @@ export interface DocHighlightSnippet {
 
 export interface KnowledgeSuiteCtx {
   docs: DocRecord[];
+  libraryId?: string;
+  isCurrent?: () => boolean;
   getDocHighlights?: (
     docId: string
   ) => { page: number; text: string; color: string; semanticLabel?: string; comment?: string }[];
@@ -50,6 +52,15 @@ export interface VaultNoteFrontmatter {
   propTypes?: Record<string, VaultPropType>;
 }
 
+export interface LiteratureSource {
+  title: string;
+  beforeKey: string;
+  citekey: string;
+  afterKey: string;
+  aliases: string[];
+  tags: string[];
+}
+
 export interface VaultNote {
   id: string;
   title: string;
@@ -62,6 +73,8 @@ export interface VaultNote {
   /** Clipboard provenance. A paper identifier is local to one library. */
   citationLibraryId?: string;
   citationSource?: 'literature' | 'snapshot';
+  /** Only this exact generated prefix may be refreshed. */
+  literatureSource?: LiteratureSource;
   capturedPapers?: { libraryId?: string; docId: string | null; citekey: string }[];
   /** Id of the same note in the desktop SQLite store (kept in step so graph backlinks work). */
   nativeId?: string;

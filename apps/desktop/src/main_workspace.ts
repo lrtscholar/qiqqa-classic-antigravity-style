@@ -141,10 +141,13 @@ function renderSheetTabView(container: HTMLElement) {
 }
 
 function renderKnowledgeSuite(container: HTMLElement, sub: KnowledgeSubSuite | undefined) {
+  const libraryId = state.activeLibraryId;
+  const docs = state.docs;
   mountSuite(container, 'knowledge', (km) => km.renderKnowledgeProductivitySuiteTab(
     container,
     {
-      docs: state.docs,
+      docs, libraryId,
+      isCurrent: () => state.activeLibraryId === libraryId && docs === state.docs,
       getDocHighlights: (docId) => {
         const d = state.docs.find((x) => x.id === docId);
         if (!d) return [];

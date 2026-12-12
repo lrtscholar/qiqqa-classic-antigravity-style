@@ -1,8 +1,12 @@
 import assert from 'node:assert/strict';
 import { beforeEach, test } from 'node:test';
+import type { DocRecord } from '../../src/bridge';
+import { createOrUpdateLiteratureNoteForDoc, renameLiteratureSources } from '../../src/knowledge_actions';
+import { renderObsidianMarkdownToHtml } from '../../src/knowledge_markdown';
 import { addClipClozeCards, appendClipsToNotionRow, appendClipsToVault, listNotionRowTargets } from '../../src/knowledge_clip_targets';
 import { mergeDisplayedEdit } from '../../src/knowledge_changes';
-import { saveVaultNoteRecord } from '../../src/knowledge_legacy_bridge';
+import { notesLinkedTo } from '../../src/local_api_core';
+import { saveVaultNoteRecord, vaultNoteRecords } from '../../src/knowledge_legacy_bridge';
 import { invalidateKnowledgeSuiteCache, loadSuiteState, restoreKnowledgeSnapshot, saveSuiteState } from '../../src/knowledge_state';
 import { KNOWLEDGE_KEY, knowledgeRevision } from '../../src/knowledge_store_lock';
 import { resetLocalStoreForTests } from '../../src/local_store';
@@ -29,6 +33,75 @@ beforeEach(() => {
       store.set(k, v);
     },
   };
+});
+
+const doc = { id: paper.docId, title: paper.title, citekey: paper.citekey, reading_stage: 'Read' } as DocRecord;
+const current = { libraryId: paper.libraryId, isCurrent: () => true };
+
+test('a literature refresh replaces only the recorded source, preserving the entire personal section', async () => {
+  await send('Kept quote @ye2022stochastic');
+  const latest = read();
+  const note = latest.obsidian.notes[0];
+  const before = note.body.indexOf('## Personal');
+  assert.ok(before > 0);
+  note.body += '\nMy own words [[@ye2022stochastic]]  \n\n';
+  note.title = 'A personal title';
+  note.frontmatter.aliases.push('My alias');
+  const untouched = note.body.slice(before);
+  write(latest);
+  assert.equal((await createOrUpdateLiteratureNoteForDoc(doc, [{ page: 1, text: 'Highlight' }], current))?.needsReview, false);
+  const changed = read().obsidian.notes[0];
+  assert.match(changed.body, /Highlight/);
+  assert.ok(changed.body.endsWith(untouched));
+  const change = [{ docId: paper.docId, from: paper.citekey, to: 'next' }];
+  assert.equal(await renameLiteratureSources('B', change, () => true), 0);
+  assert.equal(await renameLiteratureSources('default', change, () => false), 0);
+  assert.equal(await renameLiteratureSources('default', change, () => true), 1);
+  const renamed = read().obsidian.notes[0];
+  assert.equal(renamed.title, note.title);
+  assert.deepEqual(renamed.frontmatter.aliases, note.frontmatter.aliases);
+  assert.equal(renamed.frontmatter.citekey, 'next');
+  assert.match(renamed.body, /\[\[@next\]\]/);
+  assert.ok(renamed.body.endsWith(untouched));
+});
+
+test('manual and automatic literature updates fail closed for edited, legacy, ambiguous and foreign sections', async () => {
+  await send('Kept passage');
+  const edited = read();
+  const entry = edited.obsidian.notes[0];
+  entry.body = 'My text\n' + entry.body;
+  for (const legacy of [false, true]) {
+    if (legacy) delete entry.literatureSource;
+    write(edited);
+    for (const silent of [true, false]) {
+      const result = await createOrUpdateLiteratureNoteForDoc(doc, [], { ...current, silent, existingOnly: true });
+      assert.equal(result?.needsReview, true);
+      assert.deepEqual(read().obsidian.notes, edited.obsidian.notes);
+    }
+  }
+  assert.equal(await createOrUpdateLiteratureNoteForDoc(doc, [], { libraryId: 'B', existingOnly: true }), null);
+  assert.equal(await createOrUpdateLiteratureNoteForDoc(doc, [], { ...current, isCurrent: () => false }), null);
+  edited.obsidian.notes.push({ ...entry, id: 'ambiguous' });
+  write(edited);
+  assert.equal(await createOrUpdateLiteratureNoteForDoc(doc, [], current), null);
+  assert.deepEqual(read().obsidian.notes, edited.obsidian.notes);
+});
+
+test('a captured key cannot route a snapshot from another library into a matching local document', async () => {
+  const body = 'Literal [[@ye2022stochastic]]';
+  await appendClipsToVault(body, [{ ...paper, libraryId: 'B' }], 'default');
+  const captured = read().obsidian.notes[0];
+  const html = renderObsidianMarkdownToHtml(captured.body, [captured], [doc], 0, { note: captured, libraryId: 'default' });
+  assert.doesNotMatch(html, /data-fks-open-doc|data-folio-prov/);
+  await send('Current citation');
+  const local = read().obsidian.notes[0];
+  const records = vaultNoteRecords();
+  assert.deepEqual(notesLinkedTo(records, doc, 'default').map((n) => n.id), [local.id]);
+  assert.deepEqual(notesLinkedTo(records, doc, 'other'), []);
+  assert.deepEqual(notesLinkedTo(records, { ...doc, id: 'new-owner' }, 'default'), []);
+  assert.deepEqual(notesLinkedTo(records, { ...doc, citekey: 'renamed' }, 'default').map((n) => n.id), [local.id]);
+  assert.match(renderObsidianMarkdownToHtml(local.body, [local], [doc], 0, { note: local, libraryId: 'default' }), /data-fks-open-doc/);
+  assert.doesNotMatch(renderObsidianMarkdownToHtml(local.body, [local], [doc], 0, { note: local, libraryId: 'B' }), /data-fks-open-doc/);
 });
 
 test('clipboard transfers read fresh bytes and preserve peer data, whitespace and unknown extensions', async () => {

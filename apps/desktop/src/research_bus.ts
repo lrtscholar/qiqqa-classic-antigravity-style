@@ -22,10 +22,11 @@ import {
   type ResearchSnapshot,
   type SnapshotExtraInput,
 } from './research_bus_core';
-import { collectSuiteEntries } from './studio_vault_core';
+import { renameClipSources } from './clip_stack_store';
+import { KNOWLEDGE_KEY } from './knowledge_store_lock';
 import { getLoadedSuite, withSuite } from './suite_loader';
 import { escapeHtml, openStudioModal } from './ui_modal';
-import { asRecord, loadLocalJson, saveLocal, saveLocalJson } from './local_store';
+import { asRecord, loadLocalJson, readLocal, saveLocal, saveLocalJson } from './local_store';
 
 const BUS_KEY = 'folio_research_bus_v1';
 
@@ -99,6 +100,7 @@ export function countPapersReadSince(isoDate: string): number {
 }
 
 export interface ResearchBusCtx {
+  getLibraryId: () => string;
   getDocs: () => DocRecord[];
   getExtra: (d: DocRecord) => SnapshotExtraInput & {
     highlights?: { id: string; page: number; text: string; semanticLabel: string; color: string; comment: string; rects?: { left: number; top: number; width: number; height: number }[] }[];
@@ -114,6 +116,8 @@ export interface ResearchBusCtx {
 
 let ctxRef: ResearchBusCtx | null = null;
 let lastSnapshot: ResearchSnapshot | null = null;
+let baselineLibrary: string | undefined;
+let propagation = Promise.resolve();
 let observeTimer: number | null = null;
 const listeners = new Set<(events: ResearchEvent[]) => void>();
 
@@ -134,7 +138,7 @@ function snapshotNow(): ResearchSnapshot {
 
 export function installResearchBus(ctx: ResearchBusCtx) {
   ctxRef = ctx;
-  lastSnapshot = snapshotNow();
+  rebaselineResearchGraph();
   document.addEventListener('click', (e) => {
     const a = (e.target as HTMLElement).closest<HTMLElement>('[data-folio-prov]');
     if (!a) return;
@@ -147,7 +151,9 @@ export function installResearchBus(ctx: ResearchBusCtx) {
 
 /** Re-baselines without emitting (e.g. after the desktop vault replaces seed documents). */
 export function rebaselineResearchGraph() {
-  if (ctxRef) lastSnapshot = snapshotNow();
+  if (!ctxRef) return;
+  lastSnapshot = snapshotNow();
+  baselineLibrary = ctxRef.getLibraryId();
 }
 
 /** Schedules a diff of the research graph; call after any persisted mutation. */
@@ -157,14 +163,23 @@ export function observeResearchGraph() {
   observeTimer = window.setTimeout(() => {
     observeTimer = null;
     const next = snapshotNow();
-    const events = lastSnapshot ? diffResearchSnapshots(lastSnapshot, next) : [];
+    const previous = lastSnapshot;
+    const libraryId = ctxRef?.getLibraryId();
     lastSnapshot = next;
-    if (events.length > 0) void propagate(events);
+    const events = previous && libraryId && libraryId === baselineLibrary ? diffResearchSnapshots(previous, next) : [];
+    baselineLibrary = libraryId;
+    if (previous && libraryId && events.length) {
+      propagation = propagation.then(() => propagate(events, previous, next, libraryId)).catch(() => {
+        ctxRef?.onToast('Could not update every linked entry. Review your citations before exporting.');
+      });
+    }
   }, 350);
 }
 
-async function propagate(events: ResearchEvent[]) {
+async function propagate(events: ResearchEvent[], previous: ResearchSnapshot, next: ResearchSnapshot, libraryId: string) {
   const ctx = ctxRef!;
+  const isCurrent = () => ctx.getLibraryId() === libraryId;
+  if (!isCurrent()) return;
   const bus = loadBus();
   const rules = bus.rules;
   const docs = ctx.getDocs();
@@ -172,20 +187,64 @@ async function propagate(events: ResearchEvent[]) {
   const journal: JournalEntry[] = [];
   let needsSuiteRefresh = false;
 
-  // 1. Citekey renames first so later steps write the new key.
-  for (const ev of events) {
-    if (ev.type !== 'doc.citekey') continue;
+  // Never search and replace serialized backups or captured text. Recheck the
+  // owner in both committed snapshots before updating a source by document ID.
+  const renames = events.filter((e) => e.type === 'doc.citekey');
+  const keyOwners = (view: ResearchSnapshot) => {
+    const owners = new Map<string, string | null>();
+    for (const [id, doc] of Object.entries(view)) {
+      const key = doc.citekey.toLowerCase();
+      owners.set(key, owners.has(key) ? null : id);
+    }
+    return owners;
+  };
+  if (renames.length) {
+    const before = keyOwners(previous);
+    const after = keyOwners(next);
+    const verified = rules.citekeyRewrite ? renames.filter(({ docId, from, to }) =>
+      before.get(from.toLowerCase()) === docId && after.get(to.toLowerCase()) === docId &&
+      /^[A-Za-z0-9_:.-]+$/.test(from) && /^[A-Za-z0-9_:.-]+$/.test(to)) : [];
     const targets: string[] = [];
-    if (rules.citekeyRewrite) {
-      const { changed, total } = rewriteCitekeyAcrossPayloads(collectSuiteEntries(localStorage), ev.from, ev.to);
-      for (const [k, v] of Object.entries(changed)) saveLocal(k, v, `the renamed citekey @${ev.to}`);
-      const mem = ctx.rewriteInMemoryCitekey(ev.from, ev.to);
-      getLoadedSuite('knowledge')?.invalidateKnowledgeSuiteCache();
+    let incomplete = false;
+    if (verified.length) {
+      const clips = await renameClipSources(libraryId, verified, isCurrent);
+      if (!isCurrent()) return;
+      if (clips) targets.push('Clipboard Stack');
+      const notes = readLocal(KNOWLEDGE_KEY)
+        ? await withSuite('knowledge', (k) => k.renameLiteratureSources(libraryId, verified, isCurrent)) : 0;
+      if (!isCurrent()) return;
+      if (notes) targets.push('Literature notes');
+      incomplete = clips === null || notes === null;
+      for (const ev of verified) {
+        // Free text has no document ID, so chains and swaps require review.
+        if (ev.to.toLowerCase() !== ev.from.toLowerCase() &&
+            (before.has(ev.to.toLowerCase()) || after.has(ev.from.toLowerCase()))) {
+          incomplete = true;
+          continue;
+        }
+        const writing: Record<string, string> = {};
+        for (const key of ['folio_office_stats_lab_v1', 'folio_synthesis_matrix_v7', 'folio_discourse_qce_v7']) {
+          const value = readLocal(key);
+          if (value) writing[key] = value;
+        }
+        const { changed } = rewriteCitekeyAcrossPayloads(writing, ev.from, ev.to);
+        for (const [key, value] of Object.entries(changed)) {
+          if (!saveLocal(key, value, `the renamed citekey @${ev.to}`)) incomplete = true;
+          else targets.push('Writing');
+        }
+        if (ctx.rewriteInMemoryCitekey(ev.from, ev.to)) targets.push('Manuscripts');
+      }
       getLoadedSuite('shelf3d')?.invalidateShelf3dCache();
-      if (total + mem > 0) targets.push(`${total + mem} reference(s) in notes, manuscripts, slides, decks & matrix`);
+      const summary = verified.map(({ from, to }) => `@${from} → @${to}`).join(', ');
+      journal.push({ ts: Date.now(), summary: summary + (incomplete ? ' · Review linked citations' : ''),
+        targets: targets.length ? [...new Set(targets)] : ['Library'] });
+    }
+    for (const ev of renames) {
+      if (verified.includes(ev)) continue;
+      const warning = rules.citekeyRewrite ? ' · Check citation ownership' : '';
+      journal.push({ ts: Date.now(), summary: `@${ev.from} → @${ev.to}${warning}`, targets: ['Library'] });
     }
     needsSuiteRefresh = true;
-    journal.push({ ts: Date.now(), summary: `@${ev.from} → @${ev.to}`, targets: targets.length ? targets : ['Library'] });
   }
 
   // 1b. Reading-stage transitions feed the writing desk's reading→writing nudge.
@@ -253,7 +312,9 @@ async function propagate(events: ResearchEvent[]) {
       const doc = docById.get(docId);
       if (!doc) continue;
       const k = await withSuite('knowledge', (m) => m);
-      const exists = k.hasLiteratureNoteForDoc(doc);
+      const isCurrent = () => ctx.getLibraryId() === libraryId && ctx.getDocs().includes(doc);
+      if (!isCurrent()) continue;
+      const exists = k.hasLiteratureNoteForDoc(doc, libraryId);
       const hasNewHighlight = events.some((e) => e.type === 'highlight.added' && e.prov.docId === docId);
       if (!exists && !(rules.litNotesCreate && hasNewHighlight)) continue;
       if (exists && !rules.litNotesUpdate) continue;
@@ -271,7 +332,15 @@ async function propagate(events: ResearchEvent[]) {
           rect: h.rects?.[0] ? { x: h.rects[0].left ?? 0, y: h.rects[0].top ?? 0, w: h.rects[0].width ?? 0, h: h.rects[0].height ?? 0 } : undefined,
         }),
       }));
-      const r = k.createOrUpdateLiteratureNoteForDoc(doc, hls, { silent: true });
+      const r = await k.createOrUpdateLiteratureNoteForDoc(doc, hls, {
+        silent: true, libraryId, isCurrent, existingOnly: !(rules.litNotesCreate && hasNewHighlight),
+        createOnly: !rules.litNotesUpdate,
+      });
+      if (!r || !isCurrent()) continue;
+      if (r.needsReview) {
+        ctx.onToast('The source section has changed. Your literature note is unchanged.');
+        continue;
+      }
       journal.push({ ts: Date.now(), summary: `@${doc.citekey}: literature note ${exists ? 'refreshed' : 'created'}`, targets: [`Obsidian · ${r.title}`] });
     }
   }

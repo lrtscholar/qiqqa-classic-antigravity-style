@@ -184,6 +184,8 @@ export interface NoteRecord {
   modified_at_ms?: number;
   /** The library record the note is about (vault notes with a `docId` in their frontmatter). */
   doc_id?: string;
+  /** A captured note has a closed set of paper identities, including none. */
+  source_scope?: { libraryId?: string; docIds: string[] };
 }
 
 export interface CanvasBoardRecord {

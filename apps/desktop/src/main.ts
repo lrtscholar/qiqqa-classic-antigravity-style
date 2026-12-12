@@ -211,6 +211,7 @@ if (isPortalWindowMode()) {
   });
   installResearchBus({
     getDocs: () => state.docs,
+    getLibraryId: () => state.activeLibraryId,
     getExtra: (d) => getDocExtra(d),
     rewriteInMemoryCitekey: (from, to) => rewriteCitekeyInMemory(from, to),
     onNewSrsCards: (cards) => {

@@ -48,13 +48,19 @@ export async function syncLibraryModel(render = () => shell.renderWorkspace()): 
 
 // ------------------------------------------------------------------------------------- notes
 
-let notesCache: { list: unknown; docs: DocRecord[]; counts: Map<string, number> } | null = null;
+let notesCache: { libraryId: string; list: unknown; docs: DocRecord[]; counts: Map<string, number> } | null = null;
 
 /** Vault notes that link the paper by citekey ([[@key]] or @key). */
 export function libraryNotesCounts(docs: DocRecord[]): Map<string, number> {
   const counts = new Map<string, number>();
   const lookup = buildCitationKeyLookup(docs, true);
   for (const n of state.notesList) {
+    if (n.source_scope) {
+      if (state.activeLibraryId === n.source_scope.libraryId) {
+        for (const id of n.source_scope.docIds) counts.set(id, (counts.get(id) ?? 0) + 1);
+      }
+      continue;
+    }
     const seen = new Set<string>();
     for (const m of n.markdown_cache.matchAll(/@([A-Za-z0-9_:.-]+[A-Za-z0-9_])/g)) {
       const id = lookup(m[1]).doc?.id;
@@ -68,8 +74,8 @@ export function libraryNotesCounts(docs: DocRecord[]): Map<string, number> {
 }
 
 function notesCountFor(docId: string): number {
-  if (!notesCache || notesCache.list !== state.notesList || notesCache.docs !== state.docs) {
-    notesCache = { list: state.notesList, docs: state.docs, counts: libraryNotesCounts(state.docs) };
+  if (!notesCache || notesCache.libraryId !== state.activeLibraryId || notesCache.list !== state.notesList || notesCache.docs !== state.docs) {
+    notesCache = { libraryId: state.activeLibraryId, list: state.notesList, docs: state.docs, counts: libraryNotesCounts(state.docs) };
   }
   return notesCache.counts.get(docId) ?? 0;
 }

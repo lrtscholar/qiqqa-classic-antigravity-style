@@ -3,7 +3,7 @@
 // Each function changes the saved suite state and returns what it did so the caller can say so.
 
 import type { SrsCardItem } from './bridge';
-import { clozeifySentence } from './knowledge_actions';
+import { clozeifySentence, literaturePrefix } from './knowledge_actions';
 import {
   commitSuiteState, getActiveMountCtx, loadSuiteState, refreshActiveMountUnlessEditing, withKnowledgeWrite,
 } from './knowledge_state';
@@ -72,11 +72,20 @@ function appendVault(state: Suite, markdown: string, papers: ClipPaperRef[], cli
       return { noteTitle: existing.title, created: false };
     }
     const shortTitle = single.title.length > 58 ? `${single.title.slice(0, 55)}...` : single.title;
+    const source = {
+      title: `LitNote — @${single.citekey || 'untitled'}${shortTitle ? `: ${shortTitle}` : ''}`,
+      beforeKey: `# ${single.title || `@${single.citekey}`}\n\n` + (single.citekey ? 'Source: [[@' : ''),
+      citekey: single.citekey,
+      afterKey: single.citekey ? ']]\n\n' : '',
+      tags: ['literature-note', 'clipboard'],
+      aliases: single.citekey ? [single.citekey, `@${single.citekey}`] : [],
+    };
     const note: VaultNote = {
       id: uid('litnote'),
       citationLibraryId: libraryId,
       citationSource: 'literature',
-      title: `LitNote — @${single.citekey || 'untitled'}${shortTitle ? `: ${shortTitle}` : ''}`,
+      title: source.title,
+      literatureSource: source,
       folder: LIT_FOLDER,
       pinned: false,
       frontmatter: {
@@ -86,7 +95,7 @@ function appendVault(state: Suite, markdown: string, papers: ClipPaperRef[], cli
         citekey: single.citekey,
         ...(single.docId ? { docId: single.docId } : {}),
       },
-      body: `# ${single.title || `@${single.citekey}`}\n\n${single.citekey ? `Source: [[@${single.citekey}]]\n\n` : ''}${section}`,
+      body: literaturePrefix(source) + '## Personal Synthesis & Connections\n\n' + section,
       createdAt: now,
       updatedAt: now,
     };

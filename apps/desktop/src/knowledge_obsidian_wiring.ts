@@ -115,12 +115,17 @@ export function wireObsidianVaultControls({
   });
 
   const litDocPicker = host.querySelector<HTMLSelectElement>('#obs-lit-doc-picker');
-  litDocPicker?.addEventListener('change', () => {
+  litDocPicker?.addEventListener('change', async () => {
     const doc = ctx.docs.find((d) => d.id === litDocPicker.value);
     if (!doc) return;
     const hls = ctx.getDocHighlights ? ctx.getDocHighlights(doc.id) : undefined;
-    const res = createOrUpdateLiteratureNoteForDoc(doc, hls);
-    ctx.onToast(`Synced Literature Note: ${res.title}`);
+    const res = await createOrUpdateLiteratureNoteForDoc(doc, hls, { libraryId: ctx.libraryId, isCurrent: ctx.isCurrent });
+    if (ctx.isCurrent && !ctx.isCurrent()) return;
+    if (!res) {
+      litDocPicker.value = '';
+      return ctx.onToast('Could not save the literature note. Choose the paper again to retry.');
+    }
+    ctx.onToast(res.needsReview ? 'The source section has changed. Your note is unchanged.' : `Synced Literature Note: ${res.title}`);
   });
 
   // Mini-calendar controls
@@ -250,7 +255,7 @@ export function wireObsidianVaultControls({
       ev.preventDefault();
       const docId = el.dataset.fksOpenDoc;
       const pageAttr = el.dataset.fksDocPage;
-      if (docId) {
+      if (docId && (!ctx.isCurrent || ctx.isCurrent())) {
         ctx.onOpenDoc(docId, pageAttr ? parseInt(pageAttr, 10) : undefined);
       }
     });
@@ -585,7 +590,7 @@ export function wireObsidianLiveEditor({
 
   if (mdTextarea) bindKnowledgeText(mdTextarea, state, { id: activeNote.id, kind: obs.showRawYaml ? 'yaml' : 'body' }, (body) => {
     if (previewContainer) {
-      previewContainer.innerHTML = renderObsidianMarkdownToHtml(body, obs.notes, ctx.docs, 0);
+      previewContainer.innerHTML = renderObsidianMarkdownToHtml(body, obs.notes, ctx.docs, 0, { note: activeNote, libraryId: ctx.libraryId });
       wirePreviewCheckboxes();
     }
   });

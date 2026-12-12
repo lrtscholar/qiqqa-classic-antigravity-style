@@ -91,9 +91,15 @@ export function openEquationCropDialog(
     .catch(() => {
       src.textContent += ' (Preview unavailable: the math renderer did not load.)';
     });
-  ta.addEventListener('input', renderPreview);
+  let revision = 0;
+  ta.addEventListener('input', () => {
+    revision++;
+    src.textContent = 'Your edited LaTeX. Check it against the image.';
+    renderPreview();
+  });
 
   const setDraft = (tex: string, how: string) => {
+    revision++;
     ta.value = tex;
     src.textContent = how;
     renderPreview();
@@ -101,9 +107,10 @@ export function openEquationCropDialog(
 
   const runDeep = async () => {
     if (!snap.imageDataUrl) return;
+    const requested = ++revision;
     src.textContent = 'Asking the local formula model…';
     const res = await runDeepOcrOnImage(deep, snap.imageDataUrl, 'formula');
-    if (!modal.isConnected) return;
+    if (!modal.isConnected || revision !== requested) return;
     if (res.ok) setDraft(cleanModelLatex(res.markdown), 'Draft from the local Deep OCR formula model. Check it against the image.');
     else src.textContent = `Deep OCR: ${res.error}`;
   };
@@ -116,12 +123,12 @@ export function openEquationCropDialog(
     void imageToCanvas(snap.imageDataUrl)
       .then((cv) => (cv ? runLocalCanvasOcr(cv) : null))
       .then((ocr) => {
-        if (!modal.isConnected) return;
+        if (!modal.isConnected || revision !== 0) return;
         if (ocr && ocr.text.trim()) setDraft(latexDraftFromText(ocr.text), 'Draft from local OCR (text OCR, not a formula model): check symbols carefully.');
         else setDraft('', 'No text found. Type the LaTeX, or turn on Deep OCR in Configuration for formula recognition.');
       })
       .catch((e: unknown) => {
-        if (modal.isConnected) setDraft('', `Local OCR failed (${e instanceof Error ? e.message : String(e)}). Type the LaTeX.`);
+        if (modal.isConnected && revision === 0) setDraft('', `Local OCR failed (${e instanceof Error ? e.message : String(e)}). Type the LaTeX.`);
       });
   }
 

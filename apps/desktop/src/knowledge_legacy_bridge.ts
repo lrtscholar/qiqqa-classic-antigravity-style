@@ -11,6 +11,7 @@ import {
   commitSuiteState, getActiveMountCtx, loadSuiteState, refreshActiveMountIfConnected,
   refreshActiveMountUnlessEditing, saveSuiteState, withKnowledgeWrite,
 } from './knowledge_state';
+import { notePaperScope } from './knowledge_md_frontmatter';
 import { mergeDisplayedEdit } from './knowledge_changes';
 import type {
   JsonCanvasBoard,
@@ -223,7 +224,11 @@ export function appendToActiveVaultNote(markdown: string, fallbackTitle: string)
 
 /** Vault notes in the shape the split-workspace note pane uses. */
 export function vaultNoteRecords(): NoteRecord[] {
-  return loadSuiteState().obsidian.notes.map((n) => ({ id: n.id, title: n.title, markdown_cache: n.body, ...(n.frontmatter.docId ? { doc_id: n.frontmatter.docId } : {}) }));
+  return loadSuiteState().obsidian.notes.map((n) => {
+    const scope = notePaperScope(n);
+    return { id: n.id, title: n.title, markdown_cache: n.body,
+      ...(n.frontmatter.docId && { doc_id: n.frontmatter.docId }), ...(scope && { source_scope: scope }) };
+  });
 }
 
 // Split and popped-out panes can outlive a peer append. Apply only edits to

@@ -34,6 +34,7 @@ export {
   createOrUpdateLiteratureNoteForDoc,
   getKnowledgeSuiteSummaryMetrics,
   hasLiteratureNoteForDoc,
+  renameLiteratureSources,
   deleteNotionDatabase,
   readNotionDatabase,
   showNotionDatabase,

@@ -3,6 +3,7 @@
 import {
   buildVaultGraphModel,
   findDocByCitekeyOrId,
+  documentsForNote,
   findNoteByTarget,
   renderObsidianMarkdownToHtml,
   serializeNoteToMarkdownWithYaml,
@@ -25,7 +26,7 @@ export function renderObsidianCenterHtml({
   // Render workspace center according to obs.workspaceMode
   let centerHtml = '';
   if (obs.workspaceMode === 'graph') {
-    const graphModel = buildVaultGraphModel(obs, ctx.docs);
+    const graphModel = buildVaultGraphModel(obs, ctx.docs, ctx.libraryId);
     const nodeIndex = new Map(graphModel.nodes.map((n) => [n.id, n]));
     const svgEdges = graphModel.edges
       .map((e) => {
@@ -229,15 +230,16 @@ export function renderObsidianCenterHtml({
     </div>`;
   } else if (activeNote) {
     // Split / Editor / Preview Workspace
+    const scopedDocs = documentsForNote(activeNote, ctx.docs, ctx.libraryId);
     const matchedDoc =
       (activeNote.frontmatter.docId
-        ? ctx.docs.find((d) => d.id === activeNote.frontmatter.docId)
+        ? scopedDocs.find((d) => d.id === activeNote.frontmatter.docId)
         : undefined) ??
       (activeNote.frontmatter.citekey
-        ? findDocByCitekeyOrId(ctx.docs, activeNote.frontmatter.citekey)
+        ? findDocByCitekeyOrId(scopedDocs, activeNote.frontmatter.citekey)
         : undefined);
 
-    const previewHtml = renderObsidianMarkdownToHtml(activeNote.body, obs.notes, ctx.docs, 0);
+    const previewHtml = renderObsidianMarkdownToHtml(activeNote.body, obs.notes, ctx.docs, 0, { note: activeNote, libraryId: ctx.libraryId });
     const editorValue = obs.showRawYaml
       ? serializeNoteToMarkdownWithYaml(activeNote)
       : activeNote.body;
