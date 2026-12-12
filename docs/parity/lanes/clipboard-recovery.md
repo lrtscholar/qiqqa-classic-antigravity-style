@@ -36,3 +36,16 @@ The [first independent review](judge-clipboard-recovery-r1.md) reproduced five b
 - `main_tab_reader.ts`, `qiqqa_reader.ts` and `research_bus.ts` confine delayed flashes to the intended paper and primary pane and respect reduced motion.
 
 TypeScript, Vite (450.68 kB shell core), npm license checks (55 packages) and 919/919 unit tests passed locally. Production Chrome passed 68/68 cases across Mateo and Arthur in `clipboard`, `clipboard_candidate`, `clipboard_conflicts`, `clipboard_recovery`, `reader_v2` and `v11`. These include an interrupted mocked desktop restore, cross-window edits, a second page with the same number, tag-only edits and a refused setting write followed by a reload. No active user library or native two-window test was used.
+
+## Round 2 follow-up
+
+[Review 2](judge-clipboard-recovery-r2.md) found four blockers and four majors at `03ef023`. Its A–F scores were 7.6, 8.1, 7.3, 6.0, 8.5 and 8.6. The following changes await independent re-review.
+
+- `studio_vault_backups.ts` compares against the state at confirmation. `studio_vault_sync.ts` rechecks suites, deletions and backup needs inside the clipboard writer. Tests hold the desktop backup read and hydration writer open during an edit.
+- `copy_text.ts`, `reader_copy.ts`, `reader_clip_events.ts` and the Reader handlers distinguish explicit Add from automatic capture. A native copy has one owner. Stamp highlights with annotation ID and bounds. Set the event result after the complete save and keep the sender's alternative action available on refusal.
+- `clip_stack_capture.ts` and `clip_stack_core.ts` preserve existing image bytes and validate PNG, JPEG and WebP frames for new clips. Camera and equation dialogs verify browser decoding before capture. A failed preview still allows a text copy.
+- `main_clip_stack.ts`, `knowledge_clip_targets.ts` and `knowledge_types.ts` verify library ownership before appending to a literature note or attaching a card link. Keep uncertain passages separate and report failed writes.
+
+Production build (452.45 kB shell core), typecheck, npm license check and 921/921 serial unit tests passed. Chrome passed 84/84 checks for Mateo and Arthur on `c5043ff`, across the six suites above plus `clipboard_reader`. These cover both capture switches off, direct highlights, duplicate filtering off, rejected saves and decoder errors, unpadded legacy images, bad image frames and same-ID papers in separate libraries.
+
+A separate Windows Tauri/WebView2 check passed using the same production assets and the release branch shell built locally with two hidden windows, a temporary application ID and a new isolated profile. The second window opened its empty stack first. The first saved a passage and used the pin and note buttons, then the peer saved another. After six simultaneous captures per window, both saw all 14 entries and zero pending. Reload showed the pin and annotation intact. The harness sent synthetic cancelable events and used no real clipboard, library or installer. Neither window reported an exception or external web resource.
