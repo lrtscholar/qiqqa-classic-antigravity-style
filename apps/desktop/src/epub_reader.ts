@@ -1,4 +1,4 @@
-import { escapeHtml } from './html_util';
+import { escapeHtml, html } from './html_util';
 // Clean-sheet EPUB 2/3 Reflowable Reader & Canonical EPUB CFI 1.1 Selection Anchoring
 
 export interface EpubChapterPayload {
@@ -24,6 +24,19 @@ export interface ComputedEpubAnchor {
 }
 
 
+// Keep each historical CFI text node's contents and index intact. Real book
+// paragraphs live inside that anchor with one literal space between them.
+// A DOM Range and old highlights therefore count exactly the same offsets.
+function renderAnchor(text: string, index: number) {
+  const fragments = text.split(/\u2029/);
+  if (fragments.length === 1) {
+    return html`<p data-para-idx="${index}" class="is-c2aae43">${text}</p>`;
+  }
+  const blocks = fragments.map((part, i) =>
+    html`${i ? ' ' : ''}<p class="is-c2aae43">${part}</p>`);
+  return html`<div data-para-idx="${index}">${blocks}</div>`;
+}
+
 /// Renders an EPUB spine chapter as clean, reflowable, typographically styled HTML paragraphs
 /// tagged with deterministic paragraph indices (`data-para-idx`) for durable EPUB CFI generation.
 export function renderEpubChapterHtml(
@@ -47,12 +60,7 @@ export function renderEpubChapterHtml(
       data-cfi-prefix="${escapeHtml(chapter.cfi_prefix)}"
       style="font-family:${family};font-size:${typo.fontSizePx}px;line-height:${typo.lineHeight};">
       <h2 class="is-d462248">${escapeHtml(chapter.title)}</h2>
-      ${paras
-        .map(
-          (p, idx) =>
-            `<p data-para-idx="${idx}" class="is-c2aae43">${escapeHtml(p)}</p>`
-        )
-        .join('\n')}
+      ${paras.map(renderAnchor).join('\n')}
     </div>
   `;
 }

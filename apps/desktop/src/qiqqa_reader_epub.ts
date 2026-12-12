@@ -36,7 +36,10 @@ function textIntersections(paragraph: HTMLElement, run: EpubTextRun) {
   while (offset < run.end && walker.nextNode()) {
     const node = walker.currentNode as Text;
     const start = Math.max(0, run.start - offset), end = Math.min(node.length, run.end - offset);
-    if (end > start) parts.push({ node, start, end });
+    // The space between two rendered blocks counts towards a saved CFI,
+    // yet is not a visible passage or an independent annotation target.
+    const separator = node.parentElement === paragraph && paragraph.tagName === 'DIV' && node.data === ' ';
+    if (end > start && !separator) parts.push({ node, start, end });
     offset += node.length;
   }
   return parts;

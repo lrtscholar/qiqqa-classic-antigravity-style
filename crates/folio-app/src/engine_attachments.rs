@@ -714,7 +714,7 @@ impl StudioEngine {
                 "the attachment is not an EPUB".into(),
             ));
         }
-        let parsed = parse_epub_bytes(&bytes)?;
+        let parsed = folio_epub::parse_epub_for_reader(&bytes)?;
         Ok(parsed
             .chapters
             .into_iter()

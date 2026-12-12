@@ -133,7 +133,7 @@ function openEpubViewer(a: AttachmentRecord, parentTitle: string): void {
         setHtml(sel, html`${chapters.map((c, i) => html`<option value="${String(i)}">${c.title}</option>`)}`);
         const show = (i: number) => {
           const c = chapters[i];
-          setHtml(text, html`<h2>${c.title}</h2>${c.plain_text.split(/\n{2,}/).filter((p) => p.trim()).map((p) => html`<p>${p.trim()}</p>`)}`);
+          setHtml(text, html`<h2>${c.title}</h2>${c.plain_text.split(/\n{2,}|\u2029/).filter((p) => p.trim()).map((p) => html`<p>${p.trim()}</p>`)}`);
           text.scrollTop = 0;
         };
         sel.addEventListener('change', () => show(Number(sel.value)));
