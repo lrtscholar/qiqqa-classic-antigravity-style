@@ -16,6 +16,7 @@ import {
 import { wireObsidianCanvasControls } from './knowledge_obsidian_canvas';
 import { renderObsidianEmptyVault } from './knowledge_obsidian_empty';
 import { html, rawHtml, setHtml } from './html_util';
+import { icon } from './icons';
 import { notesReferencingBlocksOf } from './knowledge_block_refs';
 import { inNoteLibrary, notePaperIndex, wikiTargets } from './note_sources';
 import { literalMask } from './writing_ranges';
@@ -30,11 +31,11 @@ function renderNoteFreeBoard(
   const obs = state.obsidian;
   const centerHtml = renderObsidianCenterHtml({ activeNote: undefined, ctx, obs });
   setHtml(host, html`<section class="fks-main">
-      <div class="fks-subbar" style="background:var(--q-surface);">
-        <div style="display:flex;gap:5px;align-items:center;">
-          <button class="fks-btn fks-btn-xs" data-obs-mode="split">✎ Notes</button>
-          <button class="fks-btn fks-btn-xs ${obs.workspaceMode === 'graph' ? 'fks-btn-primary' : ''}" data-obs-mode="graph">🕸️ Force Graph</button>
-          <button class="fks-btn fks-btn-xs ${obs.workspaceMode === 'canvas' ? 'fks-btn-primary' : ''}" data-obs-mode="canvas">🎨 JSONCanvas</button>
+      <div class="fks-subbar">
+        <div class="fks-view-options">
+          <button class="fks-btn fks-btn-xs" data-obs-mode="split">${icon('notes', 14)} Notes</button>
+          <button class="fks-btn fks-btn-xs ${obs.workspaceMode === 'graph' ? 'fks-btn-primary' : ''}" data-obs-mode="graph" aria-pressed="${String(obs.workspaceMode === 'graph')}">${icon('brainstorm', 14)} Graph</button>
+          <button class="fks-btn fks-btn-xs ${obs.workspaceMode === 'canvas' ? 'fks-btn-primary' : ''}" data-obs-mode="canvas" aria-pressed="${String(obs.workspaceMode === 'canvas')}">${icon('palette', 14)} Canvas</button>
         </div>
       </div>
       ${rawHtml(centerHtml)}
@@ -156,15 +157,16 @@ export function renderObsidianSubSuite(
       const notesInFolder = filteredNotes.filter((n) => n.folder === folder);
       return `<div class="fks-tree-folder">
         <div class="fks-tree-folder-hdr">
-          <span>📁 ${escapeHtml(folder)}</span>
+          <span>${icon('folder', 14)} ${escapeHtml(folder)}</span>
           <span class="fks-badge">${notesInFolder.length}</span>
         </div>
         ${notesInFolder
           .map(
-            (n) => `<div class="fks-note-item ${n.id === activeNote.id ? 'is-active' : ''}" data-obs-select-note="${escapeHtml(n.id)}">
-              <span class="is-fb7680b" title="${escapeHtml(n.title)}">${n.pinned ? '📌 ' : ''}${escapeHtml(n.title)}</span>
-              <span class="is-868f9b2">${n.frontmatter.status === 'evergreen' ? '🌲' : n.frontmatter.status === 'budding' ? '🌿' : n.frontmatter.status === 'literature' ? '📖' : n.frontmatter.status === 'log' ? '🗓️' : '🌱'}</span>
-            </div>`
+            (n) => html`<button type="button" class="fks-note-item ${n.id === activeNote.id ? 'is-active' : ''}"
+                data-obs-select-note="${n.id}" aria-pressed="${String(n.id === activeNote.id)}">
+              <span class="is-fb7680b" title="${n.title}">${n.pinned && icon('bookmark', 14)} ${n.title || 'Untitled'}</span>
+              <span class="is-868f9b2" title="${n.frontmatter.status}">${n.frontmatter.status === 'evergreen' ? '🌲' : n.frontmatter.status === 'budding' ? '🌿' : n.frontmatter.status === 'literature' ? '📖' : n.frontmatter.status === 'log' ? '🗓️' : '🌱'}</span>
+            </button>`
           )
           .join('')}
       </div>`;
@@ -189,7 +191,7 @@ export function renderObsidianSubSuite(
           <option value="protocol">🧪 Empirical Protocol</option>
           <option value="daily">🗓️ Today's Lab Log</option>
         </select>
-        <button class="fks-btn fks-btn-xs" id="obs-today-log-btn" title="Open Today's Daily Research Note">🗓️ Today</button>
+        <button class="fks-btn fks-btn-xs" id="obs-today-log-btn" title="Open Today's Daily Research Note">${icon('calendar', 14)} Today</button>
       </div>
 
       ${
@@ -207,7 +209,7 @@ export function renderObsidianSubSuite(
       <div class="fks-minical">
         <div class="is-1732748">
           <button class="fks-btn fks-btn-xs" id="obs-cal-prev" aria-label="Previous month" title="Previous month">‹</button>
-          <span>🗓️ Lab Logs · ${calYear}-${String(calMonth + 1).padStart(2, '0')}</span>
+          <span>Lab logs · ${calYear}-${String(calMonth + 1).padStart(2, '0')}</span>
           <button class="fks-btn fks-btn-xs" id="obs-cal-next" aria-label="Next month" title="Next month">›</button>
         </div>
         <div class="is-d4dc73e fks-minical-grid">
@@ -246,11 +248,14 @@ export function renderObsidianSubSuite(
       ${
         pinnedNotes.length > 0
           ? `<div>
-              <div class="fks-section-title"><span>📌 Pinned</span><span>${pinnedNotes.length}</span></div>
+              <div class="fks-section-title"><span>${icon('bookmark', 14)} Pinned</span><span>${pinnedNotes.length}</span></div>
               ${pinnedNotes
                 .map(
                   (n) =>
-                    `<div class="fks-note-item ${n.id === activeNote.id ? 'is-active' : ''}" data-obs-select-note="${escapeHtml(n.id)}"><span title="${escapeHtml(n.title)}">📌 ${escapeHtml(n.title)}</span></div>`
+                    html`<button type="button" class="fks-note-item ${n.id === activeNote.id ? 'is-active' : ''}"
+                        data-obs-select-note="${n.id}" aria-pressed="${String(n.id === activeNote.id)}">
+                      <span class="is-fb7680b" title="${n.title}">${icon('bookmark', 14)} ${n.title || 'Untitled'}</span>
+                    </button>`
                 )
                 .join('')}
             </div>`
@@ -265,13 +270,16 @@ export function renderObsidianSubSuite(
 
     <!-- Main Workspace Column -->
     <section class="fks-main">
-      <div class="is-ea55d76 fks-subbar">
-        <div class="is-ea596aa">
-          <button class="fks-btn fks-btn-xs ${obs.workspaceMode === 'split' ? 'fks-btn-primary' : ''}" data-obs-mode="split">◫ Split Live</button>
-          <button class="fks-btn fks-btn-xs ${obs.workspaceMode === 'editor' ? 'fks-btn-primary' : ''}" data-obs-mode="editor">✎ Editor</button>
-          <button class="fks-btn fks-btn-xs ${obs.workspaceMode === 'preview' ? 'fks-btn-primary' : ''}" data-obs-mode="preview">📖 Reader View</button>
-          <button class="fks-btn fks-btn-xs ${obs.workspaceMode === 'graph' ? 'fks-btn-primary' : ''}" data-obs-mode="graph">🕸️ Force Graph</button>
-          <button class="fks-btn fks-btn-xs ${obs.workspaceMode === 'canvas' ? 'fks-btn-primary' : ''}" data-obs-mode="canvas">🎨 JSONCanvas</button>
+      <div class="fks-subbar">
+        <div class="fks-view-options" role="group" aria-label="Note view">
+          ${([
+            ['split', 'split', 'Split'],
+            ['editor', 'ink', 'Editor'],
+            ['preview', 'book', 'Reader'],
+            ['graph', 'brainstorm', 'Graph'],
+            ['canvas', 'palette', 'Canvas'],
+          ] as const).map(([mode, glyph, label]) => html`<button class="fks-btn fks-btn-xs ${obs.workspaceMode === mode ? 'fks-btn-primary' : ''}"
+            data-obs-mode="${mode}" aria-pressed="${String(obs.workspaceMode === mode)}">${icon(glyph, 14)} ${label}</button>`).join('')}
         </div>
         <div class="is-775ec20">
           ${activeNote.body.trim().split(/\s+/).filter(Boolean).length} words · Updated ${escapeHtml(activeNote.updatedAt.slice(0, 16).replace('T', ' '))}
@@ -327,7 +335,7 @@ export function renderObsidianSubSuite(
 
       <div>
         <div class="fks-section-title">
-          <span>🔍 Unlinked Mentions</span>
+          <span>${icon('search', 14)} Unlinked mentions</span>
           <span class="fks-badge fks-badge-warn">${unlinkedHits.length}</span>
         </div>
         <div class="is-e2d7b45">
