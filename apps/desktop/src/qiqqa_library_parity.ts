@@ -76,12 +76,24 @@ export function wireLibraryParityFeatures(opts: {
     tagForSmartCollection: (id) => smartCollectionTag(loadSmartCollections().find((c) => c.id === id)),
   });
 
+  // Studio dialogs outlive the pane that opened them. Never decide which
+  // layout's selection to use based on the state *after* confirmation.
+  const stillSelected = (opened: LibraryFilterState['treeSelection']) => {
+    if (!opened && !f.treeSelection) return true;
+    if (opened && container.isConnected && f.treeSelection === opened && opened.current &&
+      ctx.resolveDocument(opened.current)) return true;
+    ctx.onToast('The selected papers changed. Review them and try again.');
+    return false;
+  };
+
   const openBatchEdit = () => {
+    const opened = f.treeSelection;
     const docs = targetDocs();
     if (!docs.length) return;
     openBatchEditDialog({
       docs,
       onApply: (changes) => {
+        if (!stillSelected(opened)) return;
         for (const c of changes) {
           ctx.onMutateDoc(c.doc, c.added);
           if (c.removed.length) ctx.onRemoveTags(c.doc, c.removed);
@@ -92,22 +104,20 @@ export function wireLibraryParityFeatures(opts: {
     });
   };
   const openDelete = () => {
+    const opened = f.treeSelection;
     const docs = targetDocs();
     if (!docs.length) return;
     openDeleteDocsDialog({
       docs,
       onConfirm: () => {
-        if (f.treeSelection) {
-          const live = opts.checkedDocs();
-          if (!container.isConnected || live.length !== docs.length || live.some((d, i) => d.id !== docs[i].id)) {
-            return ctx.onToast('The selected papers changed. Review the selection before moving papers to Trash.');
-          }
-        } else f.checkedDocIds = f.checkedDocIds.filter((id) => !docs.some((d) => d.id === id));
+        if (!stillSelected(opened)) return;
+        if (!opened) f.checkedDocIds = f.checkedDocIds.filter((id) => !docs.some((d) => d.id === id));
         ctx.onDeleteDocs(docs);
       },
     });
   };
   const openMerge = () => {
+    const opened = f.treeSelection;
     const docs = opts.checkedDocs();
     if (docs.length < 2) {
       ctx.onToast('Check two or more copies of the same paper to merge them.');
@@ -117,7 +127,8 @@ export function wireLibraryParityFeatures(opts: {
       docs,
       getExtra: ctx.getExtra,
       onMerge: (plan, others) => {
-        if (!f.treeSelection) f.checkedDocIds = [];
+        if (!stillSelected(opened)) return;
+        if (!opened) f.checkedDocIds = [];
         ctx.onApplyMerge(plan, others);
       },
     });
