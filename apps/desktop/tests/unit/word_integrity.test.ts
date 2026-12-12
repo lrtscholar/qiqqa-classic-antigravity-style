@@ -503,6 +503,7 @@ test('verbatim code cannot lend punctuation to Markdown, and quoted environment 
     return 'Read ' + command + ' before ' + marker + ' or ' + command + ' and ' + other;
   });
   bodies.push('“\\begin{verbatim}” and ' + marker + '. “\\end{verbatim}” and ' + other,
+    '“Type \\begin{verbatim} at the start.” Then ' + marker + '.\n“Close with \\end{verbatim} when done.” Then ' + other,
     '\\begin{verbatim}\n\x60\x60\x60\n' + marker + '\n\\end{verbatim}\nThen ' + marker + ' and ' + other);
   for (const body of bodies) {
     assert.deepEqual(writingCitations(body).map((token) => token.key), [key, second.citekey], body);

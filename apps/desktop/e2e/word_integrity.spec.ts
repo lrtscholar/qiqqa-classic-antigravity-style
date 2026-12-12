@@ -314,7 +314,8 @@ test('Inspector rename preserves unmatched external TeX lists throughout save an
 test('a verbatim environment spans imported blocks through InCite, Inspector and DOCX download', async ({ page, pageErrors }) => {
   await start(page);
   const lines = ['\\begin{verbatim}', 'Example {' + key + '} and ' + marker, '\\cite{' + key + ',ahrens2022smart}',
-    '\\end{verbatim}', 'Then cite ' + other + '.'];
+    '\\end{verbatim}', 'Then cite ' + other + '.', '“Type \\begin{verbatim} at the start.”',
+    'Between instructions ' + other + '.', '“Close with \\end{verbatim} when done.”'];
   await openWord(page, lines, true);
   await expect(page.locator('[data-ww-count]')).toContainText('1 source');
   expect(await download(page)).toContain(lines[1]);
@@ -327,6 +328,7 @@ test('a verbatim environment spans imported blocks through InCite, Inspector and
   const output = await download(page);
   for (const line of lines.slice(0, 4)) expect(output).toContain(line);
   expect(output).toContain('Then cite [1].');
+  expect(output).toContain('Between instructions [1].');
   expect(output).not.toMatch(/Changed2025|Stochastic Shortest Path/);
   expect(pageErrors).toEqual([]);
 });
