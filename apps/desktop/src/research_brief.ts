@@ -270,7 +270,7 @@ function mountExport(host: HTMLElement, studio: Studio, verified: ResearchProjec
   const latest = () => verifiedProject(options.libraryId, studio.project);
   // An export is a new read, even when the Review pane has been open for hours.
   const project = verified ?? studio.project;
-  const review = reviewProject(project, options.docs);
+  const review = reviewProject(project, options.docs, options.libraryId);
   const verify = options.sourceVerifier(new Map([...review.linked].map((id) => [id, review.byId.get(id)])));
   const withDraft = project.draft.trim() && !studio.hasPendingDraft();
   setHtml(host, html`<div class="rs-brief-export">
@@ -464,7 +464,7 @@ function mountExport(host: HTMLElement, studio: Studio, verified: ResearchProjec
 }
 
 export function mountBrief(host: HTMLElement, studio: Studio, start?: 'export' | 'decision' | 'missing') {
-  const review = reviewProject(studio.project, studio.options.docs);
+  const review = reviewProject(studio.project, studio.options.docs, studio.options.libraryId);
   const key = JSON.stringify([studio.options.libraryId, studio.project.id]);
   const selected = review.pending.length ? 'unchecked' : review.uncovered.length ? 'empty'
     : review.unassigned.length ? 'unassigned' : review.single.length ? 'single' : review.contested.length ? 'opposing'

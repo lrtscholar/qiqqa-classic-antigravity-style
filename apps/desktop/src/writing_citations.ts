@@ -248,7 +248,7 @@ export function writingLines(markdown: string, captured?: TextRange[]): WritingL
 // The bracketed form consumes an entire simple cluster. The bare form keeps unsupported
 // punctuation inside a key so a prefix can never silently become a different paper.
 const INLINE = new RegExp([
-  /\\(?<escaped>[\\@`*_[\]<>$])/,
+  /\\(?<escaped>[\\@`*_[\]{}<>$])/,
   /``(?<doubleCode>[^`\n]+)``|`(?<code>[^`\n]+)`/,
   // A closing math delimiter must touch the expression and cannot start another
   // price. In "$10 [@A] and $20" both dollar signs are prose.
