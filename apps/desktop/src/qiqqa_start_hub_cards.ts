@@ -7,6 +7,7 @@ import {
 import { icon } from './icons';
 import {
   filterDownloadedPoolSync,
+  homeJournalFilters,
   FLAGSHIP_JOURNALS,
   loadJournalAlertsState,
   RESEARCH_FIELDS,
@@ -414,61 +415,63 @@ export function renderHomeHubCardHtml(hc: HubCardRenderCtx, cardId: HomeHubCardI
   }
 
   // 5. Downloaded ABDC (A* & A) + Nature & Science Instant Local Pool Filter Card
-  const homeFilteredPool = filterDownloadedPoolSync(journalState, ctx.docs, {
-    rankFilter: hub.homeJournalRank,
-    fieldId: hub.homeJournalField,
-    query: hub.homeJournalQuery,
-    sortBy: 'published',
-  });
+  const homeFilteredPool = filterDownloadedPoolSync({ ...journalState, ...homeJournalFilters(hub) }, ctx.docs);
   const activeFieldObj = RESEARCH_FIELDS.find((f) => f.id === hub.homeJournalField);
 
   return html`
     <section class="q-hub-card q-home-card" data-hub-card="journal_watch" style="${gridColStyle}">
       <div class="q-hub-card-head">
         <span class="q-hub-card-title">
-          ${icon('journal', 15)} ABDC (A* &amp; A) + Nature &amp; Science Downloaded Pool —
-          <span class="is-2c71f71">${hub.homeJournalRank === 'ALL' ? 'All Tiers' : hub.homeJournalRank} · ${activeFieldObj ? activeFieldObj.shortLabel : 'All 10 Fields'} (${homeFilteredPool.length}/${journalState.localPool.length})</span>
+          ${icon('journal', 15)} Journal Radar —
+          <span class="is-2c71f71">${hub.homeJournalRank === 'ALL' ? 'All tiers' : hub.homeJournalRank} · ${activeFieldObj ? activeFieldObj.shortLabel : 'All fields'} (${homeFilteredPool.length}/${journalState.localPool.length})</span>
         </span>
         <div class="is-9152757">
-          <button class="aug-small-btn" id="sp-jw-refresh" title="Download latest Crossref batch into local pool">↻ Sync Crossref Batch</button>
-          <button class="aug-small-btn primary" id="sp-jw-open-tab">Open Full Pool (${journalState.localPool.length}) →</button>
+          <button class="aug-small-btn" id="sp-jw-refresh" title="Download recent articles from Crossref and OpenAlex">↻ Sync articles</button>
+          <button class="aug-small-btn primary" id="sp-jw-open-tab">Open full pool (${homeFilteredPool.length}) →</button>
           ${renderCardHeaderControls(hc, cardId, idx)}
         </div>
       </div>
 
-      <!-- Instant 0ms Local Tier & Keyword Filter Row -->
       <div class="is-3916acc">
         ${(
           [
-            ['ALL', 'All Downloaded'],
+            ['ALL', 'All downloaded'],
             ['Nature/Science', html`Nature & Science`],
             ['ABDC A*', 'ABDC A*'],
             ['ABDC A', 'ABDC A'],
+            ['Unranked', 'Unranked'],
           ] as const
         )
           .map(
             ([rk, lbl]) =>
-              html`<button class="aug-small-btn ${hub.homeJournalRank === rk ? 'primary' : ''}" data-sp-jw-rank="${rk}">${lbl}</button>`
+              html`<button class="aug-small-btn ${hub.homeJournalRank === rk ? 'primary' : ''}" data-sp-jw-rank="${rk}"
+                aria-pressed="${String(hub.homeJournalRank === rk)}">${lbl}</button>`
           )
           }
         <input
           id="sp-jw-instant-q"
           type="search"
           value="${hub.homeJournalQuery}"
-          placeholder="Instant local filter over downloaded pool (0ms)..."
+          aria-label="Filter downloaded journal articles"
+          placeholder="Filter downloaded articles"
           class="is-666fbfa"
         />
       </div>
 
       <div class="is-ed07ee5">
-        <button class="aug-small-btn ${hub.homeJournalField === 'ALL_FIELDS' ? 'primary' : ''}" data-sp-jw-field="ALL_FIELDS">All 10 Fields</button>
+        <button class="aug-small-btn ${hub.homeJournalField === 'ALL_FIELDS' ? 'primary' : ''}" data-sp-jw-field="ALL_FIELDS"
+          aria-pressed="${String(hub.homeJournalField === 'ALL_FIELDS')}">All fields</button>
         ${RESEARCH_FIELDS.map(
           (f) =>
-            html`<button class="aug-small-btn ${hub.homeJournalField === f.id ? 'primary' : ''}" data-sp-jw-field="${f.id}" title="${f.description}">${f.shortLabel}</button>`
+            html`<button class="aug-small-btn ${hub.homeJournalField === f.id ? 'primary' : ''}" data-sp-jw-field="${f.id}"
+              aria-pressed="${String(hub.homeJournalField === f.id)}" title="${f.description}">${f.shortLabel}</button>`
         )}
       </div>
 
       <div id="sp-jw-cards-host" class="is-b866fd9">
+        ${!homeFilteredPool.length && html`<p>${journalState.localPool.length
+          ? 'No matches. Try a different field, tier or search.'
+          : 'Sync articles to start a collection you can search offline.'}</p>`}
         ${homeFilteredPool
           .slice(0, 6)
           .map((it) => {
@@ -480,15 +483,15 @@ export function renderHomeHubCardHtml(hc: HubCardRenderCtx, cardId: HomeHubCardI
                 ? '#7c2d12'
                 : it.rank === 'ABDC A*'
                   ? '#1e3a8a'
-                  : '#065f46';
+                  : it.rank === 'ABDC A' ? '#065f46' : '#475569';
             return html`
               <div style="padding:10px 12px;background:var(--q-verylight);border:1px solid var(--q-verydark);border-left:3px solid ${existing ? 'var(--accent-success, #16a34a)' : 'var(--q-link)'};border-radius:4px;display:flex;flex-direction:column;gap:4px;">
                 <div class="is-6cdaee3">
-                  <span style="background:${rkBg};color:#fff;font-size:max(11px, calc(9px * var(--q-fs, 1)));padding:1px 5px;border-radius:3px;margin-right:4px;vertical-align:middle;">${it.rank ?? 'ABDC A*'}</span>
+                  <span style="background:${rkBg};color:#fff;font-size:max(11px, calc(9px * var(--q-fs, 1)));padding:1px 5px;border-radius:3px;margin-right:4px;vertical-align:middle;">${it.rank ?? 'Unranked'}</span>
                   ${it.title}
                 </div>
                 <div class="is-4dc1ffe">
-                  <em>${it.venue}</em> · ${it.published_date || String(it.year ?? '')} · Cited by ${it.cited_by_count} · ${it.authors_display}
+                  <em>${it.venue || 'Journal not given'}</em> · ${it.published_date || String(it.year ?? 'Undated')} · Cited by ${it.cited_by_count} · ${it.authors_display || 'Authors not given'}
                 </div>
                 <div class="is-2677c16">
                   ${

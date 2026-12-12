@@ -2,8 +2,11 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { FLAGSHIP_JOURNALS, lookupCatalogJournal, type JournalWorkItemDto } from '../../src/journal_catalog';
 import { addWordScores, buildPoolIndex, itemsMatching, scanMatches } from '../../src/journal_pool_index';
-import { formatPoolAsCsv, formatPoolAsRis } from '../../src/journal_pool_export';
-import { mergeWorksIntoLocalPool, parseCrossrefWebviewPayload } from '../../src/journal_pool_state';
+import { formatPoolAsCsv, formatPoolAsMarkdownDigest, formatPoolAsRis } from '../../src/journal_pool_export';
+import { enrichPoolItem, loadJournalAlertsState, mergeWorksIntoLocalPool, parseCrossrefWebviewPayload } from '../../src/journal_pool_state';
+import { filterDownloadedPoolSync, homeJournalFilters } from '../../src/journal_pool_filter';
+import { getSubscribedPreviewItems } from '../../src/journal_pool_sync';
+import { parseOpenAlexPoolWorks } from '../../src/journal_radar';
 
 const work = (doi: string, over: Partial<JournalWorkItemDto> = {}): JournalWorkItemDto =>
   ({
@@ -29,6 +32,68 @@ test('catalog lookup matches by ISSN (case-insensitive) and by venue title', () 
   assert.equal(lookupCatalogJournal([` ${j.issn.toLowerCase()} `]), j);
   assert.equal(lookupCatalogJournal([], j.title.toUpperCase()), j);
   assert.equal(lookupCatalogJournal(['0000-0000'], 'zz no such venue zz'), undefined);
+  assert.equal(lookupCatalogJournal([], 'Nature conservation and society'), undefined);
+  assert.equal(lookupCatalogJournal([], 'Management'), undefined);
+  assert.equal(lookupCatalogJournal([], '  '), undefined);
+});
+
+test('missing and previously misclassified journal metadata stay unranked through filtering and export', () => {
+  const alex = parseOpenAlexPoolWorks({ results: [{ title: 'A paper', doi: '10.1000/fixture.alex' }] });
+  const cross = parseCrossrefWebviewPayload({ message: { items: [{ title: ['A paper'], DOI: '10.1000/fixture.cross' }] } });
+  const bad = work('legacy', { venue: 'Journal Article', rank: 'ABDC A*', fieldId: 'abdc_mgmt', downloadedAtMs: 42 });
+  const unknown = mergeWorksIntoLocalPool([bad], [...alex, ...cross], 'crossref-live').merged;
+  assert.equal(unknown.length, 3);
+  for (const article of [...alex, ...cross, ...unknown]) {
+    assert.equal(article.rank, undefined);
+    assert.equal(article.fieldId, undefined);
+    assert.equal(article.venue, '');
+    assert.deepEqual(article.issns, []);
+  }
+  assert.ok(formatPoolAsCsv(unknown).split('\n').slice(1).every((line) => line.startsWith('"","",')));
+  assert.doesNotMatch(formatPoolAsMarkdownDigest(unknown, 'Export'), /ABDC|Nature\/Science/);
+  assert.match(formatPoolAsMarkdownDigest(unknown, 'Export'), /Unranked/);
+  assert.doesNotMatch(formatPoolAsRis(unknown), /^JO  -/m);
+  const st = { ...loadJournalAlertsState(), localPool: unknown };
+  assert.deepEqual(filterDownloadedPoolSync(st, [], { rankFilter: 'ABDC A*' }), []);
+  assert.deepEqual(filterDownloadedPoolSync(st, [], { fieldId: 'abdc_mgmt' }), []);
+  assert.deepEqual(filterDownloadedPoolSync(st, [], { rankFilter: 'Unranked' }), unknown);
+  assert.equal(getSubscribedPreviewItems(st, []).unreadCount, 0);
+  const known = enrichPoolItem(work('known', { venue: '', issns: ['0024-6301'] }));
+  assert.equal(known.rank, 'ABDC A');
+  const mixed = { ...st, localPool: [{ ...bad, ...unknown[0], cited_by_count: 10000000 }, known] };
+  assert.equal(filterDownloadedPoolSync(mixed, [], { sortBy: 'rank' })[0], known);
+  const better = mergeWorksIntoLocalPool(unknown, [work('legacy', { venue: 'Nature', issns: ['0028-0836'] })], 'openalex-live');
+  const repaired = better.merged.find((x) => x.doi === 'legacy')!;
+  assert.equal(repaired.rank, 'Nature/Science');
+  assert.equal(repaired.venue, 'Nature');
+  assert.equal(repaired.downloadedAtMs, 42);
+  assert.equal(better.addedCount, 0);
+});
+
+test('empty or malformed venue data never become a source identifier or a tier', () => {
+  const alex = parseOpenAlexPoolWorks({ results: [{ title: 'Metadata', doi: '10.1000/fixture.metadata',
+    primary_location: { source: { display_name: ' ', issn: [null, ' ', 1] } } }] });
+  const cross = parseCrossrefWebviewPayload({ message: { items: [{ title: ['Metadata'], DOI: '10.1000/fixture.cross',
+    ISSN: [null, ' ', 1] }] } });
+  const prior = work('sparse', { venue: ' ', issns: [null, ' ', 1] as unknown as string[] });
+  assert.equal(alex.length + cross.length, 2);
+  for (const item of [...alex, ...cross, enrichPoolItem(prior)]) {
+    assert.equal(item.rank, undefined);
+    assert.deepEqual(item.issns, []);
+  }
+});
+
+test('Home overrides every invisible filter, including a previous saved venue and keyword', () => {
+  const st = loadJournalAlertsState();
+  Object.assign(st, {
+    localPool: [work('A', { title: 'Memory' }), work('B'), work('C', { title: 'Memory' })],
+    selectedJournalIssn: '0363-7425', statusFilter: 'starred', yearMinFilter: 2030, minCitationsFilter: 150,
+    searchQuery: 'prior', withinQuery: 'other', withinIssns: ['1234-5678'], sortBy: 'rank', dismissedDois: ['C'],
+  });
+  assert.equal(filterDownloadedPoolSync(st, []).length, 0);
+  const filters = homeJournalFilters({ homeJournalField: 'ALL_FIELDS', homeJournalRank: 'ALL', homeJournalQuery: 'memory' });
+  assert.deepEqual(filterDownloadedPoolSync({ ...st, ...filters }, []).map((x) => x.doi), ['A']);
+  assert.equal(filters.sortBy, 'published');
 });
 
 test('merging into the pool dedupes by DOI, keeps the higher citation count and sorts newest first', () => {

@@ -5,7 +5,7 @@ import { copyTextReporting } from './copy_text';
 import { doiUrl } from './doi_url';
 import { newId } from './new_id';
 import {
-  FLAGSHIP_JOURNALS, RESEARCH_FIELDS, type JournalWorkItemDto, type PoolRankFilter,
+  RESEARCH_FIELDS, type JournalWorkItemDto, type PoolRankFilter,
   type PoolSortMode, type PoolStatusFilter, type ResearchFieldId, type SavedJournalAlert,
   type JournalAlertsPersistedState,
 } from './journal_catalog';
@@ -13,7 +13,7 @@ import { downloadTextFile, formatPoolAsBibtex, formatPoolAsCsv, formatPoolAsRis 
 import { editJournal, journalSaveFailure, retryJournalSave, saveJournalQuerySoon, type JournalEdit } from './journal_pool_state';
 import { formatWeeklyDigestMarkdown, weeklyDigest } from './journal_radar';
 import {
-  describePoolSyncFailure, describePoolSyncSuccess, searchCrossrefJournalByTitle, syncAbdcAndNaturePoolInBackground,
+  describePoolSyncFailure, describePoolSyncSuccess, syncAbdcAndNaturePoolInBackground,
 } from './journal_pool_sync';
 import type { JournalPanel } from './journal_alerts';
 import {
@@ -57,13 +57,10 @@ async function importBatch(panel: JournalPanel) {
 async function sync(panel: JournalPanel) {
   if (panel.syncingNow || journalSaveFailure()) return;
   const { root, st, cb } = panel;
-  const targetIssns = st.selectedJournalIssn ? [st.selectedJournalIssn]
-    : st.activeFieldId !== 'ALL_FIELDS' && st.activeFieldId !== 'saved_alerts'
-      ? FLAGSHIP_JOURNALS.filter((j) => j.fieldId === st.activeFieldId).map((j) => j.issn) : undefined;
   panel.syncingNow = true;
   panel.refresh();
   try {
-    const result = await syncAbdcAndNaturePoolInBackground(st, { force: true, targetIssns });
+    const result = await syncAbdcAndNaturePoolInBackground(st, { force: true });
     cb.onToast(result.failed ? describePoolSyncFailure(result) : describePoolSyncSuccess(result));
     if (!result.failed) cb.onBadgeChanged?.();
   } finally {
@@ -72,17 +69,14 @@ async function sync(panel: JournalPanel) {
   }
 }
 
-async function presetFromText(raw: string): Promise<SavedJournalAlert> {
+function presetFromText(raw: string): SavedJournalAlert {
   const id = newId('al');
   const createdAtMs = Date.now();
   if (/^\d{4}-\d{3}[\dXx]$/.test(raw)) {
     return { id, createdAtMs, label: `ISSN ${raw.toUpperCase()}`, kind: 'journal', issns: [raw.toUpperCase()] };
   }
-  // Title recognition uses the local catalogue only.
-  const hit = await searchCrossrefJournalByTitle(raw);
-  return hit
-    ? { id, createdAtMs, label: `${hit.title} (${hit.issn})`, kind: 'journal', issns: [hit.issn] }
-    : { id, createdAtMs, label: `Filter: ${raw}`, kind: 'keyword', issns: [], query: raw };
+  // Even an exact title such as “Science” is a topic unless an ISSN was supplied.
+  return { id, createdAtMs, label: `Filter: ${raw}`, kind: 'keyword', issns: [], query: raw };
 }
 
 export function wireJournalAlerts(panel: JournalPanel) {
@@ -108,7 +102,7 @@ export function wireJournalAlerts(panel: JournalPanel) {
   const addPreset = async () => {
     const raw = panel.draftAlertInput.trim();
     if (!raw || journalSaveFailure()) return;
-    const preset = await presetFromText(raw);
+    const preset = presetFromText(raw);
     await save(`“${preset.label}”`, (fresh) => {
       fresh.savedAlerts.unshift(preset);
       openFilterPreset(fresh, preset.id);

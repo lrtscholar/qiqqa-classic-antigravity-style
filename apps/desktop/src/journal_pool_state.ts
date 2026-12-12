@@ -1,7 +1,8 @@
 // Journal Watch local article pool: persisted state, merging fetched works and parsing Crossref payloads.
 
 import {
-  isLocalStoreLocked, onLocalStoreChange, preserveUnreadable, readLocal, reportLocalStoreProblem, saveLocal, saveLocalJson,
+  isLocalStoreLocked, onLocalStoreChange, preserveUnreadable, readLocal, removeLocal, reportLocalStoreProblem,
+  saveLocal, saveLocalJson, tryWriteLocal,
 } from './local_store';
 import { localRevisionWrite, recordRevision } from './local_revision_lock';
 import { newId } from './new_id';
@@ -50,21 +51,36 @@ export function normalizeFieldId(fid: string | undefined): ResearchFieldId | 'AL
   return 'ALL_FIELDS';
 }
 
-/**
- * Fills rank, field, download time and source from the catalog. Returns the same object when
- * nothing was missing, so a sync keeps unchanged articles (and their cached search text).
- */
+/** Recheck catalog facts on load. Older releases marked even unknown venues
+ * as A* management journals. Preserve the original object when nothing changed. */
 export function enrichPoolItem(it: JournalWorkItemDto): JournalWorkItemDto {
-  if (it.rank && it.fieldId && it.downloadedAtMs != null) return it;
-  const matched = lookupCatalogJournal(it.issns ?? [], it.venue);
+  const original = Array.isArray(it.issns) ? it.issns : [];
+  const issns = original.every((x) => typeof x === 'string' && x && x.trim() === x)
+    ? original : cleanList(original).map((x) => x.trim()).filter(Boolean);
+  const name = typeof it.venue === 'string' && it.venue !== 'Journal Article' ? it.venue.trim() : '';
+  const matched = lookupCatalogJournal(issns, name);
+  const venue = name || matched?.title || '';
+  const ids = issns.length || !matched ? issns : [matched.issn];
+  if (it.rank === matched?.rank && it.fieldId === matched?.fieldId && it.downloadedAtMs != null &&
+      venue === it.venue && ids === it.issns) return it;
   return {
     ...it,
-    rank: it.rank ?? matched?.rank ?? 'ABDC A*',
-    fieldId: it.fieldId ?? matched?.fieldId ?? 'abdc_mgmt',
+    venue, issns: ids,
+    rank: matched?.rank,
+    fieldId: matched?.fieldId,
     downloadedAtMs: it.downloadedAtMs ?? Date.now(),
-    // A missing source in an old file is not proof of an illustrative seed.
-    syncSource: it.syncSource,
   };
+}
+
+/** Keep the familiar a…z suffixes, then grow without recycling any candidate.
+ * The set also covers natural stems that happen to be another key's suffix. */
+export function reservePoolKey(base: string, used: Set<string>): string {
+  let key = base;
+  for (let n = 0; used.has(key); n++) {
+    key = base + (n < 26 ? String.fromCharCode(97 + n) : String(n + 1));
+  }
+  used.add(key);
+  return key;
 }
 
 export function mergeWorksIntoLocalPool(
@@ -73,9 +89,11 @@ export function mergeWorksIntoLocalPool(
   source: 'seed-pool' | 'crossref-live' | 'rust-live' | 'openalex-live'
 ): { merged: JournalWorkItemDto[]; addedCount: number } {
   const byDoi = new Map<string, JournalWorkItemDto>();
+  const used = new Set<string>();
   for (const item of existingPool) {
     if (!item?.doi) continue;
     byDoi.set(item.doi.trim().toLowerCase(), enrichPoolItem(item));
+    if (item.citekey) used.add(item.citekey);
   }
   let addedCount = 0;
   for (const raw of incoming) {
@@ -88,10 +106,22 @@ export function mergeWorksIntoLocalPool(
     });
     if (!byDoi.has(key)) {
       addedCount++;
+      // Two independent sources or batches can choose the same key. Only rekey
+      // the new arrival, keeping the rest of its original BibTeX intact.
+      if (enriched.citekey) {
+        const citekey = reservePoolKey(enriched.citekey, used);
+        if (citekey !== enriched.citekey) {
+          enriched.citekey = citekey;
+          enriched.bibtex = (enriched.bibtex ?? '').replace(/^(\s*@\w+\s*[{(]\s*)[^,\s})]+/, (_, prefix) => prefix + citekey);
+        }
+      }
       byDoi.set(key, enriched);
     } else {
       const prev = byDoi.get(key)!;
+      const moreIds = enriched.issns.filter((id) => !prev.issns.includes(id));
       const next = {
+        venue: prev.venue || enriched.venue,
+        issns: moreIds.length ? [...prev.issns, ...moreIds] : prev.issns,
         cited_by_count: Math.max(prev.cited_by_count || 0, enriched.cited_by_count || 0),
         abstract_text: prev.abstract_text || enriched.abstract_text,
         oa_url: prev.oa_url || enriched.oa_url,
@@ -102,7 +132,7 @@ export function mergeWorksIntoLocalPool(
       // Keep the same object when the update changes nothing (most of a re-sync).
       // (Empty, missing and zero count as the same value, as the merge treats them.)
       const changed = (Object.keys(next) as (keyof typeof next)[]).some((k) => (prev[k] || undefined) !== (next[k] || undefined));
-      if (changed) byDoi.set(key, { ...prev, ...next });
+      if (changed) byDoi.set(key, enrichPoolItem({ ...prev, ...next }));
     }
   }
   const merged = Array.from(byDoi.values()).sort((a, b) =>
@@ -230,16 +260,52 @@ function loadSavedJournalState(current: string | null): JournalAlertsPersistedSt
  * with the main record. An older typing timer can then never reopen the old query,
  * and a failed main write cannot publish half the filter state on the other key. */
 const JOURNAL_QUERY_KEY = 'folio_journal_query_v1';
+const TAB_DRAFT_KEY = 'folio.journal-query-draft';
 type Query = { q: string; version?: string };
 let typing: { query: Query; timer: ReturnType<typeof setTimeout> } | null = null;
 let draft: Query | null = null;
+
+/** sessionStorage survives a reload without competing with another window's
+ * delayed query or requiring a lock during pagehide. Only keep unsaved text. */
+function tabStorage() {
+  try { return typeof window === 'undefined' ? null : window.sessionStorage; }
+  catch { return null; }
+}
+
+function discardDraft(): void {
+  if (typing) clearTimeout(typing.timer);
+  typing = null;
+  draft = null;
+  const tab = tabStorage();
+  if (tab) removeLocal(TAB_DRAFT_KEY, 'the journal search draft', tab);
+}
+
+let checkedDraft = false;
+function recoverDraft(st: JournalAlertsPersistedState): void {
+  if (checkedDraft) return;
+  checkedDraft = true;
+  const tab = tabStorage();
+  const raw = tab && readLocal(TAB_DRAFT_KEY, tab);
+  if (!raw) return;
+  try {
+    const saved = JSON.parse(raw) as Query;
+    if (typeof saved?.q === 'string' && saved.version === st.queryVersion && saved.q !== st.searchQuery) {
+      saveJournalQuerySoon({ ...st, searchQuery: saved.q });
+      return;
+    }
+  } catch {
+    // A damaged tab draft cannot supersede the last successful query.
+  }
+  discardDraft();
+}
 
 function savedQuery(st: JournalAlertsPersistedState): string {
   const raw = readLocal(JOURNAL_QUERY_KEY);
   if (raw !== null) {
     try {
-      const value = JSON.parse(raw) as Query;
+      const value = JSON.parse(raw) as Query & { previous?: Query };
       if (typeof value?.q === 'string' && value.version === st.queryVersion) return value.q;
+      if (typeof value?.previous?.q === 'string' && value.previous.version === st.queryVersion) return value.previous.q;
     } catch {
       // An unreadable device-local query falls back to the full record.
     }
@@ -292,7 +358,9 @@ export function loadJournalAlertsState(): JournalAlertsPersistedState {
 
 export function journalStateForEditing(): JournalAlertsPersistedState {
   const st = loadJournalAlertsState();
-  if (draft && draft.version === st.queryVersion) st.searchQuery = draft.q;
+  recoverDraft(st);
+  if (draft && draft.version !== st.queryVersion) discardDraft();
+  if (draft) st.searchQuery = draft.q;
   return st;
 }
 
@@ -328,7 +396,7 @@ onLocalStoreChange(invalidate);
 export type JournalEdit = (fresh: JournalAlertsPersistedState) => void;
 type Operation =
   | { query: Query }
-  | { edit: JournalEdit; replaceQuery: boolean; label: string; typed?: Query };
+  | { edit: JournalEdit; replaceQuery: boolean; label: string };
 
 const failed: Operation[] = [];
 let writer: Promise<boolean> | null = null;
@@ -348,31 +416,32 @@ function commit(op: Operation): boolean {
     const { query } = op;
     if (query.version === st.queryVersion &&
         !saveLocalJson(JOURNAL_QUERY_KEY, query, 'the journal search text')) return false;
-    if (draft === query) draft = null;
+    if (draft === query) discardDraft();
     return true;
   }
-  // A full save shortly after typing must survive an immediate reload, even if
-  // the device-only timer has not fired. Never fold text from an older scope.
-  const folded = op.typed && op.typed.version === st.queryVersion ? op.typed : null;
-  if (folded) st.searchQuery = folded.q;
-  const previousQuery = st.searchQuery;
+  // A full save must never fold the device's query into the syncable pool.
+  // Saved views deliberately keep their own definitions under savedAlerts.
+  const previous = { q: st.searchQuery, version: st.queryVersion };
   const previousPreset = st.activeFieldId === 'saved_alerts' ? st.activeAlertId : '';
   op.edit(st);
   st.revision = newId('journal');
-  const reset = op.replaceQuery || st.searchQuery !== previousQuery ||
+  const reset = op.replaceQuery || st.searchQuery !== previous.q ||
     (st.activeFieldId === 'saved_alerts' && st.activeAlertId !== previousPreset);
-  if (reset || folded) st.queryVersion = st.revision;
-  const raw = JSON.stringify(st);
+  if (reset) st.queryVersion = st.revision;
+  const raw = JSON.stringify({ ...st, searchQuery: undefined });
+  // Switching to a nonempty search (Home, an author or a saved view) needs
+  // two keys. Stage both versions so even a failed main save leaves the old
+  // query visible. Its new version becomes current only with the pool write.
+  const query = { q: st.searchQuery, version: st.queryVersion };
+  const stage = reset && !!query.q;
+  if (stage && !saveLocalJson(JOURNAL_QUERY_KEY, { ...query, previous }, 'the journal search text')) return false;
+  if (!reset && record?.state.searchQuery && !saveLocalJson(JOURNAL_QUERY_KEY, query, 'the journal search text')) return false;
   if (!saveLocal(JOURNAL_STORAGE_KEY, raw, 'the journal watch list and saved articles')) return false;
-  record = { raw, state: st, revision: st.revision };
-  if (draft && folded && !reset && draft !== folded && draft.version === folded.version) {
-    // More text arrived while waiting for the writer. Keep its newer timer.
-    draft.version = st.queryVersion;
-  } else if (draft && draft.version !== st.queryVersion) {
-    if (typing) clearTimeout(typing.timer);
-    typing = null;
-    draft = null;
-  }
+  record = { raw, state: { ...st, searchQuery: '' }, revision: st.revision };
+  // Cleanup is optional: the version check also invalidates stale values.
+  if (stage) tryWriteLocal(JOURNAL_QUERY_KEY, JSON.stringify(query));
+  else if (reset && readLocal(JOURNAL_QUERY_KEY) !== null) removeLocal(JOURNAL_QUERY_KEY, 'the previous journal search');
+  if (draft && draft.version !== st.queryVersion) discardDraft();
   return true;
 }
 
@@ -436,7 +505,7 @@ function enqueue(op?: Operation): Promise<boolean> {
 }
 
 export function editJournal(label: string, edit: JournalEdit, replaceQuery = false): Promise<boolean> {
-  return enqueue({ label, edit, replaceQuery, typed: typing?.query });
+  return enqueue({ label, edit, replaceQuery });
 }
 
 export function retryJournalSave(): Promise<boolean> {
@@ -446,7 +515,10 @@ export function retryJournalSave(): Promise<boolean> {
 /** Save the search after typing pauses without serializing the pool. */
 export function saveJournalQuerySoon(st: JournalAlertsPersistedState, delayMs = 600): void {
   if (typing) clearTimeout(typing.timer);
+  checkedDraft = true;
   draft = { q: st.searchQuery, version: st.queryVersion };
+  const tab = tabStorage();
+  if (tab) saveLocalJson(TAB_DRAFT_KEY, draft, 'the journal search draft', tab);
   typing = { query: draft, timer: setTimeout(() => void flushJournalAlertsSave(), delayMs) };
 }
 
@@ -459,7 +531,6 @@ export function flushJournalAlertsSave(): Promise<boolean> {
 }
 
 if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
-  window.addEventListener('pagehide', () => void flushJournalAlertsSave());
   window.addEventListener('storage', (e) => {
     const kind = invalidate(e.key);
     if (kind) publish(kind);
@@ -527,7 +598,7 @@ export function parseCrossrefWebviewPayload(json: unknown): JournalWorkItemDto[]
         return fam && giv ? `${fam}, ${giv}` : fam || String(a.name ?? '').trim();
       })
       .filter(Boolean);
-    const authors_display = authors.length > 0 ? authors.join('; ') : 'Unknown authors';
+    const authors_display = authors.join('; ');
 
     let year: number | null = null;
     let published_date = '';
@@ -544,7 +615,7 @@ export function parseCrossrefWebviewPayload(json: unknown): JournalWorkItemDto[]
 
     const ctArr = Array.isArray(it['container-title']) ? it['container-title'] : [];
     const venue = cleanCrossrefTextTs(String(ctArr[0] ?? ''));
-    const issns = Array.isArray(it.ISSN) ? it.ISSN.map(String) : [];
+    const issns = cleanList(it.ISSN).map((id) => id.trim()).filter(Boolean);
     const abstract_text = cleanCrossrefTextTs(String(it.abstract ?? ''), true);
     const cited_by_count = Number(it['is-referenced-by-count'] ?? 0) || 0;
 
@@ -557,12 +628,7 @@ export function parseCrossrefWebviewPayload(json: unknown): JournalWorkItemDto[]
         .split(/[^a-zA-Z0-9]+/)
         .find((w) => w.length > 3)
         ?.toLowerCase() ?? 'paper';
-    let citekey = `${firstFam || 'ref'}${year ?? 'nd'}${firstWord}`;
-    let suffix = 98;
-    while (used.has(citekey)) {
-      citekey = `${firstFam}${year ?? 'nd'}${firstWord}${String.fromCharCode(suffix++)}`;
-    }
-    used.add(citekey);
+    const citekey = reservePoolKey(`${firstFam || 'ref'}${year ?? 'nd'}${firstWord}`, used);
 
     const matched = lookupCatalogJournal(issns, venue);
     const bibtex = poolBibtex(citekey, title, authors, year, venue || matched?.title || '', doi);
@@ -574,7 +640,7 @@ export function parseCrossrefWebviewPayload(json: unknown): JournalWorkItemDto[]
       authors_display,
       year,
       published_date,
-      venue: venue || matched?.title || 'Journal Article',
+      venue: venue || matched?.title || '',
       issns: issns.length > 0 ? issns : matched ? [matched.issn] : [],
       abstract_text,
       url: String(it.URL ?? doiUrl(doi)),
@@ -582,8 +648,8 @@ export function parseCrossrefWebviewPayload(json: unknown): JournalWorkItemDto[]
       cited_by_count,
       citekey,
       bibtex,
-      rank: matched?.rank ?? 'ABDC A*',
-      fieldId: matched?.fieldId ?? 'abdc_mgmt',
+      rank: matched?.rank,
+      fieldId: matched?.fieldId,
       downloadedAtMs: Date.now(),
       syncSource: 'crossref-live',
     });

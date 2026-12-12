@@ -93,7 +93,7 @@ export interface SavedPoolView {
 }
 
 export type PoolSortMode = 'published' | 'is-referenced-by-count' | 'rank' | 'relevance';
-export type PoolRankFilter = 'ALL' | 'ABDC A*' | 'ABDC A' | 'Nature/Science';
+export type PoolRankFilter = 'ALL' | JournalRankTier | 'Unranked';
 export type PoolStatusFilter = 'all' | 'unread' | 'starred' | 'in_library' | 'watched_authors';
 
 export interface JournalAlertsPersistedState {
@@ -326,13 +326,6 @@ export function lookupCatalogJournal(issns: string[], venue?: string): PresetJou
     const hit = JOURNAL_BY_ISSN.get(raw.trim().toUpperCase());
     if (hit) return hit;
   }
-  if (venue) {
-    const v = venue.trim().toLowerCase();
-    const direct = JOURNAL_BY_TITLE_LOWER.get(v);
-    if (direct) return direct;
-    for (const j of FLAGSHIP_JOURNALS) {
-      if (v.includes(j.title.toLowerCase()) || j.title.toLowerCase().includes(v)) return j;
-    }
-  }
-  return undefined;
+  // "Nature" in another publication's name is not evidence of its identity.
+  return venue ? JOURNAL_BY_TITLE_LOWER.get(venue.trim().toLowerCase()) : undefined;
 }

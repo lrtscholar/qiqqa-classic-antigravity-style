@@ -3,6 +3,7 @@
 import { fetchScholarlyJson } from './scholarly_fetch';
 import { openAlexPoolUrl, parseOpenAlexPoolWorks } from './journal_radar';
 import { warmPoolIndex } from './journal_pool_index';
+import { presetInUse } from './journal_saved_views';
 import { libraryFacts, type LibraryFacts } from './journal_pool_filter';
 import { localYmd } from './date_local';
 import { desktopStep, isTauriRuntime, type DocRecord } from './bridge';
@@ -11,7 +12,6 @@ import {
   FLAGSHIP_JOURNALS,
   type JournalAlertsPersistedState,
   type JournalWorkItemDto,
-  type ResearchFieldId,
 } from './journal_catalog';
 import {
   enrichPoolItem,
@@ -93,7 +93,25 @@ export function describePoolSyncSuccess(res: PoolSyncResult): string {
     : `Your pool is up to date (${res.totalPool} articles saved).${oa}`;
 }
 
-let activePoolSyncPromise: Promise<PoolSyncResult> | null = null;
+let activeSync: { scope: string; promise: Promise<PoolSyncResult> } | null = null;
+
+/** Match the local venue choices. Never send search terms to either provider.
+ * Reject damaged or oversized scopes before making a request. */
+export function journalSyncIssns(st: JournalAlertsPersistedState): string[] | undefined {
+  const preset = presetInUse(st);
+  const ids = preset ? preset.issns
+    : st.selectedJournalIssn ? [st.selectedJournalIssn]
+    : st.withinIssns?.length ? st.withinIssns
+    : st.activeFieldId !== 'ALL_FIELDS' && st.activeFieldId !== 'saved_alerts'
+      ? FLAGSHIP_JOURNALS.filter((j) => j.fieldId === st.activeFieldId).map((j) => j.issn) : [];
+  if (!ids.length && preset?.kind !== 'journal') return undefined;
+  const unique = [...new Set(ids.map((x) => x.trim().toUpperCase()))];
+  if (!unique.length || unique.some((id) => !/^\d{4}-\d{3}[\dX]$/.test(id))) {
+    throw new Error('This watch has an invalid ISSN. Select a journal or correct the saved filter.');
+  }
+  if (unique.length > 50) throw new Error('Select up to 50 journals to sync at once.');
+  return unique;
+}
 
 /** Toast text for a finished journal sync: names the real error instead of guessing at one. */
 export function describePoolSyncFailure(res: PoolSyncResult): string {
@@ -102,7 +120,7 @@ export function describePoolSyncFailure(res: PoolSyncResult): string {
 
 export async function syncAbdcAndNaturePoolInBackground(
   st: JournalAlertsPersistedState,
-  opts?: { force?: boolean; targetIssns?: string[] }
+  opts?: { force?: boolean }
 ): Promise<PoolSyncResult> {
   if (
     !opts?.force &&
@@ -116,38 +134,42 @@ export async function syncAbdcAndNaturePoolInBackground(
       source: st.lastSyncSource,
     };
   }
-  if (activePoolSyncPromise) return activePoolSyncPromise;
+  let target: string[] | undefined;
+  const failure = (error: string): PoolSyncResult =>
+    ({ addedCount: 0, totalPool: st.localPool.length, source: st.lastSyncSource, failed: true, error });
+  try { target = journalSyncIssns(st); }
+  catch (err) { return failure(describeDesktopError(err)); }
+  const scope = target?.join('|') ?? '';
+  if (activeSync) return activeSync.scope === scope ? activeSync.promise
+    : failure('A different journal sync is in progress. Try again when it finishes');
 
-  activePoolSyncPromise = (async () => {
+  const promise = (async () => {
     try {
       const untilPubDate = localYmd(new Date(Date.now() + 30 * 86400000));
       const fromPubDate = poolSyncFromDate(journalStateForEditing().lastPoolSyncMs);
-      // Representative high-velocity batch across Nature, Science, ABDC A* & ABDC A flagships
-      const batchIssns =
-        opts?.targetIssns && opts.targetIssns.length > 0
-          ? opts.targetIssns.slice(0, 24)
-          : [
-              '0028-0836', // Nature
-              '0036-8075', // Science
-              '2375-2548', // Science Advances
-              '2397-3374', // Nature Human Behaviour
-              '0001-4273', // AMJ (A*)
-              '0143-2095', // SMJ (A*)
-              '0025-1909', // Management Science (A*)
-              '0022-1082', // Journal of Finance (A*)
-              '0304-405X', // JFE (A*)
-              '0001-4826', // Accounting Review (A*)
-              '0002-8282', // AER (A*)
-              '0033-5533', // QJE (A*)
-              '0022-2429', // Journal of Marketing (A*)
-              '0276-7783', // MISQ (A*)
-              '1047-7047', // ISR (A*)
-              '0030-364X', // Operations Research (A*)
-              '0021-9010', // JAP (A*)
-              '0048-7333', // Research Policy (A*)
-              '0024-6301', // Long Range Planning (A)
-              '0148-2963', // Journal of Business Research (A)
-            ];
+      // Default selection when the user has not chosen a venue or research field.
+      const batchIssns = target ?? [
+        '0028-0836', // Nature
+        '0036-8075', // Science
+        '2375-2548', // Science Advances
+        '2397-3374', // Nature Human Behaviour
+        '0001-4273', // AMJ (A*)
+        '0143-2095', // SMJ (A*)
+        '0025-1909', // Management Science (A*)
+        '0022-1082', // Journal of Finance (A*)
+        '0304-405X', // JFE (A*)
+        '0001-4826', // Accounting Review (A*)
+        '0002-8282', // AER (A*)
+        '0033-5533', // QJE (A*)
+        '0022-2429', // Journal of Marketing (A*)
+        '0276-7783', // MISQ (A*)
+        '1047-7047', // ISR (A*)
+        '0030-364X', // Operations Research (A*)
+        '0021-9010', // JAP (A*)
+        '0048-7333', // Research Policy (A*)
+        '0024-6301', // Long Range Planning (A)
+        '0148-2963', // Journal of Business Research (A)
+      ];
 
       const desktop = isTauriRuntime();
       let crossref: JournalWorkItemDto[] = [];
@@ -183,31 +205,18 @@ export async function syncAbdcAndNaturePoolInBackground(
     } catch (err) {
       // Offline or timed out: keep whatever real records earlier syncs downloaded, and tell the caller why.
       const error = err instanceof DOMException && err.name === 'AbortError' ? 'Crossref did not answer in time' : describeDesktopError(err);
-      return { addedCount: 0, totalPool: st.localPool.length, source: st.lastSyncSource, failed: true, error };
+      return failure(error);
     }
   })().finally(() => {
-    activePoolSyncPromise = null;
+    activeSync = null;
     // The pool changed: rebuild its search index now rather than on the next keystroke.
     const latest = journalStateForEditing();
     Object.assign(st, latest);
     warmPoolIndex(latest.localPool);
   });
 
-  return activePoolSyncPromise;
-}
-
-export async function searchCrossrefJournalByTitle(
-  query: string
-): Promise<{ title: string; issn: string } | null> {
-  const q = query.trim();
-  if (!q || q.length < 3) return null;
-  const localHit = FLAGSHIP_JOURNALS.find(
-    (j) =>
-      j.title.toLowerCase().includes(q.toLowerCase()) ||
-      j.shortTitle.toLowerCase() === q.toLowerCase()
-  );
-  if (localHit) return { title: localHit.title, issn: localHit.issn };
-  return null;
+  activeSync = { scope, promise };
+  return promise;
 }
 
 // Read-only compatibility helper for Home. Only a user's Sync button starts a download.
@@ -263,17 +272,17 @@ export function getSubscribedPreviewItems(
   const subSet = new Set(st.subscribedFieldIds);
 
   const pool = st.localPool.filter((it) => !dismissedSet.has(it.doi.toLowerCase()));
-  const subPool =
-    subSet.size > 0
-      ? pool.filter((it) => subSet.has((enrichPoolItem(it).fieldId ?? 'abdc_mgmt') as ResearchFieldId))
-      : pool;
-  const unread = (subPool.length > 0 ? subPool : pool).filter(
+  const subPool = subSet.size > 0 ? pool.filter((it) => {
+    const field = enrichPoolItem(it).fieldId;
+    return field && subSet.has(field);
+  }) : pool;
+  const unread = subPool.filter(
     (it) => !readSet.has(it.doi.toLowerCase()) && !libDois.has(it.doi.toLowerCase())
   );
   return {
     unreadCount: unread.length,
     totalPoolCount: pool.length,
-    items: (unread.length > 0 ? unread : pool).slice(0, 8),
+    items: (unread.length > 0 ? unread : subPool).slice(0, 8),
   };
 }
 

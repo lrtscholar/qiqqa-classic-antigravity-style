@@ -12,6 +12,18 @@ import type {
 import { normalizeFieldId } from './journal_pool_state';
 import { addWordScores, itemsMatching, poolOrders, readyPoolIndex, relevanceKey, scanMatches, type PoolIndex, type PoolOrders } from './journal_pool_index';
 
+/** Home only presents tier, field and text. Use the same complete scope for
+ * its preview, manual sync and opening the full results in Journal Radar. */
+export function homeJournalFilters(home: {
+  homeJournalRank: PoolRankFilter; homeJournalField: ResearchFieldId | 'ALL_FIELDS'; homeJournalQuery: string;
+}) {
+  return {
+    rankFilter: home.homeJournalRank, activeFieldId: home.homeJournalField, searchQuery: home.homeJournalQuery,
+    selectedJournalIssn: '', activeAlertId: '', withinQuery: undefined, withinIssns: undefined,
+    statusFilter: 'all', yearMinFilter: 0, minCitationsFilter: 0, sortBy: 'published', subView: 'stream',
+  } as const;
+}
+
 // ============================================================================
 // Pure In-Memory (< 1ms, Zero Network Calls!) Local Pool Filter Engine
 // ============================================================================
@@ -236,7 +248,7 @@ export function filterDownloadedPoolSync(
     const i = walk[k];
     // Live objects: citations, rank, dates and links are always the pool's current values.
     const it = pool[i];
-    if (rankFilter !== 'ALL' && it.rank !== rankFilter) continue;
+    if (rankFilter !== 'ALL' && (it.rank ?? 'Unranked') !== rankFilter) continue;
     if (normalizedTarget !== 'ALL_FIELDS' && it.fieldId !== normalizedTarget) continue;
     if (yearMin > 0 && (it.year ?? 0) < yearMin) continue;
     if (minCitations > 0 && (it.cited_by_count ?? 0) < minCitations) continue;
