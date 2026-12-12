@@ -26,8 +26,10 @@ interface PanelState {
 }
 let last: PanelState | undefined;
 
-function editBrief(studio: Studio, target?: BriefField) {
-  const memo = studio.project.brief ?? emptyBrief();
+function editBrief(studio: Studio, target?: BriefField, mode?: BriefMode) {
+  const current = studio.project.brief ?? emptyBrief();
+  // Previewing decision prompts must leave saved text, links and mode untouched.
+  const memo = mode ? { ...current, mode } : current;
   const prompts = BRIEF_PROMPTS[memo.mode];
   studioForm(studio, {
     title: 'Edit project brief', save: 'Save brief',
@@ -414,13 +416,14 @@ function mountExport(host: HTMLElement, studio: Studio) {
   update();
 }
 
-export function mountBrief(host: HTMLElement, studio: Studio) {
+export function mountBrief(host: HTMLElement, studio: Studio, start?: 'export' | 'decision' | 'missing') {
   const review = reviewProject(studio.project, studio.options.docs);
   const key = JSON.stringify([studio.options.libraryId, studio.project.id]);
   const selected = review.pending.length ? 'unchecked' : review.uncovered.length ? 'empty'
     : review.unassigned.length ? 'unassigned' : review.single.length ? 'single' : review.contested.length ? 'opposing'
       : review.missing.length ? 'missing' : 'unchecked';
-  const state: PanelState = last?.key === key ? last : { key, page: 0, selected };
+  const state: PanelState = start === 'missing' ? { key, page: 0, selected: 'missing' }
+    : last?.key === key ? last : { key, page: 0, selected };
   last = state;
   setHtml(host, html`<div class="rs-brief">
     <header class="rs-heading-row"><h2>Project brief</h2>
@@ -472,5 +475,11 @@ export function mountBrief(host: HTMLElement, studio: Studio) {
     if (button.dataset.briefView === 'export') mountExport(body, studio);
     else renderReview();
   });
-  renderReview();
+  if (start === 'export') {
+    const button = host.querySelector<HTMLButtonElement>('[data-brief-view="export"]')!;
+    button.click();
+  } else {
+    renderReview();
+    if (start === 'decision') editBrief(studio, 'context', 'decision');
+  }
 }

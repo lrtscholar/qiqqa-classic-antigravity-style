@@ -13,7 +13,7 @@ import {
   selectProject, type Evidence, type ResearchLayout, type Source, type Stance,
 } from './research_project';
 import { projectWrite } from './research_store_lock';
-import { clipText, formError, paperTitle, type Studio } from './research_shared';
+import { clipText, formError, paperTitle, themeStudioModal, type Studio } from './research_shared';
 
 type Commit = (save: () => boolean | Promise<boolean>, done?: () => void) => Promise<void>;
 
@@ -59,9 +59,8 @@ export function studioForm(studio: Studio, opts: FormOptions): void {
       opts.onClose?.();
     },
     render: (body, modal) => {
-      body.classList.add('rs-scope', 'rs-dialog');
-      body.dataset.accent = studio.layout.accent;
-      body.dataset.typeSize = studio.layout.typeSize;
+      body.classList.add('rs-dialog');
+      themeStudioModal(body, studio.layout);
       setHtml(body, html`<form class="rs-form">
         ${opts.body}
         <p data-saving role="status" tabindex="-1" hidden>Saving…</p>
@@ -253,7 +252,7 @@ export function layoutEditor(studio: Studio, root: HTMLElement): void {
       form.addEventListener('change', () => {
         const next = preferences(new FormData(form));
         const dialog = form.closest<HTMLElement>('.rs-dialog');
-        if (dialog) dialog.dataset.accent = next.accent;
+        if (dialog) themeStudioModal(dialog, next);
         preview(next);
       });
     },

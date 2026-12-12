@@ -6,6 +6,7 @@ import { mountBrief } from './research_brief';
 import { mountDashboard } from './research_dashboard';
 import { evidenceEditor, layoutEditor, projectEditor, studioForm, taskEditor } from './research_dialogs';
 import { mountEvidence } from './research_evidence';
+import { openProjectGuide } from './research_guide';
 import { ideaEditor, mountIdeas } from './research_ideas';
 import { mountResearchPapers } from './research_papers';
 import { mountPractice } from './research_practice';
@@ -13,7 +14,7 @@ import {
   activeProject, addProject, createResearchProject, loadResearchLayout, patchProject, projectPapers, researchLibrary,
   selectProject, type ResearchSection,
 } from './research_project';
-import { formError, paperTitle, plural, type ResearchStudioOptions, type ResearchTool, type Studio } from './research_shared';
+import { formError, paperTitle, plural, type ResearchStudioOptions, type ResearchTool, type Studio, type StudioStart } from './research_shared';
 import { projectWrite } from './research_store_lock';
 import { clearDraft, keepDraft, openDraftRecovery, pendingCount, pendingDraft } from './research_recovery';
 import { mountResearchWriting } from './research_writing';
@@ -136,7 +137,7 @@ export function mountResearchStudio(container: HTMLElement, options: ResearchStu
   let focusOnOpen = false;
   // Window-only. Closing the Studio always restores the previous dock layout.
   let expanded = false;
-  const render = (docId?: string, focus = false): Studio => {
+  const render = (docId?: string, focus = false, start?: StudioStart): Studio => {
     const lib = researchLibrary(libraryId);
     const project = activeProject(lib);
     const key = JSON.stringify([libraryId, project.id]);
@@ -180,10 +181,10 @@ export function mountResearchStudio(container: HTMLElement, options: ResearchStu
         }
         return current;
       },
-      navigate: (next, initialId) => {
+      navigate: (next, initialId, start) => {
         section = next;
         options.onNavigate(section);
-        render(initialId, true);
+        render(initialId, true, start);
       },
       atlas: (filter) => {
         lastAtlas = { key, filter };
@@ -214,6 +215,7 @@ export function mountResearchStudio(container: HTMLElement, options: ResearchStu
         </div>
         <div class="rs-actions">
           <button class="rs-button rs-unsaved" data-unsaved hidden>Review unsaved drafts</button>
+          <button class="rs-button is-quiet" data-guide title="Project guide" aria-label="Project guide">${icon('help', 16)} <span>Guide</span></button>
           <button class="rs-button is-quiet" data-customize title="Customize Research Studio" aria-label="Customize Research Studio">${icon('settings', 16)} <span>Customize</span></button>
           <button class="rs-button" data-expand-studio>${icon('fullscreen', 16)} <span></span></button>
           <button class="rs-button" data-classic>${icon('arrow_left', 15)} Classic Home</button>
@@ -265,6 +267,7 @@ export function mountResearchStudio(container: HTMLElement, options: ResearchStu
       else chooser.value = project.id;
     });
     container.querySelector('[data-new-project]')!.addEventListener('click', () => projectEditor(studio, true));
+    container.querySelector('[data-guide]')!.addEventListener('click', () => openProjectGuide(studio));
     container.querySelector('[data-customize]')!.addEventListener('click', () => layoutEditor(studio, root));
     container.querySelector('[data-classic]')!.addEventListener('click', options.onClassic);
     container.querySelector('[data-theme]')!.addEventListener('click', () => options.onTool('themes'));
@@ -295,11 +298,15 @@ export function mountResearchStudio(container: HTMLElement, options: ResearchStu
           },
         });
         break;
-      case 'evidence': mountEvidence(body, studio, docId); break;
+      case 'evidence':
+        mountEvidence(body, studio, docId, start === 'unchecked' || start === 'unassigned' ? start : undefined);
+        break;
       case 'ideas': mountIdeas(body, studio); break;
       case 'writing': mountWriter(body, studio, key); break;
       case 'practice': mountPractice(body, studio); break;
-      case 'brief': mountBrief(body, studio); break;
+      case 'brief':
+        mountBrief(body, studio, start === 'export' || start === 'decision' || start === 'missing' ? start : undefined);
+        break;
     }
     const active = root.querySelector<HTMLButtonElement>('.rs-nav [aria-current="page"]')!;
     const navigation = root.querySelector<HTMLElement>('.rs-nav')!;
@@ -321,4 +328,8 @@ export function mountResearchStudio(container: HTMLElement, options: ResearchStu
     if (byId.has(options.initialSource.docId)) current.capture(options.initialSource);
     else options.onToast('The selected paper is no longer in this library.');
   } else if (options.incomingPapers?.length) confirmPapers(current, options.incomingPapers);
+  else if (options.initialGuide) {
+    container.querySelector<HTMLButtonElement>('[data-guide]')?.focus({ preventScroll: true });
+    openProjectGuide(current);
+  }
 }
