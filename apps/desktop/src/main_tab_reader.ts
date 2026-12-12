@@ -165,9 +165,12 @@ export function renderQiqqaReaderTab(container: HTMLElement, tab: DockTab) {
         semanticLabel: h.semanticLabel,
         comment: h.comment,
       }));
-      void withSuite('knowledge', (k) => {
-        if (state.activeLibraryId !== libraryId) return;
-        const created = k.createOrUpdateLiteratureNoteForDoc(d, hls, { libraryId });
+      void withSuite('knowledge', async (k) => {
+        const isCurrent = () => state.activeLibraryId === libraryId && state.docs.includes(d);
+        if (!isCurrent()) return;
+        const created = await k.createOrUpdateLiteratureNoteForDoc(d, hls, { libraryId, isCurrent });
+        if (!isCurrent()) return;
+        if (!created) return setToast('Could not save the literature note. Try again from the Reader.');
         recordResearchActivityPulse(2);
         shell.openKnowledgeSuiteNow('obsidian', 'top-right');
         setToast(`Synced "${created.title}" into Obsidian Vault (${hls.length} highlights).`);

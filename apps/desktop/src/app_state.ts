@@ -105,6 +105,10 @@ export function previousWordDocument() {
   return words.previous(state.activeLibraryId, state.docs);
 }
 
+export function wordRecovery(libraryId: string, reopen: () => void) {
+  return words.recovery(libraryId, reopen);
+}
+
 export function saveWordDocToStorage(doc: WordDocumentModelDto) {
   const libraryId = state.activeLibraryId;
   const docs = state.docs;

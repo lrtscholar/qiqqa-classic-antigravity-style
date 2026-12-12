@@ -1,4 +1,4 @@
-import { findCitationKey } from './citation_keys';
+import { notePaperIndex } from './note_sources';
 // Vault note YAML frontmatter serialisation and parsing, and note/document lookups for wiki links.
 
 import type { DocRecord } from './bridge';
@@ -68,22 +68,13 @@ export function applyRawYamlFrontmatterToNote(note: VaultNote, rawFullMd: string
 export function findNoteByTarget(notes: VaultNote[], rawTarget: string): VaultNote | undefined {
   const clean = rawTarget.split('#')[0].split('|')[0].trim().toLowerCase();
   if (!clean) return undefined;
-  return notes.find(
-    (n) =>
-      n.title.toLowerCase() === clean ||
-      n.id.toLowerCase() === clean ||
-      n.frontmatter.aliases.some((a) => a.toLowerCase() === clean) ||
-      (clean.startsWith('@') &&
-        n.frontmatter.citekey.toLowerCase() === clean.slice(1))
-  );
+  const byId = notes.filter((note) => note.id.toLowerCase() === clean);
+  if (byId.length) return byId.length === 1 ? byId[0] : undefined;
+  const matches = notes.filter((note) =>
+    note.title.toLowerCase() === clean || note.frontmatter.aliases.some((alias) => alias.toLowerCase() === clean));
+  return matches.length === 1 ? matches[0] : undefined;
 }
 
 export function findDocByCitekeyOrId(docs: DocRecord[], token: string): DocRecord | undefined {
-  const clean = token.trim().replace(/^@/, '').split('#')[0].split('|')[0].trim();
-  if (!clean) return undefined;
-  const match = findCitationKey(docs, clean, true);
-  if (match.doc) return match.doc;
-  if (match.ambiguous) return undefined;
-  const title = clean.toLowerCase();
-  return docs.find((doc) => doc.title.toLowerCase() === title);
+  return notePaperIndex(docs).resolve(undefined, token);
 }

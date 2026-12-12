@@ -18,6 +18,10 @@ function currentRevision(key: string): string | undefined {
 
 const pending = new Map<string, Promise<unknown>>();
 
+export function writingInProgress(key: string): boolean {
+  return pending.has(key);
+}
+
 function protectPending(event: BeforeUnloadEvent) {
   if (!pending.size) return;
   event.preventDefault();

@@ -21,7 +21,8 @@
 import { renderCalcSubSuite } from './office_calc';
 import { renderSlidesSubSuite, stopRehearsalTimer } from './office_impress';
 import { renderPrismaStatsSubSuite } from './office_prisma';
-import { chooseOfficeFile, createDefaultState, editorState, previousOfficeFile, saveState, setCurrentSampleContent } from './office_state';
+import { chooseOfficeFile, createDefaultState, editorState, officeRecovery, previousOfficeFile, saveState, setCurrentSampleContent } from './office_state';
+import { mountWritingRecovery, writingDraft } from './writing_recovery';
 import { html, setHtml } from './html_util';
 import { ensureOfficeStatsStyles } from './office_styles';
 import { escapeHtml } from './office_util';
@@ -54,7 +55,7 @@ export function renderAcademicOfficeAndStatsLabTab(
   let state: ReturnType<typeof editorState>;
   try {
     const previous = previousOfficeFile(ctx.libraryId);
-    if (previous) {
+    if (previous && !writingDraft('office', ctx.libraryId)) {
       setHtml(container, html`<div class="aos-root"><section class="aos-body">
         <div class="aos-card">
           <h2>Choose your Office file for ${ctx.libraryTitle}</h2>
@@ -168,6 +169,10 @@ export function renderAcademicOfficeAndStatsLabTab(
       </div>
     `;
 
+    mountWritingRecovery(container.querySelector<HTMLElement>('.aos-root')!, 'office', ctx.libraryId,
+      officeRecovery(state, ctx.libraryId, () => {
+        if (ctx.isCurrent()) renderAcademicOfficeAndStatsLabTab(container, ctx, state.activeSubSuite);
+      }));
     container.querySelectorAll<HTMLButtonElement>('[data-suite]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const next = btn.dataset.suite as OfficeStatsSubSuite;

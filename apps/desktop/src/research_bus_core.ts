@@ -11,6 +11,9 @@ import { asRecord } from './local_store';
 import type { WordDocumentModelDto } from './bridge';
 import { matrixLibraryKey, officeLibraryKey } from './studio_vault_core';
 import { WRITER_KEY, writingInlineParts, writingLines } from './writing_citations';
+import { rebaseTrackedChanges, type TextEdit } from './writing_changes';
+import { applyMatrixCitationEdits } from './matrix_authorship';
+import type { MatrixCellData } from './matrix_store';
 
 export interface ProvenanceRect {
   x: number;
@@ -217,7 +220,7 @@ export function parseProvenanceUrl(url: string, noteLibraryId?: string): Provena
 
 /** Parse the author's Markdown before editing. A serialized store is never input
  * to this function. Preserve literal passages, destinations, examples and code. */
-export function rewriteCitekeyInText(text: string, from: string, to: string): { text: string; count: number } {
+export function rewriteCitekeyInText(text: string, from: string, to: string, edits?: TextEdit[]): { text: string; count: number } {
   if (!WRITER_KEY.test(from) || !WRITER_KEY.test(to) || from === to) return { text, count: 0 };
   const key = from.toLowerCase();
   let out = '';
@@ -225,6 +228,7 @@ export function rewriteCitekeyInText(text: string, from: string, to: string): { 
   let count = 0;
   function change(start: number, end: number) {
     if (text.slice(start, end) === to) return;
+    edits?.push({ start, end, replacement: to });
     out += text.slice(cursor, start) + to;
     cursor = end;
     count++;
@@ -295,7 +299,15 @@ export function renameSuiteCitations(
   }
   if (storageKey === stores.office && record.libraryId === libraryId) {
     const writer = asRecord(record.writer);
-    field(writer, 'bodyMarkdown');
+    if (writer && typeof writer.bodyMarkdown === 'string') {
+      const edits: TextEdit[] = [];
+      const result = rewriteCitekeyInText(writer.bodyMarkdown, from, to, edits);
+      if (edits.length && Array.isArray(writer.trackedChanges)) {
+        rebaseTrackedChanges(writer.trackedChanges, writer.bodyMarkdown, result.text, edits, true);
+      }
+      writer.bodyMarkdown = result.text;
+      count += result.count;
+    }
     field(writer, 'abstractText');
     field(writer, 'baselineSnapshot');
     const slides = asRecord(record.slides)?.slides;
@@ -341,7 +353,10 @@ export function renameSuiteCitations(
     for (const row of Object.values(asRecord(record.cells) ?? {})) {
       for (const value of Object.values(asRecord(row) ?? {})) {
         const cell = asRecord(value);
-        if (cell?.citationLibraryId === libraryId && cell.autoExtracted === false && !cell.sourceQuote) field(cell, 'value');
+        if (cell?.citationLibraryId !== libraryId || cell.autoExtracted !== false || cell.sourceQuote || typeof cell.value !== 'string') continue;
+        const edits: TextEdit[] = [];
+        rewriteCitekeyInText(cell.value, from, to, edits);
+        count += applyMatrixCitationEdits(value as MatrixCellData, libraryId, edits);
       }
     }
   }
@@ -382,9 +397,16 @@ export function matrixColumnForLabel(label: string): string | null {
   return null;
 }
 
-export function removeBulletFromCell(value: string, text: string): string {
+export function removeBulletFromCell(value: string, text: string, authored: { start: number; end: number }[] = []): string {
   const needle = text.trim();
   if (!needle) return value;
-  const lines = value.split('\n').filter((ln) => ln.replace(/^•\s*/, '').trim() !== needle);
-  return lines.join('\n').replace(/^•\s*/, '').trim();
+  const lines = value.split('\n');
+  let pos = 0;
+  const rest = lines.filter((line) => {
+    const start = pos;
+    pos += line.length + 1;
+    return line.replace(/^•\s*/, '').trim() !== needle ||
+      authored.some((span) => span.start < pos - 1 && span.end > start);
+  });
+  return rest.length === lines.length ? value : rest.join('\n').replace(/^•\s*/, '');
 }

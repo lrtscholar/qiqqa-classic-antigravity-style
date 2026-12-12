@@ -2,7 +2,8 @@
 
 import type { DocRecord } from './bridge';
 import type { ObsidianVaultState } from './knowledge_types';
-import { findDocByCitekeyOrId, findNoteByTarget } from './knowledge_md_frontmatter';
+import { findNoteByTarget } from './knowledge_md_frontmatter';
+import { notePaperIndex, wikiTargets } from './note_sources';
 
 // --- Interactive Force-Directed SVG Graph Engine ---
 
@@ -25,10 +26,11 @@ interface GraphVisualEdge {
 
 export function buildVaultGraphModel(
   obs: ObsidianVaultState,
-  docs: DocRecord[]
+  docs: DocRecord[], libraryId?: string
 ): { nodes: GraphVisualNode[]; edges: GraphVisualEdge[] } {
   const nodeMap = new Map<string, GraphVisualNode>();
   const edges: GraphVisualEdge[] = [];
+  const index = notePaperIndex(docs, libraryId);
 
   for (const n of obs.notes) {
     nodeMap.set(`note:${n.id}`, {
@@ -45,6 +47,7 @@ export function buildVaultGraphModel(
 
   if (obs.graphShowPapers) {
     for (const d of docs.slice(0, 24)) {
+      if (!index.byId(d.id)) continue;
       const ck = d.citekey || d.id.slice(0, 8);
       nodeMap.set(`paper:${d.id}`, {
         id: `paper:${d.id}`,
@@ -63,21 +66,17 @@ export function buildVaultGraphModel(
     const srcKey = `note:${n.id}`;
     // Frontmatter doc/citekey link
     if (obs.graphShowPapers && (n.frontmatter.docId || n.frontmatter.citekey)) {
-      const doc =
-        docs.find((d) => d.id === n.frontmatter.docId) ??
-        findDocByCitekeyOrId(docs, n.frontmatter.citekey);
+      const doc = index.resolve(n);
       if (doc && nodeMap.has(`paper:${doc.id}`)) {
         edges.push({ source: srcKey, target: `paper:${doc.id}`, kind: 'cite' });
       }
     }
 
     // Body [[links]]
-    const matches = n.body.matchAll(/!?\[\[([^\]]+)\]\]/g);
-    for (const m of matches) {
-      const rawTarget = m[1].split('|')[0].split('#')[0].trim();
+    for (const rawTarget of wikiTargets(n.body)) {
       if (rawTarget.startsWith('@')) {
         if (obs.graphShowPapers) {
-          const doc = findDocByCitekeyOrId(docs, rawTarget);
+          const doc = index.resolve(n, rawTarget);
           if (doc && nodeMap.has(`paper:${doc.id}`)) {
             edges.push({ source: srcKey, target: `paper:${doc.id}`, kind: 'cite' });
           }

@@ -1,7 +1,6 @@
 // Obsidian-style vault: editor, preview, graph and JSON Canvas views.
 import {
   computeUnlinkedMentions,
-  findDocByCitekeyOrId,
   findNoteByTarget,
 } from './knowledge_markdown';
 import type { KnowledgeSuiteCtx, PersistedKnowledgeSuitesState } from './knowledge_types';
@@ -18,6 +17,7 @@ import { renderObsidianEmptyVault } from './knowledge_obsidian_empty';
 import { saveSuiteState } from './knowledge_state';
 import { html, rawHtml, setHtml } from './html_util';
 import { notesReferencingBlocksOf } from './knowledge_block_refs';
+import { inNoteLibrary, notePaperIndex, wikiTargets } from './note_sources';
 
 /** Canvas or graph with no notes in the vault yet. */
 function renderNoteFreeBoard(
@@ -128,11 +128,16 @@ export function renderObsidianSubSuite(
   }
 
   // Backlinks & Outgoing links & Unlinked mentions for activeNote
+  const papers = notePaperIndex(ctx.docs, ctx.libraryId);
+  const primary = papers.resolve(activeNote);
   const backlinks = obs.notes.filter((other) => {
     if (other.id === activeNote.id) return false;
-    const matches = other.body.matchAll(/!?\[\[([^\]]+)\]\]/g);
-    for (const m of matches) {
-      const target = findNoteByTarget(obs.notes, m[1]);
+    for (const token of wikiTargets(other.body)) {
+      if (token.startsWith('@')) {
+        if (primary && papers.resolve(other, token) === primary) return true;
+        continue;
+      }
+      const target = findNoteByTarget(obs.notes, token);
       if (target && target.id === activeNote.id) return true;
     }
     return false;
@@ -142,11 +147,8 @@ export function renderObsidianSubSuite(
     if (!backlinks.includes(n)) backlinks.push(n);
   }
 
-  const outgoingMatches = Array.from(activeNote.body.matchAll(/!?\[\[([^\]]+)\]\]/g)).map(
-    (m) => m[1].split('|')[0].split('#')[0].trim()
-  );
-  const uniqueOutgoing = Array.from(new Set(outgoingMatches));
-  const unlinkedHits = computeUnlinkedMentions(activeNote, obs.notes, ctx.docs);
+  const uniqueOutgoing = Array.from(new Set(wikiTargets(activeNote.body)));
+  const unlinkedHits = computeUnlinkedMentions(activeNote, obs.notes, ctx.docs, ctx.libraryId);
 
   const pinnedNotes = filteredNotes.filter((n) => n.pinned);
 
@@ -302,21 +304,24 @@ export function renderObsidianSubSuite(
         ${
           uniqueOutgoing.length === 0
             ? `<div class="is-771ba55">Use <code>[[Note]]</code> or <code>[[@citekey]]</code> to weave slip-box links.</div>`
-            : `<div class="is-e31cba8">
+            : html`<div class="is-e31cba8">
                 ${uniqueOutgoing
                   .map((target) => {
                     if (target.startsWith('@')) {
-                      const doc = findDocByCitekeyOrId(ctx.docs, target);
+                      const doc = papers.resolve(activeNote, target);
+                      const page = /#p=?(\d+)/i.exec(target)?.[1];
+                      const reason = inNoteLibrary(activeNote, ctx.libraryId) ? 'Unresolved source' : 'Another library';
                       return doc
-                        ? `<div class="is-9bb10f9"><span>📄 ${escapeHtml(target)}</span><button class="fks-btn fks-btn-xs" data-fks-open-doc="${escapeHtml(doc.id)}">↗ PDF</button></div>`
-                        : `<div class="is-d85a8c0">📄 ${escapeHtml(target)}</div>`;
+                        ? html`<div class="is-9bb10f9"><span>📄 ${target}</span><button class="fks-btn fks-btn-xs"
+                            data-fks-open-doc="${doc.id}" data-fks-owner="${activeNote.citationLibraryId ?? ''}"
+                            data-fks-doc-page="${page ?? ''}">↗ PDF</button></div>`
+                        : html`<div class="is-d85a8c0">📄 ${target} · ${reason}</div>`;
                     }
                     const dst = findNoteByTarget(obs.notes, target);
                     return dst
-                      ? `<a class="is-c9adc42 fks-wikilink" data-fks-open-note="${escapeHtml(dst.id)}">${escapeHtml(dst.title)}</a>`
-                      : `<div class="is-9bb10f9"><span class="is-51faa61">${escapeHtml(target)}</span><button class="fks-btn fks-btn-xs" data-fks-create-note="${escapeHtml(target)}">+ Create</button></div>`;
-                  })
-                  .join('')}
+                      ? html`<a class="is-c9adc42 fks-wikilink" data-fks-open-note="${dst.id}">${dst.title}</a>`
+                      : html`<div class="is-9bb10f9"><span class="is-51faa61">${target}</span><button class="fks-btn fks-btn-xs" data-fks-create-note="${target}">+ Create</button></div>`;
+                  })}
               </div>`
         }
       </div>

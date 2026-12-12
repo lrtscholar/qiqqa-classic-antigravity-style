@@ -400,6 +400,7 @@ export function mountSingleWorkspacePane(
       docs: ctx.docs,
       docModel: ctx.wordDoc,
       onChange: ctx.onWordChange,
+      onMount: ctx.onWordMount,
       onToast: ctx.onToast,
     });
   } else if (pane.kind === 'sheet') {

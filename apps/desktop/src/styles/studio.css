@@ -1528,6 +1528,26 @@ body,
   border-bottom: 1px solid var(--border-hairline);
 }
 
+.office-comparison {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr));
+  gap: 12px;
+  margin-block: 12px;
+}
+
+.office-comparison textarea {
+  box-sizing: border-box;
+  width: 100%;
+  display: block;
+  padding: 8px;
+  margin-top: 4px;
+  font: inherit;
+  color: inherit;
+  background: var(--bg-surface-2);
+  border: 1px solid var(--border-hairline);
+  border-radius: 6px;
+}
+
 .word-paper-scroll {
   flex: 1;
   overflow: auto;
