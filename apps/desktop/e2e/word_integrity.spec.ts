@@ -69,6 +69,54 @@ async function rename(page: Page, reuse = false) {
   }
 }
 
+for (const target of ['direct', 'project', 'picker']) test('a bulleted clip exports just its reviewed page via ' + target,
+  async ({ page, pageErrors }) => {
+    await start(page);
+    await page.evaluate(() => {
+      const event = new CustomEvent('folio:clip', { cancelable: true, detail: {
+        text: 'The observed result.', sourceDocId: 'doc-fsrs', page: 2, contentType: 'quote',
+      } });
+      window.dispatchEvent(event);
+      if (!event.defaultPrevented) throw new Error('Clip not recorded');
+    });
+    if (target === 'direct') {
+      await page.keyboard.press('Control+Alt+v');
+      await page.locator('#cs-sel-all').click();
+      await page.locator('#cs-format').selectOption('bulleted');
+      await page.locator('.cs-pane [data-target="word"]').click();
+    } else {
+      const project = target === 'project';
+      await runPaletteAction(page, project ? 'Research Studio · Project draft' : 'Open Built-In Word');
+      const editor = project ? page.getByLabel('Project draft') : field(page);
+      await editor.press('Control+Shift+v');
+      await page.locator('#cs-picker-format').selectOption('bulleted');
+      await page.locator('#cs-picker-q').press('Enter');
+      await expect(editor).toHaveValue(/\[@ye2022stochastic, p\. 2\]/);
+      if (project) {
+        await sendToWriter(page);
+        expect(await download(page, '[data-wexp=docx]')).toContain('[1, p. 2]');
+        await page.locator('#aos-w-push-word').click();
+      }
+    }
+    await expect(page.locator('[data-ww-count]').first()).toContainText('1 source');
+    await page.locator('[data-wact=toggle-num]').first().check();
+    const origin = async () => (await draft(page)).blocks.at(-1)?.formatted?.[0]?.source;
+    await expect.poll(origin).toMatchObject({ docId: 'doc-fsrs', libraryId: 'default', page: 2 });
+    const before = await download(page);
+    expect(before).toContain('[1, page 2]');
+    expect(before).not.toContain('[[1');
+    await review(page);
+    await expect(page.locator('[data-ww-locator]')).toHaveValue('2');
+    await page.locator('[data-ww-locator]').fill('8');
+    await page.locator('[data-ww-choice=original]').click();
+    await expect.poll(origin).toMatchObject({ docId: 'doc-fsrs', libraryId: 'default', page: 8 });
+    const after = await download(page);
+    expect(after).toContain('The observed result.');
+    expect(after).toContain('[1, page 8]');
+    expect(after).not.toMatch(/\[\[1|, p\. 2\]|, page 2\]/);
+    expect(pageErrors).toEqual([]);
+  });
+
 for (const project of [false, true]) test('a quoted example across a line break remains literal in ' +
   (project ? 'Project Writing, Writer and Quick Word' : 'Quick Word'), async ({ page, pageErrors }) => {
   await start(page);

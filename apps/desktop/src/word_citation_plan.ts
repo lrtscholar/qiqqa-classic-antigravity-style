@@ -1,7 +1,8 @@
 // The editor knows which text came from a source. Build exact UTF-16 ranges
 // here, before those origins disappear in the Rust WordDocumentModel.
 import type { DocRecord, WordBlockDto, WordDocumentModelDto } from './bridge';
-import { writingInlineParts, writingLines, writingQuotes, WRITER_KEY } from './writing_citations';
+import { locatorValue, writingInlineParts, writingLines, writingQuotes, WRITER_KEY } from './writing_citations';
+import { isChapterSource } from './source_metadata';
 import { overlaps, sliceCaptures, verifiedCaptures, wordMarkerTokens, type TextRange, type WordCluster } from './writing_ranges';
 
 export interface WordCitationSpan extends TextRange {
@@ -106,8 +107,12 @@ function candidates(block: WordBlockDto, placeholders: boolean, context = wordCo
     for (const part of writingInlineParts(raw, start, captured, quotes)) {
       if (part.citations) {
         if (part.citations.every((c) => c.supported)) {
+          const cluster = part.locator && { narrative: false, items: [{
+            locatorType: part.locator.chapter ? 'chapter' : 'page', locatorValue: locatorValue(part.locator),
+            prefix: '', suffix: '', suppressAuthor: false,
+          }] };
           hits.push({ kind: 'author', start: part.start, text: body.slice(part.start, part.end),
-            keys: part.citations.map((c) => c.key) });
+            keys: part.citations.map((c) => c.key), ...(cluster && { cluster }) });
         }
       } else if (part.kind === 'text') {
         if (!placeholders) continue;
@@ -121,23 +126,24 @@ function candidates(block: WordBlockDto, placeholders: boolean, context = wordCo
     }
   }
   const generated: WordSite[] = [];
-  const pinned = new Map<string, string>();
+  const pinned = new Map<string, { id: string; source?: TextRange['source'] }>();
   if (Array.isArray(block.formatted)) for (const ref of block.formatted) {
     if (!Number.isSafeInteger(ref?.start) || ref.start < 0 || typeof ref.text !== 'string' ||
         !ref.text || !body.startsWith(ref.text, ref.start) || !Array.isArray(ref.keys) || !ref.keys.length ||
         ref.keys.some((name) => typeof name !== 'string' || !WRITER_KEY.test(name))) continue;
     if (ref.damaged) {
       generated.push({ start: ref.start, text: ref.text, keys: ref.keys, docIds: ref.docIds,
-        cluster: ref.cluster, damaged: true, kind: 'generated' });
+        cluster: ref.cluster, damaged: true, kind: 'generated', ...(ref.source && { source: ref.source }) });
       frozen.push(ref);
       continue;
     }
-    if (ref.markerOnly) {
+    if (ref.markerOnly || !ref.cluster && ref.text === '[@' + ref.keys[0] + ']' &&
+        hits.some((h) => h.start === ref.start && h.cluster)) {
       for (const token of wordMarkerTokens(ref)) {
         const id = token.docIds![0];
         const name = token.start + token.text;
         const existing = pinned.get(name);
-        pinned.set(name, existing !== undefined && existing !== id ? '' : id);
+        pinned.set(name, existing && existing.id !== id ? { id: '' } : { id, source: token.source });
       }
       continue;
     }
@@ -146,6 +152,7 @@ function candidates(block: WordBlockDto, placeholders: boolean, context = wordCo
     if (!overlaps(frozen, ref.start, ref.start + ref.text.length)) {
       const label = ref.text === tokens ? '' : ref.text.slice(0, -tokens.length - 1);
       generated.push({ kind: 'generated', start: ref.start, text: ref.text, keys: ref.keys, docIds: ref.docIds,
+        ...(ref.source && { source: ref.source }),
         ...(ref.cluster && { cluster: ref.cluster }),
         ...(ref.keepLabel && label && { keepLabel: label }) });
     }
@@ -154,7 +161,9 @@ function candidates(block: WordBlockDto, placeholders: boolean, context = wordCo
     frozen.push(ref);
   }
   for (const hit of hits) if (hit.kind === 'author' && pinned.size) {
-    hit.owners = wordMarkerTokens(hit).map((token) => pinned.get(token.start + token.text));
+    const owners = wordMarkerTokens(hit).map((token) => pinned.get(token.start + token.text));
+    hit.owners = owners.map((entry) => entry?.id);
+    if (owners.length === 1 && owners[0]?.source) hit.source = owners[0].source;
   }
   return [...generated, ...hits.filter((hit) => !overlaps(frozen, hit.start, hit.start + hit.text.length))]
     .sort((a, b) => a.start - b.start);
@@ -260,6 +269,7 @@ export function wordCitationPlan(
         order.set(doc.id, cited.length);
       }
       const { owners: _owners, ...span } = site;
+      if (span.kind === 'author' && span.cluster && isChapterSource(found[0])) span.cluster.items[0].locatorType = 'chapter';
       spans.push({ ...span, block: index, docIds: found.map((doc) => doc.id) });
     }
   });

@@ -6,7 +6,7 @@ import { downloadBlobFile } from './home_pro_util';
 import { html, setHtml, type SafeHtml } from './html_util';
 import { icon } from './icons';
 import { isSampleDoc } from './sample_library';
-import { citationLocator, writingInlineParts, writingQuotes } from './writing_citations';
+import { writingInlineParts, writingQuotes } from './writing_citations';
 import { bindingIndex, bindCitations, matchesBinding } from './writing_bindings';
 import { editBindings, type CitationBinding, editCaptures, portableMarkdown, sliceCaptures, transferAt, verifiedCaptures, type TextRange } from './writing_ranges';
 import { insertWritingText, watchWritingHistory } from './writing_history';
@@ -73,19 +73,7 @@ function countLabel(n: number, what: string): string {
 function previewLine(line: string, catalog: WritingCatalog, captured: TextRange[], atBlock: number,
   bindings: Map<number, CitationBinding>, quotes: TextRange[]): SafeHtml {
   const parts = writingInlineParts(line, 0, captured, quotes);
-  // A Stack locator such as [@Key, p. 2] shares its closing bracket with
-  // the key. Move the opening bracket inside the button too, without
-  // changing @key offsets or consuming delimiters from captured text.
-  for (const [i, part] of parts.entries()) {
-    const left = parts[i - 1], right = parts[i + 1];
-    if (part.kind !== 'citation' || !part.text.startsWith('@') || left?.kind !== 'text' ||
-      left.end !== part.start || !left.text.endsWith('[') || right?.kind !== 'text' ||
-      right.start !== part.end || !citationLocator(right.text)?.inside) continue;
-    left.text = left.text.slice(0, -1);
-    part.start--;
-    part.text = '[' + part.text;
-  }
-  const markup = parts.map((part, index) => {
+  const markup = parts.map((part) => {
     let value = part.kind === 'code' ? html`<code>${part.text}</code>`
       : html`${part.kind === 'math' ? line.slice(part.start, part.end) : part.text}`;
     if (part.citations?.length) {
@@ -95,17 +83,14 @@ function previewLine(line: string, catalog: WritingCatalog, captured: TextRange[
         const doc = cite.supported && catalog.resolve(cite.key);
         const binding = bindings.get(atBlock + cite.start);
         if (!doc || binding && !matchesBinding(binding, cite.key, doc, catalog.libraryId)) continue;
-        const inside = part.text === `[@${cite.key}`;
-        const single = inside || part.text === `[@${cite.key}]`;
+        const inside = part.locator?.inside;
+        const single = !!part.locator || part.text === `[@${cite.key}]`;
         const at = single ? part.start : cite.start;
         const end = single ? part.end : cite.end;
-        const next = parts[index + 1];
-        const location = single && next?.kind === 'text' && next.start === end
-          ? writingLocator(next.text, doc) : null;
-        const locator = location?.inside === inside ? location : null;
+        const locator = part.locator ? writingLocator(line.slice(cite.end + Number(!inside), end), doc) : null;
         const page = locator?.page ?? '';
-        if (locator) next.text = next.text.slice(locator.length);
-        const label = line.slice(at, end) + (!locator ? '' : inside ? `, ${locator.label}]` : ` (${locator.label})`);
+        const label = !locator ? line.slice(at, end) : line.slice(at, cite.end) +
+          (inside ? `, ${locator.label}]` : `] (${locator.label})`);
         const pdfId = binding?.page === page ? binding.pdfId : undefined;
         if (locator && !pdfSourceAvailable(doc, { page: locator.page, pdfId })) {
           pieces.push(line.slice(start, at), html`<span class="rs-writing-problem">${label} · Original PDF unavailable</span>`);

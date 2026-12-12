@@ -492,7 +492,7 @@ export function mountWordEditorPane(host: HTMLElement, ctx: WordPaneContext) {
         if (pending.unresolved.some((s) => s.damaged)) return ctx.onToast(wordReviewWarning(pending)!);
       }
       const document = !formatCslOnSave && markerCopy ? wordMarkerCopy(draft) : structuredClone(draft);
-      if (formatCslOnSave) reformatWordReferences(document, ctx.docs, numericStyle ? 'ieee' : 'apa', true);
+      if (formatCslOnSave) reformatWordReferences(document, ctx.docs, numericStyle ? 'ieee' : 'apa', 'export');
       const plan = formatCslOnSave ? wordCitationPlan(document, ctx.docs) : undefined;
       if (plan?.issues.length) return ctx.onToast(wordReviewWarning(plan)!);
       const warning = plan && wordFormattingReview(plan, numericStyle);

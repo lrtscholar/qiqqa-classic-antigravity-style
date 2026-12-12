@@ -15,6 +15,7 @@ export interface WritingPart {
   start: number;
   end: number;
   citations?: WritingCitation[];
+  locator?: NonNullable<ReturnType<typeof citationLocator>>;
   bold?: boolean;
   italic?: boolean;
 }
@@ -42,6 +43,24 @@ export function citationLocator(suffix: string) {
   const last = Number(match[3] ?? match[2]);
   if (!Number.isSafeInteger(page) || !Number.isSafeInteger(last) || last < page) return null;
   return { page, last, chapter: match[1] === 'ch', inside, length: match[0].length };
+}
+
+export function locatorValue({ page, last }: NonNullable<WritingPart['locator']>) {
+  return page === last ? String(page) : page + '–' + last;
+}
+
+export function locatorText(locator: NonNullable<WritingPart['locator']>) {
+  return (locator.chapter ? 'ch. ' : locator.last !== locator.page ? 'pp. ' : 'p. ') + locatorValue(locator);
+}
+
+/** Add one parsed numeric locator to the rendered cluster, including for
+ * styles whose output has no enclosing parentheses or square brackets. */
+export function locatedLabel(label: string, locator: WritingPart['locator']) {
+  if (!locator) return label;
+  const value = locatorText(locator);
+  if (!locator.inside) return label + ' (' + value + ')';
+  return label.startsWith('[') && label.endsWith(']') || label.startsWith('(') && label.endsWith(')')
+    ? label.slice(0, -1) + ', ' + value + label.slice(-1) : label + ' (' + value + ')';
 }
 
 /** Fenced and indented code must be recognized before a line is trimmed for display. */
@@ -188,7 +207,7 @@ function parseParts(raw: string, offset: number, captured?: TextRange[]): Writin
     if (end > cursor) parts.push({ kind: 'text', text: raw.slice(cursor, end), start: offset + cursor, end: offset + end });
   }
   for (const match of raw.matchAll(INLINE)) {
-    const at = match.index!;
+    let at = match.index!;
     const g = match.groups!;
     const start = offset + at;
     let end = start + match[0].length;
@@ -217,6 +236,22 @@ function parseParts(raw: string, offset: number, captured?: TextRange[]): Writin
       const citation = tokenAt(key, start);
       end = citation.end;
       part = { kind: 'citation', text: `@${key}`, start, end, citations: [citation] };
+    }
+    // Only a single, bracketed key can own a locator. Parse within this
+    // uncaptured run, so an adjoining pasted page number is never consumed.
+    const token = part.citations?.length === 1 && part.citations[0];
+    if (token && token.supported && raw[token.start - offset - 1] === '[') {
+      const suffix = raw.slice(token.end - offset, token.end - offset + 48);
+      const locator = citationLocator(suffix);
+      if (locator && (locator.inside ? part.start === token.start : part.start === token.start - 1)) {
+        at = token.start - offset - 1;
+        end = token.end + locator.length;
+        part = { ...part, start: at + offset, end, text: raw.slice(at, end - offset), locator };
+      } else if (!locator && /^,\s*(?:pp?|ch)\./.test(suffix)) {
+        // A malformed locator is authored text, not a recoverable bare
+        // citation. Replacing just the key would leave a misleading label.
+        continue;
+      }
     }
     textUntil(at);
     parts.push(part);

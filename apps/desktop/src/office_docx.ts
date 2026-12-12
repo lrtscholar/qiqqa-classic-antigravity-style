@@ -12,7 +12,7 @@ import { packageWordDocument } from './word_package';
 import { visibleWordParagraph, wordParagraphs } from './word_xml';
 import { html, type SafeHtml } from './html_util';
 import { readZip, xmlText, xmlUnescape } from './ooxml_zip';
-import { writingCitationGroups, writingInlineParts, writingLines, writingQuotes } from './writing_citations';
+import { locatedLabel, writingCitationGroups, writingInlineParts, writingLines, writingQuotes } from './writing_citations';
 import { buildCitationKeyLookup } from './citation_keys';
 import { changeRange, commentRange } from './writing_changes';
 import { verifiedCaptures, type TextRange } from './writing_ranges';
@@ -66,6 +66,7 @@ export function inlineSegments(line: string, style: CitationStyleId, docs: DocRe
     const seg: Seg = piece.citations?.every((c) => c.supported)
       ? citationSeg(piece.citations.map((c) => c.key), style, docs, order, csl)
       : { text: piece.text };
+    if (piece.citations) seg.text = locatedLabel(seg.text, piece.locator);
     if (piece.kind === 'math') { seg.math = true; seg.italic = true; }
     if (piece.bold) seg.bold = true;
     if (piece.italic) seg.italic = true;

@@ -46,17 +46,20 @@ export function plainWordLabel(site: WordCitationSpan, papers: DocRecord[], plan
 }
 
 export function reformatWordReferences(
-  model: WordDocumentModelDto, docs: DocRecord[], style: string, labelsOnly = false,
+  model: WordDocumentModelDto, docs: DocRecord[], style: string, labelsOnly: boolean | 'export' = false,
   onEdit?: (index: number, changes: Replacement[]) => void,
 ): number {
-  if (labelsOnly && !model.blocks.some((b) => b.formatted?.length)) return 0;
+  if (labelsOnly === true && !model.blocks.some((b) => b.formatted?.length)) return 0;
   const plan = wordCitationPlan(model, docs, !labelsOnly);
   const numeric = style === 'ieee' || style === 'nature';
   const byId = new Map(plan.cited.map((doc) => [doc.id, doc]));
   type Edit = { start: number; end: number; replacement: string; reference: GeneratedReference };
   const edits = new Map<number, Edit[]>();
   for (const site of plan.spans) {
-    if (site.kind === 'author' || labelsOnly && site.kind !== 'generated') continue;
+    // Leave authored syntax editable. On the detached DOCX copy, encode an
+    // authored locator as a verified InCite label and raw marker for Rust.
+    const located = labelsOnly === 'export' && site.kind === 'author' && site.cluster;
+    if (!located && (site.kind === 'author' || labelsOnly && site.kind !== 'generated')) continue;
     const papers = site.docIds.map((id) => byId.get(id)!);
     const keys = site.keys;
     const tokens = keys.map((key) => `[@${key}]`).join(' ');
@@ -66,6 +69,7 @@ export function reformatWordReferences(
     const replacement = `${label} ${tokens}`;
     if (site.text === replacement) continue;
     const reference: GeneratedReference = { text: replacement, keys, docIds: site.docIds, start: site.start,
+      ...(site.source && { source: site.source }),
       ...(keepLabel && { keepLabel: true }), ...(site.cluster && { cluster: site.cluster }) };
     const changes = edits.get(site.block) ?? [];
     changes.push({ start: site.start, end: site.start + site.text.length, replacement, reference });
@@ -85,8 +89,8 @@ export function reformatWordReferences(
     }
     // The new generated span will own these tokens. Do not preserve an
     // overlapping raw token pin as if the author had edited a delimiter.
-    const replaced = new Set(changes.map((change) => change.start));
-    block.formatted = block.formatted?.filter((r) => !replaced.has(r.start));
+    block.formatted = block.formatted?.filter((r) =>
+      !changes.some((change) => change.start <= r.start && r.start + r.text.length <= change.end));
     setWordText(block, next + block.text.slice(cursor), changes);
     (block.formatted ??= []).push(...changes.map((change) => change.reference));
     block.formatted.sort((a, b) => a.start - b.start);

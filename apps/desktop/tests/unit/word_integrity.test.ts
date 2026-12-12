@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { WordDocumentModelDto } from '../../src/bridge.ts';
+import { addClip, clipCaptures, createClipStackState, formatClips } from '../../src/clip_stack_core.ts';
 import { SEED_DOCUMENTS } from '../../src/data.ts';
 import { createDefaultState } from '../../src/office_state.ts';
 import { buildWriterDocx } from '../../src/office_docx.ts';
@@ -13,10 +14,10 @@ import { buildQuickWordFile } from '../../src/word_browser.ts';
 import { pinWordReferences, wordCitationPlan } from '../../src/word_citation_plan.ts';
 import { reformatWordReferences } from '../../src/word_citations.ts';
 import { reviewedWord } from '../../src/word_review.ts';
-import { writerToWord } from '../../src/word_transfer.ts';
+import { clipWordBlocks, wordPasteReferences, writerToWord } from '../../src/word_transfer.ts';
 import { bindCitations } from '../../src/writing_bindings.ts';
 import { writingCitations } from '../../src/writing_citations.ts';
-import { setWordText } from '../../src/writing_ranges.ts';
+import { registerWordPaste, setWordText } from '../../src/writing_ranges.ts';
 
 const first = { ...SEED_DOCUMENTS.find((d) => d.id === 'doc-fsrs')!, browserStoredPdf: true, browserPdfId: 'file-a' };
 const second = SEED_DOCUMENTS.find((d) => d.id === 'doc-epub-book')!;
@@ -32,6 +33,78 @@ const xml = async (bytes: Uint8Array) => new TextDecoder().decode((await readZip
 const rename = [{ from: key, to: 'Changed2025', docId: first.id }];
 const page = { locatorType: 'page', locatorValue: '7', prefix: '', suffix: '', suppressAuthor: false };
 const cluster = (prefix: string, suffix = '') => ({ narrative: false, items: [{ ...page, prefix, suffix }] });
+
+for (const pageEnd of [2, 5]) test('a page-two clip keeps one editable locator in all Word handoffs, end=' + pageEnd, async () => {
+  const clip = addClip(createClipStackState(), {
+    text: 'Compare ' + marker + ' as printed.', sourceDocId: first.id, sourceLibraryId: 'default',
+    sourcePdfId: 'file-a', page: 2, pageEnd, citekey: key,
+  }, 1, 'excerpt').clip!;
+  const body = formatClips([clip], 'bulleted');
+  const captures = clipCaptures([clip], 'bulleted', body);
+  const bindings = bindCitations(body, captures, undefined, catalog, true);
+  const source = { libraryId: 'default', docId: first.id, page: 2, pdfId: 'file-a' };
+  const writer = { ...createDefaultState(docs).writer, title: '', authors: '', affiliation: '', abstractText: '',
+    bodyMarkdown: body, captured: captures, bindings, citationStyle: 'ieee' as const, marginComments: [], trackedChanges: [] };
+  const value = pageEnd === 2 ? '2' : '2–5';
+  const pageLabel = (pageEnd === 2 ? 'p. ' : 'pp. ') + value;
+  const tag = '[@' + key + ', ' + pageLabel + ']';
+  const preview = renderRichScholarlyMarkdown(body, 'ieee', docs, [], '', captures);
+  for (const text of [preview.bodyHtml, await xml(buildWriterDocx(writer, docs).bytes)]) {
+    assert.ok(text.includes('[1, ' + pageLabel + ']'));
+    assert.ok(!text.includes('[[1]'));
+  }
+  const pasted = model('Intro. ');
+  const event = new Event('input');
+  const edit = { start: 7, end: 7, replacement: body };
+  registerWordPaste(event, { edit, captured: captures, bindings }, wordPasteReferences(body, captures, bindings));
+  const paragraph = pasted.blocks[0];
+  assert.ok(paragraph.kind === 'paragraph');
+  setWordText(paragraph, 'Intro. ' + body, undefined, undefined, event);
+  const direct = { title: '', blocks: clipWordBlocks(body, 'bulleted', captures, bindings) };
+  for (const doc of [direct, pasted, { title: '', blocks: writerToWord(writer) }]) {
+    pinWordReferences(doc, docs);
+    const plan = wordCitationPlan(doc, docs);
+    assert.equal(plan.spans.length, 1);
+    const site = plan.spans[0];
+    assert.equal(site.text, tag);
+    assert.deepEqual(site.source, source);
+    assert.equal(site.cluster?.items[0].locatorValue, value);
+    const original = await xml(buildQuickWordFile(doc, plan, true));
+    assert.ok(original.includes('[1, page ' + value + ']'));
+    assert.ok(original.includes(marker + ' as printed.'));
+    const detached = structuredClone(doc);
+    assert.equal(reformatWordReferences(detached, docs, 'ieee', 'export'), 1);
+    const prepared = wordCitationPlan(detached, docs);
+    assert.equal(prepared.spans.length, 1);
+    assert.equal(prepared.spans[0].keepLabel, '[1, page ' + value + ']');
+    assert.equal(prepared.spans[0].text, prepared.spans[0].keepLabel + ' ' + marker);
+    assert.equal(await xml(buildQuickWordFile(detached, prepared, true)), original);
+    const result = reviewedWord(doc, site, docs, 'original', true, { narrative: false, items: [{ ...page, locatorValue: '8' }] })!;
+    const updated = wordCitationPlan(result, docs);
+    assert.deepEqual(updated.spans[0].source, { ...source, page: 8 });
+    const output = await xml(buildQuickWordFile(result, updated, true));
+    assert.ok(output.includes('[1, page 8]'));
+    assert.ok(!output.includes(pageLabel));
+    assert.ok(!output.includes('[[1'));
+    assert.equal(result.blocks[0].captured?.[0].source?.page, 2);
+    assert.equal(doc.blocks[0].formatted?.[0].source?.page, 2);
+  }
+});
+
+test('only complete editable page and chapter locators are consumed with the marker', () => {
+  const loc = marker + ' (p. 12)';
+  const chapter = other + ' (ch. 3)';
+  const doc = model(loc + ' ' + chapter + ' ' + loc);
+  const block = doc.blocks[0];
+  assert.ok(block.kind === 'paragraph');
+  block.captured = [{ start: block.text.length - ' (p. 12)'.length, text: ' (p. 12)' }];
+  block.formatted = [{ start: 0, text: marker, keys: [key], docIds: [first.id] }];
+  pinWordReferences(doc, docs);
+  const plan = wordCitationPlan(doc, docs);
+  assert.deepEqual(plan.spans.map((s) => s.text), [loc, chapter, marker]);
+  assert.deepEqual(plan.spans.map((s) => s.cluster?.items[0].locatorType), ['page', 'chapter', undefined]);
+  assert.equal(wordCitationPlan(model('[@' + key + ', pp. 12–2]'), docs).spans.length, 0);
+});
 
 test('multi-line examples survive renames, preview, Writer and Quick Word exports without adding a source', async () => {
   for (const pair of ['“”', '‘’', '""', "''", '«»', '「」', '『』']) {

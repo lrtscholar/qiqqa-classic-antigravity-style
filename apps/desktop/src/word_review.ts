@@ -63,7 +63,14 @@ export function reviewedWord(
   const replacement = generated ? keys.map((k) => '[@' + k + ']').join(' ')
     : '[' + keys.map((k) => '@' + k).join('; ') + ']';
   setWordText(block, block.text.slice(0, start) + replacement + block.text.slice(end), [{ start, end, replacement }]);
-  const source = active.length === 1 && active[0].source?.docId === docIds[0] ? active[0].source : undefined;
+  const priorSource = site.source ?? (active.length === 1 ? active[0].source : undefined);
+  const source = priorSource?.docId === docIds[0] ? { ...priorSource } : undefined;
+  if (source && (cluster || site.cluster)) {
+    const item = cluster?.items[0];
+    const page = item && /^(?:page|chapter)$/.test(item.locatorType) && /^([1-9]\d*)(?:[–-]\d+)?$/.exec(item.locatorValue);
+    if (page && Number.isSafeInteger(Number(page[1]))) source.page = Number(page[1]);
+    else delete source.page;
+  }
   (block.formatted ??= []).push({ start, text: replacement, keys, docIds, ...(source && { source }),
     ...(!generated && { markerOnly: true }), ...(cluster && { keepLabel: true, cluster }) });
   block.formatted.sort((a, b) => a.start - b.start);

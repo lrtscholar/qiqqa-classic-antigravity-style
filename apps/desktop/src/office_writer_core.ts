@@ -18,7 +18,7 @@ import { checkedWriter } from './writing_bindings';
 import { changeRange } from './writing_changes';
 import { countWords as countWordsShared, proseWithMathLabels } from './submission_desk_core';
 import { doiUrl } from './doi_url';
-import { WRITER_KEY, writingCitationGroups, writingCitations, writingInlineParts, writingLines, writingQuotes } from './writing_citations';
+import { locatedLabel, locatorText, WRITER_KEY, writingCitationGroups, writingCitations, writingInlineParts, writingLines, writingQuotes } from './writing_citations';
 import { exportPassages, verifiedCaptures, type TextRange } from './writing_ranges';
 
 // ============================================================================
@@ -478,7 +478,7 @@ export function renderRichScholarlyMarkdown(
       if (part.citations?.every((cite) => cite.supported)) {
         const keys = part.citations.map((cite) => cite.key);
         // The formatter escapes imported names, dates, keys and title fallbacks.
-        value = rawHtml(formatInlineCitationCluster(keys, style, docs, orderMap, numbered));
+        value = rawHtml(locatedLabel(formatInlineCitationCluster(keys, style, docs, orderMap, numbered), part.locator));
       } else if (part.kind === 'math') value = safeRenderKatex(part.text, false);
       else if (part.kind === 'code') value = safeHtml`<code>${part.text}</code>`;
       else value = prose(part.text, part.start);
@@ -727,7 +727,8 @@ export function buildWriterLatex(w: WriterState, docs: DocRecord[]): string {
         const group = groups[i++];
         if (!group.citations?.every((cite) => cite.supported)) continue;
         const names = [...new Set(group.citations.map((cite) => byKey.get(cite.key)!.citekey))];
-        marked += text.slice(cursor, group.start - at) + '\\cite{' + names.join(',') + '}';
+        const locator = group.locator ? '[' + locatorText(group.locator) + ']' : '';
+        marked += text.slice(cursor, group.start - at) + '\\cite' + locator + '{' + names.join(',') + '}';
         cursor = group.end - at;
       }
       at += text.length;

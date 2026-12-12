@@ -30,15 +30,19 @@ function wordOrigins(text: string, captured: TextRange[], index: Map<number, Cit
   if (index.size) for (const group of writingCitationGroups(text, captured)) {
     const tokens = group.citations!;
     const refs = tokens.map((c) => index.get(offset + c.start));
-    if (!refs.every((b, i) => b?.docId && b.text === '@' + tokens[i].key)) continue;
+    if (!refs.every((b, i) => b && b.text === '@' + tokens[i].key)) continue;
     const b = refs[0]!;
     formatted.push({
       start: group.start, text: group.text, markerOnly: true,
-      keys: tokens.map((c) => c.key), docIds: refs.map((r) => r!.docId!),
-      ...(refs.length === 1 && { source: { docId: b.docId!, libraryId: b.libraryId, page: b.page, pdfId: b.pdfId } }),
+      keys: tokens.map((c) => c.key), docIds: refs.map((r) => r!.docId ?? ''),
+      ...(refs.length === 1 && b.docId && { source: { docId: b.docId, libraryId: b.libraryId, page: b.page, pdfId: b.pdfId } }),
     });
   }
   return { ...(captured.length && { captured }), ...(formatted.length && { formatted }) };
+}
+
+export function wordPasteReferences(text: string, captured: TextRange[], bindings?: CitationBinding[]) {
+  return wordOrigins(text, captured, bindingIndex(bindings), 0).formatted ?? [];
 }
 
 export function writerToWord(w: WriterState): WordBlockDto[] {
@@ -75,7 +79,7 @@ export function writerToWord(w: WriterState): WordBlockDto[] {
 
 /** A clip's quote and its generated attribution can have the same text.
  * Slice by emitted position. Never search for the first matching sentence. */
-export function clipWordBlocks(md: string, format: string, entries: TextRange[]): WordBlockDto[] {
+export function clipWordBlocks(md: string, format: string, entries: TextRange[], bindings?: CitationBinding[]): WordBlockDto[] {
   if (format === 'tsv' || format === 'mdtable') {
     const rows = format === 'tsv'
       ? md.split('\n').map((l) => l.split('\t'))
@@ -84,10 +88,11 @@ export function clipWordBlocks(md: string, format: string, entries: TextRange[])
     return [{ kind: 'table', rows }];
   }
   const captures = verifiedCaptures(md, entries);
+  const index = bindingIndex(bindings);
   const blocks: WordBlockDto[] = [];
   const piece = (text: string, start: number) => {
     const captured = sliceCaptures(captures, start, start + text.length);
-    return captured.length ? { text, captured } : { text };
+    return { text, ...wordOrigins(text, captured, index, start) };
   };
   for (const match of md.matchAll(/[^\n]+(?:\n(?!\n)[^\n]+)*/g)) {
     const para = match[0];
