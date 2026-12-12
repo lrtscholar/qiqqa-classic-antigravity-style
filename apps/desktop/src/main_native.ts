@@ -255,6 +255,7 @@ async function applyNativeHydrationRead(silent: boolean, targetLibraryId: string
 
   if (boot.documents.length || targetLibraryId || state.usingNativeVaultDocs) {
     // An empty native library is distinct from the desktop's startup sample library.
+    if (!sameNativeLibrary) state.marginNotes = {};
     state.usingNativeVaultDocs = true;
     const docs = reconcileCatalog(boot.documents, bootBaseline, sameNativeLibrary ? state.docs : [], writes, {
       partial: needsCatalog,

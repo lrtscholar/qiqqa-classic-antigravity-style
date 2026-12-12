@@ -70,7 +70,7 @@ import { mountSuite } from './suite_loader';
 import { saveLocalJson } from './local_store';
 import { mountPinnedToolsBar, refreshChordLabels } from './ui_customization';
 import { observeResearchGraph } from './research_bus';
-import { loadNativeDocumentDetail, runGroundedSearchQa } from './main_doc_detail';
+import { annotationExportNotes, loadNativeDocumentDetail, runGroundedSearchQa } from './main_doc_detail';
 import { takePendingKnowledgeSub, takePendingOfficeSub, takePendingShelf3dSub } from './main_suite_openers';
 import type { KnowledgeSubSuite } from './knowledge_productivity_suites';
 import { localYmd } from './date_local';
@@ -360,7 +360,7 @@ function renderPaneByDockTab(container: HTMLElement, tab: DockTab) {
         container,
         state.annReportDocs.filter((doc) => current.has(doc)),
         state.annReportCfg,
-        state.marginNotes,
+        annotationExportNotes,
         getDocExtra,
         (docId, page) => openDocInReader(docId, page),
         (text, expired) => void saveAnnotationFile(text, 'md', () => expired() || library !== state.activeLibraryId),

@@ -207,15 +207,6 @@ export function openAnnotationReportOptionsModal(
       if (cfg.onlyFavourites && !d.is_favourite) return false;
       if ((d.rating ?? 0) < cfg.minRating) return false;
       if (cfg.stageFilter && d.reading_stage !== cfg.stageFilter) return false;
-      if (getExtra && !cfg.includeAllDocs) {
-        const ex = ensureDocExtraNormalized(getExtra(d));
-        const hasAny =
-          ex.boxAnnotations.length > 0 ||
-          (ex.highlights?.length ?? 0) > 0 ||
-          Object.values(ex.inkStrokes ?? {}).some((arr) => arr.length > 0) ||
-          Boolean(ex.comments);
-        if (!hasAny) return false;
-      }
       if (cfg.selectedTags.size > 0) {
         const docTags = new Set(d.tags);
         if (getExtra) {
@@ -255,13 +246,25 @@ export function renderAnnotationReportViewerTab(
   container: HTMLElement,
   reportDocs: DocRecord[],
   cfg: AnnotationReportConfig,
-  marginNotes: Record<string, string[]>,
+  getMarginNotes: (d: DocRecord) => string[],
   getExtra: (d: DocRecord) => DocExtraUserMeta,
   onOpenDocAtPage: (docId: string, page: number) => void,
   onExportMarkdown: (content: string, expired: () => boolean) => void,
   onExportWord: (report: WordDocumentModelDto) => void,
   onToast: (message: string) => void = () => {}
 ) {
+  // Margin notes have no annotation tags. A tag on a different mark cannot make them visible.
+  const reportNotes = (doc: DocRecord) =>
+    cfg.includeHighlights && (!cfg.selectedTags.size || doc.tags.some((tag) => cfg.selectedTags.has(tag)))
+      ? getMarginNotes(doc) : [];
+  if (cfg.includeAllDocs === false) {
+    reportDocs = reportDocs.filter((doc) => {
+      const ex = ensureDocExtraNormalized(getExtra(doc));
+      return ex.boxAnnotations.length > 0 || (ex.highlights?.length ?? 0) > 0 ||
+        Object.values(ex.inkStrokes ?? {}).some((arr) => arr.length > 0) ||
+        Boolean(ex.comments) || reportNotes(doc).length > 0;
+    });
+  }
   // Take a text snapshot alongside the viewer so exporting honors exactly
   // the selected papers, visibility settings, notes and page filters.
   const report: WordDocumentModelDto = { title: 'Qiqqa Annotation Report', blocks: [] };
@@ -290,10 +293,7 @@ export function renderAnnotationReportViewerTab(
           ${reportDocs
             .map((d) => {
               const ex = ensureDocExtraNormalized(getExtra(d));
-              // Legacy margin text mirrors visual marks. Never use it to bypass a filter
-              // when this paper has structured marks but none matched.
-              const notes = ex.highlights?.length || (cfg.selectedTags.size && !d.tags.some((tag) => cfg.selectedTags.has(tag)))
-                ? [] : marginNotes[d.id] ?? [];
+              const notes = reportNotes(d);
               const inkByPage = ex.inkStrokes ?? {};
               const inkPages = Object.keys(inkByPage)
                 .map((k) => Number(k))
@@ -339,7 +339,7 @@ export function renderAnnotationReportViewerTab(
                   report.blocks.push({ kind: 'quote', text: hl.text });
                   if (hl.comment) line('Note: ' + hl.comment);
                 }
-                if (!visualHls.length) for (const note of notes) line(note);
+                for (const note of notes) line(note);
               }
               if (cfg.includeBibtex) line(formatDocBibtex(d, ex));
               return html`
@@ -438,7 +438,10 @@ export function renderAnnotationReportViewerTab(
                   ${
                     cfg.includeHighlights && (visualHls.length > 0 || notes.length > 0)
                       ? html`<div style="margin-top:10px;">
-                          <div style="font-weight:700;font-size:12px;margin-bottom:6px;">Highlights (${visualHls.length || notes.length}):</div>
+                          <div style="font-weight:700;font-size:12px;margin-bottom:6px;">${[
+                            visualHls.length ? `Highlights (${visualHls.length})` : '',
+                            notes.length ? `Margin notes (${notes.length})` : '',
+                          ].filter(Boolean).join(' · ')}:</div>
                           ${visualHls
                             .map(
                               (hl) => html`
@@ -452,16 +455,9 @@ export function renderAnnotationReportViewerTab(
                             </div>`
                             )
                             }
-                          ${
-                            visualHls.length === 0
-                              ? notes
-                                  .map(
-                                    (n) =>
-                                      html`<div style="padding:5px 9px;margin-bottom:4px;background:color-mix(in srgb, #ffd700 18%, var(--q-surface));border-left:4px solid #eab308;color:var(--q-text);font-size:12px;">${n}</div>`
-                                  )
-                                  
-                              : ''
-                          }
+                          ${notes.map((n) =>
+                            html`<div style="padding:5px 9px;margin-bottom:4px;background:color-mix(in srgb, #ffd700 18%, var(--q-surface));border-left:4px solid #eab308;color:var(--q-text);font-size:12px;">${n}</div>`
+                          )}
                         </div>`
                       : ''
                   }

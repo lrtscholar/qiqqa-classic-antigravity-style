@@ -60,7 +60,6 @@ export interface DmPanelCtx {
   rawBib: string;
   hasBib: boolean;
   parseErr: boolean;
-  rawDocNotes: string[];
   docHighlights: PdfHighlightItem[];
   docNotes: string[];
   totalAnnCount: number;
@@ -105,11 +104,8 @@ export function renderDocumentMetadataControlsPanel(
   const hasBib = Boolean(doc.citekey && doc.authors_display && doc.year);
   const parseErr =
     rawBib.trim().length > 0 && (!rawBib.includes('@') || !rawBib.includes('{') || !rawBib.includes('}'));
-  const rawDocNotes = cb.marginNotes[doc.id] ?? [];
+  const docNotes = cb.marginNotes[doc.id] ?? [];
   const docHighlights = extra.highlights ?? [];
-  const docNotes = rawDocNotes.filter(
-    (n) => !docHighlights.some((hl) => hl.text && n.includes(hl.text.slice(0, 28)))
-  );
   const totalAnnCount = docHighlights.length + extra.boxAnnotations.length + docNotes.length;
 
   const annotatedPageSet = new Set<number>();
@@ -147,7 +143,6 @@ export function renderDocumentMetadataControlsPanel(
     rawBib,
     hasBib,
     parseErr,
-    rawDocNotes,
     docHighlights,
     docNotes,
     totalAnnCount,

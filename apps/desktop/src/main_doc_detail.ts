@@ -12,21 +12,31 @@ import {
   type SearchHitDto,
 } from './bridge';
 import { shell } from './app_shell';
+import { nativeMarginNotes } from './native_annotation_notes';
+
+const latestDetail = new WeakMap<DocRecord, symbol>();
+const nativeReportNotes = new WeakMap<DocRecord, string[]>();
+
+export function annotationExportNotes(doc: DocRecord): string[] {
+  return nativeReportNotes.get(doc) ?? (state.usingNativeVaultDocs ? [] : state.marginNotes[doc.id] ?? []);
+}
 
 export async function loadNativeDocumentDetail(docId: string) {
-  const detail = await invokeDesktop<NativeDocDetailPayload>('get_document_detail', { docId });
-  if (!detail) return;
   const doc = state.docs.find((d) => d.id === docId);
   if (!doc) return;
+  const libraryId = state.activeLibraryId;
+  const request = Symbol();
+  latestDetail.set(doc, request);
+  const current = () => latestDetail.get(doc) === request && libraryId === state.activeLibraryId && state.docs.includes(doc);
+  const detail = await invokeDesktop<NativeDocDetailPayload>('get_document_detail', { docId });
+  if (!detail || !current()) return;
+  if (detail.document && (detail.document.id !== docId || detail.document.library_id !== libraryId)) return;
+  const notes = await nativeMarginNotes(libraryId, docId, detail.annotations ?? [], () => shell.getDocExtra(doc));
+  if (!current()) return;
+  state.marginNotes[docId] = notes.visible;
+  nativeReportNotes.set(doc, notes.exportable);
   if (detail.epub_chapters && detail.epub_chapters.length > 0) {
     doc.epubChapters = detail.epub_chapters;
-  }
-  if (detail.annotations && detail.annotations.length > 0) {
-    state.marginNotes[docId] = detail.annotations.map(([ann, anc]) =>
-      anc.quote?.exact
-        ? `"${anc.quote.exact.slice(0, 120)}"${ann.body_md ? ` — ${ann.body_md}` : ''}`
-        : ann.body_md
-    );
   }
   const mergedPortals: DocRecord['portals'] = [];
   if (detail.smart_jumps && detail.smart_jumps.length > 0) {

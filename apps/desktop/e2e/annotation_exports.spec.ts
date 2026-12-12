@@ -36,6 +36,7 @@ async function report(page: Page) {
 function checkText(text: string) {
   expect(text).toContain('Stochastic Shortest Path');
   expect(text).toContain('A note for included');
+  expect(text).not.toContain('Compare DSR stability');
   expect(text).toContain('Page 3');
   expect(text).not.toMatch(/Abstract:|Hidden by tag|Unrelated secret|Key Excerpt:|ASReview/i);
 }
@@ -121,5 +122,159 @@ for (const threePane of [false, true]) test('Trash cannot export a previously ch
   }
   await expect(page.locator('#ar-generate')).toHaveCount(0);
   expect(files).toEqual([]);
+  expect(pageErrors).toEqual([]);
+});
+
+async function openMarkedPaper(page: Page) {
+  await runPaletteAction(page, 'Open Active Research Library');
+  await page.locator('[data-cat-open="doc-fsrs"]').first().click();
+  await expect(page.locator('#pr-stage [data-pdf-text-layer="1"] span').nth(3)).toBeVisible({ timeout: 15000 });
+}
+
+async function markReaderPassages(page: Page, passages: string[]) {
+  await clickToolbarButton(page, '#pr-tool-hl');
+  // Mark synthetic text so a paper's title or abstract cannot satisfy an export assertion.
+  await page.locator('#pr-stage [data-pdf-text-layer="1"]').evaluate((layer, texts) => {
+    const spans = layer.querySelectorAll('span');
+    texts.forEach((text, i) => {
+      const span = spans[i + 2];
+      span.textContent = text;
+      const range = document.createRange();
+      range.selectNodeContents(span);
+      const selection = window.getSelection()!;
+      selection.removeAllRanges();
+      selection.addRange(range);
+      span.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+    });
+  }, passages);
+}
+
+async function checkAfterErase(page: Page, remaining: string[]) {
+  await runPaletteAction(page, 'Open Active Research Library');
+  await page.locator('[data-cat-chk="doc-fsrs"]').check();
+  await clickToolbarButton(page, '#lc-btn-export');
+  const json = page.waitForEvent('download');
+  await page.getByText('Export Code Annotations (.json)', { exact: true }).click();
+  const contents = await readFile(await (await json).path(), 'utf8');
+  const [paper] = JSON.parse(contents).documents;
+  expect(paper.id).toBe('doc-fsrs');
+  expect(paper.highlights.map((h: { text: string }) => h.text)).toEqual(remaining);
+  expect(paper.notes).toHaveLength(2);
+  expect(paper.notes[0]).toContain('Compare DSR stability');
+  expect(contents).not.toContain('Erased reader passage');
+  await clickToolbarButton(page, '#lc-btn-report');
+  await page.locator('#ar-all-docs').uncheck();
+  await page.locator('#ar-generate').click();
+  await expect(page.getByText(/Compare DSR stability/)).toBeVisible();
+  const md = page.waitForEvent('download');
+  await clickToolbarButton(page, '#rep-md');
+  const text = await readFile(await (await md).path(), 'utf8');
+  expect(text).toContain('Compare DSR stability');
+  expect(text).not.toContain('Erased reader passage');
+  expect(text.split('Second reader passage').length - 1).toBe(remaining.length);
+  expect(await page.locator('body').getAttribute('data-copied')).toBeNull();
+}
+
+for (const count of [1, 2]) {
+  test(`erasing ${count === 1 ? 'the only highlight' : 'one highlight and then the last'} keeps independent notes in JSON and Markdown`, async ({ page, pageErrors }) => {
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
+        writeText: async (value: string) => { document.body.dataset.copied = value; },
+      } });
+    });
+    await boot(page);
+    await openMarkedPaper(page);
+    const remaining = count === 1 ? [] : ['Second reader passage'];
+    await markReaderPassages(page, ['Erased reader passage', ...remaining]);
+    const marks = page.locator('#pr-stage [data-pdf-hl-layer="1"] [data-hl-id]');
+    await marks.first().dispatchEvent('click');
+    await page.locator('#hlp-del').click();
+    await expect.poll(() => marks.evaluateAll((nodes) => new Set(nodes.map((node) => node.getAttribute('data-hl-id'))).size))
+      .toBe(remaining.length);
+    await checkAfterErase(page, remaining);
+    if (count === 2) {
+      await openMarkedPaper(page);
+      await page.locator('#pr-hl-eraser').click();
+      await marks.first().dispatchEvent('click');
+      await expect(marks).toHaveCount(0);
+      await checkAfterErase(page, []);
+      await page.reload();
+      await expect(page.locator('.qiqqa-statusbar')).toBeVisible();
+      await checkAfterErase(page, []);
+    }
+    expect(pageErrors).toEqual([]);
+  });
+}
+
+test('desktop refresh after erasing a Reader highlight keeps the full independent note and its privacy settings', async ({ page, pageErrors }) => {
+  const independent = 'Shared opening with a Reader passage. '.repeat(6) + 'Keep the entire quote.';
+  await page.addInitScript((independent) => {
+    const library = { id: 'native', title: 'Test library', description: '', watch_folders: [], created_at_ms: 1 };
+    const paper = {
+      id: 'doc-fsrs', library_id: library.id, doc_kind: 'pdf', content_blake3: null,
+      title: 'Reader export test', authors_display: 'Test author', year: 2024, venue: 'Test journal',
+      citekey: 'sample', reading_stage: 'Unread', rating: 0, page_or_spine_cnt: 1, abstract_text: '',
+    };
+    const row = (id: string, exact: string, body_md = '', suppress_in_report = false) => [
+      { id, body_md, suppress_in_report, color_argb: 0, library_id: library.id },
+      { id: 'anchor-' + id, target_id: paper.id, quote: { exact }, locator: {} },
+    ];
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
+      writeText: async () => { document.body.dataset.copied = 'yes'; },
+    } });
+    Object.assign(window, { __TAURI_INTERNALS__: {
+      metadata: { currentWindow: { label: 'main' }, currentWebview: { label: 'main', windowLabel: 'main' } },
+      transformCallback: () => 1,
+      invoke: async (cmd: string, args: { quote: string; content: string }) => {
+        if (cmd === 'bootstrap_library_state') return {
+          active_library_id: library.id, libraries: [library], documents: [{ document: paper, tags: [] }],
+          notebooks: [], default_notebook_id: 'scratchpad', due_cards: [],
+        };
+        if (cmd === 'get_document_detail') {
+          const mirror = sessionStorage.getItem('test-mirror');
+          const annotations = [row('note', independent, 'My own note'), row('private', 'Hidden passage', 'Private', true)];
+          if (mirror) {
+            annotations.push(row('mirror', mirror));
+            document.body.dataset.reloadedMirror = mirror;
+          }
+          return { document: paper, annotations, portals: [], epub_chapters: [] };
+        }
+        if (cmd === 'add_document_annotation') {
+          sessionStorage.setItem('test-mirror', args.quote);
+          return { id: 'mirror', library_id: library.id };
+        }
+        if (cmd === 'plugin:dialog|save') return 'test-output';
+        if (cmd === 'write_text_file') { document.body.dataset.written = args.content; return args.content.length; }
+        return null;
+      },
+    } });
+  }, independent);
+  await boot(page);
+  await openMarkedPaper(page);
+  const erased = 'Shared opening with a Reader passage. Erased end.';
+  await markReaderPassages(page, [erased]);
+  await page.locator('#pr-stage [data-hl-id]').first().dispatchEvent('click');
+  await page.locator('#hlp-del').click();
+  await page.reload();
+  await expect(page.locator('.qiqqa-statusbar')).toBeVisible();
+  await openMarkedPaper(page);
+  const body = page.locator('body');
+  await expect(body).toHaveAttribute('data-reloaded-mirror', erased);
+  await runPaletteAction(page, 'Open Active Research Library');
+  await page.locator('[data-cat-chk="doc-fsrs"]').check();
+  await clickToolbarButton(page, '#lc-btn-export');
+  await page.getByText('Export Code Annotations (.json)', { exact: true }).click();
+  await expect(body).toHaveAttribute('data-written', /My own note/);
+  const [paper] = JSON.parse((await body.getAttribute('data-written'))!).documents;
+  expect(paper.highlights).toEqual([]);
+  expect(paper.notes).toEqual([`"${independent}" — My own note`]);
+  await clickToolbarButton(page, '#lc-btn-report');
+  await page.locator('#ar-generate').click();
+  await clickToolbarButton(page, '#rep-md');
+  await expect(body).toHaveAttribute('data-written', /^# Qiqqa Annotation Report/);
+  const markdown = await body.getAttribute('data-written');
+  expect(markdown).toContain(independent);
+  expect(markdown).not.toMatch(/Erased end|Hidden passage|Private/);
+  expect(await body.getAttribute('data-copied')).toBeNull();
   expect(pageErrors).toEqual([]);
 });

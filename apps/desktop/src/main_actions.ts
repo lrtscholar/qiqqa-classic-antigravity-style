@@ -41,6 +41,8 @@ import { describeDesktopError } from './desktop_step';
 import { describeImport, importBibliographyFiles, importParsedRecords } from './library_import';
 import { openIdentifierLookupDialog } from './identifier_lookup_ui';
 import { findBrowserDuplicateClusters } from './main_library_actions';
+import { annotationExportNotes } from './main_doc_detail';
+import { trackNativeHighlight } from './native_annotation_notes';
 import { doiUrl } from './doi_url';
 
 let ttsTimer: number | null = null;
@@ -389,7 +391,7 @@ export function exportAnnotationsJson(docs: DocRecord[]) {
     return {
       id: doc.id, title: doc.title, citekey: doc.citekey,
       comments: extra.comments, highlights: extra.highlights ?? [], boxes: extra.boxAnnotations,
-      ink: extra.inkStrokes ?? {}, notes: state.marginNotes[doc.id] ?? [],
+      ink: extra.inkStrokes ?? {}, notes: annotationExportNotes(doc),
     };
   });
   const catalog = state.docs;
@@ -407,12 +409,11 @@ export async function handleOpenDocRefsSplit(docId: string) {
 }
 
 export function saveHighlightAndNote(doc: DocRecord, quote: string, colorHex: string, loc: string) {
-  if (!state.marginNotes[doc.id]) state.marginNotes[doc.id] = [];
-  state.marginNotes[doc.id].push(`[${loc}] "${quote.slice(0, 160)}"`);
+  // The Reader already added the structured mark. Margin notes have an independent lifetime.
   shell.saveDocExtrasToStorage();
   const pageNum = Number(loc.replace(/[^0-9]/g, '')) || 1;
   if (isTauriRuntime() && state.usingNativeVaultDocs) {
-    void desktopStep(
+    const write = desktopStep<{ id: string; library_id: string }>(
       'add_document_annotation',
       {
         docId: doc.id,
@@ -423,9 +424,10 @@ export function saveHighlightAndNote(doc: DocRecord, quote: string, colorHex: st
         comment: '',
         colorArgb: hexToArgb(colorHex),
       },
-      'save the highlight to the library database (it is kept in this window\'s notes)',
+      'save the Reader highlight to the library database',
       setToast
     );
+    void trackNativeHighlight(state.activeLibraryId, doc.id, write, () => shell.getDocExtra(doc), shell.saveDocExtrasToStorage);
   }
   setToast(`Highlighted on @${doc.citekey} (${loc}).`);
   if (state.tab !== 'reader') {
