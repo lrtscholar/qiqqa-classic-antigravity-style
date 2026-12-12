@@ -300,7 +300,7 @@ export function mountResearchStudio(container: HTMLElement, options: ResearchStu
         });
         break;
       case 'evidence':
-        mountEvidence(body, studio, docId, start === 'unchecked' || start === 'unassigned' ? start : undefined);
+        mountEvidence(body, studio, docId, start === 'unchecked' || start === 'unassigned' || start === 'timeline' ? start : undefined);
         break;
       case 'ideas': mountIdeas(body, studio); break;
       case 'writing': mountWriter(body, studio, key); break;

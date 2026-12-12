@@ -2,7 +2,7 @@ import { html, setHtml } from './html_util';
 import { icon } from './icons';
 import { isSampleDoc } from './sample_library';
 import { buildAtlas, type Atlas, type AtlasScope } from './research_atlas_core';
-import { emptyPanel, plural, type Studio } from './research_shared';
+import { canFollowStep, emptyPanel, plural, type Studio } from './research_shared';
 
 export function scopeButtons(scope: AtlasScope, project: number, library: number) {
   return html`<div class="rs-filter-row rs-toggle" role="group" aria-label="Chart scope">
@@ -81,6 +81,7 @@ export function mountLibraryChart(host: HTMLElement, studio: Studio): void {
     <div class="rs-heading-row rs-chart-foot">
       <span>Publication year &amp; reading stage ${sampleSummary(atlas)}</span>
       <div class="rs-actions"><button class="rs-link" data-rs-topics>${icon('brainstorm', 15)} Topic map</button>
+        ${studio.project.evidence.length > 0 && html`<button class="rs-link" data-rs-time>Evidence timeline</button>`}
         <button class="rs-link" data-rs-map>Open atlas ${icon('arrow_right', 15)}</button></div>
     </div>` : emptyPanel(scope === 'project' ? 'Choose a paper for your project' : 'Add a paper to see its place in your library',
       'Explore publication years and reading stages as your collection grows.',
@@ -94,6 +95,9 @@ export function mountLibraryChart(host: HTMLElement, studio: Studio): void {
     const open = (row?: string, column?: string) => studio.atlas({ scope, left: 'year', right: 'stage', row, column });
     host.querySelector('[data-rs-topics]')?.addEventListener('click', () =>
       studio.atlas({ scope, left: 'year', right: 'stage', view: 'topics' }));
+    host.querySelector('[data-rs-time]')?.addEventListener('click', () => {
+      if (canFollowStep(studio, studio.project, '[data-rs-time]')) studio.navigate('evidence', undefined, 'timeline');
+    });
     host.querySelector('[data-rs-map]')?.addEventListener('click', () => open());
     host.querySelector('[data-add]')?.addEventListener('click', () => scope === 'project' ? studio.navigate('papers') : studio.options.onTool('library'));
     host.querySelectorAll<HTMLButtonElement>('[data-year]').forEach((button, i) =>

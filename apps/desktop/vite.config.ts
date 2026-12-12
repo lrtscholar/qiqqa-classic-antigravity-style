@@ -88,7 +88,7 @@ export default defineConfig({
               'library_item_pane_links', 'preprint_upgrade_ui']],
             // Opened on demand by Home. Keep the atlas, explorer and editor out of the boot path.
             ['shell-research', ['bundle_reader', 'research_studio', 'research_shared', 'research_dialogs', 'research_dashboard',
-              'research_atlas_core', 'research_atlas', 'research_charts', 'research_flow', 'research_topics', 'research_topics_core',
+              'research_atlas_core', 'research_atlas', 'research_charts', 'research_timeline_core', 'research_timeline', 'research_flow', 'research_topics', 'research_topics_core',
               'research_brief', 'research_brief_core', 'research_brief_links', 'research_guide', 'research_guide_core',
               'research_map', 'research_map_core', 'research_recovery', 'research_evidence', 'research_ideas', 'research_recall', 'research_practice',
               'research_papers_core', 'research_papers_detail', 'research_papers', 'research_writing_core', 'research_writing']],
