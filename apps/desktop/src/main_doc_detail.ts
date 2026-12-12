@@ -12,6 +12,7 @@ import {
   type SearchHitDto,
 } from './bridge';
 import { shell } from './app_shell';
+import { activePdfId } from './pdf_file_details';
 
 const pendingDetails = new Map<string, Promise<void>>();
 
@@ -27,6 +28,7 @@ export function loadNativeDocumentDetail(docId: string): Promise<void> {
 }
 
 async function readNativeDetail(libraryId: string, docId: string, hash?: string | null) {
+  const prior = new Set(state.docs.find((d) => d.id === docId)?.portals.map((p) => p.id));
   const detail = await invokeDesktop<NativeDocDetailPayload>('get_document_detail', { docId });
   if (!detail || libraryId !== state.activeLibraryId) return;
   const doc = state.docs.find((d) => d.id === docId);
@@ -50,11 +52,11 @@ async function readNativeDetail(libraryId: string, docId: string, hash?: string 
         : ann.body_md
     );
   }
-  const mergedPortals: DocRecord['portals'] = [];
+  const smart: DocRecord['portals'] = [];
   if (detail.smart_jumps && detail.smart_jumps.length > 0) {
     for (const sj of detail.smart_jumps.slice(0, 12)) {
-      mergedPortals.push({
-        id: `sj-${sj.kind}-${sj.target_page}-${mergedPortals.length}`,
+      smart.push({
+        id: `sj-${sj.kind}-${sj.target_page}-${smart.length}`,
         label: sj.label,
         target: `Page ${sj.target_page}`,
         page: sj.target_page,
@@ -62,20 +64,32 @@ async function readNativeDetail(libraryId: string, docId: string, hash?: string 
       });
     }
   }
+  const mergedPortals: DocRecord['portals'] = [];
   if (detail.portals && detail.portals.length > 0) {
+    const targets = new Map(detail.portal_targets?.map((a) => [a.id, a]));
     for (const p of detail.portals) {
+      const anchor = targets.get(p.target_anchor_id);
+      const page = anchor?.locator?.page;
+      if (!anchor?.locator || !hash || anchor.target_id !== docId || anchor.library_id !== libraryId ||
+          anchor.locator.content_blake3 !== hash || !['pdf_region', 'pdf_rect'].includes(anchor.locator.kind) ||
+          !page || !Number.isSafeInteger(page) || page < 1) continue;
       mergedPortals.push({
         id: p.id,
         label: p.label,
-        target: 'Pinned Portal',
-        page: 1,
-        caption: `User-pinned synchronized portal (${p.label}).`,
+        target: `Page ${page}`,
+        page,
+        pdfId: activePdfId(doc),
+        caption: anchor.quote?.exact ?? '',
       });
     }
   }
-  if (mergedPortals.length > 0) {
-    doc.portals = mergedPortals;
-  }
+  // A detail request begun before a pin committed cannot erase the new pin.
+  const loaded = new Set(mergedPortals.map((p) => p.id));
+  mergedPortals.push(...doc.portals.filter((p) =>
+    p.pdfId && p.pdfId === activePdfId(doc) && !prior.has(p.id) && !loaded.has(p.id)));
+  // Explicit targets take priority over automatically detected duplicates.
+  doc.portals = [...mergedPortals, ...smart.filter((jump) =>
+    !mergedPortals.some((pin) => pin.label === jump.label && pin.page === jump.page))];
   shell.renderWorkspace();
 }
 

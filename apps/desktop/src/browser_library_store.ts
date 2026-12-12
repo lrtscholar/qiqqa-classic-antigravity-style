@@ -8,7 +8,7 @@
 import type { DocRecord } from './bridge';
 import { browserCatalogId, catalogKey } from './browser_catalog';
 import { newId } from './new_id';
-import { identifyPdf, validPdfId } from './pdf_file_details';
+import { activePdfId, identifyPdf, NO_PDF, validPdfId } from './pdf_file_details';
 
 const DB_NAME = 'folio-studio-browser-library';
 const DB_VERSION = 2;
@@ -162,6 +162,7 @@ export function mergeBrowserUpdate(
         const { localPdfBytes: _oldPdf, ...draft } = local;
         retained.push({ ...draft, browserStoredPdf: true, browserPdfRevision: saved.browserPdfRevision,
           browserPdfName: saved.browserPdfName, browserPdfId: saved.browserPdfId, doc_kind: saved.doc_kind,
+          portals: saved.portals, browserPortalFiles: saved.browserPortalFiles,
           page_or_spine_cnt: saved.page_or_spine_cnt, ocr_status: saved.ocr_status, content_blake3: saved.content_blake3 });
         continue;
       }
@@ -370,6 +371,18 @@ export async function readPrimaryForSwap(doc: DocRecord): Promise<Uint8Array | u
   return pdfBytes(raw);
 }
 
+/** Switch the visible list in the same transaction as the bytes. Older
+ * untagged pins follow the file that was open when they were first archived. */
+export function selectBrowserPortals(doc: StoredDoc, fileId: string) {
+  const previous = activePdfId(doc) ?? NO_PDF;
+  if (previous === fileId) return { portals: doc.portals, browserPortalFiles: doc.browserPortalFiles };
+  const files = { ...doc.browserPortalFiles };
+  if (doc.portals?.length) files[previous] = doc.portals;
+  const portals = Object.hasOwn(files, fileId) && Array.isArray(files[fileId]) ? files[fileId] : [];
+  delete files[fileId];
+  return { portals, browserPortalFiles: Object.keys(files).length ? files : undefined };
+}
+
 /** Only exchange the exact file already copied into durable attachment storage.
  * The metadata, new revision and bytes commit together or all stay unchanged. */
 export async function replaceStoredPrimary(
@@ -396,7 +409,8 @@ export async function replaceStoredPrimary(
         || read.result.trashed_at_ms != null || storedVersion(read.result) !== storedVersion(doc)) {
         throw new Error('The paper or its primary file changed. Reload before trying again.');
       }
-      next = { ...read.result, doc_kind: 'pdf', browserStoredPdf: false, browserPdfName: fileName, browserPdfId: fileId,
+      next = { ...read.result, ...selectBrowserPortals(read.result, fileId),
+        doc_kind: 'pdf', browserStoredPdf: false, browserPdfName: fileName, browserPdfId: fileId,
         content_blake3: null, localPdfBytes: bytes, page_or_spine_cnt: 1, ocr_status: 'none' };
       storeDocument(next, docs, pdfs);
       next.browserStoredPdf = true;

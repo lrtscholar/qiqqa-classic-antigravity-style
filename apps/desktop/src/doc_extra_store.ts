@@ -223,6 +223,13 @@ export class DocExtraStore {
     return this.pendingNotes.size > 0;
   }
 
+  /** A Reader can redraw before a write finishes. Research Bus must see
+   * only acknowledged marks, projected to the currently displayed file. */
+  savedAnnotations(id: string) {
+    const saved = this.base[id];
+    return { highlights: saved?.highlights, boxAnnotations: saved?.boxAnnotations };
+  }
+
   editNote(id: string, text: string, phase: PendingNote['phase']): void {
     const editor = this.records[id];
     const original = this.base[id] ?? this.defaults.get(id);

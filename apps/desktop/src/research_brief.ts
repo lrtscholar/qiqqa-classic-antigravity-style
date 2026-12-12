@@ -1,5 +1,5 @@
 import type { DocRecord } from './bridge';
-import { pdfSourceAvailable } from './pdf_file_details';
+import { pdfPageWarning, pdfSourceAvailable } from './pdf_file_details';
 import { copyTextReporting } from './copy_text';
 import { html, setHtml, type SafeHtml } from './html_util';
 import { icon, type IconName } from './icons';
@@ -155,7 +155,7 @@ function mountChecks(host: HTMLElement, studio: Studio, view: ProjectReview, sta
       <small>${label}</small><h4>${clipText(entry.claim || entry.text, 140)}</h4>
       ${entry.claim && html`<p>${clipText(entry.text, 240)}</p>`}
       ${available ? html`<div>${paperButton(doc, entry.page)} ${sampleTag(doc.id)}</div>`
-        : html`<small>${entry.title} · ${doc ? 'Original PDF unavailable' : 'Unavailable source'}</small>`}
+        : html`<small>${entry.title} · ${doc ? pdfPageWarning(doc, entry) ?? 'Original PDF unavailable' : 'Unavailable source'}</small>`}
       <button class="rs-button" data-entry="${i}">${entry.claim ? 'Review entry' : 'Assign a claim'}</button>
     </article>`;
   };

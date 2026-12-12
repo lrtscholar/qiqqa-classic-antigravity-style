@@ -1,6 +1,7 @@
 // Loads the PDF stream into the primary and split stages and tracks observers/timers per render.
 import { isTauriRuntime, studioCasUrl } from './bridge';
-import { pdfRevision } from './pdf_file_details';
+import { pdfPageWarning, pdfRevision, recordPdfPages } from './pdf_file_details';
+import { clearPendingEvidence, evidenceTarget } from './reader_evidence';
 import { loadPdfDocument } from './pdf_reader';
 import { escapeHtml } from './qiqqa_widgets';
 import { getOrBuildSyntheticPdfBytes } from './synthetic_pdf';
@@ -9,7 +10,7 @@ import { renderOcrBannerIfNeeded } from './qiqqa_reader_ocr';
 import { paintSearchHighlightsOnSheet } from './qiqqa_reader_search';
 import { renderContinuousPdfPlaceholdersHtml, setupLazyPdfViewport } from './qiqqa_reader_stage';
 import { wireReaderPdfExtras } from './reader_pdf_extras';
-import type { ReaderSession, StageCleanupGroup } from './qiqqa_reader_types';
+import type { QiqqaReaderCtx, ReaderSession, StageCleanupGroup } from './qiqqa_reader_types';
 
 const activeReaderCleanupGroups = new Set<StageCleanupGroup>();
 
@@ -35,6 +36,30 @@ export function cleanupStageObservers(container: HTMLElement) {
       disposeCleanupGroup(grp);
     }
   }
+}
+
+/** A cold source jump can arrive before the PDF page tree has loaded. Never
+ * substitute the last page for a printed number outside the file. */
+export function showMissingPdfPage(container: HTMLElement, ctx: QiqqaReaderCtx) {
+  const target = evidenceTarget(ctx.libraryId, ctx.doc);
+  const message = pdfPageWarning(ctx.doc, { page: ctx.rState.page, pdfId: target.pdfId });
+  if (!message) return false;
+  clearPendingEvidence(target);
+  const warning = document.createElement('p');
+  warning.setAttribute('role', 'alert');
+  warning.textContent = message;
+  const open = document.createElement('button');
+  open.type = 'button';
+  open.className = 'aug-small-btn';
+  open.textContent = 'Open PDF at page 1';
+  open.addEventListener('click', () => {
+    ctx.rState.page = 1;
+    ctx.rState.visitedHistory = [1];
+    ctx.rState.visitedCursor = 0;
+    ctx.onRerender();
+  });
+  container.replaceChildren(warning, open);
+  return true;
 }
 
 export function mountPdfStream(rv: ReaderSession) {
@@ -63,7 +88,9 @@ export function mountPdfStream(rv: ReaderSession) {
       rv.loadedPdfProxy = handle.doc;
       if (revision) {
         rs.browserPdfPages = handle.numPages;
-        rs.page = Math.min(handle.numPages, Math.max(1, rs.page));
+        recordPdfPages(doc, handle.numPages);
+        if (showMissingPdfPage(container, ctx)) return;
+        rs.page = Math.max(1, rs.page);
         rs.secondaryPage = Math.min(handle.numPages, Math.max(1, rs.secondaryPage));
         const page = container.querySelector<HTMLInputElement>('#pr-page-input');
         if (page) page.value = String(rs.page);

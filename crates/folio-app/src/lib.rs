@@ -461,6 +461,9 @@ pub struct DocumentDetailPayload {
     pub tags: Vec<(String, TagKind, f32)>,
     pub annotations: Vec<(Annotation, Anchor)>,
     pub portals: Vec<Portal>,
+    /// Verified targets of the visible portals, keyed by the anchor's own ID.
+    #[serde(default)]
+    pub portal_targets: Vec<Anchor>,
     pub epub_chapters: Vec<EpubChapterView>,
     pub smart_jumps: Vec<folio_pdf::SmartJumpLink>,
 }

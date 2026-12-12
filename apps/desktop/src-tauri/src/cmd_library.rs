@@ -331,6 +331,7 @@ pub(crate) async fn find_duplicate_clusters(
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn pin_document_portal(
     state: State<'_, AppState>,
     library_id: String,
@@ -338,10 +339,20 @@ pub(crate) fn pin_document_portal(
     source_page: u32,
     target_page: u32,
     label: String,
+    expected_blake3: String,
+    caption: String,
 ) -> Result<Portal, String> {
     let mut engine = state.engine.lock().map_err(|e| e.to_string())?;
     engine
-        .pin_document_portal(&library_id, &doc_id, source_page, target_page, label)
+        .pin_document_portal(
+            &library_id,
+            &doc_id,
+            source_page,
+            target_page,
+            label,
+            &expected_blake3,
+            caption,
+        )
         .map_err(|e| e.to_string())
 }
 

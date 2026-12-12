@@ -1,15 +1,16 @@
 import { strict as assert } from 'node:assert';
 import { afterEach, beforeEach, test } from 'node:test';
 import type { DocRecord } from '../../src/bridge.ts';
+import { mergeBrowserUpdate, selectBrowserPortals, storedVersion } from '../../src/browser_library_store.ts';
 import { SEED_DOCUMENTS } from '../../src/data.ts';
 import { resetLocalStoreForTests } from '../../src/local_store.ts';
 import { authoredSpans, changedMatrixCell } from '../../src/matrix_authorship.ts';
-import { appendHighlight, retractHighlight, withHighlightSource } from '../../src/matrix_highlights.ts';
+import { appendHighlight, matrixParts, retractHighlight, withHighlightSource } from '../../src/matrix_highlights.ts';
 import {
-  loadSynthesisMatrixState, saveMatrixCell, setSynthesisCellValue, syncMatrixHighlight, type MatrixCellData,
+  addMatrixSelections, loadSynthesisMatrixState, saveMatrixCell, setSynthesisCellValue, syncMatrixHighlight, type MatrixCellData,
 } from '../../src/matrix_store.ts';
 import {
-  activePdfId, ORIGINAL_PDF, pdfRevision, pdfSourceAvailable, selectPdf, stripPdfPasswords,
+  activePdfId, measuredPdfPages, ORIGINAL_PDF, pdfPageWarning, pdfRevision, pdfSourceAvailable, recordPdfPages, selectPdf, stripPdfPasswords,
 } from '../../src/pdf_file_details.ts';
 import type { DocExtraUserMeta } from '../../src/qiqqa_doc_extra.ts';
 import {
@@ -183,4 +184,131 @@ test('manual Reader captures retain the original PDF and never acquire a deletio
   await setSynthesisCellValue('paper', 'metric', 'Another selection', true, library, { ...source, pdfId: pdfB });
   assert.equal(metric().sourcePage, undefined);
   assert.equal(metric().sourcePdfId, undefined);
+});
+
+test('a temporary highlight cannot change a model answer, the verification choice or its source', async () => {
+  const view = matrix();
+  const answer: MatrixCellData = {
+    value: 'Two cohorts\nOne follow-up visit', verified: true, autoExtracted: true,
+    fillMethod: 'local-model', sourceKind: 'page 2 text', sourceQuote: 'Both cohorts attended one follow-up.',
+    sourcePage: 2, sourcePdfId: pdfA,
+  };
+  view.cells.paper = { metric: answer };
+  assert.equal(await saveMatrixCell(view, 'paper', 'metric'), 'saved');
+  assert.equal(await sync(mark, synced), 'saved');
+  const mixed = savedMatrixCells(paper(), matrix());
+  assert.equal(mixed.length, 2);
+  assert.equal(mixed[0].source.kind, 'Verified matrix · Local model answer');
+  assert.equal(mixed[0].quote?.text, answer.sourceQuote);
+  assert.equal(mixed[0].quote?.page, 2);
+  assert.equal(mixed[1].quote?.text, quote);
+  assert.equal(mixed[1].source.page, 1);
+  assert.equal(withHighlightSource(metric()).sourcePage, undefined);
+  assert.equal(await sync(mark), 'saved');
+  assert.deepEqual(matrixParts(metric()), [metric()]);
+  for (const [key, value] of Object.entries(answer)) assert.equal(metric()[key as keyof MatrixCellData], value);
+  assert.equal(metric().entries, undefined);
+  assert.equal(savedMatrixCells(paper(), matrix())[0].quote?.pdfId, pdfA);
+  const unsupported: MatrixCellData = { ...answer, verified: false, unverifiedModelAnswer: true, sourceQuote: undefined };
+  const combined = appendHighlight(unsupported, { ...mark, ...synced }, library);
+  assert.equal(combined.verified, false);
+  const check = matrix();
+  check.cells.paper.metric = combined;
+  assert.deepEqual(savedMatrixCells(paper(), check).map((x) => [x.unsupported, x.source.kind]),
+    [[true, 'Matrix suggestion · Local model answer'], [false, 'Verified matrix']]);
+  const remaining = retractHighlight(combined, mark, library);
+  assert.equal(remaining.verified, false);
+  assert.equal(remaining.autoExtracted, true);
+  assert.equal(remaining.unverifiedModelAnswer, true);
+});
+
+test('older unchecked synchronized marks keep their own review state after an edit or another mark', () => {
+  const previous: MatrixCellData = {
+    value: synced.line, verified: false, autoExtracted: false, contributors: [{ ...mark, ...synced }],
+  };
+  const later = { annotationId: 'second', pdfId: pdfB, page: 2, quote: 'Different', line: 'Different (p.2)' };
+  const cell = appendHighlight(previous, later, library);
+  assert.deepEqual(matrixParts(cell).map((part) => [part.sourcePage, part.verified]), [[1, false], [2, true]]);
+  const edited = changedMatrixCell(cell, cell.value + '\nComment', library);
+  assert.equal(edited.verified, false);
+  assert.equal(matrixParts(edited)[0].verified, false);
+  assert.equal(retractHighlight(cell, later, library).verified, false);
+  assert.equal(retractHighlight(cell, mark, library).verified, true);
+});
+
+test('manual and synchronized captures can share a line without giving the eraser control of the manual source', async () => {
+  const passage = { page: 1, quote, pdfId: pdfA };
+  await sync(mark, synced);
+  await setSynthesisCellValue('paper', 'metric', synced.line, true, library, passage);
+  await sync(mark);
+  assert.equal(metric().value, synced.line);
+  assert.equal(metric().sourceKind, 'Reader selection');
+  assert.equal(metric().sourceQuote, quote);
+  await sync(mark, synced);
+  await sync(mark);
+  assert.equal(metric().sourcePdfId, pdfA);
+  assert.equal(metric().sourcePage, 1);
+  await sync(mark, { ...synced, line: 'Unrelated words (p.1)', quote: 'Unrelated words' });
+  const view = matrix();
+  view.cells.paper.metric = changedMatrixCell(metric(), metric().value + '\nMy interpretation', library);
+  await saveMatrixCell(view, 'paper', 'metric');
+  await sync(mark);
+  assert.equal(metric().value, synced.line + '\nMy interpretation');
+  assert.deepEqual(matrixParts(metric()).map((x) => [x.value, x.sourcePdfId]),
+    [[synced.line, pdfA], ['My interpretation', undefined]]);
+  const changed = changedMatrixCell(metric(), 'Edited words\nMy interpretation', library);
+  assert.equal(matrixParts(changed).some((entry) => entry.sourceQuote), false);
+});
+
+test('the same selection on two pages and two files retains all locators after saves and reload', async () => {
+  const selections = [[pdfA, 1], [pdfB, 1], [pdfB, 2], [pdfA, 1]] as const;
+  const entries = selections.map(([pdfId, page]) => ({ text: quote, passage: { pdfId, quote, page } }));
+  assert.equal(await addMatrixSelections('paper', 'metric', entries, true, library), 'saved');
+  assert.equal(metric().value, quote);
+  assert.equal(withHighlightSource(metric()).sourcePage, undefined);
+  await sync(mark, synced);
+  await sync(mark);
+  const restored = savedMatrixCells(paper(hashB), matrix());
+  assert.deepEqual(restored.map((entry) => [entry.source.pdfId, entry.source.page]), selections.slice(0, 3));
+  assert.deepEqual(restored.map((entry) => pdfSourceAvailable(paper(hashB), entry.source)), [false, true, true]);
+  assert.ok(restored.every((entry) => entry.quote?.text === quote));
+});
+
+test('the file exchange moves browser pins with the correct PDF and leaves the prior list intact for rollback', () => {
+  const legacy = { id: 'pin', label: 'Figure 2', page: 2, target: 'Page 2', caption: 'Design' };
+  const a = { ...paper(), browserStoredPdf: true, browserPdfId: 'a', portals: [legacy] };
+  const b = { ...a, browserPdfId: 'b', ...selectBrowserPortals(a, 'b') };
+  assert.deepEqual(b.portals, []);
+  assert.deepEqual(a.portals, [legacy]);
+  const newer = { ...legacy, id: 'pin-b', page: 3, target: 'Page 3' };
+  b.portals = [newer];
+  const restored = selectBrowserPortals(b, 'a');
+  assert.deepEqual(restored.portals, [legacy]);
+  assert.deepEqual(restored.browserPortalFiles?.b, [newer]);
+  const draft = { ...a, title: 'My pending title' };
+  const remote = { ...b, browserPdfRevision: 'revision-b' };
+  const baseline = new Map([[a.id, storedVersion(a)]]);
+  const merged = mergeBrowserUpdate([draft], [remote], baseline, new Set(), true);
+  assert.equal(merged.docs[0].title, draft.title);
+  assert.equal(merged.docs[0].browserPdfId, 'b');
+  assert.deepEqual(merged.docs[0].portals, [newer]);
+  assert.deepEqual(merged.docs[0].browserPortalFiles?.a, [legacy]);
+  assert.equal(merged.baseline.get(a.id), storedVersion(a), 'a draft cannot silently overwrite the peer');
+});
+
+test('measured page limits belong to a single file and persisted printed locators survive cold reloads', () => {
+  const doc = paper();
+  const printed = { page: 19, pdfId: pdfA };
+  assert.equal(measuredPdfPages(doc), undefined);
+  assert.equal(pdfSourceAvailable(doc, printed), true, 'the initial catalog estimate is not a measurement');
+  recordPdfPages(doc, 1);
+  assert.match(pdfPageWarning(doc, printed)!, /1 page.*19.*printed locator/);
+  assert.equal(pdfSourceAvailable(doc, printed), false);
+  assert.equal(pdfSourceAvailable(doc, { ...printed, page: 1 }), true);
+  assert.equal(pdfSourceAvailable(paper(), { ...printed, pdfPageCount: 1 }), false);
+  doc.content_blake3 = hashB;
+  assert.equal(measuredPdfPages(doc), undefined);
+  assert.equal(pdfPageWarning(doc, printed), undefined, 'the previous file is unavailable, not a printed page in the replacement');
+  recordPdfPages(doc, 20);
+  assert.equal(pdfSourceAvailable(doc, { page: 19, pdfId: pdfB }), true);
 });

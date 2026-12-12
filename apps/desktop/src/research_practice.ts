@@ -1,5 +1,5 @@
 import { isChapterSource } from './source_metadata';
-import { pdfSourceAvailable, UNAVAILABLE_PDF } from './pdf_file_details';
+import { pdfPageWarning, pdfSourceAvailable, UNAVAILABLE_PDF } from './pdf_file_details';
 import { html, setHtml } from './html_util';
 import { icon } from './icons';
 import { STANCES, type RecallRating, type RecallReview } from './research_project';
@@ -99,7 +99,7 @@ export function mountPractice(host: HTMLElement, studio: Studio): void {
         ${e.interpretation && html`<p class="rs-response"><strong>My interpretation</strong> ${e.interpretation}</p>`}
         ${prior?.answer && html`<details><summary>Previous answer</summary><p>${prior.answer}</p></details>`}
         ${doc && pdfSourceAvailable(doc, e) ? html`<div class="rs-actions"><button class="rs-link" data-source>${icon('book', 15)} ${title}${e.page ? ` · ${sourceLocator(e.page, isChapterSource(doc))}` : ''}</button>
-          <button class="rs-button" data-card>Make flashcard</button></div>` : html`<small>${doc ? UNAVAILABLE_PDF : 'Source no longer in this library'}</small>`}
+          <button class="rs-button" data-card>Make flashcard</button></div>` : html`<small>${doc ? pdfPageWarning(doc, e) ?? UNAVAILABLE_PDF : 'Source no longer in this library'}</small>`}
       </article>
       <p>How much did you remember? Your rating saves this answer.</p>
       <p data-rs-error hidden role="alert" class="rs-error"></p>

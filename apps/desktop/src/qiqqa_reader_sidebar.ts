@@ -2,6 +2,7 @@
 import { escapeHtml, getQiqqaTopicColour } from './qiqqa_widgets';
 import type { SidebarSectionMeta } from './theme_and_layout';
 import { runInPdfSearch } from './qiqqa_reader_search';
+import { scrollReaderToPage } from './qiqqa_reader_nav';
 import type { ReaderSession } from './qiqqa_reader_types';
 import { SIDE_PANEL_SECTION, sidePanelHostHtml } from './reader_side_panel';
 
@@ -268,8 +269,16 @@ export function wireLeftSidebarLinks(rv: ReaderSession) {
     ctx.onRerender();
   });
   container.querySelector('#pr-popout-portal')?.addEventListener('click', () =>
-    ctx.onPopOutPortal(doc, rs.page)
+    ctx.onPopOutPortal(doc, doc.portals[rs.activePortalIdx]?.page ?? rs.page)
   );
+  container.querySelector('#pr-jump-portal')?.addEventListener('click', () => {
+    const page = doc.portals[rs.activePortalIdx]?.page;
+    if (!page || !rv.loadedPdfProxy || page > rv.loadedPdfProxy.numPages) {
+      ctx.onToast('The pinned page is unavailable. Check that this PDF has loaded.');
+      return;
+    }
+    scrollReaderToPage(rv, page);
+  });
   container.querySelectorAll<HTMLButtonElement>('[data-portal-idx]').forEach((b) =>
     b.addEventListener('click', () => {
       rs.activePortalIdx = Number(b.dataset.portalIdx) || 0;

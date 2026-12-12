@@ -1,7 +1,9 @@
 // Classic Qiqqa Reader tab: wires the PDF/EPUB reader to annotations, flashcards, read-aloud and pop-outs.
 
 import { escapeHtml, getSelectedDoc, setToast, state } from './app_state';
-import { invokeDesktopOrThrow, invokeDesktopReporting, isTauriRuntime } from './bridge';
+import { desktopStep, invokeDesktopOrThrow, invokeDesktopReporting, isTauriRuntime } from './bridge';
+import { pinBrowserPortal } from './browser_library';
+import { newId } from './new_id';
 import { recordResearchActivityPulse } from './home_library_reader_pro';
 import { shell } from './app_shell';
 import { openResearchStudio } from './main_research';
@@ -63,14 +65,51 @@ export function renderQiqqaReaderTab(container: HTMLElement, tab: DockTab) {
       shell.renderWorkspace();
     },
     onMutateDoc: (d, addTags) => void shell.persistDocMutation(d, addTags),
-    onSaveHighlight: (d, quote, colorHex, loc, rects) => {
+    onPinPortal: async (sourcePage, page, label, caption) => {
+      const pdfId = activePdfId(displayed);
+      const revision = pdfRevision(libraryId, displayed);
+      const current = () => state.activeLibraryId === libraryId && state.docs.includes(doc)
+        && revision === pdfRevision(libraryId, doc);
+      if (!revision || !pdfId || !current()) {
+        setToast('Reopen the saved PDF before pinning a portal.');
+        return false;
+      }
+      const prior = doc.portals.findIndex((p) => p.pdfId === pdfId && p.label === label && p.page === page);
+      if (prior !== -1) {
+        rs.activePortalIdx = prior;
+        setToast(`${label} is already pinned on page ${page}.`);
+        return false;
+      }
+      const target = { label, caption, sourcePage, page, target: `Page ${page}`, pdfId };
+      if (isTauriRuntime()) {
+        const step = await desktopStep<{ id: string; library_id: string }>('pin_document_portal', {
+          libraryId, docId: displayed.id, sourcePage, targetPage: page, label, caption, expectedBlake3: displayed.content_blake3,
+        }, 'pin the portal', setToast);
+        if (!step.ok) return false;
+        if (!step.value?.id || step.value.library_id !== libraryId || !current()) {
+          setToast('Could not confirm the portal on this PDF. Reopen the paper to check its saved portals.');
+          return false;
+        }
+        doc.portals = [...doc.portals.filter((p) => p.id !== step.value.id), { ...target, id: step.value.id }];
+      } else {
+        const result = await pinBrowserPortal(doc, revision, { ...target, id: newId('portal') });
+        if (!result.saved) {
+          setToast(`Could not pin the portal. ${result.reason}`);
+          return false;
+        }
+      }
+      rs.activePortalIdx = doc.portals.length - 1;
+      return true;
+    },
+    onSaveHighlight: (d, quote, colorHex, loc, rects, otherPages) => {
       const current = state.docs.find((row) => row.id === d.id);
       if (!current || libraryId !== state.activeLibraryId || current.content_blake3 !== displayed.content_blake3 ||
           pdfRevision(libraryId, current) !== pdfRevision(libraryId, displayed)) {
         setToast('The file changed. Reopen the paper before highlighting.');
         return;
       }
-      shell.saveHighlightAndNote(displayed, quote, colorHex, loc, rects);
+      void shell.saveHighlightAndNote(displayed, quote, colorHex, loc, rects, otherPages).catch((error) =>
+        setToast(`Could not save the highlight. ${String(error)}`));
     },
     onCreateFlashcard: (d, front, back) => void shell.createFlashcardFromExcerpt(d, front, back),
     onResearchStudio: (d, selection) => openResearchStudio(selection ? 'evidence' : 'papers', {

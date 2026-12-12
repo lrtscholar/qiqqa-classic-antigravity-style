@@ -5,7 +5,7 @@
 // the paper's portal list.
 import type * as pdfjsLib from 'pdfjs-dist';
 import { html, setHtml } from './html_util';
-import { newId } from './new_id';
+import { activePdfId } from './pdf_file_details';
 import { copyReaderText, makeReaderClip } from './reader_copy';
 import {
   buildReferenceList,
@@ -184,6 +184,7 @@ async function showPortal(rv: ReaderSession, pdfDoc: pdfjsLib.PDFDocumentProxy, 
   const { ctx, doc, isEpub } = rv;
   const displayed = { ...doc };
   const idx = await getDocIndex(pdfDoc);
+  if (!hit.span.isConnected || activePdfId(doc) !== rv.source.pdfId) return;
   closePortalPopup();
   const pop = document.createElement('div');
   pop.id = 'reader-portal-pop';
@@ -263,13 +264,20 @@ async function showPortal(rv: ReaderSession, pdfDoc: pdfjsLib.PDFDocumentProxy, 
         closePortalPopup();
         jumpToPageRegion(rv, target.page, target.top, target.height);
       });
-      pop.querySelector('[data-rp-pin]')?.addEventListener('click', () => {
-        doc.portals = doc.portals ?? [];
-        if (!doc.portals.some((p) => p.label === `${kindName} ${t.id}`)) {
-          doc.portals.push({ id: newId('portal'), label: `${kindName} ${t.id}`, target: `Page ${target.page}`, page: target.page, caption: target.text });
-          ctx.onMutateDoc(doc);
+      const pin = pop.querySelector<HTMLButtonElement>('[data-rp-pin]')!;
+      pin.addEventListener('click', async () => {
+        const label = `${kindName} ${t.id}`;
+        pin.disabled = true;
+        try {
+          if (!await ctx.onPinPortal(hit.page, target.page, label, target.text)) return;
+          closePortalPopup();
+          ctx.onToast(`Pinned ${label} to this paper’s portals`);
+          ctx.onRerender();
+        } catch (error) {
+          ctx.onToast(`Could not pin ${label}. ${String(error)}`);
+        } finally {
+          pin.disabled = false;
         }
-        ctx.onToast(`Pinned ${kindName} ${t.id} to this paper's portals`);
       });
       const [y0, y1] = previewWindow(t.kind, target.top, target.height, idx.pages.find((p) => p.page === target.page)?.lines);
       void renderRegionPreview(pdfDoc, target.page, y0, y1, 430).then((cv) => {
