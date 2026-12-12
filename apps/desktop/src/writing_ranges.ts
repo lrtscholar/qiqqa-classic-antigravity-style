@@ -34,6 +34,8 @@ export interface GeneratedReference extends TextRange {
   keepLabel?: boolean;
   /** Part of a generated label or its separator was edited by hand. */
   damaged?: boolean;
+  /** The marker survived a broader edit, but the display text may have moved. */
+  checkExtent?: boolean;
 }
 export interface WordCluster {
   narrative: boolean;
@@ -397,10 +399,13 @@ function* wordSpellings(body: string): Generator<WordSpelling> {
 
 /** A grouped citation is a presentation choice. Its unchanged tokens own
  * the source IDs even while punctuation or quoting disables the group. */
-export function wordMarkerTokens(ref: Pick<GeneratedReference, 'start' | 'text' | 'keys' | 'docIds' | 'source'>): GeneratedReference[] {
+export function wordMarkerTokens(ref: Pick<GeneratedReference, 'start' | 'text' | 'keys' | 'docIds' | 'source' | 'damaged'>): GeneratedReference[] {
   const suffix = ref.keys.map((key) => '[@' + key + ']').join(' ');
   const offset = ref.text.endsWith(' ' + suffix) ? ref.text.length - suffix.length : 0;
-  const matches = [...wordSpellings(ref.text.slice(offset))];
+  const all = [...wordSpellings(ref.text.slice(offset))];
+  // Even if the closing bracket was removed, an @name in the display
+  // prefix cannot displace the saved key at the end of a damaged label.
+  const matches = ref.damaged ? all.slice(-ref.keys.length) : all;
   if (matches.length !== ref.keys.length || !matches.every((m, i) => m.key === ref.keys[i])) return [];
   return matches.map((m, i) => ({
     start: ref.start + offset + m.start, text: m.text, markerOnly: true, keys: [ref.keys[i]],
@@ -473,6 +478,72 @@ function damagedLabel(ref: GeneratedReference, after: string, edits: Replacement
   if (start < end) return { ...ref, start, text: after.slice(start, end), damaged: true };
 }
 
+/** A replacement spanning an entire label can retain one or more markers.
+ * Suggest a review range from their new positions. This is never permission
+ * to substitute the label. The author checks the exact text before repair. */
+function reviewExtent(after: string, original: GeneratedReference, tokens: GeneratedReference[]) {
+  const first = tokens[0], last = tokens.at(-1)!;
+  let start = first.start, end = last.start + last.text.length;
+  const left = /(?:\[|\{)[ \t]*$/.exec(after.slice(Math.max(0, start - 128), start));
+  const right = /^[ \t]*(?:\]|\})/.exec(after.slice(end, end + 128));
+  if (left && right && (left[0][0] === '[') === right[0].endsWith(']')) {
+    start -= left[0].length;
+    end += right[0].length;
+  }
+  const keys = tokens.map((token) => token.keys[0]);
+  const markers = original.keys.map((key) => '[@' + key + ']').join(' ');
+  const old = original.text.endsWith(' ' + markers) ? original.text.slice(0, -markers.length - 1) : '';
+  let checkExtent = true;
+  if (old) {
+    let at = start;
+    while (at && (after[at - 1] === ' ' || after[at - 1] === '\t')) --at;
+    const before = after.slice(0, at);
+    if (before.endsWith(old)) {
+      start = before.length - old.length;
+      checkExtent = false;
+    } else {
+      // Only vary a known numeric locator. A similar-looking parenthesis,
+      // statistic or bracketed number could be unrelated author prose.
+      const item = original.cluster?.items?.[0];
+      if (item && keys.length === 1 && /^\d+(?:[–-]\d+)?$/.test(item.locatorValue)) {
+        const type = item.locatorType === 'page' && old.startsWith('(') ? 'p.' : item.locatorType;
+        const locator = ', ' + type + ' ' + item.locatorValue;
+        const pos = old.indexOf(locator);
+        const tail = old.slice(pos + locator.length);
+        const stop = before.length - tail.length;
+        const digits = /\d+(?:[–-]\d+)?$/.exec(before.slice(Math.max(0, stop - 48), stop));
+        const head = old.slice(0, pos + locator.length - item.locatorValue.length);
+        if (pos >= 0 && old.lastIndexOf(locator) === pos && digits && before.endsWith(head + digits[0] + tail)) {
+          start = stop - digits[0].length - head.length;
+          checkExtent = false;
+        }
+      }
+    }
+  }
+  return { ...original, start, text: after.slice(start, end), keys, docIds: tokens.map((t) => t.docIds?.[0] ?? ''),
+    damaged: true, checkExtent };
+}
+
+/** Splitting a cluster cannot transfer one paper's locator to another. */
+function individualReference(ref: GeneratedReference, token: GeneratedReference) {
+  const matches = ref.keys.flatMap((key, index) => key.toLowerCase() === token.keys[0].toLowerCase() &&
+    ref.docIds?.[index] === token.docIds?.[0] ? [index] : []);
+  const item = matches.length === 1 ? ref.cluster?.items[matches[0]] : undefined;
+  return { ...token, markerOnly: false, damaged: true,
+    ...(item && { cluster: { narrative: !!ref.cluster?.narrative, items: [item] } }) };
+}
+
+function displacedLabel(ref: GeneratedReference, after: string, survivors: GeneratedReference[]) {
+  const contiguous = survivors.length === ref.keys.length && survivors.every((token, i) => {
+    if (!i) return true;
+    const prior = survivors[i - 1];
+    const end = prior.start + prior.text.length;
+    return end < token.start && /^[ \t,;\[\]]+$/.test(after.slice(end, token.start));
+  });
+  if (contiguous) return [reviewExtent(after, ref, survivors)];
+  return survivors.map((token) => reviewExtent(after, individualReference(ref, token), [token]));
+}
+
 function renamedWordKeys(ref: GeneratedReference, edits: Replacement[], renames: readonly WordRename[]) {
   // A batch can change @X in one sentence while leaving a quoted @X in the
   // same block alone. Only a replacement of this exact key changes its pin.
@@ -496,6 +567,7 @@ export function setWordText(
 ) {
   const prior = block.text;
   const transfer = transferAt(event, prior, next);
+  const selectedRange = event?.target && selections.get(event.target);
   if (event) {
     const selected = inputReplacement(prior, next, event, block.captured);
     if (selected) edits = [selected];
@@ -517,6 +589,7 @@ export function setWordText(
     const moved: GeneratedReference[] = [];
     let retained: Map<number, WordSpelling> | undefined;
     const uncertain = new Set<string>();
+    const ambiguousLabels = new Map<string, GeneratedReference[]>();
     const recover = (start: number, token?: string) => {
       if (transfer) return;
       const match = (retained ??= survivingWordTokens(prior, next)).get(start);
@@ -553,6 +626,27 @@ export function setWordText(
             continue;
           }
           const damaged = damagedLabel(ref, next, edits);
+          const across = edits.some((e) => e.start < end && e.end > ref.start &&
+            (e.start <= ref.start || e.end >= end));
+          if (across && !transfer) {
+            const survivors = moveWordTokens(ref, next, edits, (start, key) => {
+              const token = recover(start, key);
+              if (!token) {
+                const name = key.toLowerCase();
+                const options = ambiguousLabels.get(name) ?? [];
+                options.push(ref);
+                ambiguousLabels.set(name, options);
+              }
+              return token;
+            });
+            if (survivors.length) {
+              moved.push(...displacedLabel(ref, next, survivors));
+              continue;
+            }
+            // A shared final bracket in unrelated replacement prose is
+            // not a fragment of the old citation when it was all selected.
+            if (selectedRange?.prior === prior && selectedRange.start <= ref.start && selectedRange.end >= end) continue;
+          }
           if (damaged) moved.push(damaged);
         }
         continue;
@@ -564,19 +658,28 @@ export function setWordText(
     // A bulk replacement can repeat a previously owned spelling a different
     // number of times. Never choose a new paper for an ambiguous occurrence.
     if (uncertain.size) {
-      const occupied = new Set(moved.flatMap((ref) => wordMarkerTokens(ref).map((token) => token.start)));
       let shift = 0;
-      for (const edit of edits) {
-        for (const m of wordSpellings(edit.replacement)) {
-          const start = edit.start + shift + m.start;
-          if (uncertain.has(m.key.toLowerCase()) && !occupied.has(start)) {
-            moved.push({ start, text: m.text, keys: [m.key], docIds: [], markerOnly: true });
-          }
-        }
+      const changes = edits.map((edit) => {
+        const start = edit.start + shift;
         shift += edit.replacement.length - (edit.end - edit.start);
+        return { start, end: start + edit.replacement.length };
+      });
+      // Scan the whole token, even if the minimal edit ended inside its key.
+      for (const { start, key, text } of wordSpellings(next)) {
+        const name = key.toLowerCase(), end = start + text.length;
+        if (!uncertain.has(name) || overlaps(moved, start, end) ||
+            !changes.some((change) => change.start < end && change.end > start)) continue;
+        const labels = ambiguousLabels.get(name);
+        const token: GeneratedReference = { start, text, keys: [key], docIds: [], markerOnly: true };
+        if (!labels) { moved.push(token); continue; }
+        const ids = new Set(labels.flatMap((label) => label.keys.flatMap((k, i) =>
+          k.toLowerCase() === name ? [label.docIds?.[i] ?? ''] : [])));
+        if (ids.size === 1) token.docIds = [...ids];
+        const original = labels.length === 1 ? individualReference(labels[0], token) : { ...token, markerOnly: false };
+        moved.push(reviewExtent(next, original, [token]));
       }
     }
-    block.formatted = moved;
+    block.formatted = moved.sort((a, b) => a.start - b.start);
   }
   if (transfer?.formatted?.length) {
     const { start, replacement } = transfer.edit;

@@ -69,6 +69,89 @@ async function rename(page: Page, reuse = false) {
   }
 }
 
+async function locatedInCite(page: Page) {
+  await start(page);
+  await runPaletteAction(page, 'Open Built-In Word');
+  await field(page).fill('Before.');
+  await expect.poll(async () => (await draft(page)).blocks[0].text).toBe('Before.');
+  await runPaletteAction(page, 'Open Qiqqa InCite Citation Manager');
+  await clickToolbarButton(page, '#inc-style-menu');
+  await page.getByText('IEEE Transactions ([1] Numeric)', { exact: true }).last().click();
+  await page.locator('[data-inc-edit-cluster="doc-fsrs"]').first().click();
+  await page.locator('#clus-loc-val').fill('7');
+  await page.locator('#clus-apply-btn').click();
+  await expect.poll(async () => (await draft(page)).blocks[0].text).toContain(marker);
+  await runPaletteAction(page, 'Open Built-In Word');
+  await expect(field(page)).toHaveValue('Before. [1, page 7] ' + marker);
+}
+
+test('a revised paragraph cannot trade a saved InCite source for the new owner of its old key', async ({ page, pageErrors }) => {
+  await locatedInCite(page);
+  const wrapped = '“' + await field(page).inputValue() + '”';
+  await field(page).fill(wrapped);
+  await expect.poll(async () => (await draft(page)).blocks[0].text).toBe(wrapped);
+  await rename(page, true);
+  await runPaletteAction(page, 'Open Built-In Word');
+  await expect(field(page)).toHaveValue(wrapped);
+  await field(page).press('Control+Home');
+  await field(page).press('Delete');
+  await expect(page.locator('[data-ww-warnings]')).toContainText('1 to check');
+  const revised = 'Revised. [1, page 8] ' + marker + ' next.';
+  await field(page).press('Control+a');
+  await page.keyboard.insertText(revised);
+  await expect.poll(async () => (await draft(page)).blocks[0].text).toBe(revised);
+  expect((await draft(page)).blocks[0].formatted).toMatchObject([{
+    damaged: true, docIds: ['doc-fsrs'], text: '[1, page 8] ' + marker,
+  }]);
+  await field(page).press('Control+z');
+  await expect(field(page)).toHaveValue(wrapped.slice(1));
+  await field(page).press('Control+y');
+  await expect.poll(async () => (await draft(page)).blocks[0].text).toBe(revised);
+  await expect(field(page)).toHaveValue(revised);
+  await page.locator('[data-wact=toggle-num]').first().check();
+  await page.locator('[data-wact=save-docx]').first().click();
+  await expect(page.locator('#status-toast')).toContainText('A citation label was edited');
+  await page.locator('[data-ww-warnings]').click();
+  await page.locator('[data-ww-review]').first().click();
+  await expect(page.locator('#ww-review')).toContainText('Stochastic Shortest Path');
+  await expect(page.locator('#ww-review')).toContainText('Machine Learning Framework');
+  await expect(page.locator('[data-ww-locator]')).toHaveValue('7');
+  await page.locator('[data-ww-locator]').fill('8');
+  await page.locator('[data-ww-choice=original]').click();
+  await expect(field(page)).toHaveValue('Revised. [1, page 8] [@Changed2025] next.');
+  const output = await download(page);
+  expect(output).toContain('Revised. [1, page 8] next.');
+  expect(output).toContain('Stochastic Shortest Path');
+  expect(output).not.toMatch(/Machine Learning Framework|van de Schoot|\[@|\[1, page 8\] \[1\]/i);
+  expect(pageErrors).toEqual([]);
+});
+
+test('review of a displaced label only replaces the explicitly confirmed text', async ({ page, pageErrors }) => {
+  await locatedInCite(page);
+  const text = 'Outcome (n=42) (edited) ' + marker + ' next.';
+  await field(page).fill(text);
+  await expect.poll(async () => (await draft(page)).blocks[0].text).toBe(text);
+  await page.reload();
+  await expect(page.locator('#sp-btn-research').first()).toBeAttached();
+  await runPaletteAction(page, 'Open Built-In Word');
+  await page.locator('[data-wact=toggle-num]').first().check();
+  await page.locator('[data-ww-warnings]').click();
+  await page.locator('[data-ww-review]').first().click();
+  const apply = page.locator('[data-ww-choice=original]');
+  await apply.click();
+  await expect(page.locator('#ww-review [role=status]')).toContainText('confirm');
+  const range = page.getByLabel('Citation text to replace');
+  await range.focus();
+  await range.evaluate((el, [a, b]) => (el as HTMLTextAreaElement).setSelectionRange(a, b),
+    [text.indexOf('(edited)'), text.indexOf(' next.')]);
+  await expect(page.locator('#ww-review blockquote')).toHaveText('(edited) ' + marker);
+  await page.locator('[data-ww-confirm]').check();
+  await apply.click();
+  await expect(field(page)).toHaveValue('Outcome (n=42) [1, page 7] ' + marker + ' next.');
+  expect(await download(page)).toContain('Outcome (n=42) [1, page 7] next.');
+  expect(pageErrors).toEqual([]);
+});
+
 test('a matched DOCX placeholder keeps the saved paper when an inspector edit reassigns its key', async ({ page, pageErrors }) => {
   await start(page);
   await runPaletteAction(page, 'Open Built-In Word');
@@ -97,7 +180,7 @@ test('a matched DOCX placeholder keeps the saved paper when an inspector edit re
   await expect(field(page)).toHaveValue('Compare [@Changed2025].');
   const output = await download(page);
   expect(output).toContain('Stochastic Shortest Path');
-  expect(output).not.toMatch(/ASReview/i);
+  expect(output).not.toMatch(/Machine Learning Framework|van de Schoot/i);
   expect(pageErrors).toEqual([]);
 });
 

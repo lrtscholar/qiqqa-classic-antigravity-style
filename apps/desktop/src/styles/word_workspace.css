@@ -255,6 +255,7 @@
 .ww-review fieldset { border: 1px solid var(--rs-line); padding: 10px; min-width: 0; border-radius: 8px; }
 .ww-review legend { padding-inline: 6px; font-weight: 600; }
 .ww-review blockquote { margin: 0; padding: 10px; background: var(--rs-paper); white-space: pre-wrap; }
+.ww-review [data-ww-range] { display: block; width: 100%; margin-top: 6px; resize: vertical; }
 .ww-review-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr)); gap: 10px; margin-block: 10px; }
 .ww-review-row label { display: grid; min-width: 0; gap: 4px; }
 .ww-review-row input, .ww-review-row select { min-width: 0; width: 100%; min-height: 32px; }

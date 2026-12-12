@@ -18,6 +18,7 @@ export interface WordSite extends TextRange {
   docIds?: string[];
   owners?: (string | undefined)[];
   damaged?: boolean;
+  checkExtent?: boolean;
   keepLabel?: string;
   cluster?: WordCluster;
 }
@@ -110,7 +111,8 @@ function candidates(block: WordBlockDto, placeholders: boolean, context = wordCo
         ref.keys.some((name) => typeof name !== 'string' || !WRITER_KEY.test(name))) continue;
     if (ref.damaged) {
       generated.push({ start: ref.start, text: ref.text, keys: ref.keys, docIds: ref.docIds,
-        cluster: ref.cluster, damaged: true, kind: 'generated', ...(ref.source && { source: ref.source }) });
+        cluster: ref.cluster, damaged: true, checkExtent: ref.checkExtent, kind: 'generated',
+        ...(ref.source && { source: ref.source }) });
       frozen.push(ref);
       continue;
     }

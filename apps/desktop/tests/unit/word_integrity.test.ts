@@ -37,6 +37,119 @@ const reassigned = [{ ...first, citekey: 'Changed2025' }, second,
 const page = { locatorType: 'page', locatorValue: '7', prefix: '', suffix: '', suppressAuthor: false };
 const cluster = (prefix: string, suffix = '') => ({ narrative: false, items: [{ ...page, prefix, suffix }] });
 
+function generated() {
+  const doc = model('Before. ' + marker);
+  pinWordReferences(doc, docs);
+  return reviewedWord(doc, wordCitationPlan(doc, docs).spans[0], docs, 'original', true, cluster(''))!;
+}
+
+test('a whole paragraph edit preserves the old identity and demands review of its altered locator', async () => {
+  for (const revised of ['Revised. [1, page 8] ' + marker + ' next.', 'Revised. [1, page 8] ' + marker,
+    '📝 Revised. [1, page 8]' + marker + ' next.', 'Before. [1, page 8] ' + marker + ' next.']) {
+    const doc = generated();
+    const block = doc.blocks[0];
+    assert.ok(block.kind === 'paragraph');
+    setWordText(block, '“' + block.text + '”');
+    assert.equal(renameWordBatch(doc, rename), 0);
+    setWordText(block, block.text.slice(1));
+    assert.deepEqual(wordCitationPlan(doc, reassigned).issues, [key]);
+    setWordText(block, revised);
+    pinWordReferences(doc, reassigned);
+    assert.deepEqual(block.formatted?.map((r) => r.docIds), [[first.id]]);
+    for (const library of [docs, reassigned]) {
+      const plan = wordCitationPlan(doc, library);
+      assert.equal(plan.spans.length, 0);
+      assert.equal(plan.unresolved.length, 1);
+      assert.equal(plan.unresolved[0].damaged, true);
+      assert.equal(plan.unresolved[0].cluster?.items[0].locatorValue, '7');
+      assert.throws(() => buildQuickWordFile(doc, plan, true));
+    }
+    const site = wordCitationPlan(doc, reassigned).unresolved[0];
+    const fixed = reviewedWord(doc, site, reassigned, 'original', true, { narrative: false, items: [{ ...page, locatorValue: '8' }] })!;
+    assert.ok(fixed, JSON.stringify(site));
+    const output = await xml(buildQuickWordFile(fixed, wordCitationPlan(fixed, reassigned), true));
+    assert.ok(output.includes(revised.replace(/\s*\[@ye2022stochastic\]/, '')));
+    assert.ok(output.includes('Stochastic Shortest Path'));
+    assert.ok(!output.includes('Machine Learning Framework') && !output.includes('[1, page 8] [1]'));
+    assert.equal(block.text, revised);
+  }
+});
+
+test('a shared prefix or suffix of the paragraph does not admit new prose into a damaged citation', () => {
+  for (const [left, right] of [['Before. Extra ', ''], ['Before. ', ' next.'], ['Before. New ', ' next.']]) {
+    const doc = generated();
+    const block = doc.blocks[0];
+    assert.ok(block.kind === 'paragraph');
+    const changed = '[1, page 8] ' + marker;
+    setWordText(block, left + changed + right);
+    pinWordReferences(doc, reassigned);
+    const issue = wordCitationPlan(doc, reassigned).unresolved[0];
+    assert.equal(issue.text, changed);
+    const fixed = reviewedWord(doc, issue, reassigned, 'original', true, cluster(''))!;
+    assert.equal((fixed.blocks[0] as { text: string }).text, left + '[1, page 7] [@Changed2025]' + right);
+  }
+});
+
+test('editing a damaged label again cannot lose the original source behind a prefix containing @', () => {
+  const plain = model('Before. ' + marker);
+  pinWordReferences(plain, docs);
+  const doc = reviewedWord(plain, wordCitationPlan(plain, docs).spans[0], docs, 'original', true, cluster('see @editor'))!;
+  const block = doc.blocks[0];
+  assert.ok(block.kind === 'paragraph');
+  setWordText(block, block.text.slice(0, -1));
+  setWordText(block, 'Revised. [1, page 8] ' + marker + ' next.');
+  pinWordReferences(doc, reassigned);
+  assert.deepEqual(wordCitationPlan(doc, reassigned).unresolved[0]?.docIds, [first.id]);
+  assert.deepEqual(wordCitationPlan(doc, reassigned).cited, []);
+});
+
+test('uncertain label boundaries require a specific selection and cannot consume a neighboring citation', () => {
+  const doc = generated();
+  const block = doc.blocks[0];
+  assert.ok(block.kind === 'paragraph');
+  const changed = 'New ' + other + ' prose (edited by hand) ' + marker + ' ending.';
+  setWordText(block, changed);
+  pinWordReferences(doc, reassigned);
+  const plan = wordCitationPlan(doc, reassigned);
+  const issue = plan.unresolved[0];
+  assert.ok(issue.checkExtent);
+  assert.deepEqual(plan.cited, [second]);
+  assert.deepEqual(issue.docIds, [first.id]);
+  const end = issue.start + issue.text.length;
+  assert.equal(reviewedWord(doc, issue, reassigned, 'original', true, cluster('')), undefined);
+  assert.equal(reviewedWord(doc, issue, reassigned, 'original', true, cluster(''), { start: 0, end }), undefined);
+  const fixed = reviewedWord(doc, issue, reassigned, 'original', true, cluster(''), { start: changed.indexOf('('), end })!;
+  assert.equal((fixed.blocks[0] as { text: string }).text, 'New ' + other + ' prose [2, page 7] [@Changed2025] ending.');
+  const literal = reviewedWord(doc, issue, reassigned, 'literal', true)!;
+  assert.equal((literal.blocks[0] as { text: string }).text, changed);
+  assert.deepEqual(wordCitationPlan(literal, reassigned).cited, [second]);
+});
+
+test('bulk duplication, splitting and regrouping cannot assign a surviving generated marker to another paper', () => {
+  for (const text of ['After. ' + marker + ' and ' + marker + '.', 'After. {' + key + '}.', 'After. @' + key + '.']) {
+    const doc = generated();
+    const block = doc.blocks[0];
+    assert.ok(block.kind === 'paragraph');
+    setWordText(block, text);
+    pinWordReferences(doc, reassigned);
+    const plan = wordCitationPlan(doc, reassigned, true);
+    assert.equal(plan.spans.length, 0);
+    assert.ok(plan.unresolved.every((s) => s.damaged && s.docIds?.[0] === first.id));
+    assert.equal(plan.unresolved.length, text.split(key).length - 1);
+  }
+  const doc = model('Before. [@' + key + '; @' + second.citekey + ']');
+  pinWordReferences(doc, docs);
+  const pair = reviewedWord(doc, wordCitationPlan(doc, docs).spans[0], docs, 'original', true,
+    { narrative: false, items: [page, { ...page, locatorValue: '13' }] })!;
+  const block = pair.blocks[0];
+  assert.ok(block.kind === 'paragraph');
+  setWordText(block, 'After. ' + other + ' and ' + marker + ' separately.');
+  pinWordReferences(pair, reassigned);
+  const plan = wordCitationPlan(pair, reassigned);
+  assert.equal(plan.spans.length, 0);
+  assert.deepEqual(plan.unresolved.map((r) => [r.docIds?.[0], r.cluster?.items[0].locatorValue]), [[second.id, '13'], [first.id, '7']]);
+});
+
 test('matched standalone placeholders acquire an immutable identity before Reformat, even through a bulk edit', () => {
   for (const spelling of ['{' + key + '}', '{@' + key + '}']) {
     for (const append of [true, false]) {

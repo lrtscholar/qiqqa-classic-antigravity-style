@@ -27,15 +27,25 @@ function owners(site: ReviewSite, docs: DocRecord[]) {
  * the author's text and all other citation origins intact. */
 export function reviewedWord(
   model: WordDocumentModelDto, site: ReviewSite, docs: DocRecord[], choice: Choice, numeric: boolean, cluster?: WordCluster,
+  selection?: { start: number; end: number },
 ) {
   const draft = structuredClone(model);
   const block = draft.blocks[site.block];
-  const { start, text } = site;
-  const end = start + text.length;
+  let start = site.start, end = start + site.text.length;
   if (!block || block.kind === 'table' || block.kind === 'quote' || block.generatedList ||
-      start < 0 || !text || !block.text.startsWith(text, start)) return;
+      start < 0 || !site.text || !block.text.startsWith(site.text, start)) return;
   const captured = verifiedCaptures(block.text, block.captured);
   const existing = block.formatted ?? [];
+  if (choice !== 'literal' && site.checkExtent) {
+    if (!selection || !Number.isSafeInteger(selection.start) || !Number.isSafeInteger(selection.end) ||
+        selection.start < 0 || selection.start > start || selection.end < end || selection.end > block.text.length) return;
+    const plan = wordCitationPlan(draft, docs, true);
+    const others = [...plan.unresolved, ...plan.spans].filter((s) => s.block === site.block && (s.start !== start || s.text !== site.text));
+    if (overlaps(others, selection.start, selection.end) || existing.some((r) => !overlaps([r], start, end) &&
+        overlaps([r], selection.start, selection.end))) return;
+    start = selection.start;
+    end = selection.end;
+  }
   const active = existing.filter((r) => overlaps([r], start, end));
   if (active.some((r) => r.start < start || r.start + r.text.length > end)) return;
   block.formatted = existing.filter((r) => !active.includes(r));
@@ -111,6 +121,10 @@ export function reviewWordCitation(
         <p>Block ${site.block + 1} · Current text</p>
         <blockquote>${site.text}</blockquote>
         ${site.damaged && html`<p role="alert">The label was edited by hand. Check the saved details below before replacing the text shown above.</p>`}
+        ${site.checkExtent && editable && html`<label>We could not identify the full label. Select the marker and any old display text to replace.
+          <textarea data-ww-range readonly rows="4" aria-label="Citation text to replace"></textarea>
+        </label>
+        <label><input type="checkbox" data-ww-confirm> Replace exactly the selection shown above</label>`}
         ${site.keepLabel && !site.cluster && html`<p role="alert">This custom label has no saved locator fields. Enter its details below or keep the text literal.</p>`}
         ${conflict && html`<p role="alert">A key changed or belongs to another paper. Check each title before choosing a source.</p>`}
         ${rows.map((row, i) => {
@@ -139,6 +153,21 @@ export function reviewWordCitation(
         </div>`);
       body.querySelector('[data-ww-cancel]')!.addEventListener('click', modal.close);
       const status = body.querySelector('[role=status]')!;
+      const range = body.querySelector<HTMLTextAreaElement>('[data-ww-range]');
+      const confirm = body.querySelector<HTMLInputElement>('[data-ww-confirm]');
+      const block = model.blocks[site.block];
+      let selection = { start: site.start, end: site.start + site.text.length };
+      if (range && confirm && block.kind !== 'table') {
+        range.value = block.text;
+        range.setSelectionRange(selection.start, selection.end);
+        range.addEventListener('select', () => {
+          // Chrome also dispatches select on blur of an unchanged range.
+          if (range.selectionStart === selection.start && range.selectionEnd === selection.end) return;
+          selection = { start: range.selectionStart, end: range.selectionEnd };
+          confirm.checked = false;
+          body.querySelector('blockquote')!.textContent = range.value.slice(selection.start, selection.end);
+        });
+      }
       body.querySelectorAll<HTMLButtonElement>('[data-ww-choice]').forEach((button) => {
         button.addEventListener('click', () => {
           if (!current() || signature !== JSON.stringify(owners(site, docs).map((r) => [r.original?.id, r.original?.citekey, r.current?.id]))) {
@@ -164,7 +193,12 @@ export function reviewWordCitation(
               cluster = { narrative, items };
             }
           }
-          const next = reviewedWord(model, site, docs, choice, numeric, cluster);
+          if (range && choice !== 'literal' && (!confirm?.checked || block.kind === 'table' || range.value !== block.text ||
+              range.selectionStart !== selection.start || range.selectionEnd !== selection.end)) {
+            status.textContent = 'Select the complete citation and confirm which text to replace.';
+            return;
+          }
+          const next = reviewedWord(model, site, docs, choice, numeric, cluster, range ? selection : undefined);
           if (!next) {
             status.textContent = 'Check the source and surrounding text, or keep this passage literal.';
             return;
