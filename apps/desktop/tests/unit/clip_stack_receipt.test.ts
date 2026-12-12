@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 import {
-  addClip, createClipStackState, formatClips, PASTE_FORMATS, queueCurrent, removeClips, startQueue, stepQueue,
+  addClip, createClipStackState, formatClips, MAX_CLIPS, PASTE_FORMATS, queueCurrent, removeClips, startQueue, stepQueue,
   updateClip, type ClipStackState,
 } from '../../src/clip_stack_core';
 import { prepareQueue, reservedQueueCopy, StackOutputs, stackOutput } from '../../src/clip_stack_output';
@@ -52,7 +52,7 @@ function library(sameText = false) {
     removeItem: (k: string) => { if (fault.writes !== 'remove') data.delete(k); },
   };
   const receipts = () => [...data].filter(([k]) => k.startsWith(OUTPUT_PREFIX));
-  return { initial: reloadClipStack(), fault, receipts };
+  return { initial: reloadClipStack(), fault, receipts, data };
 }
 
 function queued(s: ClipStackState) {
@@ -188,6 +188,35 @@ test('removing the tail leaves a retryable first clip and never revives old proo
   assert.equal(await confirmQueueCopy(revised), true);
   assert.equal(await advanceQueueCopy(output), undefined);
   assert.equal((await advanceQueueCopy(revised))!.queue, null);
+});
+
+test('evicting an earlier clip at capacity preserves the reviewed queue position for a fresh Retry', async () => {
+  const { initial, data } = library();
+  const full = { ...initial, dedupe: false, clips: [
+    ...initial.clips,
+    ...Array.from({ length: MAX_CLIPS - 2 }, (_, index) => ({
+      ...initial.clips[0], id: 'extra-' + index, createdAt: 2 + index,
+    })),
+  ] };
+  const prior = prepareQueue(stepQueue(startQueue(full, ['foreign', 'local'])));
+  prior.queue!.receipt!.confirmed = true;
+  data.set(CLIP_STACK_KEY, JSON.stringify(prior));
+  const copied = queued(prior);
+  assert.equal(reserveOutput(copied)!.confirm(), true);
+  const next = addClip(prior, { text: 'New evidence' }, MAX_CLIPS + 2, 'last');
+  assert.equal(next.evicted, 1);
+  assert.deepEqual(next.state.queue?.ids, ['local']);
+  assert.equal(next.state.queue?.index, 0);
+  assert.equal(await commitClipStack(next.state, undefined, prior), true);
+  const saved = reloadClipStack();
+  assert.equal(saved.queue!.receipt!.confirmed, false);
+  assert.equal(new StackOutputs().match(copied.text, saved)?.queue, null);
+  const retry = (await saveReviewedQueue(saved, saved, true))!;
+  const revised = queued(retry);
+  assert.equal(revised.text, copied.text);
+  assert.equal(reserveOutput(revised)!.confirm(), true);
+  assert.equal(await confirmQueueCopy(revised), true);
+  assert.equal(reloadClipStack().queue!.receipt!.confirmed, true);
 });
 
 test('failed reservation, confirmation and retirement protect every possible current value until a successful replacement', () => {
