@@ -53,7 +53,7 @@
   backdrop-filter: none;
 }
 [data-ll-style="1"] :is(.qiqqa-modal-window, .qiqqa-modal-card, .q-appearance-drawer,
-    .q-floating-sidebar-win, .q-cmd-palette-win, .tb-more-panel, .aug-dropdown-menu) {
+    .q-floating-sidebar-win, .q-cmd-palette-win, .tb-more-panel, .aug-popup-menu) {
   background-color: var(--ll-slip);
   background-image: var(--ll-paper-grain);
   color: var(--ll-text);
