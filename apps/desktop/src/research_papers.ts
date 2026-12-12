@@ -22,6 +22,8 @@ export interface ResearchPapersOptions {
   paperIds: string[];
   /** An explicit jump resets remembered filters and reveals this paper. */
   initialDocId?: string;
+  /** A guide request to browse the library starts without a saved comparison or filter. */
+  choosePaper?: boolean;
   onOpen: (docId: string, page?: number) => void;
   /** False means saving failed, so membership and ranks must remain unchanged. */
   onTogglePaper: (docId: string, include: boolean) => Promise<boolean>;
@@ -143,7 +145,7 @@ export function mountResearchPapers(host: HTMLElement, options: ResearchPapersOp
   const entries = indexPapers(options.docs);
   const members = new Set(options.paperIds);
   const stages = [...new Set(options.docs.map((d) => d.reading_stage).filter(Boolean))].sort();
-  const remembered = lastView?.projectId === options.projectId && !options.initialDocId;
+  const remembered = lastView?.projectId === options.projectId && !options.initialDocId && !options.choosePaper;
   const view: PapersView = remembered && lastView
     ? structuredClone(lastView.state)
     : { filters: defaultFilters(), page: 0, section: 'overview', selected: options.initialDocId, sourcePage: 0 };

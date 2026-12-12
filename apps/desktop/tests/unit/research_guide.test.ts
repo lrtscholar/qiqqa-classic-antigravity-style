@@ -58,3 +58,15 @@ test('with no named claims the guide offers assignment before a claim map and ad
   p.evidence = [];
   assert.deepEqual(steps(), ['papers', 'record']);
 });
+
+test('completed checks leave one brief review per goal', () => {
+  const { p, docs } = project();
+  p.evidence = [entry('a', 'context', true), entry('b', 'supports', true)];
+  for (const [goal] of GOALS) {
+    const steps = projectSteps(reviewProject(p, docs), goal);
+    assert.equal(new Set(steps.map((step) => step.to)).size, steps.length, goal);
+    if (['write', 'decide', 'recall'].includes(goal)) {
+      assert.equal(steps.filter((step) => step.to === 'review').length, 1);
+    }
+  }
+});

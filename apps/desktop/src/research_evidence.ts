@@ -160,7 +160,7 @@ export function mountEvidence(host: HTMLElement, studio: Studio, initialId?: str
     ...Object.entries(STANCES).map(([key, label]): [string, string, number] =>
       [key, label, entries.filter((e) => e.stance === key).length]),
     ['unchecked', 'Needs checking', entries.filter((e) => !e.checked).length],
-    ...(counts.has('') ? [['unassigned', 'No claim', counts.get('')!.length] as [string, string, number]] : []),
+    ...(counts.has('') || guidedList?.filter === 'unassigned' ? [['unassigned', 'No claim', counts.get('')?.length ?? 0] as [string, string, number]] : []),
   ];
   if (!filters.some(([id]) => id === guidedList?.filter)) guidedList = undefined;
   let filter: string = guidedList?.filter ?? 'all';
@@ -242,7 +242,11 @@ export function mountEvidence(host: HTMLElement, studio: Studio, initialId?: str
         ${question && html`<button class="rs-link rs-question" data-prompt>${icon('sparkles', 15)} ${question}</button>`}
         <div class="rs-entries">${items.map((e) => evidenceCard(e, studio))}</div>
       </section>`;
-    }) : html`<p class="rs-muted">No evidence matches these filters.</p>`}
+    }) : html`<p class="rs-muted" role="status">${filter === 'unassigned' && !counts.has('')
+      ? 'Every entry now has a claim. Choose All evidence to review the full list.'
+      : filter === 'unchecked' && !entries.some((entry) => !entry.checked)
+        ? 'All entries are checked. Choose All evidence to review the full list.'
+        : 'No evidence matches these filters.'}</p>`}
     ${filtered.length > limit && html`<button class="rs-button" data-load>Show more evidence</button>`}`);
     const keys = [...groups.keys()];
     results.querySelectorAll<HTMLElement>('[data-group]').forEach((section, i) => {

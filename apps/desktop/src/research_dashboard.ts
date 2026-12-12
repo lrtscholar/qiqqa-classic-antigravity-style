@@ -6,7 +6,7 @@ import { icon, type IconName } from './icons';
 import { loadHomeHubState, setHomeTaskDone, TASK_ACTIVITY_RETRY, type ResearchTodoItem } from './qiqqa_start_hub_state';
 import { computeSmartReadingQueue } from './reading_queue';
 import { mountLibraryChart } from './research_charts';
-import { clipText, paperButton, plural, sampleTag, wirePaperButtons, type ResearchTool, type Studio } from './research_shared';
+import { canFollowStep, clipText, paperButton, plural, sampleTag, wirePaperButtons, type ResearchTool, type Studio } from './research_shared';
 import type { ResearchSection } from './research_project';
 import { countWords } from './submission_desk_core';
 
@@ -189,11 +189,12 @@ export function mountDashboard(host: HTMLElement, studio: Studio): void {
   host.querySelector('[data-capture-idea]')!.addEventListener('click', () => studio.idea());
   host.querySelectorAll<HTMLButtonElement>('[data-go]').forEach((button) =>
     button.addEventListener('click', () => {
+      if (!canFollowStep(studio, studio.project, '[data-next-step]')) return;
       const dest = button.dataset.go as ResearchSection;
       if (button.hasAttribute('data-next-step')) {
         if (dest === 'evidence') return studio.navigate(dest, undefined, 'unchecked');
         if (dest === 'papers' && !studio.options.docs.length) return studio.options.onTool('library');
-        if (dest === 'papers' && studio.paperDocs.length) return studio.navigate(dest, studio.paperDocs[0].id);
+        if (dest === 'papers') return studio.navigate(dest, studio.paperDocs[0]?.id, 'choose');
       }
       studio.navigate(dest);
     }));
