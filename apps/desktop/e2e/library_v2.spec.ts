@@ -77,6 +77,12 @@ test('table view: columns, density, header sort and accessible markup', async ({
   await expect(table.locator('th[data-lib-col="doi"]')).toBeVisible();
   await expect(table).toHaveClass(/q-density-compact/);
   await checkColumnAlignment(table);
+  const titles = table.locator('td.q-lib-td-title');
+  await titles.first().click();
+  await expect(table.locator('tr[aria-current="true"]')).toHaveAttribute('aria-rowindex', '2');
+  await page.locator('#lc-catalog-zone').press('ArrowDown');
+  await expect(table.locator('tr[aria-current="true"]')).toHaveAttribute('aria-rowindex', '3');
+  await expect(table.locator('tr.selected')).toHaveAttribute('aria-current', 'true');
   await table.locator('[data-lib-sort="year"]').click();
   const yearTh = page.locator('th[data-lib-col="year"]');
   const first = await yearTh.getAttribute('aria-sort');

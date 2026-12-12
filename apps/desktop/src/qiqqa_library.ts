@@ -388,7 +388,13 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
     currentSelDoc = doc;
     f.metaPanel.previewPage = 1;
     container.querySelectorAll<HTMLElement>('[data-cat-id]').forEach((el) => {
-      el.classList.toggle('selected', el.dataset.catId === id);
+      const current = el.dataset.catId === id;
+      el.classList.toggle('selected', current);
+      // The three-pane treegrid reports aria-selected through its item pane.
+      if (!zotero) {
+        if (current) el.setAttribute('aria-current', 'true');
+        else el.removeAttribute('aria-current');
+      }
     });
     ctx.onSelectDoc(id, true);
     if (zotero) mountZoteroItemPane(container, doc, zoteroOpts);
