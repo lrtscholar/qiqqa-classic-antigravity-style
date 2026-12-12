@@ -9,7 +9,12 @@ const labels = {
   todo: 'Research task', park: 'Parked thought',
   goal: 'Focus sprint goal', scratchpad: 'Quick research scratchpad',
 } as const;
-type DraftKey = keyof typeof labels;
+type DraftKey = keyof typeof labels | `split-${string}` | 'brainstorm';
+function draftLabel(key: DraftKey): string {
+  if (key === 'brainstorm') return 'Brainstorm board';
+  if (key.startsWith('split-')) return 'Split Studio note';
+  return labels[key as keyof typeof labels];
+}
 interface Draft {
   text: string;
   /** A Home insertion already in progress cannot safely be cancelled. */
@@ -32,18 +37,18 @@ function reviewBeforeClose() {
     reportLocalStoreProblem('Close the open dialog to review unsaved text before exiting.');
     return;
   }
-  const homeOnly = !drafts.has('goal') && !drafts.has('scratchpad');
+  const homeOnly = [...drafts.keys()].every((key) => key === 'todo' || key === 'park');
   openStudioModal({
     id: 'home-unsaved-inputs', title: homeOnly ? 'Unsaved text on Home' : 'Unsaved drafts', width: '500px',
     render: (body, dialog) => {
       if (!drafts.size) return dialog.close();
       const shown = [...drafts];
       const waiting = shown.some(([, d]) => d.saving);
-      setHtml(body, html`<p>Keep editing to save your work. Use Alt+N for the scratchpad or return to Home for goals, tasks and parked thoughts.</p>
-        ${shown.map(([key, d], index) => html`<div><label>${labels[key]}
+      setHtml(body, html`<p>Keep editing to save your work. Return to the editor or copy the draft before closing.</p>
+        ${shown.map(([key, d], index) => html`<div><label>${draftLabel(key)}
           <textarea readonly rows="3">${d.text}</textarea>
         </label>${d.text.length ? '' : 'The draft is empty. Discard to keep the saved text.'}
-        ${!homeOnly && shown.length > 1 && !d.saving ? html`<button class="aug-small-btn" data-clear="${index}">Discard ${labels[key]}</button>` : ''}</div>`)}
+        ${!homeOnly && shown.length > 1 && !d.saving ? html`<button class="aug-small-btn" data-clear="${index}">Discard ${draftLabel(key)}</button>` : ''}</div>`)}
         <p><button class="aug-small-btn primary" data-keep>Keep editing</button>
         ${waiting ? 'Waiting for a save. Try closing again after it finishes.'
           : html`<button class="aug-small-btn" data-discard>${homeOnly ? 'Discard unsaved Home text' : 'Discard reviewed drafts'}</button>`}</p>`);

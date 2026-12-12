@@ -2,7 +2,7 @@
 
 import type { SrsCardItem } from './bridge';
 import { autoGenerateAnkiDeckFromDocHighlights, clozeifySentence } from './knowledge_actions';
-import { persistSuiteView } from './knowledge_state';
+import { loadSuiteState, persistSuiteView } from './knowledge_state';
 import type {
   AnkiCreatorKind,
   AnkiSuiteState,
@@ -152,7 +152,7 @@ export function wireAnkiCardCreators({
 
     if (!await persistSuiteView(state)) return;
     ctx.onToast(anki.creatorKind === 'bidirectional' && back ? 'Created both Forward and Reverse cards.' : 'Added card to FSRS-6 deck.');
-    ctx.onMutateSrsCards?.([...anki.cards]);
+    ctx.onMutateSrsCards?.([...loadSuiteState().anki.cards]);
     rerender();
   });
 
@@ -347,10 +347,10 @@ export function wireAnkiCardCreators({
         };
       }
 
-      if (!await persistSuiteView(state)) return;
-      ctx.onMutateSrsCards?.([...anki.cards]);
-      ctx.onToast(`Generated ${rectsCopy.length} Visual Occlusion card(s).`);
       anki.subView = 'study';
+      if (!await persistSuiteView(state)) return;
+      ctx.onMutateSrsCards?.([...loadSuiteState().anki.cards]);
+      ctx.onToast(`Generated ${rectsCopy.length} Visual Occlusion card(s).`);
       rerender();
     });
   }

@@ -1,10 +1,9 @@
 import { localYmd } from './date_local';
-import { recordResearchActivityPulse } from './focus_productivity';
 import { mountFocusPanel } from './focus_panel';
 import { bindTodoSyncHooks, scheduleTodoSync } from './home_todo_sync_wiring';
 import { html, setHtml } from './html_util';
 import { icon, type IconName } from './icons';
-import { loadHomeHubState, setHomeTaskDone, type ResearchTodoItem } from './qiqqa_start_hub_state';
+import { loadHomeHubState, setHomeTaskDone, TASK_ACTIVITY_RETRY, type ResearchTodoItem } from './qiqqa_start_hub_state';
 import { computeSmartReadingQueue } from './reading_queue';
 import { mountLibraryChart } from './research_charts';
 import { clipText, paperButton, plural, sampleTag, wirePaperButtons, type ResearchTool, type Studio } from './research_shared';
@@ -129,10 +128,8 @@ function mountTasks(host: HTMLElement, studio: Studio): void {
       const result = await setHomeTaskDone(tasks[i], done);
       if (result === 'conflict') studio.options.onToast('The task changed in another window. The list has been refreshed.');
       if (result === 'failed') studio.options.onToast('Could not save the task status.');
-      if (result === 'changed') {
-        scheduleTodoSync();
-        if (done) await recordResearchActivityPulse(2);
-      }
+      if (result === 'changed' || result === 'activity-failed') scheduleTodoSync();
+      if (result === 'activity-failed') studio.options.onToast(TASK_ACTIVITY_RETRY);
       render();
       const next = host.querySelectorAll<HTMLInputElement>('[data-task]')[i] ?? host.querySelector<HTMLButtonElement>('[data-flip]');
       next?.focus({ preventScroll: true });

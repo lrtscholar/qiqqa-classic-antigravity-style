@@ -298,7 +298,7 @@ export function renderQiqqaBrainstormView(container: HTMLElement, ctx: QiqqaBrai
       }
       if (!ctx.edges.some((e) => e.fromNode === parent.id && e.toNode === child.id)) {
         ctx.edges.push({
-          id: `e-${Date.now()}-${idx}`,
+          id: newId('e'),
           fromNode: parent.id,
           toNode: child.id,
         });
@@ -464,7 +464,7 @@ export function renderQiqqaBrainstormView(container: HTMLElement, ctx: QiqqaBrai
   container.querySelector('#bs-drop-paper')?.addEventListener('click', () => {
     const d = ctx.docs[0];
     if (!d) return;
-    const id = `n-doc-${Date.now()}`;
+    const id = newId('n-doc');
     ctx.nodes.push({
       id,
       type: 'text',
@@ -483,7 +483,7 @@ export function renderQiqqaBrainstormView(container: HTMLElement, ctx: QiqqaBrai
   });
   container.querySelector('#bs-sample-lib')?.addEventListener('click', () => {
     const center: CanvasBoardNode = {
-      id: `n-lib-${Date.now()}`,
+      id: newId('n-lib'),
       type: 'text',
       x: 340,
       y: 220,
@@ -577,7 +577,7 @@ export function renderQiqqaBrainstormView(container: HTMLElement, ctx: QiqqaBrai
       const targetId = nodeEl.dataset.bsNode!;
       if (ev.altKey && ctx.selectedNodeId && ctx.selectedNodeId !== targetId) {
         ctx.edges.push({
-          id: `e-${Date.now()}`,
+          id: newId('e'),
           fromNode: ctx.selectedNodeId,
           toNode: targetId,
         });
@@ -616,7 +616,7 @@ export function renderQiqqaBrainstormView(container: HTMLElement, ctx: QiqqaBrai
       const r = vp.getBoundingClientRect();
       const wx = Math.round((ev.clientX - r.left - ctx.panX) / ctx.zoom);
       const wy = Math.round((ev.clientY - r.top - ctx.panY) / ctx.zoom);
-      const id = `n-${Date.now()}`;
+      const id = newId('n');
       ctx.nodes.push({
         id,
         type: 'text',

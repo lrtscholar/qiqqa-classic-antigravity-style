@@ -5,7 +5,7 @@ import { icon } from './icons';
 import { newId } from './new_id';
 import { openStudioModal } from './ui_modal';
 import { localYmd } from './date_local';
-import { loadHomeHubState, persistHomeChanges } from './qiqqa_start_hub_state';
+import { addHomeTask, TASK_ACTIVITY_RETRY } from './qiqqa_start_hub_state';
 import { scheduleTodoSync } from './home_todo_sync_wiring';
 import { isSampleDoc } from './sample_library';
 import {
@@ -382,6 +382,7 @@ export function evidenceEditor(studio: Studio, source?: Source, existing?: Evide
 }
 
 export function taskEditor(studio: Studio, text: string, docIds: string[] = []): void {
+  let pendingActivity = false;
   const docs = docIds.map((id) => studio.byId.get(id)).filter((d) => !!d);
   const keys = [...new Set(docs.map((d) => d.citekey).filter(Boolean))].filter((key) =>
     studio.options.docs.filter((doc) => doc.citekey.toLowerCase() === key.toLowerCase()).length === 1);
@@ -400,21 +401,20 @@ export function taskEditor(studio: Studio, text: string, docIds: string[] = []):
         formError(form, 'Enter a next step.');
         return false;
       }
-      const hub = loadHomeHubState();
       const suffix = keys.filter((key) => !entry.includes(`@${key}`)).map((key) => `@${key}`).join(' ');
-      hub.todos.unshift({
+      const result = await addHomeTask({
         id: newId('td'), text: [entry, suffix].filter(Boolean).join(' '), done: false,
         priority: field(data, 'priority') as 'high' | 'medium' | 'low', dueDate: field(data, 'due'),
         createdAt: localYmd(), milestone: projectMilestone(studio.project.title),
         linkedCitekeys: [...new Set([...keys, ...Array.from(entry.matchAll(/@([a-zA-Z0-9_-]+)/g), (m) => m[1])])],
       });
-      const ok = await persistHomeChanges(hub);
-      if (!ok) formError(form, 'Could not save this task.');
-      return ok;
+      if (result === 'failed') formError(form, 'Could not save this task.');
+      pendingActivity = result === 'activity-failed';
+      return result !== 'failed';
     },
     afterSave: () => {
       scheduleTodoSync();
-      studio.options.onToast('Added to Home tasks.');
+      studio.options.onToast(pendingActivity ? TASK_ACTIVITY_RETRY : 'Added to Home tasks.');
       studio.refresh();
     },
   });

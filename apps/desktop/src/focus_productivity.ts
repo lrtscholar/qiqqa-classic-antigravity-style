@@ -22,6 +22,17 @@ export interface FocusProductivityPersisted {
   /** True once the activity map holds only recorded events (no seeded sample cadence). */
   activityRecordedOnly?: boolean;
   dailyWritingGoalWords: number;
+  /** A compact receipt for each Home history. Out-of-order retries remain
+   * in later only until the missing earlier points are confirmed. */
+  homeCredits?: Record<string, { through: number; later: number[] }>;
+}
+
+export interface TaskActivityCredit {
+  series: string;
+  index: number;
+  taskId: string;
+  day: string;
+  kind: 'capture' | 'added' | 'completed';
 }
 
 export const FOCUS_PROD_KEY = 'folio_focus_productivity_v10';
@@ -192,12 +203,35 @@ export function loadFocusProductivityState(): FocusProductivityPersisted {
   return st;
 }
 
+function addPoints(st: FocusProductivityPersisted, points: number, day: string): boolean {
+  const previous = st.dailyActivityByYmd[day];
+  const total = (Number.isSafeInteger(previous) && previous >= 0 ? previous : 0) + points;
+  if (!Number.isSafeInteger(points) || points <= 0 || !Number.isSafeInteger(total)) return false;
+  st.dailyActivityByYmd[day] = total;
+  return true;
+}
+
 export function recordResearchActivityPulse(points = 1, today = localYmd()): Promise<boolean> {
+  return withProductivityWrite((st) => addPoints(st, points, today), false);
+}
+
+/** Commit the points and their receipt in one write. The later Home cleanup
+ * can fail or race a second window without ever awarding these points twice. */
+export function recordTaskActivity(credit: TaskActivityCredit): Promise<boolean> {
+  const { series, index, day, kind } = credit;
+  if (!/^tasks-[a-f0-9-]+$/.test(series) || !Number.isSafeInteger(index) || index < 1
+    || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return Promise.resolve(false);
   return withProductivityWrite((st) => {
-    const previous = st.dailyActivityByYmd[today];
-    const total = (Number.isSafeInteger(previous) && previous >= 0 ? previous : 0) + points;
-    if (!Number.isSafeInteger(points) || points <= 0 || !Number.isSafeInteger(total)) return false;
-    st.dailyActivityByYmd[today] = total;
+    const books = st.homeCredits ??= {};
+    if (typeof books !== 'object' || Array.isArray(books)) return false;
+    const record = books[series] ??= { through: 0, later: [] };
+    if (!Number.isSafeInteger(record.through) || record.through < 0 || !Array.isArray(record.later)) return false;
+    const later = new Set(record.later);
+    if (index <= record.through || later.has(index)) return true;
+    if (!addPoints(st, kind === 'completed' ? 2 : 1, day)) return false;
+    later.add(index);
+    while (later.delete(record.through + 1)) record.through++;
+    record.later = [...later];
     return true;
   }, false);
 }

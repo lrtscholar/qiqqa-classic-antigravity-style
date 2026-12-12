@@ -4,9 +4,9 @@ import { withHomeKnowledgeWrite } from './knowledge_store_lock';
 import { inspectBoardTask, readCaptureBoard } from './focus_board';
 import { stableHash } from './import_merge_core';
 import { localYmd } from './date_local';
-import { isStillParked, recordResearchActivityPulse, unparkDistraction, type ParkedDistraction } from './focus_productivity';
+import { isStillParked, unparkDistraction, type ParkedDistraction, type TaskActivityCredit } from './focus_productivity';
 import { newId } from './new_id';
-import { loadHomeHubState, saveHomeHubState, type ResearchTodoItem } from './qiqqa_start_hub_state';
+import { finishTaskActivity, loadHomeHubState, saveHomeHubState, stageTaskActivity, type ResearchTodoItem } from './qiqqa_start_hub_state';
 import type { CaptureTaskResult } from './quick_capture';
 
 interface Prepared { task: ResearchTodoItem; copy: boolean }
@@ -49,13 +49,12 @@ export async function captureHomeTask(
       // before a callback failed. Check the actual records under the lock.
     }
   }
-  const result = await withHomeKnowledgeWrite<CaptureTaskResult | 'credit'>(
+  const result = await withHomeKnowledgeWrite<CaptureTaskResult | TaskActivityCredit>(
     () => confirmTask(task, confirmed),
     { status: confirmed ? 'confirmation-failed' : 'board-failed', taskId: task.id },
   );
-  if (result !== 'credit') return result;
-  const day = localYmd();
-  if (!await recordResearchActivityPulse(1, day)) return { status: 'activity-failed', taskId: task.id, day };
+  if ('status' in result) return result;
+  if (!await finishTaskActivity(result)) return { status: 'activity-failed', taskId: task.id, day: result.day };
   return { status: 'saved' };
 }
 
@@ -96,7 +95,7 @@ function prepareTask(line: string, retryId: string | undefined, confirmationOnly
   return { task, copy: status === 'copy' };
 }
 
-function confirmTask(task: ResearchTodoItem, confirmed: boolean): CaptureTaskResult | 'credit' {
+function confirmTask(task: ResearchTodoItem, confirmed: boolean): CaptureTaskResult | TaskActivityCredit {
   // Re-read Home after the async import. Never restore an older list or a removed task.
   const latest = loadHomeHubState();
   const failed: CaptureTaskResult = { status: confirmed ? 'confirmation-failed' : 'board-failed', taskId: task.id };
@@ -113,8 +112,9 @@ function confirmTask(task: ResearchTodoItem, confirmed: boolean): CaptureTaskRes
   if (stored.quickCaptureBoardPending) {
     delete stored.quickCaptureBoardPending;
     delete stored.quickCaptureBoardId;
+    const credit = stageTaskActivity(latest, task.id, 'capture');
     if (!saveHomeHubState(latest)) return { status: 'confirmation-failed', taskId: task.id };
-    return 'credit';
+    return credit;
   }
   return { status: 'saved' };
 }

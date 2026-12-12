@@ -22,7 +22,7 @@ import {
   type AnkiConnectNoteInfo,
   type AnkiPackageContents,
 } from './knowledge_anki_package';
-import { persistSuiteView } from './knowledge_state';
+import { loadSuiteState, persistSuiteView } from './knowledge_state';
 import type {
   AnkiCardExtraMeta,
   AnkiSuiteState,
@@ -88,7 +88,7 @@ export function wireAnkiBrowser({
       anki.cards = anki.cards.filter((c) => c.id !== id);
       delete anki.cardMeta[id];
       if (!await persistSuiteView(state)) return;
-      ctx.onMutateSrsCards?.([...anki.cards]);
+      ctx.onMutateSrsCards?.([...loadSuiteState().anki.cards]);
       rerender();
     });
   });
@@ -197,7 +197,7 @@ export function wireAnkiExportImport({
         added++;
       }
       if (!await persistSuiteView(state)) return;
-      ctx.onMutateSrsCards?.([...anki.cards]);
+      ctx.onMutateSrsCards?.([...loadSuiteState().anki.cards]);
       ctx.onToast(`Imported ${added} TSV cards.`);
       rerender();
     });
@@ -243,7 +243,7 @@ export function wireAnkiExportImport({
         }
       }
       if (!await persistSuiteView(state)) return;
-      ctx.onMutateSrsCards?.([...anki.cards]);
+      ctx.onMutateSrsCards?.([...loadSuiteState().anki.cards]);
       ctx.onToast(`Restored ${added} card(s) from ${file.name}.`);
       rerender();
     });
@@ -257,10 +257,11 @@ export function wireAnkiExportImport({
     if (!await persistSuiteView(state)) return;
   });
 
-  const log = async (msg: string) => {
+  const log = async (msg: string, imported = false) => {
     anki.lastAnkiConnectLog = msg;
-    ctx.onToast(msg);
     if (!await persistSuiteView(state)) return;
+    if (imported) ctx.onMutateSrsCards?.([...loadSuiteState().anki.cards]);
+    ctx.onToast(msg);
     rerender();
   };
 
@@ -312,8 +313,7 @@ export function wireAnkiExportImport({
       }
       const infos = await ankiConnect<AnkiConnectNoteInfo[]>(anki, 'notesInfo', { notes: ids });
       const res = mergeAnkiNotes(anki, noteInfosToPackageNotes(infos, deck), `Anki: ${deck}`);
-      ctx.onMutateSrsCards?.([...anki.cards]);
-      log(describeMerge(res, `Pulled "${deck}" from Anki`));
+      await log(describeMerge(res, `Pulled "${deck}" from Anki`), true);
     } catch (err) {
       log(ankiConnectFailure(anki, err));
     }
@@ -371,7 +371,7 @@ async function importApkg(
   const name = files[0].split(/[\\/]/).pop() || 'Anki package';
   const merged = mergeAnkiNotes(anki, res.value.notes, name);
   if (!await persistSuiteView(state)) return;
-  ctx.onMutateSrsCards?.([...anki.cards]);
+  ctx.onMutateSrsCards?.([...loadSuiteState().anki.cards]);
   ctx.onToast(
     describeMerge(merged, `Imported ${name}`) +
       (res.value.notesWithMedia ? ` ${res.value.notesWithMedia} note(s) refer to images or sounds, which are shown as [image: …] markers.` : '')

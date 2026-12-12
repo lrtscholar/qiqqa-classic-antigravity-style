@@ -68,8 +68,15 @@ export type { KnowledgeSubSuite, KnowledgeSuiteCtx, DocHighlightSnippet } from '
  * synchronous model helpers private to a fresh, mutually exclusive operation. */
 function serialized<Args extends unknown[], R>(write: (...args: Args) => R) {
   return async (...args: Args): Promise<R> => {
-    const result = await withKnowledgeWrite(() => ({ value: write(...args) }), null);
+    const result = await withKnowledgeWrite(() => {
+      try {
+        return { ok: true as const, value: write(...args) };
+      } catch (error) {
+        return { ok: false as const, error };
+      }
+    }, null);
     if (!result) throw new Error('Could not save the knowledge change. Check local storage and retry.');
+    if (!result.ok) throw result.error;
     return result.value;
   };
 }
@@ -289,6 +296,7 @@ export function renderKnowledgeProductivitySuiteTab(
   }
 
   const rerender = () => {
+    if (!container.isConnected || (ctx.isCurrent && !ctx.isCurrent())) return;
     renderKnowledgeProductivitySuiteTab(container, ctx);
   };
 

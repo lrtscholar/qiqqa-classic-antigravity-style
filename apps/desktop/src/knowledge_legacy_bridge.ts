@@ -18,6 +18,7 @@ import type {
 import { literaturePrefix } from './literature_source';
 import { DEFAULT_ANKI_DECK, uid } from './knowledge_util';
 import { reportLocalStoreProblem } from './local_store';
+import { mergeDisplayedEdit } from './knowledge_changes';
 
 export const BRAINSTORM_CANVAS_ID = 'canvas-brainstorm';
 export const BRAINSTORM_CANVAS_TITLE = 'Brainstorm';
@@ -270,21 +271,29 @@ export function vaultNoteRecords(): NoteRecord[] {
   }));
 }
 
-/** Saves a note from the split-workspace pane into the vault (creates it when the id is new). */
-export function saveVaultNoteRecord(rec: { id: string; title: string; markdown: string }): NoteRecord {
+/** A pane can remain mounted while other windows edit or remove the same note.
+ * Compare both original strings so equal-length edits cannot go undetected. */
+export function saveVaultNoteRecord(rec: {
+  id: string; title: string; markdown: string; base?: { title: string; markdown: string };
+}): NoteRecord {
   const st = loadSuiteState();
   let note = rec.id ? st.obsidian.notes.find((n) => n.id === rec.id) : undefined;
   if (!note) {
+    if (rec.id && rec.base) throw new Error('This note was removed. Save your draft as a copy to keep it.');
     note = newVaultNote(rec.title, rec.markdown);
     st.obsidian.notes.unshift(note);
   } else {
-    note.title = rec.title;
-    note.body = rec.markdown;
+    const desired = { title: rec.title, markdown: rec.markdown };
+    const merged = rec.base ? mergeDisplayedEdit(rec.base, desired, { title: note.title, markdown: note.body }) : desired;
+    if (!merged) throw new Error('This note changed in another window. Review your draft or save a copy.');
+    note.title = merged.title;
+    note.body = merged.markdown;
     note.updatedAt = new Date().toISOString();
   }
   if (!saveSuiteState(st)) throw new Error('Could not save this note.');
-  refreshActiveMountIfConnected();
-  return { id: note.id, title: note.title, markdown_cache: note.body };
+  refreshActiveMountUnlessEditing();
+  const savedId = note.id;
+  return vaultNoteRecords().find((n) => n.id === savedId)!;
 }
 
 // --- Brainstorm board <-> vault canvas -------------------------------------------------------
@@ -348,11 +357,15 @@ export function loadBrainstormBoard(): { nodes: CanvasBoardNode[]; edges: Canvas
 }
 
 /** Saves the Brainstorm tab's board into the vault canvas of the same name. */
-export function saveBrainstormBoard(nodes: CanvasBoardNode[], edges: CanvasBoardEdge[]): void {
+export function saveBrainstormBoard(
+  nodes: CanvasBoardNode[], edges: CanvasBoardEdge[], base?: ReturnType<typeof loadBrainstormBoard>,
+): void {
   const st = loadSuiteState();
-  updateBrainstormBoard(st, nodes, edges);
+  const edit = base ? mergeDisplayedEdit(base, { nodes, edges }, loadBrainstormBoard()) : { nodes, edges };
+  if (!edit) throw new Error('The same Brainstorm card changed in another window. Export your version before reloading.');
+  updateBrainstormBoard(st, edit.nodes, edit.edges);
   if (!saveSuiteState(st)) throw new Error('Could not save the Brainstorm board.');
-  refreshActiveMountIfConnected();
+  refreshActiveMountUnlessEditing();
 }
 
 function updateBrainstormBoard(

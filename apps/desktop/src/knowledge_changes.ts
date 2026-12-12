@@ -94,13 +94,19 @@ function reconcile(before: unknown, after: unknown, current: unknown): unknown {
   return merged;
 }
 
+/** Editors for one record use the same comparison as a whole suite view. */
+export function mergeDisplayedEdit<T extends object>(before: T, after: T, current: T): T | null {
+  const merged = reconcile(before, after, current);
+  return merged === conflict ? null : merged as T;
+}
+
 /** Inputs are JSON snapshots. Revisions always come from the locked copy. */
 export function applyKnowledgeChanges(
   before: PersistedKnowledgeSuitesState, after: PersistedKnowledgeSuitesState,
   current: PersistedKnowledgeSuitesState,
 ): boolean {
-  const changes = reconcile(before, after, current);
-  if (!record(changes)) return false;
+  const changes = mergeDisplayedEdit(before, after, current);
+  if (!changes) return false;
   const { knowledgeRevision, knowledgeReceipt } = current;
   Object.assign(current, changes, { knowledgeRevision, knowledgeReceipt });
   return true;
