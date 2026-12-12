@@ -5,6 +5,8 @@ import vm from 'node:vm';
 import ts from 'typescript';
 import type { DocRecord } from '../../src/bridge';
 import { withFullTextDocuments } from '../../src/fulltext_search';
+import * as identifiers from '../../src/identifier_core';
+import { html } from '../../src/html_util';
 import { SEED_DOCUMENTS } from '../../src/data';
 import { createDefaultLibraryFilters } from '../../src/qiqqa_library_filters';
 import { reconcileTreeSelection, selectTreeRows } from '../../src/zotero_layout_core';
@@ -22,9 +24,9 @@ function load<T>(name: string) {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
   });
   const script = new vm.Script(outputText, { filename: name });
-  return (imports: Record<string, object>) => {
+  return (imports: Record<string, object>, globals: Record<string, object> = {}) => {
     const exports = {};
-    script.runInNewContext({ exports, require: (id: string) => imports[id] ?? {} });
+    script.runInNewContext({ ...globals, exports, require: (id: string) => imports[id] ?? {} });
     return exports as T;
   };
 }
@@ -281,4 +283,92 @@ test('metadata confirmation cannot change or persist a replaced record', () => {
   assert.equal(b.title, title);
   assert.equal(state.docs[1].title, title);
   assert.match(toasts.at(-1)!, /paper changed/);
+});
+
+test('Reader commands use the focused dock and cancel a deferred OCR click after navigation', () => {
+  const { app, state, a, b, filters } = fixture();
+  filters.treeSelection = undefined;
+  filters.classicCurrent = { libraryId: 'reading', id: b.id };
+  const opened: string[] = [];
+  const clicks: string[] = [];
+  const delayed: (() => void)[] = [];
+  let ready = true;
+  const pane = {
+    dataset: { readerDocumentId: b.id, readerLibraryId: 'reading' },
+    querySelector: (button: string) => ready ? { click: () => clicks.push(button) } : null,
+  };
+  const selection = loadSelection({
+    './app_state': app,
+    './app_shell': { shell: { openDocInReader: (id: string) => { opened.push(id); state.tab = 'reader'; } } },
+  }, {
+    document: { querySelector: (selector: string) => {
+      assert.equal(selector, '[data-dtl-content="left"]');
+      return pane;
+    } },
+    setTimeout: (run: () => void) => delayed.push(run),
+  });
+  selection.runReaderCommand('fit-width');
+  selection.runReaderCommand('fit-page');
+  assert.deepEqual(opened, [b.id]);
+  assert.deepEqual(clicks, ['#pr-btn-fit-width', '#pr-btn-fit-page']);
+  ready = false;
+  selection.runReaderCommand('ocr');
+  state.dockLayout.tabs[0].docId = a.id;
+  pane.dataset.readerDocumentId = a.id;
+  ready = true;
+  delayed.shift()!();
+  assert.equal(clicks.length, 2);
+  selection.runReaderCommand('ocr');
+  assert.equal(clicks.at(-1), '#pr-banner-ocr-page');
+});
+
+const loadIdentifier = load<typeof import('../../src/identifier_lookup_ui')>('identifier_lookup_ui');
+
+test('Ctrl+L checks the selected record and current query before merging a pending result', async () => {
+  for (const change of ['none', 'selection', 'library', 'record', 'query']) {
+    const { app, state, a, b, ids, filters, selection } = fixture();
+    const original = structuredClone(a);
+    const extra = { volume: '', number: '', publisher: '', pages: '' };
+    const handlers = new Map<string, () => void>();
+    const input = { value: a.doi!, addEventListener: (event: string, action: () => void) => handlers.set(event, action) };
+    const body = {
+      querySelector: (id: string) => id === '#idl-input' ? input : {
+        addEventListener: (_: string, action: () => void) => handlers.set(id, action),
+        replaceChildren() {},
+      },
+      querySelectorAll: () => [],
+    };
+    let writes = 0;
+    const identifier = loadIdentifier({
+      './identifier_core': identifiers,
+      './html_util': { html, setHtml() {} },
+      './scholarly_fetch': { fetchScholarlyText: async () => JSON.stringify({
+        type: 'article-journal', DOI: a.doi, title: a.title, publisher: 'Springer Nature',
+      }) },
+      './ui_modal': { openStudioModal: (options: { render: (body: object, handle: object) => void }) => {
+        const root = { isConnected: true, querySelector: () => null };
+        const handle = { root, close: () => { root.isConnected = false; }, rerender: (): void => options.render(body, handle) };
+        handle.rerender();
+      } },
+    });
+    const actions = loadActions({
+      './app_state': app, './main_paper_selection': selection, './identifier_lookup_ui': identifier,
+      './app_shell': { shell: { getDocExtra: () => extra, persistDocMutation: () => writes++, renderApp() {} } },
+    });
+    actions.openIdentifierLookupNow(a);
+    handlers.get('#idl-go')!();
+    await new Promise<void>((done) => setImmediate(done));
+    if (change === 'selection') filters.treeSelection = selectTreeRows(ids, filters.treeSelection!, b.id, 'only');
+    if (change === 'library') state.activeLibraryId = 'elsewhere';
+    if (change === 'record') state.docs[0] = structuredClone(a);
+    if (change === 'query') {
+      input.value = '';
+      handlers.get('input')!();
+    }
+    handlers.get('#idl-apply')!();
+    await new Promise<void>((done) => setImmediate(done));
+    assert.equal(writes, change === 'none' ? 1 : 0, change);
+    assert.equal(extra.publisher, change === 'none' ? 'Springer Nature' : '', change);
+    if (change !== 'none') assert.deepEqual(a, original, change);
+  }
 });
