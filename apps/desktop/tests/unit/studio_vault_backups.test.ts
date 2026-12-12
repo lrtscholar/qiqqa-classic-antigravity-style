@@ -111,3 +111,22 @@ test('rollback never removes a new peer capture or overwrites another window’s
     assert.match(store.getItem('folio_clip_stack_v1')!, /Retain me/);
   }
 });
+
+test('a peer copy made after confirmation cancels even a successful delayed read of a suite backup', async () => {
+  const store = seeded();
+  const key = 'folio_clip_stack_v1';
+  const fresh = '{"clips":[{"id":"new","text":"Added after confirmation"}]}';
+  let saved = false;
+  const result = await restoreSuiteBackup('overwritten-1.json', {
+    store,
+    read: async () => {
+      await Promise.resolve();
+      store.setItem(key, fresh);
+      return { ok: true, value: { ...backup, entries: { [key]: '{"clips":[]}' } } };
+    },
+    flush: async () => { saved = true; return true; },
+  });
+  assert.equal(result.ok, false);
+  assert.equal(saved, false);
+  assert.equal(store.getItem(key), fresh);
+});

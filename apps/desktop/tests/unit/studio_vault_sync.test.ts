@@ -235,3 +235,63 @@ test('opening a second window before a desktop flush preserves its peer’s newe
   assert.equal((await fresh.sync.hydrate(2500)).written, 1);
   assert.equal(fresh.store.getItem(key), local);
 });
+
+test('a writer delay cannot let a late snapshot replace a new Word edit or resurrect a peer deletion', async () => {
+  const globals = ['window', 'indexedDB', 'navigator'] as const;
+  const previous = globals.map((key) => Object.getOwnPropertyDescriptor(globalThis, key));
+  let started!: () => void;
+  const entered = new Promise<void>((resolve) => { started = resolve; });
+  let grant!: () => void;
+  const ready = new Promise<void>((resolve) => { grant = resolve; });
+  const request = async (_: string, run: () => Promise<unknown>) => { started(); await ready; return run(); };
+  // One exclusive read/write transaction. Opening the database, reading the
+  // receipt and completing the transaction are separate task boundaries.
+  const succeed = (result: unknown) => {
+    const event = { result, onsuccess: () => {} };
+    queueMicrotask(() => event.onsuccess());
+    return event;
+  };
+  const tx = {
+    oncomplete: () => {},
+    objectStore: () => ({
+      get: () => { const read = succeed(undefined); queueMicrotask(() => tx.oncomplete()); return read; },
+      put: () => {},
+    }),
+  };
+  const fake = { open: () => succeed({ transaction: () => tx, close: () => {} }) };
+  try {
+    Object.defineProperty(globalThis, 'window', { configurable: true, value: {} });
+    Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { locks: { request } } });
+    Object.defineProperty(globalThis, 'indexedDB', { configurable: true, value: fake });
+    let resolve!: (b: StudioSuitesBundle) => void;
+    const h = harness(() => new Promise((done) => { resolve = done; }));
+    const word = 'folio_word_doc_v8', sheet = 'folio_workbook_v8';
+    h.store.setItem(sheet, 'removed by a peer during loading');
+    const pending = h.sync.hydrate(50);
+    h.timeout();
+    assert.equal((await pending).state, 'timed-out');
+    resolve(bundle({ folio_clip_stack_v1: '{"clips":[]}', [word]: 'older manuscript', [sheet]: 'older sheet' }));
+    await entered;
+    h.store.setItem(word, 'new paragraph');
+    h.sync.markChanged(word);
+    h.store.removeItem(sheet);
+    grant();
+    await h.sync.lateLoad;
+    assert.equal(h.sync.hydration, 'ok');
+    assert.equal(h.store.getItem(word), 'new paragraph');
+    assert.equal(h.store.getItem(sheet), null);
+    assert.equal(h.store.getItem('folio_clip_stack_v1'), '{"clips":[]}');
+    assert.deepEqual(h.sync.keptOverVault.sort(), [word, sheet].sort());
+    await h.sync.flush();
+    assert.equal(h.saves[0].backUp, true);
+    assert.equal(h.saves[0].entries[word], 'new paragraph');
+    assert.equal(h.saves[0].entries[sheet], undefined);
+  } finally {
+    grant();
+    globals.forEach((key, i) => {
+      const descriptor = previous[i];
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else Reflect.deleteProperty(globalThis, key);
+    });
+  }
+});
