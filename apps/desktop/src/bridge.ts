@@ -479,6 +479,7 @@ export async function pickNativeFiles(opts: {
   title: string;
   multiple?: boolean;
   extensions: string[];
+  onError?: (message: string) => void;
 }): Promise<string[] | null> {
   if (!isTauriRuntime()) return null;
   try {
@@ -490,7 +491,8 @@ export async function pickNativeFiles(opts: {
     });
     if (!res) return null;
     return Array.isArray(res) ? res : [res];
-  } catch {
+  } catch (error) {
+    opts.onError?.(`Could not open the file picker. ${String(error)}`);
     return null;
   }
 }
@@ -510,6 +512,7 @@ export async function pickNativeSavePath(opts: {
   title: string;
   defaultPath: string;
   extensions: string[];
+  onError?: (message: string) => void;
 }): Promise<string | null> {
   if (!isTauriRuntime()) return null;
   try {
@@ -519,7 +522,8 @@ export async function pickNativeSavePath(opts: {
       filters: [{ name: opts.title, extensions: opts.extensions }],
     });
     return res ?? null;
-  } catch {
+  } catch (error) {
+    opts.onError?.(`Could not open the save dialog. ${String(error)}`);
     return null;
   }
 }

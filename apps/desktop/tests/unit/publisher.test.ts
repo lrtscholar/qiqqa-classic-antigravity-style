@@ -9,6 +9,7 @@ import { runDesktopStep } from '../../src/desktop_step';
 import { readZip } from '../../src/ooxml_zip';
 import * as wordBrowser from '../../src/word_browser';
 import * as writing from '../../src/writing_citations';
+import * as ranges from '../../src/writing_ranges';
 import { MiniElement, MiniNode, parseHtml } from './ext_mini_dom';
 
 // Exercise the real rendered controls and handlers. Only desktop I/O and the
@@ -102,7 +103,7 @@ function session(desktop = true) {
   const imports: Record<string, object> = {
     './app_state': { state, setToast: (text: string) => toasts.push(text) },
     './app_shell': { shell: {} }, './html_util': htmlUtil, './bridge': bridge, './word_browser': wordBrowser,
-    './citation_keys': citationKeys, './writing_citations': writing,
+    './citation_keys': citationKeys, './writing_citations': writing, './writing_ranges': ranges,
   };
   const exports = {} as typeof import('../../src/main_publish_view');
   const released: string[] = [];
@@ -357,6 +358,70 @@ test('Word checks paper identities and source checks citation keys after the sav
   }
 });
 
+test('picked papers survive edits and redraws, and a reassigned key requires a new selection before export', async () => {
+  for (const desktop of [false, true]) {
+    const { get, state, io, commands, downloads, toasts, render } = session(desktop);
+    const editor = get('typst-editor');
+    await editor.fire('input', 'See');
+    editor.selectionEnd = 3;
+    await get('pub-cite-picker').fire('change', 'Paper:1');
+    await editor.fire('input', 'Intro. ' + state.manuscriptBody);
+    await editor.fire('input', state.manuscriptBody + '.');
+    state.docs = [{ ...state.docs[0], id: 'p3', title: 'Replacement' }, state.docs[1]];
+    render();
+    let dialogs = 0;
+    io.save = async (opts) => { dialogs++; return opts.defaultPath; };
+    if (desktop) await get('btn-compile-typst').fire();
+    for (const format of ['typst', 'docx', 'latex', 'pandoc']) {
+      await get('pub-format-select').fire('change', format);
+      await get('btn-save-pub-file').fire();
+      assert.match(toasts.at(-1)!, /@Paper:1.*Delete this marker.*Insert citation/);
+    }
+    assert.equal(commands.length + downloads.length + dialogs, 0);
+    await get('typst-editor').fire('input', 'See.');
+    get('typst-editor').selectionEnd = 3;
+    await get('pub-cite-picker').fire('change', 'Paper:1');
+    await get('btn-save-pub-file').fire();
+    assert.equal(commands.length + downloads.length, 1);
+  }
+});
+
+test('deleting one picked citation leaves the other occurrence bound to the original paper', async () => {
+  const { get, state, commands, toasts } = session();
+  const editor = get('typst-editor');
+  await editor.fire('input', 'See');
+  editor.selectionEnd = 3;
+  await get('pub-cite-picker').fire('change', 'Paper:1');
+  await get('pub-cite-picker').fire('change', 'Paper:1');
+  await editor.fire('input', 'See @Paper:1');
+  state.docs[0].id = 'replacement';
+  await get('btn-compile-typst').fire();
+  assert.equal(commands.length, 0);
+  assert.match(toasts.at(-1)!, /@Paper:1/);
+});
+
+test('indented and quoted Typst citations request a bibliography and guard PDF freshness', async () => {
+  for (const line of ['    Study @Paper:1.', '"Study @Paper:1."']) {
+    const { get, state, commands } = session();
+    await get('typst-editor').fire('input', line);
+    await get('btn-compile-typst').fire();
+    assert.match(commands[0].args.typstSource, /#bibliography\("library.bib"/);
+    await get('typst-editor').fire('input', 'See @Other.\n' + line);
+    await get('btn-compile-typst').fire();
+    state.docs[0].title = 'Updated title';
+    await get('btn-export-typst-pdf').fire();
+    assert.equal(commands.length, 2);
+    assert.ok(get('btn-export-typst-pdf').hidden);
+  }
+});
+
+test('the Word formatting mode follows the chosen style', async () => {
+  const { get } = session();
+  assert.equal(get('pub-docx-mode').textContent, 'author–date');
+  await get('csl-select').fire('change', 'nature');
+  assert.equal(get('pub-docx-mode').textContent, 'numeric');
+});
+
 test('metadata changes in library.bib retire a compiled PDF even when the timestamp is unchanged', async () => {
   const { get, state, commands } = session();
   const paper = Object.assign(state.docs[0], { tags: ['first'], abstract_text: 'Before' });
@@ -373,7 +438,8 @@ test('metadata changes in library.bib retire a compiled PDF even when the timest
 test('Typst examples and comments do not suppress the real bibliography', async () => {
   const { get, commands } = session();
   const custom = '#bibliography("my-old.bib")';
-  for (const example of ['// ' + custom, '/* ' + custom + ' */', '`' + custom + '`', '```typ\n' + custom + '\n```', custom]) {
+  for (const example of ['// ' + custom, '/* ' + custom + ' */', '/* outer /* inner */ ' + custom + ' */',
+      '`' + custom + '`', '```typ\n' + custom + '\n```', custom]) {
     await get('typst-editor').fire('input', example + '\nSee @Paper:1.');
     await get('btn-compile-typst').fire();
     const source = commands.at(-1)!.args.typstSource;
@@ -384,7 +450,7 @@ test('Typst examples and comments do not suppress the real bibliography', async 
 
 test('dotted keys retain a single pair of brackets and LaTeX escapes prose around active citations', async () => {
   const { get, downloads } = session(false);
-  await get('typst-editor').fire('input', '= Main 50%\nSee [@foo.bar]. More @foo.bar. A & B_1 #2 {x} \u0060@code\u0060');
+  await get('typst-editor').fire('input', '= Main 50%\nSee [@foo.bar]. More @foo.bar. A & B_1 #2 {x} `@code`\nGroup [@foo.bar; @Other].');
   await get('csl-select').fire('change', 'nature');
   for (const format of ['docx', 'pandoc', 'latex']) {
     await get('pub-format-select').fire('change', format);
@@ -395,8 +461,10 @@ test('dotted keys retain a single pair of brackets and LaTeX escapes prose aroun
       assert.ok(source.includes('\\section{Main 50\\%}'));
       assert.ok(source.includes('See \\cite{foo.bar}. More \\cite{foo.bar}. A \\& B\\_1 \\#2 \\{x\\} `@code`'));
       assert.match(source, /style=nature\]/);
+      assert.ok(source.includes('Group \\cite{foo.bar,Other}.'));
     } else {
       assert.ok(source.includes('See [@foo.bar]. More [@foo.bar].'), format);
+      assert.ok(source.includes('Group [@foo.bar; @Other].'), format);
     }
   }
 });
