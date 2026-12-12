@@ -31,6 +31,8 @@ export default defineConfig({
           const mod = m[1];
           // Layered so every chunk only imports from layers below it (no circular chunks).
           const layers: [string, string[]][] = [
+            // Text offsets and citation scanning are pure functions used by both editors.
+            ['shell-text', ['writing_changes', 'writing_ranges', 'writing_citations']],
             ['shell-core', ['bridge', 'native_document_writes', 'open_external', 'sample_library', 'doi_url', 'reader_evidence', 'desktop_step', 'copy_text', 'local_store', 'new_id', 'home_counts', 'deep_ocr_core', 'deep_ocr', 'icons', 'data', 'settings', 'html_util', 'style_sheets', 'ui_modal', 'qiqqa_widgets', 'synthetic_pdf', 'theme_and_layout', 'theme_palettes', 'theme_gallery', 'theme_skin', 'theme_appearance',
               'sidebar_layouts', 'adaptive_sidebar_stage', 'quick_appearance_drawer', 'theme_picker', 'a11y_contrast', 'svg_text_scale', 'crossref_core', 'citation_format',
               'pdf_reader', 'epub_reader', 'ink', 'discovery', 'scroll_cue',
@@ -40,8 +42,8 @@ export default defineConfig({
               'reader_clip_events', 'reader_view_core', 'reader_ref_index', 'reader_equation_core',
               'bib_formats', 'scholarly_fetch', 'citekey_pattern', 'identifier_core', 'library_dupes_core', 'library_view_prefs',
               'suite_loader', 'notion_db_merge', 'year_heatmap', 'home_card_layout', 'home_card_drag', 'home_todo_sync', 'home_hub_panels',
-              'browser_catalog', 'home_pro_util', 'native_close', 'writing_recovery', 'writing_versions', 'writing_store_lock', 'writing_ranges',
-              'writing_citations', 'writing_bindings', 'writing_changes', 'note_sources', 'literature_source', 'word_citation_plan', 'word_citations', 'word_transfer', 'qiqqa_incite_state',
+              'browser_catalog', 'home_pro_util', 'native_close', 'writing_recovery', 'writing_versions', 'writing_store_lock',
+              'writing_bindings', 'note_sources', 'literature_source', 'word_citation_plan', 'word_citations', 'word_transfer', 'qiqqa_incite_state',
               'browser_library_store', 'pdf_file_details', 'scholarly_api_settings', 'metadata_resolve_core', 'web_capture', 'web_search_links',
               'csl_latex', 'csl_item', 'retraction_check', 'library_columns',
               'rename_template', 'attachment_prefs', 'browser_attachments_store', 'attachments_core', 'oa_pdf',
