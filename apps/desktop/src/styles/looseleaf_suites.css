@@ -495,6 +495,26 @@
   }
 }
 
+/* Slide names remain intact for tooltips, screen readers and wide sidebars. */
+.aos-root .aos-btn[data-sidx] {
+  justify-content: space-between;
+  text-align: left;
+  min-width: 0;
+  max-width: 100%;
+}
+.aos-root .aos-btn[data-sidx] .aos-muted { flex-shrink: 0; }
+.aos-root .aos-btn[data-sidx][aria-pressed="true"] {
+  border-color: var(--q-link);
+  background: color-mix(in srgb, var(--q-link) 16%, var(--q-surface));
+  font-weight: 700;
+}
+:root[data-ll-style="1"] .aos-root .aos-btn[data-sidx][aria-pressed="true"] {
+  color: var(--ll-highlight-ink);
+  background: var(--ll-highlight);
+  box-shadow: inset 3px 0 var(--ll-link);
+}
+:root[data-ll-style="1"] .aos-root .aos-btn[data-sidx][aria-pressed="true"] .aos-muted { color: var(--ll-muted); }
+
 @media screen and (prefers-reduced-motion: reduce) {
   :root[data-ll-style="1"] :is(.aos-suite-tab, .fks-suite-tab) { transition: none; }
 }

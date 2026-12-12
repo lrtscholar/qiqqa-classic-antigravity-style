@@ -233,7 +233,8 @@
   color: var(--ll-muted);
   border-top: 1px solid var(--ll-rule);
   gap: 3px;
-  padding: 3px 8px;
+  padding: 2px 8px;
+  line-height: 1.22;
 }
 [data-ll-style="1"] .qiqqa-statusbar :is(.qiqqa-status-item, .status-pill-btn) {
   border: 1px solid transparent;

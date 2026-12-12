@@ -30,14 +30,18 @@ window.__folioAudit = function () {
   // The known stationery tile is neutral grain (max alpha 9/255). Include both
   // extrema over each real backing color so a texture cannot hide untested text.
   // Other images can contain arbitrary artwork and still need visual inspection.
-  const grain = getComputedStyle(document.documentElement).getPropertyValue('--ll-paper-grain').trim();
+  const tile = getComputedStyle(document.documentElement).getPropertyValue('--ll-paper-grain').trim();
+  // Vite emits a root-relative unquoted URL. Computed backgrounds expand
+  // that into a quoted absolute URL in the WebView and in Chromium.
+  const src = tile.startsWith('url(') ? tile.slice(4, -1).replace(/^["']|["']$/g, '') : '';
+  const grain = src ? 'url("' + new URL(src, document.baseURI).href + '")' : '';
   function bgsOf(el) {
     const layers = [];
     for (let e = el; e && e.nodeType === 1; e = e.parentElement) {
       const cs = getComputedStyle(e);
       let img = cs.backgroundImage;
       if (img && img !== 'none') {
-        if (grain.startsWith('url(') && img.includes(grain)) {
+        if (grain && img.includes(grain)) {
           layers.push([{r:29,g:29,b:29,a:9/255}, {r:255,g:255,b:255,a:9/255}]);
           img = img.replace(grain, '');
         }

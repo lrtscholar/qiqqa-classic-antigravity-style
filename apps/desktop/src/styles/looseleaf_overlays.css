@@ -39,6 +39,8 @@
   color: var(--ll-text);
   background: transparent;
   border: 1px solid transparent;
+  padding-block: 1px;
+  line-height: 1.23;
   box-shadow: none;
 }
 [data-ll-style="1"] .qiqqa-statusbar .aug-small-btn:hover:enabled {
