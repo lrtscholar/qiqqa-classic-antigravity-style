@@ -47,6 +47,7 @@ export interface SplitWorkspaceHostCtx {
   citationNet: CitationNetworkDto | null;
   wsState: SplitWorkspaceState;
   onWordChange: (next: WordDocumentModelDto) => void;
+  onWordMount?: (root: HTMLElement) => void;
   onWorkbookChange: (next: SpreadsheetWorkbookDto) => void;
   onCitationNetChange: (next: CitationNetworkDto) => void;
   /** Saves a note into the vault (a new note when `id` is empty) and returns it as stored. */

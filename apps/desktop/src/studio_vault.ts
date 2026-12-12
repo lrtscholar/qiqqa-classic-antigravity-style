@@ -10,12 +10,16 @@ import {
   restoreSuiteEntries,
   collectSuiteEntries,
   isSyncableSuiteKey,
+  libraryRestoreEntries,
+  privateBackupEntries,
+  sha256Hex,
   summarizeSuiteEntries,
   validateStudioBundle,
+  type BackupScope,
   type StudioSuitesBundle,
 } from './studio_vault_core';
 import { escapeHtml, openStudioModal } from './ui_modal';
-import { loadLocalJson, onLocalStoreChange, readLocal, removeLocal, reportLocalStoreProblem, saveLocalJson } from './local_store';
+import { onLocalStoreChange, reportLocalStoreProblem } from './local_store';
 import { SuiteVaultSync, waitForVaultWrites, type HydrationState } from './studio_vault_sync';
 import { invalidateSuiteBackups, renderSuiteBackups } from './studio_vault_backups';
 
@@ -203,22 +207,31 @@ function formatBytes(n: number): string {
   return `${(n / 1024 / 1024).toFixed(2)} MB`;
 }
 
+export interface LibraryRestorePlan {
+  summary: string;
+  commit: (write: (scope: BackupScope) => void) => Promise<string | undefined>;
+}
+
 export interface UnifiedBackupCtx {
   /** Library documents & metadata (the classic Qiqqa bundle) so one file restores everything. */
   buildLibraryPayload: () => unknown;
+  planRestore: (library: unknown, isolated?: boolean) => LibraryRestorePlan;
   onToast: (msg: string) => void;
   /** Counts shown in the inventory so the dialog states exactly what a backup contains. */
   librarySummary?: () => { papers: number; annotatedPapers: number };
 }
 
 export async function exportUnifiedStudioBackup(ctx: UnifiedBackupCtx): Promise<void> {
-  const studio = await buildStudioBundle(collectSuiteEntries(localStorage));
+  // Capture both halves before the digest yields to a library switch.
+  const library = ctx.buildLibraryPayload();
+  const studio = await buildStudioBundle(privateBackupEntries(collectSuiteEntries(localStorage)));
   const payload = {
     format: 'folio-unified-backup',
     version: 1,
     exportedAt: new Date().toISOString(),
     studio,
-    library: ctx.buildLibraryPayload(),
+    library,
+    librarySha256: await sha256Hex(JSON.stringify([studio.sha256, library])),
   };
   const json = JSON.stringify(payload, null, 1);
   const stamp = localYmd();
@@ -235,8 +248,6 @@ export async function exportUnifiedStudioBackup(ctx: UnifiedBackupCtx): Promise<
   }
 }
 
-export const PENDING_LIBRARY_MOUNT_KEY = 'folio_pending_bundle_mount_v1';
-
 export async function parseUnifiedBackupText(
   text: string
 ): Promise<{ bundle?: StudioSuitesBundle; library?: unknown; errors: string[] }> {
@@ -246,22 +257,32 @@ export async function parseUnifiedBackupText(
   } catch {
     return { errors: ['File is not valid JSON'] };
   }
-  const obj = parsed as { format?: string; studio?: unknown; library?: unknown };
+  const obj = parsed as { format?: string; version?: number; studio?: unknown; library?: unknown; librarySha256?: unknown };
   const isUnified = obj && obj.format === 'folio-unified-backup';
+  if (isUnified && (obj.version !== 1 || !obj.library)) return { errors: ['Missing library or unsupported unified backup version.'] };
   const candidate = isUnified ? obj.studio : parsed;
   const v = await validateStudioBundle(candidate);
+  if (isUnified && v.ok && obj.librarySha256 !== undefined
+    && obj.librarySha256 !== await sha256Hex(JSON.stringify([v.bundle?.sha256, obj.library]))) {
+    return { errors: ['Library integrity check failed. Choose an unchanged backup.'] };
+  }
   return v.ok
     ? { bundle: v.bundle, library: isUnified ? obj.library : undefined, errors: [] }
     : { errors: v.errors };
 }
 
 export function openStudioVaultDialog(ctx: UnifiedBackupCtx) {
+  if (document.getElementById('studio-vault-modal')) return;
   let pendingRestore: StudioSuitesBundle | null = null;
-  let pendingLibrary: unknown = undefined;
+  let plan: LibraryRestorePlan | undefined;
+  let recover: LibraryRestorePlan | undefined;
+  let restoring = false;
+  let selection = 0;
   let restoreErrors: string[] = [];
   openStudioModal({
     id: 'studio-vault-modal',
     title: 'Unified Studio Vault & Backup',
+    canClose: () => !restoring,
     width: '780px',
     render: (body, handle) => {
       const entries = collectSuiteEntries(localStorage);
@@ -272,7 +293,8 @@ export function openStudioVaultDialog(ctx: UnifiedBackupCtx) {
       body.innerHTML = `
         <p class="is-98bfc4c">
           A unified backup is one file with your library (<strong>${lib ? `${lib.papers} paper record(s), ${lib.annotatedPapers} with highlights, notes or ink` : 'paper records and annotations'}</strong>)
-          plus every suite listed below. A suite appears in the table once you have used it. PDF files themselves stay in your library folder.
+          plus every suite listed below. Keep this file private. It includes saved notes, ink and OCR across libraries.
+          PDF files and saved PDF passwords stay on this device.
           ${
             isTauriRuntime()
               ? `Every change is mirrored into the desktop vault (<code>meta.sqlite</code> + portable <code>studio-suites.json</code>), so folder sync and folder backups capture all suites. <strong>${escapeHtml(describeVaultSyncStatus(st))}</strong>.`
@@ -289,10 +311,12 @@ export function openStudioVaultDialog(ctx: UnifiedBackupCtx) {
           pendingRestore
             ? `<div role="alert" class="is-7f3f4b1">
                 Backup from <strong>${escapeHtml(new Date(pendingRestore.saved_at_ms).toLocaleString())}</strong> holds
-                <strong>${Object.keys(pendingRestore.entries).length}</strong> suite payloads (integrity verified).
-                Restoring replaces current suite data${isTauriRuntime() ? ' (the desktop vault keeps a backup copy of what it replaces)' : ''}${pendingLibrary ? ' and re-mounts the backed-up library references' : ''}, then reloads the window.
+                <strong>${Object.keys(pendingRestore.entries).length}</strong> suite payloads.
+                ${escapeHtml(plan?.summary ?? (recover?.summary ?? 'Replace the current studio suites without importing any references.'))}
+                ${isTauriRuntime() ? 'The desktop vault keeps a backup copy of what it replaces.' : ''} Folio reloads after restoring.
                 <div class="is-69c229b">
-                  <button class="aug-small-btn primary" id="svm-restore-confirm">Restore now</button>
+                  ${plan || !recover ? '<button class="aug-small-btn primary" id="svm-restore-confirm">Restore now</button>' : ''}
+                  ${recover ? '<button class="aug-small-btn" id="svm-recover">Recover references separately</button>' : ''}
                   <button class="aug-small-btn" id="svm-restore-cancel">Cancel</button>
                 </div>
               </div>`
@@ -325,7 +349,13 @@ export function openStudioVaultDialog(ctx: UnifiedBackupCtx) {
         });
       }
 
-      body.querySelector('#svm-export')?.addEventListener('click', () => void exportUnifiedStudioBackup(ctx));
+      body.querySelector('#svm-export')?.addEventListener('click', () => {
+        void exportUnifiedStudioBackup(ctx).catch((error) => {
+          restoreErrors = [`Backup stopped. ${error instanceof Error ? error.message : String(error)}`];
+          ctx.onToast(restoreErrors[0]);
+          if (body.isConnected && !restoring) handle.rerender();
+        });
+      });
       body.querySelector('#svm-flush')?.addEventListener('click', async () => {
         const ok = await flushSuitesToNativeVault();
         ctx.onToast(ok ? 'All suites saved to the desktop vault' : 'Vault save failed');
@@ -334,77 +364,96 @@ export function openStudioVaultDialog(ctx: UnifiedBackupCtx) {
       body.querySelector<HTMLInputElement>('#svm-restore-file')?.addEventListener('change', async (e) => {
         const f = (e.target as HTMLInputElement).files?.[0];
         if (!f) return;
-        const { bundle, library, errors } = await parseUnifiedBackupText(await f.text());
-        pendingRestore = bundle ?? null;
-        pendingLibrary = library;
-        restoreErrors = errors;
+        const turn = ++selection;
+        pendingRestore = null;
+        plan = recover = undefined;
+        try {
+          const { bundle, library, errors } = await parseUnifiedBackupText(await f.text());
+          if (turn !== selection || !body.isConnected) return;
+          restoreErrors = errors;
+          if (bundle && library !== undefined) {
+            try {
+              plan = ctx.planRestore(library);
+            } catch (error) {
+              restoreErrors = [error instanceof Error ? error.message : String(error)];
+              if (isTauriRuntime()) return handle.rerender();
+            }
+            if (!isTauriRuntime()) {
+              try { recover = ctx.planRestore(library, true); }
+              catch {
+                // Empty, invalid or incomplete catalogs cannot be imported separately.
+                if (!plan) return handle.rerender();
+              }
+            }
+          }
+          pendingRestore = bundle ?? null;
+        } catch (error) {
+          if (turn !== selection || !body.isConnected) return;
+          restoreErrors = [`Cannot read this backup. ${String(error)}`];
+        }
         handle.rerender();
       });
       body.querySelector('#svm-restore-cancel')?.addEventListener('click', () => {
+        selection++;
         pendingRestore = null;
+        plan = recover = undefined;
+        restoreErrors = [];
         handle.rerender();
       });
-      body.querySelector('#svm-restore-confirm')?.addEventListener('click', async () => {
-        if (!pendingRestore) return;
-        const outcome = await restoreUnifiedBackup(pendingRestore, pendingLibrary);
+      const restore = async (target?: LibraryRestorePlan) => {
+        if (!pendingRestore || restoring) return;
+        restoring = true;
+        for (const control of handle.root.querySelectorAll<HTMLInputElement | HTMLButtonElement>('button, input')) control.disabled = true;
+        const outcome = await restoreUnifiedBackup(pendingRestore, target);
         if (!outcome.ok) {
+          restoring = false;
+          handle.root.querySelector<HTMLButtonElement>('[data-close-modal]')!.disabled = false;
           restoreErrors = [outcome.message];
-          pendingRestore = null;
+          if (recover && target !== recover) plan = undefined;
+          else pendingRestore = null;
           ctx.onToast(outcome.message);
           handle.rerender();
           return;
         }
-        ctx.onToast('Restored unified backup — reloading…');
-        window.setTimeout(() => window.location.reload(), 300);
-      });
+        ctx.onToast('Backup restored. Reloading…');
+        if (outcome.url) window.location.assign(outcome.url);
+        else window.location.reload();
+      };
+      body.querySelector('#svm-restore-confirm')?.addEventListener('click', () => void restore(plan));
+      body.querySelector('#svm-recover')?.addEventListener('click', () => void restore(recover));
     },
   });
 }
 
-/**
- * Applies a verified backup: snapshot the current suites, replace them, stash the library
- * references, and save to the desktop vault. Any failure puts the snapshot back and says so;
- * the caller reloads only on success.
- */
+/** Only a bound restore plan can import records. Its transaction calls write
+ * once, after checking the live catalog. A later abort rolls back suite data. */
 export async function restoreUnifiedBackup(
   bundle: StudioSuitesBundle,
-  library: unknown
-): Promise<{ ok: true } | { ok: false; message: string }> {
-  const before = collectSuiteEntries(localStorage);
-  const undo = (): string =>
-    restoreSuiteEntries(localStorage, before)
-      ? 'Your current suites are unchanged.'
-      : 'Some suites could not be put back; export a backup now and restart the app.';
-  const applied = applyBundleToStore(localStorage, bundle, 'replace');
-  if (applied.error) {
-    const rest = applied.rollbackIncomplete
-      ? 'Some suites could not be put back; export a backup now and restart the app.'
-      : 'Your current suites are unchanged.';
-    return { ok: false, message: `Restore stopped: ${applied.error}. ${rest}` };
-  }
-  if (library) {
-    // Library references are re-mounted by the shell after reload (see consumePendingLibraryMount).
-    if (!saveLocalJson(PENDING_LIBRARY_MOUNT_KEY, library, 'the library references from the backup')) {
-      return { ok: false, message: `Restore stopped: the library references could not be saved. ${undo()}` };
+  plan?: LibraryRestorePlan,
+): Promise<{ ok: true; url?: string } | { ok: false; message: string }> {
+  let before: Record<string, string> | undefined;
+  const write = (scope?: BackupScope) => {
+    const snapshot = collectSuiteEntries(localStorage);
+    const entries = scope ? libraryRestoreEntries(snapshot, bundle.entries, scope) : bundle.entries;
+    const applied = applyBundleToStore(localStorage, { entries }, 'replace');
+    if (applied.error) {
+      if (applied.rollbackIncomplete) before = snapshot;
+      throw new Error(applied.error);
     }
-  }
-  if (isTauriRuntime()) {
-    // A restore replaces vault values wholesale, so the vault backs up every value it replaces.
-    const saved = await flushSuitesToNativeVault({ forcePrune: true, backUpOverwritten: true });
-    if (!saved) {
-      if (library) removeLocal(PENDING_LIBRARY_MOUNT_KEY, 'the pending library references');
-      const reason = getVaultSyncStatus().lastError ?? 'the desktop vault did not save it';
-      return { ok: false, message: `Restore undone: ${reason}. ${undo()}` };
+    before = snapshot;
+  };
+  try {
+    let url: string | undefined;
+    if (plan) url = await plan.commit(write);
+    else write();
+    if (isTauriRuntime() && !await flushSuitesToNativeVault({ forcePrune: true, backUpOverwritten: true })) {
+      throw new Error(getVaultSyncStatus().lastError ?? 'The desktop vault did not save it.');
     }
+    return { ok: true, url };
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    const undone = !before || restoreSuiteEntries(localStorage, before);
+    const result = undone ? 'Current suites are unchanged.' : 'Some suites could not be put back. Export a backup now and restart the app.';
+    return { ok: false, message: `Restore stopped. ${reason} ${result}` };
   }
-  return { ok: true };
-}
-
-/** Returns (and clears) a library payload stashed by a unified-backup restore. */
-export function consumePendingLibraryMount(): unknown {
-  if (readLocal(PENDING_LIBRARY_MOUNT_KEY) === null) return undefined;
-  // Unreadable text is copied aside (and the user told) by loadLocalJson before it is removed.
-  const payload = loadLocalJson<unknown>(PENDING_LIBRARY_MOUNT_KEY, 'library references from the backup', (v) => v ?? null, () => undefined);
-  removeLocal(PENDING_LIBRARY_MOUNT_KEY, 'the pending library references');
-  return payload;
 }

@@ -3,7 +3,7 @@
 import { asRecord, loadLocalJson, reportLocalStoreProblem, saveLocalJson } from './local_store';
 import { newId } from './new_id';
 
-export type ResearchSection = 'overview' | 'papers' | 'atlas' | 'evidence' | 'ideas' | 'writing' | 'practice';
+export type ResearchSection = 'overview' | 'papers' | 'atlas' | 'evidence' | 'ideas' | 'writing' | 'practice' | 'brief';
 export type Stance = 'supports' | 'challenges' | 'context' | 'method';
 export const STANCES: Record<Stance, string> = {
   supports: 'Supports', challenges: 'Challenges', context: 'Context', method: 'Method',
@@ -40,6 +40,19 @@ export interface RecallReview {
   attempts: number;
 }
 
+export const BRIEF_FIELDS = ['context', 'comparison', 'synthesis', 'limits', 'nextStep'] as const;
+export type BriefField = typeof BRIEF_FIELDS[number];
+export type ProjectBrief = Record<BriefField, string> & {
+  mode: 'research' | 'decision';
+  /** Evidence identities, never mutable source titles, array positions or citation keys. */
+  links?: Partial<Record<BriefField, string[]>>;
+};
+
+/** Older projects have no brief. Reading them should never invent an assessment. */
+export function emptyBrief(): ProjectBrief {
+  return { mode: 'research', context: '', comparison: '', synthesis: '', limits: '', nextStep: '' };
+}
+
 export interface ResearchProject {
   id: string;
   title: string;
@@ -49,6 +62,7 @@ export interface ResearchProject {
   evidence: Evidence[];
   ideas: Idea[];
   reviews: RecallReview[];
+  brief?: ProjectBrief;
   draft: string;
   wordTarget: number;
   updatedAt: string;
@@ -149,6 +163,14 @@ function isReview(input: unknown): input is RecallReview {
 
 function isProject(input: unknown): input is ResearchProject {
   const p = asRecord(input);
+  if (p && p.brief !== undefined) {
+    const b = asRecord(p.brief);
+    if (!b || (b.mode !== 'research' && b.mode !== 'decision') || !BRIEF_FIELDS.every((k) => isText(b[k]))) return false;
+    if (b.links !== undefined) {
+      const links = asRecord(b.links);
+      if (!links || !Object.entries(links).every(([key, ids]) => BRIEF_FIELDS.some((field) => field === key) && uniqueIds(ids))) return false;
+    }
+  }
   if (!p || !isId(p.id) || !isId(p.title) || !isText(p.question) || !isText(p.updatedAt)
     || !isText(p.draft) || typeof p.archived !== 'boolean' || !uniqueIds(p.paperIds)
     || typeof p.wordTarget !== 'number' || !Number.isInteger(p.wordTarget) || p.wordTarget < 1 || p.wordTarget > 1_000_000
@@ -230,8 +252,18 @@ export function patchProject(libraryId: string, base: ResearchProject, patch: Pr
   const data = loadProjects();
   const lib = researchLibrary(libraryId, data);
   const current = lib.projects.find((p) => p.id === base.id);
+  // Paper membership is a set of independent choices. Apply only the
+  // additions and removals this editor made to the newest saved set.
+  if (current && patch.paperIds && uniqueIds(patch.paperIds)) {
+    const before = new Set(base.paperIds);
+    const wanted = new Set(patch.paperIds);
+    const next = new Set(current.paperIds);
+    for (const id of before) if (!wanted.has(id)) next.delete(id);
+    for (const id of wanted) if (!before.has(id)) next.add(id);
+    patch = { ...patch, paperIds: [...next] };
+  }
   const fields = Object.keys(patch) as (keyof ProjectPatch)[];
-  if (!current || current.archived || fields.some((key) =>
+  if (!current || current.archived || linksChanged(base, current, patch.brief) || fields.some((key) => key !== 'paperIds' &&
     JSON.stringify(current[key]) !== JSON.stringify(base[key]) && JSON.stringify(current[key]) !== JSON.stringify(patch[key]))) {
     reportLocalStoreProblem('This project changed in another window. Reopen the project to see the saved version.');
     return { ok: false, conflict: true };
@@ -239,6 +271,24 @@ export function patchProject(libraryId: string, base: ResearchProject, patch: Pr
   Object.assign(current, patch, { updatedAt: new Date().toISOString() });
   if (!saveLibrary(data, lib)) return { ok: false, conflict: false };
   return { ok: true, project: current };
+}
+
+/** A new link attaches the exact entry a researcher inspected. Another
+ * window may have replaced or removed that entry while the picker was open. */
+function linksChanged(base: ResearchProject, current: ResearchProject, brief?: ProjectBrief) {
+  if (!brief?.links) return false;
+  const added = new Set<string>();
+  for (const key of BRIEF_FIELDS) {
+    const before = new Set(base.brief?.links?.[key]);
+    for (const id of brief.links[key] ?? []) if (!before.has(id)) added.add(id);
+  }
+  if (!added.size) return false;
+  const saved = new Map(current.evidence.map((entry) => [entry.id, entry]));
+  for (const entry of base.evidence) {
+    if (!added.delete(entry.id)) continue;
+    if (JSON.stringify(entry) !== JSON.stringify(saved.get(entry.id))) return true;
+  }
+  return added.size !== 0;
 }
 
 export function projectPapers(paperIds: string[], ids: string[], include: boolean): string[] {

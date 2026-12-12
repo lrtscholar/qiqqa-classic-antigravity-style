@@ -79,8 +79,10 @@ export interface TrackedChangeItem {
    */
   live?: boolean;
   afterContext?: string;
-  /** Live changes only: where the change sits in the current text. */
+  /** Exact range start in the current manuscript, including manually marked selections. */
   offset?: number;
+  /** Another edit crossed this range. Review it instead of guessing a new location. */
+  unplaced?: boolean;
 }
 
 export interface MarginCommentReply {

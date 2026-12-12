@@ -5,11 +5,15 @@ import { asRecord, preserveUnreadable, readLocal, reportLocalStoreProblem, saveL
 import { createDefaultWordDocument } from './office_models';
 import { newId } from './new_id';
 import { LEGACY_WORD_KEY, wordLibraryKey } from './studio_vault_core';
-import { writingWrite } from './writing_store_lock';
+import { writingInProgress, writingWrite } from './writing_store_lock';
+import { releaseWritingDraft, retainWritingDraft, writingDraft } from './writing_recovery';
+import { changedParts } from './writing_versions';
 
 type WordFile = {
   doc: WordDocumentModelDto;
   raw: string | null;
+  normalized?: string;
+  changed?: string[];
   resolved: boolean;
   invalid?: boolean;
 };
@@ -37,12 +41,23 @@ export function wordFiles() {
     const file = files.get(libraryId);
     if (file) return file;
     const key = wordLibraryKey(libraryId);
+    const recovered = writingDraft('word', libraryId);
+    if (recovered) {
+      const local = parse(recovered.snapshot, libraryId);
+      if (local) {
+        local.raw = recovered.base;
+        local.normalized = recovered.snapshot;
+        local.changed = recovered.changed;
+        files.set(libraryId, local);
+        return local;
+      }
+    }
     const raw = readLocal(key);
     const saved = raw === null ? null : parse(raw, libraryId);
     if (raw !== null && !saved) preserveUnreadable(key, 'the Quick Word document');
     const next = saved ?? { doc: createDefaultWordDocument(docs), raw, resolved: false, invalid: raw !== null };
-    files.set(libraryId, next);
-    return next;
+    files.set(libraryId, { ...next, normalized: raw ?? JSON.stringify(next.doc) });
+    return files.get(libraryId)!;
   }
 
   function save(
@@ -60,6 +75,10 @@ export function wordFiles() {
     const original = replacement ? JSON.stringify(file.doc) : undefined;
     const snapshot = structuredClone(doc);
     return writingWrite(key, 'your Quick Word document', () => {
+      if (replacement && writingDraft('word', libraryId)) {
+        reportLocalStoreProblem('Open Quick Word to resolve your unsaved edits before adding more text.');
+        return false;
+      }
       if (file.raw !== readLocal(key) || !isCurrent() ||
           (replacement && original !== JSON.stringify(file.doc))) {
         reportLocalStoreProblem('The saved Quick Word file changed. Copy your edits before reopening it.');
@@ -68,15 +87,26 @@ export function wordFiles() {
       const data = { ...snapshot, libraryId, resolvedLegacy: resolved ?? file.resolved, revision: newId('word') };
       if (!saveLocalJson(key, data, 'the Word document')) return false;
       file.raw = JSON.stringify(data);
+      file.normalized = file.raw;
+      file.changed = undefined;
       file.resolved = data.resolvedLegacy;
       if (replacement) file.doc = snapshot;
       return true;
-    }, false);
+    }, false).then((saved) => {
+      if (!replacement && files.get(libraryId) === file) {
+        if (saved) releaseWritingDraft('word', libraryId);
+        else {
+          const copy = JSON.stringify({ ...file.doc, libraryId, resolvedLegacy: file.resolved });
+          retainWritingDraft('word', libraryId, file.raw, copy, changedParts('word', file.normalized ?? copy, copy, file.changed));
+        }
+      }
+      return saved;
+    });
   }
 
   function previous(libraryId: string, docs: DocRecord[]) {
     const file = open(libraryId, docs);
-    if (file.resolved || file.invalid) return null;
+    if (file.resolved || file.invalid || writingDraft('word', libraryId)) return null;
     const raw = readLocal(LEGACY_WORD_KEY);
     if (raw === null) return null;
     const older = parse(raw);
@@ -101,5 +131,20 @@ export function wordFiles() {
       },
     };
   }
-  return { open, save, previous };
+  function recovery(libraryId: string, reopen: () => void) {
+    return {
+      key: wordLibraryKey(libraryId),
+      retry: () => {
+        const file = files.get(libraryId);
+        return file ? save(libraryId, file.doc) : Promise.resolve(false);
+      },
+      busy: () => writingInProgress(wordLibraryKey(libraryId)),
+      discard: () => {
+        files.delete(libraryId);
+        releaseWritingDraft('word', libraryId);
+        reopen();
+      },
+    };
+  }
+  return { open, save, previous, recovery };
 }

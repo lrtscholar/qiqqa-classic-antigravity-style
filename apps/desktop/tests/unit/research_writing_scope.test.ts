@@ -152,12 +152,12 @@ test('an evidence or idea snapshot is immutable even when exported from the same
   assert.equal(rewriteCitekeyAcrossPayloads(collectSuiteEntries(store), 'Old', 'New', first, docA.id).total, 0);
 });
 
-test('literature notes keep provenance across duplicate IDs and never rewrite copied abstracts or highlights', () => {
+test('literature notes keep provenance across duplicate IDs and never rewrite copied abstracts or highlights', async () => {
   const paper = { ...docA, abstract_text: 'Original [@Old] abstract' };
   const hls = [{ page: 1, text: 'Captured @Old.' }];
-  const one = createOrUpdateLiteratureNoteForDoc(paper, hls, { libraryId: first });
+  const one = (await createOrUpdateLiteratureNoteForDoc(paper, hls, { libraryId: first }))!;
   assert.equal(hasLiteratureNoteForDoc(paper, second), false);
-  const two = createOrUpdateLiteratureNoteForDoc(paper, hls, { libraryId: second });
+  const two = (await createOrUpdateLiteratureNoteForDoc(paper, hls, { libraryId: second }))!;
   assert.notEqual(one.noteId, two.noteId);
   const raw = collectSuiteEntries(store);
   const local = rewriteCitekeyAcrossPayloads(raw, 'Old', 'New', first, paper.id);
@@ -173,10 +173,10 @@ test('literature notes keep provenance across duplicate IDs and never rewrite co
 
 test('clipped passages go to the matching library note and survive a subsequent literature refresh', async () => {
   const papers = [{ docId: docA.id, citekey: docA.citekey, title: docA.title }];
-  const id = createOrUpdateLiteratureNoteForDoc(docA, [], { libraryId: first }).noteId;
+  const id = (await createOrUpdateLiteratureNoteForDoc(docA, [], { libraryId: first }))!.noteId;
   assert.equal((await appendClipsToVault('Clipped [@Old] passage.', papers, 1, second))?.created, true);
   assert.equal((await appendClipsToVault('More notes.', papers, 1, second))?.created, false);
-  const other = createOrUpdateLiteratureNoteForDoc(docA, [], { libraryId: second });
+  const other = (await createOrUpdateLiteratureNoteForDoc(docA, [], { libraryId: second }))!;
   assert.notEqual(id, other.noteId);
   const notes = loadSuiteState().obsidian.notes;
   assert.ok(!notes.find((note) => note.id === id)!.body.includes('Clipped [@Old]'));

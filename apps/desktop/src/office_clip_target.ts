@@ -3,6 +3,7 @@
 
 import type { DocRecord } from './bridge';
 import { changeOfficeState, previousOfficeFile, writerSnapshot } from './office_state';
+import { followUntrackedEdit } from './office_writer_track';
 
 /** Keep both manuscripts byte-for-byte. Only complete the paragraph break between them. */
 export function appendWriterMarkdown(body: string, markdown: string): string {
@@ -28,7 +29,9 @@ export async function appendToWriterProManuscript(
       problem = 'The manuscript changed. Cancel and open this dialog again to check the updated ending.';
       return;
     }
-    st.writer.bodyMarkdown = appendWriterMarkdown(st.writer.bodyMarkdown, markdown);
+    const next = appendWriterMarkdown(st.writer.bodyMarkdown, markdown);
+    followUntrackedEdit(st.writer.trackedChanges, st.writer.bodyMarkdown, next);
+    st.writer.bodyMarkdown = next;
     st.activeSubSuite = 'writer';
     return { title: st.writer.title, words: markdown.trim().split(/\s+/).filter(Boolean).length };
   }, null);

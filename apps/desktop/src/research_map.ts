@@ -22,6 +22,18 @@ interface MapState {
 }
 let last: MapState | undefined;
 
+export function selectMapClaim(studio: Studio, claim?: string): void {
+  const { project, options } = studio;
+  const { rows, paperIds } = evidenceMap(project.evidence, project.paperIds);
+  const index = Math.max(0, rows.findIndex((row) => row.claim === claim));
+  const column = paperIds.findIndex((id) => rows[index]?.byPaper.has(id));
+  last = {
+    project: JSON.stringify([options.libraryId, project.id]), lens: 'all',
+    page: Math.floor(index / ROWS), paperPage: Math.floor(Math.max(0, column) / COLUMNS),
+    selected: rows[index]?.claim, query: '', paperQuery: '',
+  };
+}
+
 interface MapActions {
   card: (e: Evidence) => SafeHtml;
   bind: (node: HTMLElement, e: Evidence) => void;

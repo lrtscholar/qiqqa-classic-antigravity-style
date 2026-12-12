@@ -2,16 +2,16 @@
 
 import { setToast, state } from './app_state';
 import { invokeDesktopOrThrow, isTauriRuntime } from './bridge';
-import type { DocRecord, LibraryRecord } from './bridge';
+import type { LibraryRecord } from './bridge';
 import { shell } from './app_shell';
-import { catalogKey, catalogLibraries, changeBrowserDirectory } from './browser_catalog';
-import { openBrowserCatalog } from './browser_library';
-import { saveStoredDocs } from './browser_library_store';
+import { BROWSER_CATALOG_KEY, browserCatalogUrl, browserDirectory, catalogKey, catalogLibraries, changeBrowserDirectory, parseBrowserDirectory } from './browser_catalog';
+import { openBrowserCatalog, requireSettledLibrary, userDocs } from './browser_library';
+import { missingBackupRows, restoreStoredReferences, saveStoredDocs } from './browser_library_store';
 import { parseBundle, shareBundle, type BundleArchive } from './bundle_archive';
-import { saveLocalJson } from './local_store';
+import { asRecord, isLocalStoreLocked, readLocal, saveLocalJson } from './local_store';
 import { newId } from './new_id';
-import type { DocExtraUserMeta } from './qiqqa_widgets';
-import { consumePendingLibraryMount } from './studio_vault';
+import type { LibraryRestorePlan } from './studio_vault';
+import { isSampleDoc } from './sample_library';
 import { loadIntranetConfigs, openIntranetLibraryDialog, saveIntranetConfigs } from './synthetic_pdf';
 
 export function exportBundleLibraryNow() {
@@ -155,24 +155,103 @@ async function saveBundleLibrary(bundle: BundleArchive) {
   await openBrowserCatalog(id);
 }
 
-/** Re-mounts library references carried by a restored unified backup (see studio_vault.ts). */
-export function mountPendingUnifiedBackupLibrary() {
-  const payload = consumePendingLibraryMount() as
-    | { library?: { title?: string }; docs?: DocRecord[]; docExtras?: Record<string, DocExtraUserMeta> }
-    | undefined;
-  if (!payload || !Array.isArray(payload.docs)) return;
-  let added = 0;
-  for (const d of payload.docs) {
-    if (!state.docs.some((x) => x.id === d.id)) {
-      state.docs.push(d);
-      added++;
+/** The private suites hold the complete annotation data. The reference block
+ * remains portable and carries neither warmed Reader text nor file authority. */
+export function buildUnifiedLibrary() {
+  requireSettledLibrary();
+  const library = state.libraries.find((l) => l.id === state.activeLibraryId);
+  if (!library) throw new Error('Reopen the active library before making a backup.');
+  return {
+    ...shareBundle(library, state.docs, state.docExtras),
+    storage: isTauriRuntime() ? 'desktop' : 'browser',
+  };
+}
+
+/** Bind to one destination at preview and recheck it before the first write.
+ * No startup hook, second tab or native bootstrap can consume another library's backup. */
+export function planUnifiedRestore(raw: unknown, isolated = false): LibraryRestorePlan {
+  const payload = asRecord(raw);
+  const owner = asRecord(payload?.library);
+  const source = typeof owner?.id === 'string' ? owner.id : '';
+  const archive = parseBundle(payload, 'Recovered library');
+  const native = isTauriRuntime();
+  const active = state.activeLibraryId;
+  const id = isolated ? newId('bundle') : source;
+  const create = id !== active;
+  const record: LibraryRecord = {
+    id, title: isolated ? `[Recovered] ${archive.title}` : archive.title, description: 'Recovered from a unified backup',
+    watch_folders: [], created_at_ms: Date.now(),
+  };
+  if (isolated && (native || !archive.docs.length)) throw new Error('Open this backup in the browser to recover separate references.');
+  if (!isolated) {
+    if (!source || source.trim() !== source) throw new Error('This backup does not identify its library. Its suites cannot be restored safely.');
+    if (payload?.storage && payload.storage !== (native ? 'desktop' : 'browser')) {
+      throw new Error('This backup belongs to another type of library. Restore it in the original app.');
     }
+    if (Array.isArray(payload?.docs) && payload.docs.some((doc) => {
+      const id = asRecord(doc)?.library_id;
+      return id !== undefined && id !== source;
+    })) throw new Error('Some references belong to a different library.');
   }
-  if (payload.docExtras) {
-    for (const [k, v] of Object.entries(payload.docExtras)) {
-      if (!state.docExtras[k]) state.docExtras[k] = v;
+  const check = () => {
+    requireSettledLibrary();
+    if (state.activeLibraryId !== active) throw new Error('The active library changed. Choose the backup again.');
+    const saved = native ? null : readLocal(BROWSER_CATALOG_KEY);
+    const directory = native ? null : saved === null ? browserDirectory() : parseBrowserDirectory(JSON.parse(saved));
+    if (!native && (isLocalStoreLocked(BROWSER_CATALOG_KEY) || !directory?.libraries.some((lib) => lib.id === active))) {
+      throw new Error('The browser library list changed. Reopen the original library and try again.');
     }
-    shell.saveDocExtrasToStorage();
-  }
-  setToast(`Restored unified backup · re-mounted ${added} library reference(s)`);
+    if (create) {
+      if (!directory || directory.libraries.some((lib) => lib.id === id)) {
+        throw new Error(`This backup belongs to a different library. Open “${archive.title}” before restoring it.`);
+      }
+      if (!parseBrowserDirectory({ ...directory, libraries: [...directory.libraries, record] })) {
+        throw new Error('The backup does not identify a browser library.');
+      }
+    } else {
+      const missing = missingBackupRows(archive.docs, userDocs());
+      if (native && missing.length) {
+        throw new Error('Restore the original desktop vault first. Some papers in this backup are missing from the open library.');
+      }
+    }
+  };
+  check();
+  const ids = new Set(archive.docs.map((doc) => doc.id));
+  if (!create) for (const doc of state.docs) if (isSampleDoc(doc.id)) ids.add(doc.id);
+  const scope = { native, libraryId: id, isolated, ids, fallback: archive.extras };
+  return {
+    summary: isolated
+      ? `Recover ${ids.size} references and their portable annotations in a new library, “${record.title}”. Current suites and libraries stay unchanged.`
+      : `${create ? 'Recreate' : 'Restore'} “${archive.title}” and replace the studio suites. Existing paper records and PDF files stay in place.`,
+    commit: async (write) => {
+      check();
+      if (native) {
+        // Native paper IDs belong to the desktop database. Restore annotations
+        // only for validated live rows, never insert a browser record into it.
+        write(scope);
+        return;
+      }
+      let registered = false;
+      try {
+        await restoreStoredReferences(id, archive.docs, check, () => {
+          check();
+          write(scope);
+          if (!create) return;
+          registered = changeBrowserDirectory((dir) => {
+            if (dir.libraries.some((lib) => lib.id === id)) return false;
+            dir.libraries.push(record);
+            return true;
+          });
+          if (!registered) throw new Error('Could not register the restored library.');
+        });
+      } catch (error) {
+        if (registered) changeBrowserDirectory((dir) => {
+          dir.libraries = dir.libraries.filter((lib) => lib.id !== id || lib.created_at_ms !== record.created_at_ms);
+          return true;
+        });
+        throw error;
+      }
+      if (create) return browserCatalogUrl(window.location.href, id);
+    },
+  };
 }

@@ -1,4 +1,4 @@
-import { buildCitationKeyLookup } from './citation_keys';
+import { linkedNotePapers, notePaperIndex } from './note_sources';
 // Library organisation glue: picks where collections live (desktop vault or this browser), runs
 // the trash (move, restore, delete permanently, empty, auto-empty), the retraction check, item
 // data saves and tag toggles, and hands the library screen its LibraryModelActions.
@@ -47,28 +47,23 @@ export async function syncLibraryModel(render = () => shell.renderWorkspace()): 
 
 // ------------------------------------------------------------------------------------- notes
 
-let notesCache: { list: unknown; docs: DocRecord[]; counts: Map<string, number> } | null = null;
+let notesCache: { list: unknown; docs: DocRecord[]; libraryId: string; counts: Map<string, number> } | null = null;
 
 /** Vault notes that link the paper by citekey ([[@key]] or @key). */
 export function libraryNotesCounts(docs: DocRecord[]): Map<string, number> {
   const counts = new Map<string, number>();
-  const lookup = buildCitationKeyLookup(docs, true);
+  const index = notePaperIndex(docs, state.activeLibraryId);
   for (const n of state.notesList) {
-    const seen = new Set<string>();
-    for (const m of n.markdown_cache.matchAll(/@([A-Za-z0-9_:.-]+[A-Za-z0-9_])/g)) {
-      const id = lookup(m[1]).doc?.id;
-      if (id && !seen.has(id)) {
-        seen.add(id);
-        counts.set(id, (counts.get(id) ?? 0) + 1);
-      }
+    for (const id of linkedNotePapers(n, index, state.activeLibraryId)) {
+      counts.set(id, (counts.get(id) ?? 0) + 1);
     }
   }
   return counts;
 }
 
 function notesCountFor(docId: string): number {
-  if (!notesCache || notesCache.list !== state.notesList || notesCache.docs !== state.docs) {
-    notesCache = { list: state.notesList, docs: state.docs, counts: libraryNotesCounts(state.docs) };
+  if (!notesCache || notesCache.libraryId !== state.activeLibraryId || notesCache.list !== state.notesList || notesCache.docs !== state.docs) {
+    notesCache = { list: state.notesList, docs: state.docs, libraryId: state.activeLibraryId, counts: libraryNotesCounts(state.docs) };
   }
   return notesCache.counts.get(docId) ?? 0;
 }

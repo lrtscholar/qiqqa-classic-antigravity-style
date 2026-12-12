@@ -108,3 +108,122 @@ test('a full Home store keeps the entered task for one deliberate retry', async 
   expect((await tasks(page)).map((row) => row.text)).toEqual([title]);
   expect(pageErrors).toEqual([]);
 });
+
+async function addTask(page: Page, text: string) {
+  const input = page.locator('#sp-todo-in');
+  await input.fill(text);
+  await input.press('Enter');
+  await expect(input).toHaveValue('');
+}
+
+async function denyKey(page: Page, key: string) {
+  await page.evaluate((key) => {
+    const set = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (name, value) {
+      if (name === key) throw new DOMException('Full', 'QuotaExceededError');
+      set.call(this, name, value);
+    };
+    window.addEventListener('allow-save', () => { Storage.prototype.setItem = set; }, { once: true });
+  }, key);
+}
+
+const allow = (page: Page) => page.evaluate(() => window.dispatchEvent(new Event('allow-save')));
+const credits = (page: Page) => page.evaluate(() => {
+  const daily: Record<string, number> = JSON.parse(localStorage.getItem('folio_focus_productivity_v10') ?? '{}').dailyActivityByYmd ?? {};
+  return Object.values(daily).reduce((sum, n) => sum + n, 0);
+});
+
+test('a rejected deletion cannot leak into an unrelated Home save', async ({ page, pageErrors }) => {
+  await boot(page);
+  const line = 'Choose the case boundaries';
+  await addTask(page, line);
+  await denyKey(page, 'folio_home_hub_v10');
+  await page.locator('[data-todo-del]').click();
+  await expect(page.locator('#status-toast')).toContainText(/storage|save|space/i);
+  expect((await tasks(page)).map((t) => t.text)).toEqual([line]);
+  await allow(page);
+  await shuffle(page);
+  await page.reload();
+  await expect(page.locator('[data-todo-del]')).toBeVisible();
+  expect((await tasks(page)).map((t) => t.text)).toEqual([line]);
+  expect(pageErrors).toEqual([]);
+});
+
+test('simultaneous task completion awards activity just once', async ({ page, pageErrors }) => {
+  await boot(page);
+  await addTask(page, 'Find the unexpected result');
+  const other = await otherHome(page, pageErrors);
+  const before = await credits(page);
+  const boxes = [page, other].map((tab) => tab.locator('[data-todo-chk]'));
+  await Promise.all(boxes.map((box) => box.check()));
+  for (const box of boxes) {
+    await expect(box).toBeChecked();
+    await expect(box).toBeEnabled();
+  }
+  await other.reload();
+  await expect(other.locator('[data-todo-chk]')).toBeChecked();
+  expect(await credits(other)).toBe(before + 2);
+  expect(pageErrors).toEqual([]);
+});
+
+test('stale windows and a failed parking removal finish just one move to Home', async ({ page, pageErrors }) => {
+  await boot(page);
+  const line = 'Review the boundary condition';
+  await page.locator('#sp-park-in').fill(line);
+  await page.locator('#sp-park-in').press('Enter');
+  const move = page.locator('[data-park-todo]');
+  await expect(move).toBeVisible();
+  const other = await otherHome(page, pageErrors);
+  await denyKey(page, 'folio_focus_productivity_v10');
+  await move.click();
+  await expect(page.locator('#status-toast')).toContainText('Retry the move');
+  const added = await tasks(page);
+  expect(added.map((t) => t.text)).toEqual([line]);
+  await allow(page);
+  await other.locator('[data-park-todo]').click();
+  await expect(other.locator('[data-park-todo]')).toHaveCount(0);
+  // The first window still shows the original parked copy.
+  if (await move.isVisible()) await move.click();
+  await expect(move).toHaveCount(0);
+  await page.reload();
+  await expect(page.locator('[data-todo-del]')).toHaveCount(1);
+  expect(await tasks(page)).toEqual(added);
+  expect(pageErrors).toEqual([]);
+});
+
+test('bookmark filtering clips the displayed quote, including after shuffling', async ({ page, pageErrors }) => {
+  await page.addInitScript(() => {
+    if (!localStorage.getItem('folio_home_hub_v10')) localStorage.setItem('folio_home_hub_v10', JSON.stringify({ quoteIdx: 2 }));
+  });
+  await boot(page);
+  await shuffle(page);
+  const quote = page.locator('.q-wisdom-blockquote');
+  const text = await quote.innerText();
+  await page.locator('#sp-q-save').click();
+  await expect(page.locator('#sp-q-filter-saved')).toContainText('(1)');
+  await page.locator('#sp-q-filter-saved').click();
+  await expect(page.locator('#sp-q-filter-saved')).toHaveClass(/primary/);
+  await expect(quote).toHaveText(text);
+  await page.locator('#sp-q-clip').click();
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('folio_knowledge_suites_v1'))).toContain(text);
+  expect(pageErrors).toEqual([]);
+});
+
+test('the newest journal search wins when Home is queued behind a shared writer', async ({ page, pageErrors }) => {
+  await boot(page);
+  const term = page.locator('#sp-jw-instant-q');
+  await page.evaluate(() => new Promise<void>((resolve, reject) => {
+    void navigator.locks.request('folio-home-knowledge-writes', () => new Promise<void>((release) => {
+      window.addEventListener('release-home', () => release(), { once: true });
+      resolve();
+    })).catch(reject);
+  }));
+  await term.fill('strat');
+  await term.fill('strategic');
+  await term.fill('strategic management');
+  await page.evaluate(() => window.dispatchEvent(new Event('release-home')));
+  await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('folio_home_hub_v10') ?? '{}').homeJournalQuery))
+    .toBe('strategic management');
+  await expect(term).toHaveValue('strategic management');
+  expect(pageErrors).toEqual([]);
+});

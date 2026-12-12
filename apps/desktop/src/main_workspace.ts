@@ -37,7 +37,8 @@ import {
   renderQiqqaReaderTab,
   renderQiqqaStartTab,
 } from './main_qiqqa_tabs';
-import { manualViewState, previousWordDocument, saveWordDocToStorage, saveWorkbookToStorage, setToast, state } from './app_state';
+import { manualViewState, previousWordDocument, saveWordDocToStorage, saveWorkbookToStorage, setToast, state, wordRecovery } from './app_state';
+import { mountWritingRecovery } from './writing_recovery';
 import { renderInkView } from './main_ink_view';
 import { renderBrainstormTabView } from './main_notes_views';
 import { buildNamedLayoutMenuEntries, buildPaletteActions } from './main_palette';
@@ -94,6 +95,7 @@ function renderSplitStudioView(container: HTMLElement) {
     notes: state.notesList,
     notebooks: state.notebooks,
     wordDoc: openWord,
+    onWordMount: (root) => mountWritingRecovery(root, 'word', libraryId, wordRecovery(libraryId, renderWorkspace)),
     workbook: state.workbook,
     citationNet: state.liveCitationNet,
     wsState: state.splitWorkspace,
@@ -159,6 +161,7 @@ export function renderWordTabView(container: HTMLElement) {
     libraryId: state.activeLibraryId,
     docs: state.docs,
     docModel: openWord,
+    onMount: (root) => mountWritingRecovery(root, 'word', libraryId, wordRecovery(libraryId, renderWorkspace)),
     onChange: (next) => {
       if (state.activeLibraryId !== libraryId) return;
       if (state.wordDoc !== openWord) return setToast('Quick Word changed. Copy this edit before reopening the document.');
@@ -184,11 +187,13 @@ function renderSheetTabView(container: HTMLElement) {
 }
 
 function renderKnowledgeSuite(container: HTMLElement, sub: KnowledgeSubSuite | undefined) {
+  const libraryId = state.activeLibraryId;
+  const docs = state.docs;
+  const current = () => container.isConnected && libraryId === state.activeLibraryId && docs === state.docs;
   mountSuite(container, 'knowledge', (km) => km.renderKnowledgeProductivitySuiteTab(
     container,
     {
-      docs: state.docs,
-      libraryId: state.activeLibraryId,
+      docs, libraryId, isCurrent: current,
       getDocHighlights: (docId) => {
         const d = state.docs.find((x) => x.id === docId);
         if (!d) return [];
@@ -200,7 +205,10 @@ function renderKnowledgeSuite(container: HTMLElement, sub: KnowledgeSubSuite | u
           comment: h.comment,
         }));
       },
-      onOpenDoc: (docId, page) => openDocInReader(docId, page),
+      onOpenDoc: (docId, page) => {
+        if (!current() || docs.filter((d) => d.id === docId).length !== 1) return setToast('Reopen this library to follow the paper link.');
+        openDocInReader(docId, page);
+      },
       onMutateSrsCards: (cards) => {
         state.srsCards = cards;
         recordResearchActivityPulse(1);
