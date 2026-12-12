@@ -369,6 +369,105 @@ test('Stack gesture distinguishes a mixed selection from a real clip handle', as
   expect(pageErrors).toEqual([]);
 });
 
+for (const setup of ['inactive select-all', 'canceled preview drag'] as const) {
+  test('Stack drop keeps every saved character with ' + setup, async ({ page, pageErrors }) => {
+    const original = 'Confidential R14';
+    await privateNote(page, original);
+    await prepareTransfer(page, 'obsidian');
+    const note = page.locator(field);
+    const grip = (text: string) => page.locator('.cs-card').filter({ hasText: text }).locator('.cs-grip');
+    if (setup === 'canceled preview drag') {
+      await select(page, foreign);
+      // Unlike an explicit handle drop, dragging a native selection must
+      // never insert the excerpt or disturb the personal text.
+      await dragSelection(page, preview, '');
+      await expect(note).toHaveValue(original);
+    }
+    await select(page, 'Local Ye excerpt');
+    const passage = (await page.locator(preview).textContent())!;
+    expect(passage).toContain('Local Ye excerpt');
+    expect(passage).toContain(label);
+    if (setup === 'inactive select-all') {
+      await note.press('Control+a');
+      await page.locator('#cs-format').focus();
+      await expect(note).not.toBeFocused();
+      expect(await note.evaluate((el: HTMLTextAreaElement) => [el.selectionStart, el.selectionEnd])).toEqual([0, original.length]);
+    }
+    const targetPosition = await note.evaluate((el) => ({ x: Math.floor(el.clientWidth * 0.75), y: Math.floor(el.clientHeight * 0.75) }));
+    await grip('Local Ye excerpt').dragTo(note, { targetPosition });
+    const expected = original + passage;
+    await expect(note).toHaveValue(expected);
+    await expect.poll(async () => (await notes(page))[0].body).toBe(expected);
+    await installLocalNotesRequest(page);
+    await reload(page);
+    const saved = (await notes(page))[0];
+    expect(saved.body).toBe(expected);
+    expect(saved.captured?.map((span) => span.text).join('')).toBe(passage);
+    expect(saved.captured?.some((span) => span.source?.libraryId === 'default' && span.source.docId === 'doc-fsrs')).toBe(true);
+    expect(await linkedNotes(page)).toEqual([]);
+    expect(await linkedNotes(page, review)).toEqual([]);
+    expect(pageErrors).toEqual([]);
+  });
+}
+
+test('Stack drop positioning leaves intentional Paste replacement intact', async ({ page, pageErrors }) => {
+  await privateNote(page);
+  await localQuote(page, 'Intentional replacement');
+  await page.locator('#cs-to-system').click();
+  await expect(page.locator('#status-toast')).toContainText('Copied 1 clip');
+  const text = await fakeClipboard(page);
+  await page.locator(field).press('Control+a');
+  await pasteHead(page, field);
+  await expect(page.locator(field)).toHaveValue(text);
+  await expect.poll(async () => (await notes(page))[0].body).toBe(text);
+  await reload(page);
+  expect((await notes(page))[0].body).toBe(text);
+  expect(pageErrors).toEqual([]);
+});
+
+test('Stack drop inserts into controls and rich text even with a stale range or no caret API', async ({ page, pageErrors }) => {
+  await boot(page);
+  await capture(page, 'XYZ');
+  await select(page, 'XYZ');
+  await page.locator('#cs-format').selectOption('plain');
+  await expect.poll(async () => (await stack(page)).format).toBe('plain');
+  const result = await page.evaluate((clip) => {
+    const values: string[] = [];
+    for (const rich of [false, true]) for (const fallback of [false, true]) {
+      const target = rich ? document.createElement('div') : document.createElement('input');
+      document.body.appendChild(target);
+      if (target instanceof HTMLInputElement) {
+        target.value = 'abcdef';
+        target.focus();
+        target.select();
+        // Even a beforeinput listener that expands the range cannot turn
+        // this drop into a replacement.
+        target.addEventListener('beforeinput', () => target.select(), { once: true });
+      } else {
+        target.contentEditable = 'true';
+        target.textContent = 'abcdef';
+        target.focus();
+        window.getSelection()!.selectAllChildren(target);
+        document.dispatchEvent(new Event('selectionchange'));
+      }
+      document.querySelector<HTMLElement>('#cs-format')!.focus();
+      Object.defineProperty(document, 'caretPositionFromPoint', {
+        configurable: true, value: fallback ? undefined : () => ({ offsetNode: rich ? target.firstChild : target, offset: 3 }),
+      });
+      Object.defineProperty(document, 'caretRangeFromPoint', { configurable: true, value: undefined });
+      const dataTransfer = new DataTransfer();
+      dataTransfer.setData('application/x-folio-clips+json', JSON.stringify([clip]));
+      dataTransfer.setData('text/plain', clip.text);
+      target.dispatchEvent(new DragEvent('drop', { dataTransfer, bubbles: true, cancelable: true }));
+      values.push(target instanceof HTMLInputElement ? target.value : target.textContent!);
+    }
+    return values;
+  }, (await stack(page)).clips[0]);
+  expect(result).toEqual(['abcXYZdef', 'abcdefXYZ', 'abcXYZdef', 'abcdefXYZ']);
+  await expect(page.locator('#status-toast')).toContainText('at the end of the field');
+  expect(pageErrors).toEqual([]);
+});
+
 async function openDraft(page: Page, body: string, note = '') {
   await localQuote(page, body, note);
   await page.locator('.cs-card').filter({ hasText: body }).locator('[data-act="edit"]').click();
