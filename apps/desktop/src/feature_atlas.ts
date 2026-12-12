@@ -92,7 +92,7 @@ export function openFeatureAtlasModal(opts: {
     wrap.innerHTML = `
       <div class="qiqqa-modal-window qiqqa-modal-card" style="width:min(940px,96vw);max-height:90vh;display:flex;flex-direction:column;">
         <div class="qiqqa-modal-titlebar">
-          <span>🧭 Folio Studio v2.0.1 — Interactive ${opts.allFeatures.length}-Feature Atlas (All 24 Looseleaf + 16 Classic Themes Counted as 1 Feature!)</span>
+          <span>🧭 Folio Studio v2.1.0 — Interactive ${opts.allFeatures.length}-Feature Atlas (All 24 Looseleaf + 16 Classic Themes Counted as 1 Feature!)</span>
           <button class="aug-small-btn" id="fam-close" aria-label="Close feature atlas" title="Close feature atlas">✕</button>
         </div>
         <div style="padding:12px 14px;background:var(--q-surface);color:var(--q-text);display:flex;flex-direction:column;gap:10px;overflow:hidden;flex:1;">
