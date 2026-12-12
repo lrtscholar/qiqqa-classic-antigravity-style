@@ -54,6 +54,14 @@ export function createDefaultWebBrowserState(initialQuery = ''): QiqqaWebBrowser
   };
 }
 
+/** A Reader command asks for a new provider address, even for the same word.
+ * A plain redraw keeps the address the user typed. */
+export function startReaderWebLookup(state: QiqqaWebBrowserState, query: string, provider?: string) {
+  state.searchQuery = query;
+  if (provider) state.activeTabId = provider;
+  state.generatedAddress = undefined;
+}
+
 // A prefix without a path or query can join the provider scheme to the host.
 // Check the complete address against the intended proxy before showing it.
 function validProxyPrefix(prefix: string) {
@@ -95,20 +103,52 @@ function preferences(state: QiqqaWebBrowserState) {
     </fieldset>`;
 }
 
-function resultRows(records: ScholarlySniffCandidate[]) {
-  return html`<ol class="sw-records">
-    ${records.map((record, index) => html`
-      <li>
-        <div>
-          <h4>${record.title}${record.year ? html` (${record.year})` : ''}</h4>
-          ${record.authors && html`<p>${record.authors}</p>`}
-          ${record.venue && html`<p><em>${record.venue}</em></p>`}
-          <p class="sw-citation">${record.doi && html`DOI ${record.doi} · `}@${record.citekey}</p>
-        </div>
-        <button type="button" class="aug-small-btn" data-web-import="${index}"
-          aria-label="Add to library — ${record.title}">${icon('plus')} Add to library</button>
-      </li>`)}
+function resultRows(records: ScholarlySniffCandidate[], print = false) {
+  return html`<ol class="${print ? 'sw-print-records' : 'sw-records'}">
+    ${records.map((record, index) => {
+      const title = html`${record.title}${record.year ? html` (${record.year})` : ''}`;
+      // The importer may assign another citation key. Show only source fields.
+      return html`<li>
+          <div>
+            ${print ? html`<h2>${title}</h2>` : html`<h4>${title}</h4>`}
+            ${record.authors && html`<p>${record.authors}</p>`}
+            ${record.venue && html`<p><em>${record.venue}</em></p>`}
+            ${record.doi && html`<p class="sw-citation">DOI ${record.doi}</p>`}
+          </div>
+          ${!print && html`<button type="button" class="aug-small-btn" data-web-import="${index}"
+            aria-label="Add to library — ${record.title}">${icon('plus')} Add to library</button>`}
+        </li>`;
+    })}
   </ol>`;
+}
+
+/** Build a fresh, control-free snapshot outside the scrolling dock. Never copy
+ * the surrounding Reader, the custom browser address or proxy preferences. */
+function printResults(summary: string, records: ScholarlySniffCandidate[], onToast: (message: string) => void) {
+  if (document.getElementById('sw-print-root')) return;
+  const root = document.createElement('section');
+  root.id = 'sw-print-root';
+  setHtml(root, html`<h1>Crossref results</h1><p>${summary}</p>${resultRows(records, true)}`);
+  document.body.appendChild(root);
+  document.documentElement.classList.add('sw-printing');
+  let active = true;
+  const finish = () => {
+    if (!active) return;
+    active = false;
+    window.removeEventListener('afterprint', finish);
+    document.documentElement.classList.remove('sw-printing');
+    root.remove();
+  };
+  window.addEventListener('afterprint', finish);
+  try {
+    window.print();
+  } catch {
+    finish();
+    onToast('Could not open print preview. Try printing the results again.');
+    return;
+  }
+  // Some desktop webviews return from the blocking dialog without afterprint.
+  if (active) window.setTimeout(finish, 0);
 }
 
 export function renderQiqqaWebBrowserView(
@@ -138,7 +178,7 @@ export function renderQiqqaWebBrowserView(
           <div class="sw-actions">
             <button type="button" class="aug-small-btn" id="web-grab-doi"
               title="Review a DOI, ISBN, PubMed ID or arXiv ID before adding the record">${icon('import')} Add by identifier</button>
-            <button type="button" class="aug-small-btn" id="web-print">${icon('print')} Print</button>
+            <button type="button" class="aug-small-btn" id="web-print" disabled>${icon('print')} Print results</button>
           </div>
         </header>
         <div class="sw-search" role="search" aria-label="Crossref">
@@ -161,6 +201,8 @@ export function renderQiqqaWebBrowserView(
   const panel = container.querySelector<HTMLElement>('#web-target')!;
   const query = container.querySelector<HTMLInputElement>('#web-q-input')!;
   const run = container.querySelector<HTMLButtonElement>('#web-run-live')!;
+  const print = container.querySelector<HTMLButtonElement>('#web-print')!;
+  let shown: CrossrefSearch | undefined;
   const status = container.querySelector<HTMLElement>('#web-status')!;
   const rows = container.querySelector<HTMLElement>('#web-records')!;
   let updateAddress: (() => void) | undefined;
@@ -294,6 +336,8 @@ export function renderQiqqaWebBrowserView(
   function renderResults() {
     const search = state.search;
     const busy = Boolean(search?.pending);
+    print.disabled = true;
+    shown = undefined;
     run.disabled = busy;
     rows.setAttribute('aria-busy', String(busy));
     rows.replaceChildren();
@@ -323,6 +367,8 @@ export function renderQiqqaWebBrowserView(
     }
     status.textContent = `${candidates.length} ${candidates.length === 1 ? 'record' : 'records'} for “${search.query}”`;
     setHtml(rows, resultRows(candidates));
+    shown = search;
+    print.disabled = false;
     rows.querySelectorAll<HTMLButtonElement>('[data-web-import]').forEach((button) => {
       const record = candidates[Number(button.dataset.webImport)];
       button.addEventListener('click', () => {
@@ -357,7 +403,11 @@ export function renderQiqqaWebBrowserView(
     }
   });
   run.addEventListener('click', startSearch);
-  container.querySelector('#web-print')!.addEventListener('click', () => window.print());
+  print.addEventListener('click', () => {
+    if (!print.isConnected || !shown?.response?.candidates.length || state.search !== shown ||
+        shown.query !== state.searchQuery || shown.query !== query.value) return;
+    printResults(status.textContent ?? '', shown.response.candidates, onToast);
+  });
   // No override opens the shared identifier review dialog. It checks the
   // current library and waits for confirmation before adding the record.
   container.querySelector('#web-grab-doi')!.addEventListener('click', () => onResolveIdentifierToLibrary());
