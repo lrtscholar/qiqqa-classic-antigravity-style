@@ -22,7 +22,7 @@ import {
   type AnkiConnectNoteInfo,
   type AnkiPackageContents,
 } from './knowledge_anki_package';
-import { saveSuiteState } from './knowledge_state';
+import { loadSuiteState, persistSuiteView } from './knowledge_state';
 import type {
   AnkiCardExtraMeta,
   AnkiSuiteState,
@@ -47,9 +47,9 @@ export function wireAnkiBrowser({
 }) {
   // Browser Controls
   const bqInput = host.querySelector<HTMLInputElement>('#ank-browse-q');
-  bqInput?.addEventListener('input', () => {
+  bqInput?.addEventListener('input', async () => {
     anki.browserQuery = bqInput.value;
-    saveSuiteState(state);
+    if (!await persistSuiteView(state)) return;
     const pos = bqInput.selectionStart ?? bqInput.value.length;
     rerender();
     const next = host.querySelector<HTMLInputElement>('#ank-browse-q');
@@ -59,14 +59,14 @@ export function wireAnkiBrowser({
     }
   });
 
-  host.querySelector<HTMLSelectElement>('#ank-browse-filter')?.addEventListener('change', (ev) => {
+  host.querySelector<HTMLSelectElement>('#ank-browse-filter')?.addEventListener('change', async (ev) => {
     anki.browserFilter = (ev.target as HTMLSelectElement).value as AnkiSuiteState['browserFilter'];
-    saveSuiteState(state);
+    if (!await persistSuiteView(state)) return;
     rerender();
   });
 
   host.querySelectorAll<HTMLElement>('[data-ank-toggle-susp]').forEach((btn) => {
-    btn.addEventListener('click', () => {
+    btn.addEventListener('click', async () => {
       const id = btn.dataset.ankToggleSusp || '';
       const meta = anki.cardMeta[id] ?? {
         tags: [],
@@ -77,18 +77,18 @@ export function wireAnkiBrowser({
       };
       meta.suspended = !meta.suspended;
       anki.cardMeta[id] = meta;
-      saveSuiteState(state);
+      if (!await persistSuiteView(state)) return;
       rerender();
     });
   });
 
   host.querySelectorAll<HTMLElement>('[data-ank-del-card]').forEach((btn) => {
-    btn.addEventListener('click', () => {
+    btn.addEventListener('click', async () => {
       const id = btn.dataset.ankDelCard || '';
       anki.cards = anki.cards.filter((c) => c.id !== id);
       delete anki.cardMeta[id];
-      saveSuiteState(state);
-      ctx.onMutateSrsCards?.([...anki.cards]);
+      if (!await persistSuiteView(state)) return;
+      ctx.onMutateSrsCards?.([...loadSuiteState().anki.cards]);
       rerender();
     });
   });
@@ -196,8 +196,8 @@ export function wireAnkiExportImport({
         };
         added++;
       }
-      saveSuiteState(state);
-      ctx.onMutateSrsCards?.([...anki.cards]);
+      if (!await persistSuiteView(state)) return;
+      ctx.onMutateSrsCards?.([...loadSuiteState().anki.cards]);
       ctx.onToast(`Imported ${added} TSV cards.`);
       rerender();
     });
@@ -242,8 +242,8 @@ export function wireAnkiExportImport({
           if (existingIds.has(id) && !anki.cardMeta[id]) anki.cardMeta[id] = m;
         }
       }
-      saveSuiteState(state);
-      ctx.onMutateSrsCards?.([...anki.cards]);
+      if (!await persistSuiteView(state)) return;
+      ctx.onMutateSrsCards?.([...loadSuiteState().anki.cards]);
       ctx.onToast(`Restored ${added} card(s) from ${file.name}.`);
       rerender();
     });
@@ -252,15 +252,16 @@ export function wireAnkiExportImport({
 
   // AnkiConnect (127.0.0.1:8765) JSON-RPC v6
   const urlInp = host.querySelector<HTMLInputElement>('#ank-connect-url');
-  urlInp?.addEventListener('change', () => {
+  urlInp?.addEventListener('change', async () => {
     anki.ankiConnectUrl = urlInp.value.trim() || 'http://127.0.0.1:8765';
-    saveSuiteState(state);
+    if (!await persistSuiteView(state)) return;
   });
 
-  const log = (msg: string) => {
+  const log = async (msg: string, imported = false) => {
     anki.lastAnkiConnectLog = msg;
+    if (!await persistSuiteView(state)) return;
+    if (imported) ctx.onMutateSrsCards?.([...loadSuiteState().anki.cards]);
     ctx.onToast(msg);
-    saveSuiteState(state);
     rerender();
   };
 
@@ -312,8 +313,7 @@ export function wireAnkiExportImport({
       }
       const infos = await ankiConnect<AnkiConnectNoteInfo[]>(anki, 'notesInfo', { notes: ids });
       const res = mergeAnkiNotes(anki, noteInfosToPackageNotes(infos, deck), `Anki: ${deck}`);
-      ctx.onMutateSrsCards?.([...anki.cards]);
-      log(describeMerge(res, `Pulled "${deck}" from Anki`));
+      await log(describeMerge(res, `Pulled "${deck}" from Anki`), true);
     } catch (err) {
       log(ankiConnectFailure(anki, err));
     }
@@ -347,7 +347,7 @@ async function exportApkg(anki: AnkiSuiteState, ctx: KnowledgeSuiteCtx, state: P
     anki.cardMeta[card.id] ??= { tags: [], flag: 'none', suspended: false, buriedUntilDay: null, createdAtMs: Date.now() };
     markExported(anki.cardMeta[card.id], card, note);
   });
-  saveSuiteState(state);
+  if (!await persistSuiteView(state)) return;
   ctx.onToast(
     `Exported ${notes.length} card(s) to ${outputPath}. Open it with Anki (File › Import); cards arrive as new cards.` +
       (skippedOcclusion ? ` ${skippedOcclusion} image-occlusion card(s) were left out.` : '')
@@ -370,8 +370,8 @@ async function importApkg(
   if (!res.ok) return;
   const name = files[0].split(/[\\/]/).pop() || 'Anki package';
   const merged = mergeAnkiNotes(anki, res.value.notes, name);
-  saveSuiteState(state);
-  ctx.onMutateSrsCards?.([...anki.cards]);
+  if (!await persistSuiteView(state)) return;
+  ctx.onMutateSrsCards?.([...loadSuiteState().anki.cards]);
   ctx.onToast(
     describeMerge(merged, `Imported ${name}`) +
       (res.value.notesWithMedia ? ` ${res.value.notesWithMedia} note(s) refer to images or sounds, which are shown as [image: …] markers.` : '')

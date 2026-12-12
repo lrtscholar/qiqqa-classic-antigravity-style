@@ -2,7 +2,7 @@
 // databases and rollups over them), the relation cell and its row picker, and the property menu.
 import { evaluateRollup } from './knowledge_db_engine';
 import { relatedRows, relationIds, relationTargetDb, removeDbProperty, ROLLUP_FNS, rowTitle, setRelationLinks } from './knowledge_db_relations';
-import { saveSuiteState } from './knowledge_state';
+import { persistSuiteView } from './knowledge_state';
 import type {
   DbPropertyDef,
   DbPropertyType,
@@ -142,7 +142,7 @@ export function openAddPropertyModal({
     if (ev.key === 'Escape') close();
   });
   q('#modal-prop-cancel')?.addEventListener('click', close);
-  q('#modal-prop-save')?.addEventListener('click', () => {
+  q('#modal-prop-save')?.addEventListener('click', async () => {
     const err = q<HTMLElement>('#modal-prop-error')!;
     const name = (q<HTMLInputElement>('#modal-prop-name')?.value || '').trim();
     const type = typeSel.value as DbPropertyType;
@@ -209,7 +209,7 @@ export function openAddPropertyModal({
         for (const r of db.rows) r.cells[propId] = type === 'checkbox' ? false : type === 'number' ? 0 : type === 'tags' ? [] : '';
       }
     }
-    saveSuiteState(state);
+    if (!await persistSuiteView(state)) return;
     close();
     ctx.onToast(`Added the ${TYPE_LABELS.find(([t]) => t === type)?.[1] ?? type} property "${name}".`);
     rerender();
@@ -287,9 +287,9 @@ export function openRelationPicker({
     current.add(nr.id);
     draw(qInput.value);
   });
-  backdrop.querySelector('#rel-pick-save')?.addEventListener('click', () => {
+  backdrop.querySelector('#rel-pick-save')?.addEventListener('click', async () => {
     setRelationLinks(prop, row, Array.from(current), dbs);
-    saveSuiteState(state);
+    if (!await persistSuiteView(state)) return;
     close();
     ctx.onToast(`${rowTitle(row)} now links to ${current.size} row${current.size === 1 ? '' : 's'} in ${target.name}.`);
     rerender();
@@ -320,18 +320,18 @@ export function wireNotionRelationsAndProps({
     })
   );
   host.querySelectorAll<HTMLElement>('[data-db-rel-open]').forEach((btn) =>
-    btn.addEventListener('click', (ev) => {
+    btn.addEventListener('click', async (ev) => {
       ev.stopPropagation();
       const [dbId, rowId] = (btn.dataset.dbRelOpen || '').split('::');
       if (!state.notion.databases.some((d) => d.id === dbId)) return;
       state.notion.activeDbId = dbId;
       state.notion.peekRowId = rowId;
-      saveSuiteState(state);
+      if (!await persistSuiteView(state)) return;
       rerender();
     })
   );
   host.querySelectorAll<HTMLElement>('[data-db-prop-menu]').forEach((btn) =>
-    btn.addEventListener('click', (ev) => {
+    btn.addEventListener('click', async (ev) => {
       ev.stopPropagation();
       const prop = db.properties.find((p) => p.id === btn.dataset.dbPropMenu);
       if (!prop || prop.id === 'title') return;
@@ -350,7 +350,7 @@ export function wireNotionRelationsAndProps({
         }
         prop.name = answer.trim();
       } else return;
-      saveSuiteState(state);
+      if (!await persistSuiteView(state)) return;
       rerender();
     })
   );

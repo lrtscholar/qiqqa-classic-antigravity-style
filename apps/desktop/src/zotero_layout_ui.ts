@@ -328,13 +328,15 @@ async function newNote(doc: DocRecord | null, ctx: QiqqaLibraryCtx) {
     createdAt: now,
     updatedAt: now,
   };
-  await withSuite('knowledge', (k) => k.upsertVaultNotes([note], id));
+  const result = await withSuite('knowledge', (k) => k.upsertVaultNotes([note], id));
+  if (!result.saved) return ctx.onToast('The note was not saved. Check storage and retry.');
   if (ctx.onOpenKnowledgeSuiteTab) ctx.onOpenKnowledgeSuiteTab('obsidian');
   else ctx.onToast(`Created "${title}" in the notes vault.`);
 }
 
 async function openNote(id: string, ctx: QiqqaLibraryCtx) {
-  await withSuite('knowledge', (k) => k.upsertVaultNotes([], id));
+  const result = await withSuite('knowledge', (k) => k.upsertVaultNotes([], id));
+  if (!result.saved) return ctx.onToast('Could not open the selected note. Check storage and retry.');
   if (ctx.onOpenKnowledgeSuiteTab) ctx.onOpenKnowledgeSuiteTab('obsidian');
 }
 

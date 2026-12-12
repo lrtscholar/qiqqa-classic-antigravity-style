@@ -3,7 +3,7 @@
 import { cellDisplayText, exportDbToCsv, exportDbToMarkdownTable, parseRfc4180Csv } from './knowledge_db_engine';
 import {
   bindKnowledgeField, hasPendingBoardEdit, loadSuiteState, refreshActiveMountUnlessEditing,
-  saveSuiteState, withKnowledgeWrite,
+  persistSuiteView, saveSuiteState, withKnowledgeWrite,
 } from './knowledge_state';
 import { openAddPropertyModal } from './knowledge_notion_props';
 import type {
@@ -114,16 +114,16 @@ export function wireNotionPeekDrawer({
 }) {
   // Side-Peek Drawer Open / Close / Edit
   host.querySelectorAll<HTMLElement>('[data-db-peek]').forEach((el) => {
-    el.addEventListener('click', () => {
+    el.addEventListener('click', async () => {
       notState.peekRowId = el.dataset.dbPeek || null;
-      saveSuiteState(state);
+      if (!await persistSuiteView(state)) return;
       rerender();
     });
   });
 
-  host.querySelector('#not-peek-close')?.addEventListener('click', () => {
+  host.querySelector('#not-peek-close')?.addEventListener('click', async () => {
     notState.peekRowId = null;
-    saveSuiteState(state);
+    if (!await persistSuiteView(state)) return;
     rerender();
   });
 
@@ -263,11 +263,12 @@ export function wireNotionExportImport({
       if (file.name.toLowerCase().endsWith('.json')) {
         try {
           const parsed = JSON.parse(raw) as Partial<ResearchDatabase> | Record<string, DbCellValue>[];
+          let message: string;
           if (Array.isArray(parsed)) {
             for (const obj of parsed) {
               db.rows.push(createBlankRow(obj));
             }
-            ctx.onToast(`Imported ${parsed.length} JSON rows into "${db.name}".`);
+            message = `Imported ${parsed.length} JSON rows into "${db.name}".`;
           } else if (parsed.properties && parsed.rows) {
             const importedDb: ResearchDatabase = {
               ...(db as ResearchDatabase),
@@ -277,9 +278,10 @@ export function wireNotionExportImport({
             };
             notState.databases.push(importedDb);
             notState.activeDbId = importedDb.id;
-            ctx.onToast(`Imported database "${importedDb.name}"`);
-          }
-          saveSuiteState(state);
+            message = `Imported database "${importedDb.name}"`;
+          } else return ctx.onToast('The JSON file does not contain database rows or properties.');
+          if (!await persistSuiteView(state)) return;
+          ctx.onToast(message);
           rerender();
         } catch {
           ctx.onToast('Failed to parse JSON file.');
@@ -317,7 +319,7 @@ export function wireNotionExportImport({
         db.rows.push(createBlankRow(preset));
         added++;
       }
-      saveSuiteState(state);
+      if (!await persistSuiteView(state)) return;
       ctx.onToast(`Imported ${added} CSV rows into "${db.name}".`);
       rerender();
     });

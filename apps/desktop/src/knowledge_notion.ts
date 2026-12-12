@@ -1,7 +1,7 @@
 // Notion-style research databases: table, kanban, calendar, gantt, gallery and list views.
 import { html } from './html_util';
 import { applyDbFiltersAndSorts, evaluateDbFormula } from './knowledge_db_engine';
-import { hasPendingBoardEdit, loadSuiteState, saveSuiteState, withKnowledgeWrite } from './knowledge_state';
+import { hasPendingBoardEdit, loadSuiteState, persistSuiteView, saveSuiteState, withKnowledgeWrite } from './knowledge_state';
 import { stableHash } from './import_merge_core';
 import { setRelationUniverse, unlinkDeletedRow } from './knowledge_db_relations';
 import { addDatabaseFromTemplate, renderNotionNoDatabases } from './knowledge_notion_empty';
@@ -159,11 +159,11 @@ export function renderNotionSubSuite(
   wireNotionDbAndQueryControls({ ctx, db, host, notState, rerender, state });
 
   // Add Row & Delete Row
-  const addNewRowAndPeek = (preset?: Record<string, DbCellValue>) => {
+  const addNewRowAndPeek = async (preset?: Record<string, DbCellValue>) => {
     const row = createBlankRow(preset);
     db.rows.unshift(row);
     notState.peekRowId = row.id;
-    saveSuiteState(state);
+    if (!await persistSuiteView(state)) return;
     rerender();
   };
 
@@ -198,8 +198,8 @@ export function renderNotionSubSuite(
   });
   wireNotionCellEditors({ db, host, onToast: ctx.onToast, rerender, state });
   wireNotionRelationsAndProps({ ctx, db, host, rerender, state });
-  host.querySelector<HTMLSelectElement>('#not-new-from-template')?.addEventListener('change', (ev) => {
-    if (addDatabaseFromTemplate(state, (ev.target as HTMLSelectElement).value)) {
+  host.querySelector<HTMLSelectElement>('#not-new-from-template')?.addEventListener('change', async (ev) => {
+    if (await addDatabaseFromTemplate(state, (ev.target as HTMLSelectElement).value)) {
       ctx.onToast('Created an empty database from the template.');
       rerender();
     }

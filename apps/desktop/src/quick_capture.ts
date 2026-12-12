@@ -3,6 +3,7 @@
 import type { DocRecord } from './bridge';
 import { copyTextReporting } from './copy_text';
 import { localYmd } from './date_local';
+import { protectDraft } from './focus_draft_guard';
 import { readScratchpad, saveScratchpadDraft, withFocusTextLock, type FocusTextWrite } from './focus_productivity';
 import { html, setHtml } from './html_util';
 import { openStudioModal } from './ui_modal';
@@ -17,9 +18,15 @@ let pendingDraft: ScratchpadDraft | undefined;
 let notifyEditor: ((result: FocusTextWrite) => void) | undefined;
 let sending = false;
 interface MissedCredit {
-  kind: 'note' | 'task';
+  kind: 'note';
   day: string;
   text: string;
+}
+interface TaskCredit {
+  id: string;
+  day: string;
+  text: string;
+  action: 'added' | 'completed' | 'capture';
 }
 // Retry the original confirmed transfer, never whatever happens to be in the
 // scratchpad later. This also survives closing and reopening the dialog.
@@ -31,11 +38,6 @@ export type CaptureTaskResult =
   | { status: 'activity-failed'; taskId: string; day: string }
   | { status: 'board-failed' | 'confirmation-failed' | 'board-changed'; taskId: string };
 
-export function rememberTaskCredit(text: string, day: string): void {
-  missedCredits.add({ kind: 'task', text, day });
-  refreshActions?.();
-}
-
 function setSending(active: boolean): void {
   sending = active;
   refreshActions?.();
@@ -44,9 +46,16 @@ function setSending(active: boolean): void {
 /** Keep the user's original draft even if a requested conflict resolution cannot be committed. */
 function submitDraft(draft: ScratchpadDraft, expected = draft.base, text = draft.text): void {
   pendingDraft = draft;
+  protectDraft('scratchpad', {
+    text: draft.text,
+    discard: () => { if (pendingDraft === draft) pendingDraft = undefined; },
+  });
   const finish = (result: FocusTextWrite) => {
     if (pendingDraft !== draft) return;
-    if (result.status === 'saved') pendingDraft = undefined;
+    if (result.status === 'saved') {
+      pendingDraft = undefined;
+      protectDraft('scratchpad', undefined);
+    }
     notifyEditor?.(result);
   };
   const commit = () => {
@@ -66,6 +75,9 @@ export function openGlobalQuickCaptureModal(opts: {
   docs: DocRecord[];
   onSendToObsidian: (markdown: string) => Promise<boolean>;
   onRecordActivity: (points: 1 | 2, day: string) => Promise<boolean>;
+  taskStorageKey: string;
+  pendingTaskActivity: () => TaskCredit[];
+  retryTaskActivity: (id: string) => Promise<boolean>;
   onAddTodo: (taskText: string, retryId?: string, confirmationOnly?: boolean) => Promise<CaptureTaskResult>;
   onKeepHomeOnly: (id: string, text: string) => Promise<'saved' | 'changed' | 'failed'>;
   onToast: (msg: string) => void;
@@ -75,11 +87,18 @@ export function openGlobalQuickCaptureModal(opts: {
     existing.querySelector<HTMLButtonElement>('[data-close-modal]')?.click();
     return;
   }
+  const taskUpdate = (event: StorageEvent) => {
+    if (event.key === opts.taskStorageKey) refreshActions?.();
+  };
   const { root: wrap, close } = openStudioModal({
     id: 'folio-quick-capture-modal',
     title: 'Quick capture · Research scratchpad',
     width: '620px',
-    onClose: () => { notifyEditor = undefined; refreshActions = undefined; },
+    onClose: () => {
+      notifyEditor = undefined;
+      refreshActions = undefined;
+      window.removeEventListener('storage', taskUpdate);
+    },
     render: (body) => setHtml(body, html`
       <div class="ff-scratchpad">
         <div class="ff-scratch-row">
@@ -223,6 +242,7 @@ export function openGlobalQuickCaptureModal(opts: {
   const retryHost = wrap.querySelector<HTMLElement>('#qcm-credits')!;
   const addLabel = toTask.textContent;
   const sendLabel = toNote.textContent;
+  let tasks: TaskCredit[] = [];
   let retryTask: { line: string; id: string; confirmationOnly: boolean } | undefined;
   const taskCreditFailed = 'Task saved on Home and on the board. Retry activity only to add the missing point.';
   const noteCreditFailed = 'Note saved. Activity could not be recorded. Retry to add the points without sending another note.';
@@ -232,7 +252,7 @@ export function openGlobalQuickCaptureModal(opts: {
   const updateLabels = () => {
     const credits = Array.from(missedCredits);
     const noteSent = credits.some((c) => c.kind === 'note' && c.text === ed.value.trim());
-    const taskSent = credits.some((c) => c.kind === 'task' && c.text === taskLine());
+    const taskSent = tasks.some((c) => c.action === 'capture' && c.text === taskLine());
     toNote.disabled = sending || noteSent;
     keep.disabled = sending;
     transfer.hidden = !retryTask;
@@ -252,29 +272,40 @@ export function openGlobalQuickCaptureModal(opts: {
   ed.addEventListener('click', updateLabels);
 
   refreshActions = () => {
+    tasks = opts.pendingTaskActivity();
     updateLabels();
-    const credits = Array.from(missedCredits);
+    const credits = [...missedCredits, ...tasks.map((task) => ({ ...task, kind: 'task' as const }))];
     retryHost.hidden = credits.length === 0;
-    setHtml(retryHost, html`${credits.map((credit) => html`<div class="ff-scratch-row">
-      <span>${credit.kind === 'note' ? 'Saved note' : 'Saved task'} · ${credit.day} · ${credit.text.slice(0, 40)}</span>
-      <button class="aug-small-btn" data-retry-credit="${credit.kind}">${credit.kind === 'note' ? 'Retry activity only' : 'Retry task activity only'}</button>
-    </div>`)}`);
+    setHtml(retryHost, html`${credits.map((credit) => {
+      const note = credit.kind === 'note';
+      const completion = !note && credit.action === 'completed';
+      return html`<div class="ff-scratch-row">
+        <span>${note ? 'Saved note' : completion ? 'Completed task' : 'Saved task'} · ${credit.day} · ${credit.text.slice(0, 40)}</span>
+        <button class="aug-small-btn" data-retry-credit="${credit.kind}">${note ? 'Retry activity only'
+          : completion ? 'Retry completion activity only' : 'Retry task activity only'}</button>
+      </div>`;
+    })}`);
     retryHost.querySelectorAll<HTMLButtonElement>('button').forEach((button, index) => {
       button.disabled = sending;
       const credit = credits[index];
       button.addEventListener('click', () => {
-        if (!missedCredits.has(credit)) return;
+        if (credit.kind === 'note' && !missedCredits.has(credit)) return;
         void deliver(async () => {
           const note = credit.kind === 'note';
-          if (!await opts.onRecordActivity(note ? 2 : 1, credit.day)) return report(note ? noteCreditFailed : taskCreditFailed);
-          missedCredits.delete(credit);
+          if (note) {
+            if (!await opts.onRecordActivity(2, credit.day)) return report(noteCreditFailed);
+            missedCredits.delete(credit);
+          } else if (!await opts.retryTaskActivity(credit.id)) {
+            return report(credit.action === 'capture' ? taskCreditFailed : 'Task saved. Check storage and retry its activity update.');
+          }
           report(note ? 'Activity recorded for the saved note.' : 'Activity recorded for the saved task.');
-          if (note && wrap.isConnected && ed.value.trim() === credit.text && !pendingDraft && !missedCredits.size) close();
+          if (note && wrap.isConnected && ed.value.trim() === credit.text && !pendingDraft && !missedCredits.size && !tasks.length) close();
         });
       });
     });
   };
   refreshActions();
+  window.addEventListener('storage', taskUpdate);
 
   keep.addEventListener('click', () => {
     const pending = retryTask;
@@ -296,7 +327,6 @@ export function openGlobalQuickCaptureModal(opts: {
     void deliver(async () => {
       const result = await opts.onAddTodo(line, retryTask?.id, retryTask?.confirmationOnly);
       if (result.status === 'activity-failed') {
-        missedCredits.add({ kind: 'task', day: result.day, text: line });
         retryTask = undefined;
         return report(taskCreditFailed);
       }
@@ -330,7 +360,7 @@ export function openGlobalQuickCaptureModal(opts: {
         return report(noteCreditFailed);
       }
       report('Saved to the Obsidian vault in 00 Inbox / Fleeting.');
-      if (wrap.isConnected && ed.value === draft && !pendingDraft && !missedCredits.size) close();
+      if (wrap.isConnected && ed.value === draft && !pendingDraft && !missedCredits.size && !tasks.length) close();
     });
   });
 

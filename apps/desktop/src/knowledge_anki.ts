@@ -3,7 +3,7 @@ import type { SrsCardItem } from './bridge';
 import { computeFsrs6PreviewAllRatings } from './fsrs6_core';
 import type { FsrsRating } from './fsrs6_core';
 import { computeAnkiStreakDays, isCardDueToday } from './knowledge_actions';
-import { saveSuiteState } from './knowledge_state';
+import { loadSuiteState, persistSuiteView } from './knowledge_state';
 import type { AnkiCardExtraMeta, KnowledgeSuiteCtx, PersistedKnowledgeSuitesState } from './knowledge_types';
 import { ankiUi } from './knowledge_anki_ui_state';
 import { escapeHtml, todayIsoDate } from './knowledge_util';
@@ -42,8 +42,10 @@ export function renderAnkiSubSuite(
   const isRevealed =
     currentStudyCard !== null && ankiUi.studyAnswerRevealedCardId === currentStudyCard.id;
 
-  const applyRatingToCurrentCard = (rating: FsrsRating) => {
-    if (!currentStudyCard) return;
+  let ratingPending = false;
+  const applyRatingToCurrentCard = async (rating: FsrsRating) => {
+    if (!currentStudyCard || ratingPending) return;
+    ratingPending = true;
     const existingMeta: AnkiCardExtraMeta = anki.cardMeta[currentStudyCard.id] ?? {
       tags: [],
       flag: 'none',
@@ -54,7 +56,7 @@ export function renderAnkiSubSuite(
     const today = todayIsoDate();
 
     // Push Undo Snapshot (with the cram queue, so undo puts the card back in the session)
-    ankiUi.ankiUndoStack.push({
+    const undo = {
       cramQueueIds: anki.cramActive ? [...anki.cramQueueIds] : undefined,
       cardSnapshot: { ...currentStudyCard },
       metaSnapshot: {
@@ -63,7 +65,7 @@ export function renderAnkiSubSuite(
       },
       dayIso: today,
       prevDayCount: anki.reviewHistoryByDay[today] ?? 0,
-    });
+    };
 
     const previews = computeFsrs6PreviewAllRatings(
       currentStudyCard,
@@ -91,27 +93,30 @@ export function renderAnkiSubSuite(
         anki.cramQueueIds = anki.cramQueueIds.slice(1);
         if (anki.cramQueueIds.length === 0) {
           anki.cramActive = false;
-          ctx.onToast('Completed Custom Cram / Exam Session.');
         }
       }
     }
 
+    if (!await persistSuiteView(state)) return;
+    ankiUi.ankiUndoStack.push(undo);
+    if (undo.cramQueueIds && !anki.cramActive) ctx.onToast('Completed Custom Cram / Exam Session.');
     ankiUi.studyAnswerRevealedCardId = null;
     delete ankiUi.typedAnswers[currentStudyCard.id];
-    saveSuiteState(state);
-    ctx.onMutateSrsCards?.([...anki.cards]);
+    ctx.onMutateSrsCards?.([...loadSuiteState().anki.cards]);
     if (chosen.nextLapses >= 4 && rating === 1) {
       ctx.onToast(`🩸 Leech Alert: card reached ${chosen.nextLapses} lapses! Consider rewriting as simpler Cloze.`);
     }
     rerender();
   };
 
-  const undoLastAnkiRating = () => {
-    const snap = ankiUi.ankiUndoStack.pop();
+  const undoLastAnkiRating = async () => {
+    if (ratingPending) return;
+    const snap = ankiUi.ankiUndoStack.at(-1);
     if (!snap) {
       ctx.onToast('Nothing to undo.');
       return;
     }
+    ratingPending = true;
     const idx = anki.cards.findIndex((c) => c.id === snap.cardSnapshot.id);
     if (idx >= 0) {
       anki.cards[idx] = snap.cardSnapshot;
@@ -122,9 +127,10 @@ export function renderAnkiSubSuite(
       anki.cramQueueIds = snap.cramQueueIds;
       anki.cramActive = true;
     }
+    if (!await persistSuiteView(state)) return;
+    if (ankiUi.ankiUndoStack.at(-1) === snap) ankiUi.ankiUndoStack.pop();
     ankiUi.studyAnswerRevealedCardId = null;
-    saveSuiteState(state);
-    ctx.onMutateSrsCards?.([...anki.cards]);
+    ctx.onMutateSrsCards?.([...loadSuiteState().anki.cards]);
     ctx.onToast('Undid last FSRS-6 review rating.');
     rerender();
   };

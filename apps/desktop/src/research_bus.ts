@@ -280,7 +280,7 @@ async function propagate(events: ResearchEvent[], previous: ResearchSnapshot, li
         const cards = await withSuite('knowledge', (k) =>
           k.autoGenerateAnkiDeckFromDocHighlights(doc, [{ page: ev.prov.page, text: ev.text, semanticLabel: ev.label, comment: ev.comment }])
         );
-        if (cards.length) {
+        if (cards?.length) {
           ctx.onNewSrsCards(cards);
           targets.push(`Anki · ${cards.length} card(s)`);
         }

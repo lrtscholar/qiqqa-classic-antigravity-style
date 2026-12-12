@@ -2,6 +2,7 @@
 // remembers what it actually displayed, even when a storage event arrives during typing.
 import { loadFocusText, saveFocusIntention, withFocusTextLock, type FocusTextWrite } from './focus_productivity';
 import { html, type SafeHtml } from './html_util';
+import { protectDraft } from './focus_draft_guard';
 
 interface GoalDraft {
   base: string;
@@ -59,16 +60,17 @@ export function updateGoal(saved = loadFocusText('sprintIntention'), force = fal
   document.querySelectorAll<HTMLElement>('[data-ff-root]').forEach((panel) => paintGoal(panel, saved, force));
 }
 
-function guardClose(event: BeforeUnloadEvent): void {
-  if (!pending) return;
-  event.preventDefault();
-  event.returnValue = true;
-}
-
 async function submitGoal(base: string, text: string, expected = base, desired = text): Promise<boolean> {
   const draft: GoalDraft = { base, text, status: 'saving' };
   pending = draft;
-  window.addEventListener('beforeunload', guardClose);
+  protectDraft('goal', {
+    text,
+    discard: () => {
+      if (pending !== draft) return;
+      pending = undefined;
+      updateGoal(loadFocusText('sprintIntention'), true);
+    },
+  });
   updateGoal(base, true);
   let saved = false;
   const finish = (result: FocusTextWrite) => {
@@ -76,7 +78,7 @@ async function submitGoal(base: string, text: string, expected = base, desired =
     if (result.status === 'saved') {
       saved = true;
       pending = undefined;
-      window.removeEventListener('beforeunload', guardClose);
+      protectDraft('goal', undefined);
       updateGoal(result.text, true);
     } else {
       draft.status = result.status;
