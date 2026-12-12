@@ -235,6 +235,73 @@ test('generated evidence and argument plans preserve literal examples through Wr
   assert.ok(!xml.includes('Second article'));
 });
 
+test('portable quotation marks cannot join two clips across a real attribution', () => {
+  const catalog = writingCatalog(docs, 'lib');
+  const writer = { ...createDefaultState([]).writer, title: '', authors: '', affiliation: '', abstractText: '' };
+  for (const kind of ['Clipboard clip', 'Direct quote']) {
+    for (const [open, close] of ['“”', '""', "''", '‘’', '«»', '「」', '『』']) {
+      const items = docs.map((doc, i) => ({
+        id: String(i), docId: doc.id, kind, page: i + 1, claim: 'Shared', interpretation: '', stance: 'context' as const,
+        text: i ? 'Closing (@SourceA)' + close : open + 'Opening {SourceB}',
+      }));
+      const [first, second] = items.map((item) => evidenceFragment(item, catalog));
+      const prefix = first.text + ' ';
+      const inserted = portableMarkdown(prefix + second.text, [
+        ...first.captured, ...second.captured.map((s) => ({ ...s, start: prefix.length + s.start })),
+      ]);
+      const plan = argumentPlan('', items, catalog);
+      const typedClose = portableMarkdown(first.text + ' closing' + close, first.captured);
+      for (const text of [inserted, plan, typedClose]) {
+        const expected = text === typedClose ? docs.slice(0, 1) : docs;
+        const bindings = bindDraftCitations(text, undefined, undefined, catalog, true);
+        assert.deepEqual(bindings?.map((b) => b.docId), expected.map((doc) => doc.id), text);
+        const preview = renderWritingPreview(text, catalog, undefined, bindings).toString();
+        assert.equal(preview.match(/data-rw-open=/g)?.length, expected.length);
+        assert.ok(!preview.includes('&amp;#'));
+        const blocks = writerToWord({ ...writer, bodyMarkdown: text, captured: undefined, bindings });
+        const plain = blocks.map((b) => b.kind === 'table' ? '' : b.text).join('\n');
+        for (const item of items.slice(0, expected.length)) assert.ok(plain.includes(item.text), plain);
+        const model = { title: '', blocks };
+        pinWordReferences(model, docs);
+        const checked = wordCitationPlan(model, docs, true);
+        assert.deepEqual(checked.issues, []);
+        assert.deepEqual(checked.cited.map((d) => d.id), expected.map((d) => d.id));
+        assert.equal(checked.spans.length, expected.length);
+        assert.equal(reformatWordReferences(model, docs, 'ieee'), 0);
+      }
+    }
+  }
+});
+
+test('portable punctuation renders once, preserving literal links, authored quotes, code and later pins', async () => {
+  const catalog = writingCatalog(docs, 'lib');
+  const example = '“Don’t decode &#8220; and https://example.org/arg{SourceB} mailto:a@example.net';
+  const first = evidenceMarkdown({ id: 'a', docId: docs[0].id, kind: 'Direct quote', text: example,
+    page: 1, claim: '', interpretation: '', stance: 'context' }, catalog);
+  const code = '`&#8220; \\{SourceA\\}`';
+  const command = '\\texttt{\\{SourceA\\}}';
+  const authored = '“Quoted [@SourceB]”';
+  const bodyMarkdown = [first, code, command, authored, 'Captured &#8220;', 'Author [@SourceB] (p. 2)'].join('\r\n');
+  const captured = [{ start: bodyMarkdown.indexOf('Captured'), text: 'Captured &#8220;' }];
+  const bindings = bindDraftCitations(bodyMarkdown, captured, undefined, catalog, true);
+  assert.deepEqual(bindings?.map((b) => b.docId), docs.map((d) => d.id));
+  const writer = { ...createDefaultState([]).writer, title: '', authors: '', affiliation: '', abstractText: first,
+    abstractBindings: bindDraftCitations(first, undefined, undefined, catalog, true), bodyMarkdown, captured, bindings,
+    citationStyle: 'ieee' as const, trackedChanges: [], marginComments: [] };
+  const model = { title: '', blocks: writerToWord(writer) };
+  const text = model.blocks.map((b) => b.kind === 'table' ? '' : b.text).join('\n');
+  assert.equal(text.split(example).length, 3);
+  for (const line of [code, command, authored, captured[0].text]) assert.ok(text.includes(line), text);
+  assert.deepEqual(model.blocks.flatMap((b) => b.formatted?.map((r) => r.source?.docId) ?? []),
+    [docs[0].id, docs[0].id, docs[1].id]);
+  pinWordReferences(model, docs);
+  assert.deepEqual(wordCitationPlan(model, docs, true).issues, []);
+  assert.equal(reformatWordReferences(model, docs, 'ieee'), 0);
+  const zip = await readZip(buildWriterDocx(writer, docs).bytes);
+  const xml = new TextDecoder().decode(zip.get('word/document.xml')).replace(/<[^>]+>/g, '').replaceAll('&amp;', '&');
+  assert.equal(xml.split(example).length, 3);
+});
+
 test('a missing source title, hostile kind, and repeated at signs cannot create or suppress a link', () => {
   const catalog = writingCatalog(docs);
   const item = { id: 'item', docId: docs[0].id, stance: 'context' as const, claim: '', interpretation: '',
