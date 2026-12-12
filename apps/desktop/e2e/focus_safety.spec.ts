@@ -70,6 +70,20 @@ async function file(page: Page, json: string) {
   await (await picker).setFiles({ name: 'knowledge.json', mimeType: 'application/json', buffer: Buffer.from(json) });
 }
 
+async function exportKnowledge(page: Page) {
+  const download = page.waitForEvent('download');
+  await page.locator('#fks-backup-export').click();
+  const stream = await (await download).createReadStream();
+  const chunks: Buffer[] = [];
+  for await (const chunk of stream) chunks.push(Buffer.from(chunk));
+  return Buffer.concat(chunks).toString();
+}
+
+async function pendingWriters(page: Page) {
+  return page.evaluate(async (name) =>
+    (await navigator.locks.query()).pending?.filter((job) => job.name === name).length ?? 0, writer);
+}
+
 async function putTask(page: Page, text: string) {
   await page.locator('#fks-quick-kind').selectOption('kanban_task');
   const input = page.locator('#fks-quick-input');
@@ -88,12 +102,7 @@ test('R9 backup exports a newer peer note while the previous Markdown editor is 
   await sendNote(other, 'New note from the peer');
   await expect.poll(async () => (await suite(page)).obsidian.notes.length).toBe(2);
   await expect(body).toHaveValue(/Original note/);
-  const download = page.waitForEvent('download');
-  await page.locator('#fks-backup-export').click();
-  const stream = await (await download).createReadStream();
-  const chunks: Buffer[] = [];
-  for await (const chunk of stream) chunks.push(Buffer.from(chunk));
-  const backup = Buffer.concat(chunks).toString();
+  const backup = await exportKnowledge(page);
   expect(JSON.parse(backup).obsidian.notes).toEqual((await suite(page)).obsidian.notes);
   await file(page, backup);
   await page.getByRole('button', { name: 'Replace saved Knowledge' }).click();
@@ -103,6 +112,129 @@ test('R9 backup exports a newer peer note while the previous Markdown editor is 
   await expect(page.locator('#sp-todo-in')).toBeAttached();
   expect((await suite(page)).obsidian.notes.map((note) => note.body))
     .toEqual([expect.stringContaining('New note from the peer'), expect.stringContaining('Original note')]);
+  expect([...pageErrors, ...externalRequests]).toEqual([]);
+});
+
+test('R10 an exported empty board pauses a queued peer sync, keeps Home and resumes only after review', async ({ page, pageErrors, externalRequests }) => {
+  await boot(page);
+  await page.locator('#sp-todo-sync-on').click();
+  await page.locator('#sp-todo-board').click();
+  const backup = await exportKnowledge(page);
+  const rows = async () => (await suite(page)).notion.databases.find((db) => db.id === 'db-research-todos')!.rows;
+  expect(await rows()).toEqual([]);
+  const other = await peer(page, pageErrors);
+  const input = other.locator('#sp-todo-in');
+  await input.fill('A task added after export');
+  await input.press('Enter');
+  await expect.poll(async () => (await rows()).length).toBe(1);
+  const before = (await home(page)).todos;
+  await file(page, backup);
+  const review = page.getByRole('dialog', { name: 'Review Knowledge restore' });
+  await expect(review).toContainText('Home sync will pause');
+  await expect(review).toContainText('50 most recent removals');
+  const confirm = review.getByRole('button', { name: 'Replace saved Knowledge' });
+  const allow = await deny(page, homeKey);
+  await confirm.click();
+  // A peer's follow-up sync can confirm its timestamp after the first review.
+  const alert = review.getByRole('alert');
+  await expect(alert).toBeVisible();
+  if ((await alert.innerText()).includes('changed')) await confirm.click();
+  await expect(review.getByRole('alert')).toContainText('Could not pause Home');
+  expect((await home(page)).todoSync.enabled).toBe(true);
+  expect(await rows()).toHaveLength(1);
+  await allow();
+  const release = await hold(page);
+  await confirm.click();
+  await expect.poll(() => pendingWriters(page)).toBeGreaterThanOrEqual(1);
+  await other.locator('#sp-todo-sync-now').click();
+  await expect.poll(() => pendingWriters(page)).toBeGreaterThanOrEqual(2);
+  await release();
+  await expect(review).toHaveCount(0);
+  const reopen = other.getByRole('button', { name: 'Review and resume sync' });
+  await expect(reopen).toBeVisible();
+  await other.reload();
+  await reopen.click();
+  const dialog = other.getByRole('dialog', { name: 'Review restored Research To-Dos' });
+  await expect(dialog).toContainText('Research To-Dos · 1 new');
+  await expect(dialog).toContainText('A task added after export');
+  await dialog.getByRole('button', { name: 'Keep sync paused' }).click();
+  expect((await home(page)).todos).toEqual(before);
+  expect((await home(page)).todoSync.tombstones).toEqual([]);
+  expect(await rows()).toEqual([]);
+  await page.keyboard.press('F1');
+  await page.getByRole('button', { name: 'Review and resume sync' }).click();
+  expectAccessible(await audit(page), 'Review restored board');
+  const resume = page.getByRole('button', { name: 'Resume sync', exact: true });
+  await input.fill('Newer peer task');
+  await input.press('Enter');
+  await expect.poll(async () => (await home(page)).todos.length).toBe(2);
+  await resume.click();
+  await expect(page.locator('#home-restore-sync [role=alert]')).toContainText('changed');
+  await page.getByRole('button', { name: 'Keep sync paused' }).click();
+  await reopen.click();
+  await expect(dialog).toContainText('Research To-Dos · 2 new');
+  await dialog.getByRole('button', { name: 'Resume sync', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect.poll(async () => (await rows()).length).toBe(2);
+  await other.close();
+  await page.reload();
+  await expect(page.locator('#sp-todo-sync-off')).toBeVisible();
+  expect((await home(page)).todoSync.tombstones).toEqual([]);
+  expect((await home(page)).todos.map((task) => task.id)).toEqual((await rows()).map((row) => row.id));
+  expect([...pageErrors, ...externalRequests]).toEqual([]);
+});
+
+test('R10 restoring an exported red card clears local undo and rejects an undo queued behind a peer restore', async ({ page, pageErrors, externalRequests }) => {
+  await boot(page);
+  await runPaletteAction(page, 'Open FSRS-6 flashcards');
+  await page.locator('[data-ank-view=create]').click();
+  await page.getByLabel('Card front').fill('What was the sampling unit?');
+  await page.getByLabel('Card back').fill('A single trial.');
+  await page.locator('#ank-save-card-btn').click();
+  await expect.poll(async () => (await suite(page)).anki.cards.length).toBe(1);
+  await page.locator('[data-ank-view=study]').click();
+  const id = (await suite(page)).anki.cards[0].id;
+  const flag = page.locator('#ank-flag-select');
+  const savedFlag = async () => (await suite(page)).anki.cardMeta[id].flag;
+  await flag.selectOption('red');
+  await expect.poll(savedFlag).toBe('red');
+  const backup = await exportKnowledge(page);
+  const original = JSON.parse(backup).anki;
+  expect(original.reviewHistoryByDay).toEqual({});
+  const rate = async () => {
+    await flag.selectOption('blue');
+    await expect.poll(savedFlag).toBe('blue');
+    await page.locator('#ank-show-answer').click();
+    await page.locator('[data-ank-rate="3"]').click();
+    await expect(page.locator('#ank-undo-btn')).toBeVisible();
+  };
+  await rate();
+  await file(page, backup);
+  await page.getByRole('button', { name: 'Replace saved Knowledge' }).click();
+  await expect(flag).toHaveValue('red');
+  await expect(page.locator('#ank-undo-btn')).toHaveCount(0);
+  await page.keyboard.press('Control+z');
+  expect((await suite(page)).anki).toEqual(original);
+  await rate();
+  const other = await peer(page, pageErrors);
+  await runPaletteAction(other, 'Open FSRS-6 flashcards');
+  await file(other, backup);
+  const replace = other.getByRole('button', { name: 'Replace saved Knowledge' });
+  // The review itself needs the writer. Hold it only once the review is open.
+  await expect(replace).toBeVisible();
+  const release = await hold(page);
+  await replace.click();
+  await expect.poll(() => pendingWriters(page)).toBeGreaterThanOrEqual(1);
+  await page.locator('#ank-undo-btn').click();
+  await expect.poll(() => pendingWriters(page)).toBeGreaterThanOrEqual(2);
+  await release();
+  await expect(other.locator('#fks-restore-review')).toHaveCount(0);
+  await expect(page.locator('#ank-undo-btn')).toHaveCount(0);
+  await expect(flag).toHaveValue('red');
+  await other.close();
+  await page.reload();
+  await expect(page.locator('#sp-todo-in')).toBeAttached();
+  expect((await suite(page)).anki).toEqual(original);
   expect([...pageErrors, ...externalRequests]).toEqual([]);
 });
 

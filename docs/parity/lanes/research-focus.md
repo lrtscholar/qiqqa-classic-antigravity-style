@@ -1,6 +1,6 @@
 # Research focus sessions
 
-Implemented on `codex/research-focus`. The ninth review identified ten findings, including three blockers. Codex implemented the changes below on top of `82bbc52`. Independent rescoring is pending.
+Implemented on `codex/research-focus`. The tenth review confirmed all ten round-nine reproductions and reported two further major issues with Knowledge restore. Codex implemented the fixes in `e97d56e` on top of `2d7a7dc`. Independent rescoring is pending.
 
 | Area | Behavior | Desktop files |
 | --- | --- | --- |
@@ -75,6 +75,12 @@ All ten findings from `judge-research-focus-r9.md` are implemented. The next ind
 - `quick_capture.ts` and `focus_board.ts` retain the chosen board through a peer switching boards and through reload. The action and confirmation name the destination. A removed board requires another choice. A device-local entry holds the board ID and a fingerprint of the saved text. If that preference cannot save, the dialog keeps the choice in memory and offers a retry. Reopening a pending transfer immediately offers “Keep Home only”.
 - `knowledge_db_templates.ts` builds Custom DB with a schema and zero rows. Table and drawer ratings use labeled radio groups with keyboard navigation, visible focus and targets of at least 24 CSS pixels.
 
+## Tenth review fixes
+
+- Knowledge restore and “Before last restore” now review the exact Home record alongside Knowledge and the recovery slot. `knowledge_backup.ts` confirms the Home pause before publishing a replacement under the shared writer. Rejected writes restore the previous slot and sync setting when the reviewed bytes still match. The dialog identifies the Home task and recovery counts and explains the 50-copy limit.
+- `home_todo_sync_wiring.ts` checks the saved pause inside the writer, including for queued enable requests. “Review and resume sync” in `home_task_transfer.ts` lists additions on each side and asks which shared field values to keep. The merge checks both records again, keeps all live tasks, leaves detached captures alone and never interprets a missing restored row as a deletion. When a previously removed item returns, the same copy leaves Removed and a different copy stays separately recoverable.
+- `knowledge_anki_rating.ts` compares the rated card, metadata, day count, cram state and queue under the writer. A new `knowledgeRestoreId` distinguishes even an identical restored rating from the prior session. A successful replacement or recovery clears local undo. A denied undo remains retryable. A normal undo restores an absent daily entry or metadata record to its original absence.
+
 ## Verification
 
 Node 22 typecheck, the Vite build, the npm license gate and 382 targeted unit and guardrail checks passed. Storage tests cover competing edits, interrupted saves, both legacy Home sources, failed destination writes, a lost Home confirmation after a board save and concurrent note revisions.
@@ -100,5 +106,9 @@ Offline Chrome passed all 180 targeted cases in one serial run across Mateo and 
 After making “Keep Home only” immediately available on reopening a pending transfer, the rebuilt app passed 32 targeted Chrome checks across the same two profiles. Those checks overlap the 180 above. The two additional cases verify that keeping the original Home task after reload leaves the board empty. Together the runs covered 18 new scenarios in both profiles.
 
 One concurrent unit run measured 1.090 ms for the Journal Pool keystroke after sync. The final isolated run passed all 1,255 tests and measured 0.317 ms against the same 1 ms limit. The new cases are in `knowledge_backup.test.ts`, `home_todo_sync_wiring.test.ts`, `focus_destinations.test.ts`, `knowledge_relations.test.ts` and `e2e/focus_safety.spec.ts`. The app typecheck covers `src`. Running a separate standalone TypeScript check on the Playwright spec also needs Node declarations for `Buffer` and `process` used by the specs and shared fixtures. This checkout does not include those declarations.
+
+Round ten passed the Node 22 app typecheck and 95 targeted tests with one worker. Five new cases in `knowledge_backup.test.ts` cover a 52-task restore with an earlier memo and checklist, a queued sync, denied writes, same-revision peer edits, differences on both sides, separate recovery, stale undo, an identical restored rating, absent daily history and a cram session. The runs used synthetic records and the real store functions with in-memory storage.
+
+Both new `e2e/focus_safety.spec.ts` cases passed on Mateo and Arthur in serial offline Chrome runs against the development server on port 45753. Each used a real JSON download and a second window. They checked a rejected Home pause, sync queued behind restore, keeping sync paused through reload, stale review, accessible review controls and the red-to-blue flag reproduction with a queued undo. Initial test runs caught timing issues in the probes. The board test now acknowledges a peer’s later timestamp when present. The card test waits for the review to acquire and release the writer before deliberately holding it. No thresholds changed. Round ten did not run a production build, full suite or installed WebView.
 
 Protected edits and timer writes require local IndexedDB access. Web Locks also serialize access where available. Completed sessions carry an ID to prevent repeat credit. Unconfirmed drafts and the missed note activity queue remain in this window. Resolve or copy them before choosing to reload. Task credits persist through reload. The pre-restore Knowledge copy is one local slot. Recovery requires enough space for that copy and the replacement. Browser clocks simulated sleep and the native close tests used a simulated Tauri bridge. Physical audio devices and native WebViews still need desktop testing.
