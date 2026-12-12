@@ -94,6 +94,7 @@ export function reviewedWord(
     else delete source.page;
   }
   (block.formatted ??= []).push({ start, text: replacement, keys, docIds, ...(source && { source }),
+    ...(site.possibleQuote && { quoteApproved: true }),
     ...(!generated && { markerOnly: true }), ...(cluster && { keepLabel: true, cluster }) });
   block.formatted.sort((a, b) => a.start - b.start);
   const matched = (offset: number, value: string) => wordCitationPlan(draft, docs).spans.find((s) =>
@@ -121,8 +122,9 @@ export function reviewWordCitation(
 ) {
   const rows = owners(site, docs);
   const signature = JSON.stringify(rows.map((r) => [r.original?.id, r.original?.citekey, r.current?.id]));
-  const conflict = rows.some((r) => r.conflict);
-  const restore = rows.every((r) => !!r.original);
+  const changed = rows.some((r) => r.conflict);
+  const conflict = changed || !!site.possibleQuote;
+  const restore = (!site.possibleQuote || changed) && rows.every((r) => !!r.original);
   const reassign = conflict && rows.every((r) => !!r.current);
   const editable = restore || reassign;
   const unresolved = site.owners?.includes('') || site.docIds?.includes('');

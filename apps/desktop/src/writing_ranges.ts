@@ -28,6 +28,8 @@ export interface CitationBinding {
 export interface GeneratedReference extends TextRange {
   keys: string[];
   docIds?: string[];
+  /** The author explicitly approved a possible quotation at this occurrence. */
+  quoteApproved?: boolean;
   /** Original author syntax. Pin its identity without converting it into a generated label. */
   markerOnly?: boolean;
   /** Options supplied by InCite, independent of numbering and style. */
@@ -112,7 +114,7 @@ export function inputReplacement(prior: string, next: string, event?: Event, ran
 /** Move only surviving source text. Undo restores a complete state in
  * writing_history, before either a capture or a citation can be inferred. */
 export function editCaptures(
-  prior: string, next: string, ranges?: TextRange[], event?: Event, supplied?: SourceTransfer,
+  prior: string, next: string, ranges?: TextRange[], event?: Event, supplied?: SourceTransfer, bindings?: CitationBinding[],
 ): TextRange[] | undefined {
   const transfer = supplied ?? transferAt(event, prior, next);
   const edit = transfer?.edit ?? inputReplacement(prior, next, event, ranges);
@@ -131,9 +133,9 @@ export function editCaptures(
   if (Array.isArray(ranges) && ranges.some((r) => r?.imported === 'docx')) {
     const changes = edit ? [edit] : textEdit(prior, next);
     let retained: Map<number, WordSpelling> | undefined;
-    const locations = () => retained ??= survivingWordTokens(prior, next, []);
+    const locations = () => retained ??= survivingWordTokens(prior, next, Array.isArray(bindings) ? bindings : []);
     const markers = markerEdits(prior, next, changes, locations, selected);
-    return moveWordCaptures(prior, next, ranges, markers, locations, changes, { importedOnly: true });
+    return moveWordCaptures(prior, next, ranges, markers, locations, changes, { importedOnly: true, pins: bindings });
   }
   if (ranges) return moveCaptures(prior, next, ranges, edit && [edit]);
 }
@@ -392,7 +394,7 @@ function survivingWordTokens(before: string, after: string, pins: readonly (Gene
       if (!pin || typeof pin.text !== 'string' || !before.startsWith(pin.text, pin.start)) continue;
       if ('libraryId' in pin) ids.set(pin.start, JSON.stringify([pin.libraryId, pin.docId, pin.pdfId, pin.page]));
       else if (pin.markerOnly && !pin.damaged && !pin.cluster && Array.isArray(pin.keys)) {
-        for (const token of wordMarkerTokens(pin)) ids.set(token.start, JSON.stringify([token.docIds, token.source]));
+        for (const token of wordMarkerTokens(pin)) ids.set(token.start, JSON.stringify([token.docIds, token.source, token.quoteApproved]));
       }
     }
     return ids;
@@ -401,7 +403,7 @@ function survivingWordTokens(before: string, after: string, pins: readonly (Gene
   // have a literal twin in an example, or a different locator elsewhere.
   // Index the bounded surrounding prose once per occurrence. Leave ties
   // unmapped so the edit path records an unresolved owner for review.
-  function passages(text: string, tokens: WordSpelling[], quotes: TextRange[]) {
+  function passages(text: string, tokens: WordSpelling[], quotes: TextRange[], addedOrRemoved: boolean) {
     const found = new Map<string, WordSpelling | null>();
     const boundary = /[.!?\r\n“”‘’«»「」『』"'\x60$|]/;
     for (const token of tokens) {
@@ -409,6 +411,9 @@ function survivingWordTokens(before: string, after: string, pins: readonly (Gene
       const quoted = sliceCaptures(quotes, token.start, end).length !== 0;
       const left = text.slice(Math.max(0, token.start - 96), token.start).split(boundary).at(-1)!.trim();
       const right = text.slice(end, end + 96).split(boundary, 1)[0].trim();
+      // Matching punctuation alone cannot tell a newly inserted bare
+      // marker from an old one the author has just placed in quotes.
+      if (addedOrRemoved && !/[\p{L}\p{N}]/u.test(left + right)) continue;
       const context = JSON.stringify([quoted, left, right]);
       found.set(context, found.has(context) ? null : token);
     }
@@ -418,17 +423,19 @@ function survivingWordTokens(before: string, after: string, pins: readonly (Gene
   for (const [name, prior] of positions(before)) {
     const next = current.get(name);
     if (unique) prior.forEach((m) => locations.set(m.start, { ...m, start: embedded + m.start }));
-    else if (next?.length === prior.length) {
-      if (prior.length === 1) locations.set(prior[0].start, next[0]);
+    else if (next?.length) {
+      if (prior.length === 1 && next.length === 1) locations.set(prior[0].start, next[0]);
       else {
         const known = ids ??= identities();
         const first = known.get(prior[0].start);
-        if (first !== undefined && prior.every((token) => known.get(token.start) === first)) {
+        if (prior.length === next.length && first !== undefined && prior.every((token) => known.get(token.start) === first)) {
           prior.forEach((m, i) => locations.set(m.start, next[i]));
           continue;
         }
-        const original = passages(before, prior, oldQuotes ??= quotedText(before));
-        const revised = passages(after, next, newQuotes ??= quotedText(after));
+        // Inserting or deleting a third copy does not invalidate an intact,
+        // uniquely identifiable passage on either side of the edit.
+        const original = passages(before, prior, oldQuotes ??= quotedText(before), prior.length !== next.length);
+        const revised = passages(after, next, newQuotes ??= quotedText(after), prior.length !== next.length);
         for (const [context, token] of original) {
           const match = revised.get(context);
           if (token && match) locations.set(token.start, match);
@@ -448,8 +455,14 @@ function markerEdits(
 ) {
   if (edits.length !== 1) return edits;
   const keys = replacedKeys(before, edits);
-  if (!keys.size) return edits;
   let { start, end } = edits[0];
+  // A common sentence prefix can make replacing a paragraph look like
+  // inserting or deleting only the words between two identical markers.
+  if (!keys.size && (start === end || !edits[0].replacement)) {
+    const changed = edits[0].replacement || before.slice(start, end);
+    for (const token of wordSpellings(changed)) keys.add(token.key.toLowerCase());
+  }
+  if (!keys.size) return edits;
   for (const token of wordSpellings(before)) {
     const stop = token.start + token.text.length;
     if (selected && (selected.start > token.start || selected.end < stop)) continue;
@@ -469,7 +482,7 @@ function markerEdits(
 function moveWordCaptures(
   before: string, after: string, entries: TextRange[], edits: Replacement[],
   locations: () => Map<number, WordSpelling>, proseEdits: Replacement[],
-  { pins, importedOnly }: { pins?: GeneratedReference[]; importedOnly?: boolean },
+  { pins, importedOnly }: { pins?: GeneratedReference[] | CitationBinding[]; importedOnly?: boolean },
 ) {
   const spans = verifiedCaptures(before, entries);
   const edit = edits[0];
@@ -491,7 +504,10 @@ function moveWordCaptures(
       if (overlaps(linked, old, old + token.text.length)) continue;
       const found = locations().get(old);
       if (!found) {
-        if (span.imported || /^[\[@{]/.test(span.text)) ambiguous.set(token.key.toLowerCase(), span.imported);
+        if (span.imported || /^[\[@{]/.test(span.text)) {
+          ambiguous.set(token.key.toLowerCase(), span.imported);
+          relocated = true;
+        }
         continue;
       }
       if (found.start >= until || found.start + found.text.length <= edit.start) continue;
@@ -539,6 +555,17 @@ function moveWordCaptures(
     if (start >= until || start + text.length <= edit.start || !commands.has(text)) continue;
     const imported = commands.get(text);
     moved.push({ start, text, ...(imported && { imported }) });
+  }
+  // An unidentified live citation and an unidentified literal may be
+  // competing for the same copies. Leave those copies visible to the
+  // unresolved-owner review below instead of silently hiding every source.
+  if (ambiguous.size) for (const pin of linked) {
+    const tokens = 'libraryId' in pin ? [pin] : Array.isArray(pin.keys) ? wordMarkerTokens(pin) : [];
+    for (const token of tokens) {
+      if (token.start >= edit.end || token.start + token.text.length <= edit.start || locations().has(token.start)) continue;
+      const key = 'libraryId' in token ? token.text.slice(1) : token.keys[0];
+      ambiguous.delete(key.toLowerCase());
+    }
   }
   if (ambiguous.size) {
     // An ordinal is insufficient for duplicate examples. Protect every
@@ -725,7 +752,9 @@ export function setWordText(
     const renames: readonly WordRename[] = !rename ? [] : 'from' in rename ? [rename] : rename;
     const moved: GeneratedReference[] = [];
     const uncertain = new Set<string>();
-    const replaced = !rename && !transfer && replacedKeys(prior, edits);
+    // Scanning a neighboring marker to follow a moved passage does not
+    // mean the author replaced that marker with a new, ambiguous one.
+    const replaced = !rename && !transfer && replacedKeys(prior, proseEdits);
     const ambiguousLabels = new Map<string, GeneratedReference[]>();
     const recover = (start: number, token?: string) => {
       if (transfer) return;
@@ -867,7 +896,8 @@ export function editBindings(
   transfer ??= transferAt(event, before, after);
   const edit = transfer?.edit ?? inputReplacement(before, after, event, ranges);
   if (!bindings?.length && !transfer?.bindings?.length) return;
-  let changes = edit ? [edit] : textEdit(before, after);
+  const proseEdits = edit ? [edit] : textEdit(before, after);
+  let changes = proseEdits;
   let relocated: Map<number, WordSpelling> | undefined;
   const positions = () => relocated ??= survivingWordTokens(before, after, Array.isArray(bindings) ? bindings : []);
   if (!transfer && Array.isArray(ranges) && ranges.some((r) => r?.imported === 'docx')) {
@@ -878,7 +908,7 @@ export function editBindings(
   // marker intact inside the replacement. Reuse its paper and PDF. A
   // transfer, by contrast, always supplies its own independent origins.
   if (!transfer && Array.isArray(bindings) && after.includes('@')) {
-    const replaced = replacedKeys(before, changes);
+    const replaced = replacedKeys(before, proseEdits);
     if (!replaced.size && bindings.length === (kept?.length ?? 0)) return kept;
     const affected = bindings.filter((b) => typeof b?.text === 'string' && b.text.startsWith('@') && before.startsWith(b.text, b.start) &&
       changes.some((e) => e.start < b.start + b.text.length && e.end > b.start));
@@ -914,10 +944,11 @@ export function replaceWriterBody(
   writer: { bodyMarkdown: string; captured?: TextRange[]; bindings?: CitationBinding[]; marginComments?: CommentAnchor[] }, next: string, event?: Event, transfer?: SourceTransfer,
 ) {
   const prior = writer.bodyMarkdown;
+  const priorBindings = writer.bindings;
   const edit = transfer?.edit ?? inputReplacement(prior, next, event, writer.captured);
   rebaseComments(writer.marginComments, prior, next, edit ? [edit] : textEdit(prior, next));
   writer.bindings = editBindings(prior, next, writer.bindings, event, transfer, writer.captured);
-  writer.captured = editCaptures(writer.bodyMarkdown, next, writer.captured, event, transfer);
+  writer.captured = editCaptures(writer.bodyMarkdown, next, writer.captured, event, transfer, priorBindings);
   writer.bodyMarkdown = next;
 }
 
