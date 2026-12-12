@@ -106,7 +106,7 @@ function renderSplitStudioView(container: HTMLElement) {
     onCitationNetChange: (next) => {
       state.liveCitationNet = next;
     },
-    onSaveNote: (rec) => withSuite('knowledge', (k) => k.saveVaultNoteRecord(rec)),
+    onSaveNote: async (rec) => withSuite('knowledge', (k) => k.saveVaultNoteRecord(rec)),
     onToast: (msg) => setToast(msg),
     onPersistState: () => {
       saveLocalJson('folio_split_workspace_v1', state.splitWorkspace, 'the split workspace layout');

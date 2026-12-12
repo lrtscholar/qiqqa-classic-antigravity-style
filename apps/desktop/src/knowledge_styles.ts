@@ -21,6 +21,25 @@ export function ensureKnowledgeSuiteStyles(): void {
       overflow: hidden;
       border-radius: 6px;
     }
+    .fks-recovery {
+      max-height: 32%;
+      overflow: auto;
+      border-block-end: 1px solid var(--q-link, #2c4f9e);
+    }
+    .fks-recover-row {
+      display: flex;
+      flex-wrap: wrap;
+      padding: 8px;
+      align-items: center;
+      gap: 8px;
+    }
+    .fks-recover-row textarea {
+      flex: 1 1 12rem;
+      min-width: 0;
+      color: inherit;
+      background: var(--q-surface, #f8f5ee);
+    }
+    .fks-recover-row button { min-height: 24px; }
     .fks-topbar {
       display: flex;
       flex-wrap: wrap;

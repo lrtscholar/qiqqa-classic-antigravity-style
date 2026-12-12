@@ -10,7 +10,6 @@ import { saveWordDocToStorage, setToast, state } from './app_state';
 import type { DocRecord, WordBlockDto } from './bridge';
 import {
   clipsToRows,
-  clipPaperKey,
   collectionClips,
   formatClips,
   paperLabel,
@@ -396,14 +395,10 @@ function markdownToWordBlocks(md: string, format: string): WordBlockDto[] {
   return blocks;
 }
 
-function papersOf(clips: Clip[]) {
-  const seen = new Map<string, { libraryId?: string; docId: string | null; citekey: string; title: string }>();
-  for (const c of clips) {
-    const k = clipPaperKey(c);
-    if (!k || seen.has(k)) continue;
-    seen.set(k, { libraryId: c.sourceLibraryId, docId: c.sourceDocId, citekey: c.citekey, title: c.title });
-  }
-  return [...seen.values()];
+function ownsClipSource(clip: Clip): boolean {
+  if (!clip.sourceDocId || !clip.sourceLibraryId || clip.sourceLibraryId !== state.activeLibraryId) return false;
+  const docs = state.docs.filter((doc) => doc.id === clip.sourceDocId);
+  return docs.length === 1 && (!clip.citekey || docs[0].citekey.toLowerCase() === clip.citekey.toLowerCase());
 }
 
 function chooseNotionRow(clips: Clip[], formatted: string): void {
@@ -435,11 +430,14 @@ function chooseNotionRow(clips: Clip[], formatted: string): void {
           handle.rerender();
         });
         body.querySelector('[data-close-modal]')?.addEventListener('click', () => handle.close());
-        body.querySelector('#cs-n-go')?.addEventListener('click', () => {
+        body.querySelector<HTMLButtonElement>('#cs-n-go')?.addEventListener('click', async (event) => {
+          const submit = event.currentTarget as HTMLButtonElement;
+          submit.disabled = true;
           const rowId = body.querySelector<HTMLSelectElement>('#cs-n-row')?.value || null;
           const title = body.querySelector<HTMLInputElement>('#cs-n-title')?.value.trim() || defaultTitle;
-          const row = k.appendClipsToNotionRow(db.dbId, rowId, formatted, title);
+          const row = await k.appendClipsToNotionRow(db.dbId, rowId, formatted, title);
           if (row === null) {
+            submit.disabled = false;
             setToast('Memo not saved. Check the database, row and available storage, then try again.');
             return;
           }
@@ -457,13 +455,14 @@ const TARGETS: ClipTarget[] = [
   {
     id: 'vault',
     label: '💎 Obsidian note',
-    title: 'One paper: append to its literature note. Several papers: a new excerpt-collection note.',
+    title: 'Append to one verified paper’s literature note. Mixed or unknown sources go to an excerpt collection.',
     run: (clips, formatted) =>
-      withSuite('knowledge', (k) => {
-        const papers = papersOf(clips);
-        const linked = papers.length > 0 && papers.every((p) => p.docId && p.libraryId === state.activeLibraryId &&
-          state.docs.filter((d) => d.id === p.docId && (!p.citekey || d.citekey.toLowerCase() === p.citekey.toLowerCase())).length === 1);
-        const res = k.appendClipsToVault(formatted, papers, clips.length, linked ? state.activeLibraryId : undefined);
+      withSuite('knowledge', async (k) => {
+        const papers = clips.map((c) => ({
+          libraryId: c.sourceLibraryId, docId: c.sourceDocId, citekey: c.citekey, title: c.title,
+        }));
+        const owner = clips.every(ownsClipSource) ? state.activeLibraryId : undefined;
+        const res = await k.appendClipsToVault(formatted, papers, owner);
         if (res === null) return setToast('Note not saved. Your clips remain in the stack. Check storage and retry.');
         setToast(`${res.created ? 'Created' : 'Appended to'} "${res.noteTitle}" in the Obsidian vault.`);
         shell.openKnowledgeSuiteNow('obsidian', 'top-right');
@@ -508,12 +507,11 @@ const TARGETS: ClipTarget[] = [
     label: '🃏 Anki cloze',
     title: 'One cloze card per clip in deck Clipboard::<citekey>',
     run: (clips) =>
-      withSuite('knowledge', (k) => {
-        const res = k.addClipClozeCards(
+      withSuite('knowledge', async (k) => {
+        const res = await k.addClipClozeCards(
           clips.map((c) => ({
             text: c.text, citekey: c.citekey, page: c.page, contentType: c.contentType,
-            docId: c.sourceLibraryId === state.activeLibraryId && state.docs.filter((d) => d.id === c.sourceDocId).length === 1
-              ? c.sourceDocId : null,
+            docId: ownsClipSource(c) ? c.sourceDocId : null,
           }))
         );
         if (res === null) return setToast('Flashcards not saved. Your clips remain in the stack. Check storage and retry.');

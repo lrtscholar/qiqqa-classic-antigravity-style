@@ -12,12 +12,12 @@ import { renderAnkiSubSuite } from './knowledge_anki';
 import { renderNotionSubSuite } from './knowledge_notion';
 import { renderObsidianSubSuite } from './knowledge_obsidian';
 import {
-  STORAGE_KEY,
-  invalidateKnowledgeSuiteCache,
+  restoreKnowledgeSnapshot,
   loadSuiteState,
   saveSuiteState,
   setActiveMount,
 } from './knowledge_state';
+import { mountKnowledgeRecovery } from './knowledge_text_drafts';
 import { ensureKnowledgeSuiteStyles } from './knowledge_styles';
 import type { KnowledgeSubSuite, KnowledgeSuiteCtx, PersistedKnowledgeSuitesState } from './knowledge_types';
 import { escapeHtml, todayIsoDate, triggerTextDownload } from './knowledge_util';
@@ -25,7 +25,7 @@ import { KNOWLEDGE_SUITE_FEATURE_CATALOG } from './suite_catalogs';
 
 // FSRS-6 scheduling lives in fsrs6_core.ts (pure, unit-tested) and is shared with the main flashcard view.
 export { fsrs6OptimalIntervalDays, fsrs6Retrievability } from './fsrs6_core';
-export { invalidateKnowledgeSuiteCache } from './knowledge_state';
+export { invalidateKnowledgeSuiteCache, withKnowledgeWrite } from './knowledge_state';
 export { sendPaperBriefToNotion } from './knowledge_brief_notion';
 export type { PaperBriefForNotion } from './knowledge_brief_notion';
 export {
@@ -55,7 +55,6 @@ export {
   vaultNoteRecords,
 } from './knowledge_legacy_bridge';
 export { addClipClozeCards, appendClipsToNotionRow, appendClipsToVault, listNotionRowTargets } from './knowledge_clip_targets';
-import { saveLocalJson } from './local_store';
 export type { KnowledgeSubSuite, KnowledgeSuiteCtx, DocHighlightSnippet } from './knowledge_types';
 // ============================================================================
 // TOP-LEVEL SUITE SHELL & INTERACTIVE 108-FEATURE CATALOG MODAL
@@ -174,6 +173,7 @@ export function renderKnowledgeProductivitySuiteTab(
         </div>
       </header>
 
+      <div class="fks-recovery" aria-live="polite" hidden></div>
       <!-- Active Sub-Suite Body -->
       <div class="fks-body" id="fks-subsuite-host"></div>
       <footer class="fks-affiliation-note">
@@ -181,6 +181,9 @@ export function renderKnowledgeProductivitySuiteTab(
       </footer>
     </div>
   `;
+
+  const recovery = container.querySelector<HTMLElement>('.fks-recovery');
+  if (recovery) mountKnowledgeRecovery(recovery);
 
   // Wire Topbar Suite Tabs & Quick Capture
   container.querySelectorAll<HTMLElement>('[data-fks-suite]').forEach((tab) => {
@@ -236,8 +239,7 @@ export function renderKnowledgeProductivitySuiteTab(
       try {
         const parsed = JSON.parse(await file.text()) as Partial<PersistedKnowledgeSuitesState>;
         if (parsed.obsidian && parsed.notion && parsed.anki) {
-          if (!saveLocalJson(STORAGE_KEY, { ...state, ...parsed, version: 1 }, 'the restored Knowledge Suites snapshot')) return;
-          invalidateKnowledgeSuiteCache();
+          if (!await restoreKnowledgeSnapshot(state, parsed)) return;
           const restored = loadSuiteState();
           ctx.onMutateSrsCards?.([...restored.anki.cards]);
           ctx.onToast('Restored complete Knowledge Suites snapshot.');
