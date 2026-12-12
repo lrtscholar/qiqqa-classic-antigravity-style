@@ -35,6 +35,7 @@ import type { RenderedGraphNode } from './discovery';
 import type { EpubTypographyState } from './epub_reader';
 import type { InkLayer, PaperModeType } from './ink';
 import { createDefaultSpreadsheet } from './office_panes';
+import { workbookFile } from './office_documents';
 import { wordFiles } from './office_word_state';
 import {
   createDefaultBrainstormState,
@@ -81,7 +82,6 @@ export const DOC_EXTRAS_STORAGE_KEY = catalogKey('folio_qiqqa_doc_extra_v5');
 
 export const docExtraStore = new DocExtraStore(DOC_EXTRAS_STORAGE_KEY);
 
-const WORKBOOK_STORAGE_KEY = 'folio_workbook_v8';
 const words = wordFiles();
 type PublishingState = Pick<AppState, 'manuscriptTitle' | 'manuscriptAuthor' | 'manuscriptBody'
   | 'compiledTypst' | 'typstCompileError' | 'rustCslBibLines'>;
@@ -119,21 +119,20 @@ export function saveWordDocToStorage(doc: WordDocumentModelDto) {
   return words.save(libraryId, doc, replacing ? current : undefined).then((saved) => saved && current());
 }
 
-function loadSavedWorkbook(docs: DocRecord[]): SpreadsheetWorkbookDto {
-  // A workbook always has at least one sheet; anything else is kept aside as unreadable.
-  return loadLocalJson(
-    WORKBOOK_STORAGE_KEY,
-    'spreadsheet',
-    (v) => {
-      const sheets = asRecord(v)?.sheets;
-      return Array.isArray(sheets) && sheets.length > 0 ? (v as SpreadsheetWorkbookDto) : null;
-    },
-    () => createDefaultSpreadsheet(docs)
-  );
+const firstWorkbook = () => createDefaultSpreadsheet(initialPapers);
+
+export function loadSavedWorkbook(): SpreadsheetWorkbookDto {
+  return workbookFile.open(firstWorkbook);
 }
 
-export function saveWorkbookToStorage(wb: SpreadsheetWorkbookDto) {
-  return saveLocalJson(WORKBOOK_STORAGE_KEY, wb, 'the spreadsheet');
+export function saveWorkbookToStorage(wb: SpreadsheetWorkbookDto, previous = wb) {
+  return workbookFile.save(wb, previous);
+}
+
+export async function changeWorkbook<R>(update: (book: SpreadsheetWorkbookDto) => R): Promise<R | null> {
+  const result = await workbookFile.change(firstWorkbook, update);
+  if (result !== null) state.workbook = loadSavedWorkbook();
+  return result;
 }
 
 export interface AppState {
@@ -323,7 +322,7 @@ export const state: AppState = {
 
   get wordDoc() { return words.open(this.activeLibraryId, this.docs).doc; },
   set wordDoc(value) { words.open(this.activeLibraryId, this.docs).doc = value; },
-  workbook: loadSavedWorkbook(initialPapers),
+  workbook: loadSavedWorkbook(),
   splitWorkspace: createDefaultSplitWorkspaceState(
     initialPapers,
     [],

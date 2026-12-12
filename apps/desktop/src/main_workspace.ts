@@ -38,7 +38,7 @@ import {
   renderQiqqaReaderTab,
   renderQiqqaStartTab,
 } from './main_qiqqa_tabs';
-import { manualViewState, previousWordDocument, saveWordDocToStorage, saveWorkbookToStorage, setToast, state, wordRecovery } from './app_state';
+import { loadSavedWorkbook, manualViewState, previousWordDocument, saveWordDocToStorage, saveWorkbookToStorage, setToast, state, wordRecovery } from './app_state';
 import { mountWritingRecovery } from './writing_recovery';
 import { renderInkView } from './main_ink_view';
 import { renderBrainstormTabView } from './main_notes_views';
@@ -109,16 +109,16 @@ function renderSplitStudioView(container: HTMLElement) {
       return state.wordDoc;
     },
     onWordMount: (root) => mountWritingRecovery(root, 'word', libraryId, wordRecovery(libraryId, renderWorkspace)),
-    workbook: state.workbook,
+    get workbook() { return state.workbook = loadSavedWorkbook(); },
     citationNet: state.liveCitationNet,
     wsState: state.splitWorkspace,
     onWordChange: (next) => {
       if (state.activeLibraryId !== libraryId || docs !== state.docs || state.wordDoc !== next) return;
       void saveWordDocToStorage(next);
     },
-    onWorkbookChange: (next) => {
+    onWorkbookChange: (next, previous) => {
+      void saveWorkbookToStorage(next, previous);
       state.workbook = next;
-      saveWorkbookToStorage(state.workbook);
     },
     onCitationNetChange: (next) => {
       state.liveCitationNet = next;
@@ -195,11 +195,11 @@ export function renderWordTabView(container: HTMLElement) {
 function renderSheetTabView(container: HTMLElement) {
   mountSpreadsheetPane(container, {
     libraryId: state.activeLibraryId,
-    workbook: state.workbook,
+    workbook: state.workbook = loadSavedWorkbook(),
     getLibraryDocs: () => state.docs,
-    onChange: (next) => {
+    onChange: (next, previous) => {
+      void saveWorkbookToStorage(next, previous);
       state.workbook = next;
-      saveWorkbookToStorage(state.workbook);
     },
     onToast: (msg) => setToast(msg),
   });

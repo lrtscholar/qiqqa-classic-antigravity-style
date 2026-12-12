@@ -3,7 +3,7 @@ import { openReferenceLookup } from './main_metadata_lookup';
 import { changeBrowserDirectory, catalogLibraries } from './browser_catalog';
 import { openBrowserCatalog } from './browser_library';
 import { isDoi, normalizeDoi } from './metadata_resolve_core';
-import { getSelectedDoc, saveWordDocToStorage, saveWorkbookToStorage, setToast, state } from './app_state';
+import { changeWorkbook, getSelectedDoc, saveWordDocToStorage, setToast, state } from './app_state';
 import {
   base64ToBytes,
   describeReferencesJump,
@@ -23,6 +23,7 @@ import type {
   ExpeditionDto,
   LibraryRecord,
   NativeDocumentDto,
+  SpreadsheetCellDto,
   SrsCardItem,
   SynthesizedAudioResult,
 } from './bridge';
@@ -543,10 +544,10 @@ export async function insertCitationIntoManuscriptAndWord(
   }
 }
 
-export function sendMatrixToIronCalcTab(sheetTitle: string, matrix: string[][], fromClips = false) {
+export async function sendMatrixToIronCalcTab(sheetTitle: string, matrix: string[][], fromClips = false) {
   const rows = Math.max(20, matrix.length + 4);
   const cols = Math.max(8, (matrix[0]?.length ?? 4) + 2);
-  const cells = [];
+  const cells: SpreadsheetCellDto[] = [];
   for (let r = 0; r < matrix.length; r++) {
     for (let c = 0; c < matrix[r].length; c++) {
       const val = matrix[r][c] ?? '';
@@ -563,17 +564,21 @@ export function sendMatrixToIronCalcTab(sheetTitle: string, matrix: string[][], 
       .replace(/\s+/g, ' ')
       .trim()
       .slice(0, 24) || 'Matrix';
-  let uniqueName = cleanBase;
-  let suffix = 2;
-  while (state.workbook.sheets.some((s) => s.name.toLowerCase() === uniqueName.toLowerCase())) {
-    uniqueName = `${cleanBase.slice(0, 20)} (${suffix})`;
-    suffix += 1;
+  const uniqueName = await changeWorkbook((workbook) => {
+    let name = cleanBase;
+    let suffix = 2;
+    while (workbook.sheets.some((s) => s.name.toLowerCase() === name.toLowerCase())) {
+      name = `${cleanBase.slice(0, 20)} (${suffix++})`;
+    }
+    workbook.sheets.unshift({ name, rows, cols, cells });
+    return name;
+  });
+  if (uniqueName === null) {
+    const kept = fromClips ? ' Your clips remain in the stack.' : '';
+    return setToast(`Sheet not saved.${kept} Check storage and unsaved edits, then retry.`);
   }
-  state.workbook.sheets.unshift({ name: uniqueName, rows, cols, cells });
-  const saved = saveWorkbookToStorage(state.workbook);
   shell.openToolMdiTab('sheet', 'Excel (.xlsx)', 'sheet', 'top-right');
-  setToast(saved ? `Opened "${uniqueName}" as a new sheet in the spreadsheet tab.`
-    : `"${uniqueName}" is open but could not be saved. Export the workbook before closing.`);
+  setToast(`Opened "${uniqueName}" as a new sheet in the spreadsheet tab.`);
 }
 
 export function dropDocsIntoBrainstorm(docs: DocRecord[]) {

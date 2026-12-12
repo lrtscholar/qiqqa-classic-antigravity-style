@@ -171,6 +171,17 @@ export interface DocxBuildResult {
   unplaced: number;
 }
 
+// Package the Library's formatted references directly. An open manuscript
+// and its revision history must never be part of this download.
+export function buildReferenceDocx(entries: string[], sample: boolean): Uint8Array {
+  const title = sample ? 'Sample library' : 'Research library';
+  const paragraph = (kind: ParaKind, text: string) => paraXml({ kind, segs: [{ text }] }, [], [], []);
+  return packageWordDocument([
+    paragraph('Title', title), paragraph('Heading1', 'References'),
+    ...entries.map((entry) => paragraph('Bibliography', entry)),
+  ], title, '', []);
+}
+
 /** Builds a Word .docx of the manuscript with its open comments and pending tracked changes. */
 export function buildWriterDocx(w: WriterState, docs: DocRecord[], sampleNote = '', csl?: DocxCslOutput): DocxBuildResult {
   w = checkedWriter(w, docs).writer;
