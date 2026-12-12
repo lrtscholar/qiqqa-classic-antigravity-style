@@ -307,6 +307,31 @@ test('R10 merge choices preserve notes, retire matching removed IDs and keep dif
   assert.equal(rows().find((row) => row.id === separate.id)?.notesMd, 'Older full text');
 });
 
+test('Cram skips deleted cards from older profiles without losing queue order or undo safety', async () => {
+  assert.ok(await captureKnowledgeItem('One :: Answer', 'anki_card'));
+  assert.ok(await captureKnowledgeItem('Two :: Answer', 'anki_card'));
+  const saved = JSON.parse(current());
+  const [one, two] = saved.anki.cards.map((c: { id: string }) => c.id);
+  saved.anki.cramActive = true;
+  saved.anki.cramQueueIds = ['gone', two, 'also-gone', one];
+  const old = JSON.stringify(saved);
+  storage.set(STORAGE_KEY, old);
+  invalidateKnowledgeSuiteCache();
+  const shown = loadSuiteState();
+  assert.deepEqual(shown.anki.cramQueueIds, [two, one]);
+  assert.equal(current(), old);
+  assert.equal(await rateStudyCard(shown, one, 3), 'changed');
+  assert.equal(typeof await rateStudyCard(shown, two, 1), 'object');
+  assert.deepEqual(JSON.parse(current()).anki.cramQueueIds, [one, two]);
+  assert.equal(await undoRating(), 'saved');
+  assert.deepEqual(JSON.parse(current()).anki.cramQueueIds, [two, one]);
+  saved.anki.cramQueueIds = ['gone'];
+  storage.set(STORAGE_KEY, JSON.stringify(saved));
+  invalidateKnowledgeSuiteCache();
+  assert.equal(loadSuiteState().anki.cramActive, false);
+  assert.deepEqual(loadSuiteState().anki.cramQueueIds, []);
+});
+
 test('R10 a denied undo is retryable and restores absence of daily history and the original cram queue', async () => {
   assert.ok(await captureKnowledgeItem('Question :: Answer', 'anki_card'));
   const saved = JSON.parse(current());

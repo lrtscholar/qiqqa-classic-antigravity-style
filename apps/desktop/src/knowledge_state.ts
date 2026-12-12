@@ -94,6 +94,7 @@ export function readSuiteState(): PersistedKnowledgeSuitesState | null {
     // Older releases filled new profiles with made-up samples; drop the ones exactly as shipped,
     // once. Not saved here (the vault may still be loading); it is saved with the next change.
     purgeUntouchedSamples(merged);
+    reconcileCramQueue(merged.anki);
     snapshots.set(merged, raw);
     return merged;
   } catch {
@@ -184,6 +185,17 @@ export async function persistSuiteView(view: PersistedKnowledgeSuitesState): Pro
   });
 }
 
+// Older versions deleted cards without removing their Cram entries. Use
+// the same live queue for display and rating. Keep its order, and a retry
+// of a card, intact. Only a confirmed write persists the repair.
+function reconcileCramQueue(anki: PersistedKnowledgeSuitesState['anki']): void {
+  if (anki.cramQueueIds.length) {
+    const live = new Set(anki.cards.map((card) => card.id));
+    anki.cramQueueIds = anki.cramQueueIds.filter((id) => live.has(id));
+  }
+  if (!anki.cramQueueIds.length) anki.cramActive = false;
+}
+
 /** Synchronous commit for a caller already inside withKnowledgeWrite. Headless
  * model tests have no competing browser contexts. */
 export function saveSuiteState(
@@ -213,6 +225,7 @@ export function saveSuiteState(
   }
   let saved: string;
   try {
+    reconcileCramQueue(state.anki);
     // A live note writes on every keystroke. Serialize it only once.
     const unchanged = !transaction && raw !== null && JSON.stringify(state) === raw;
     if (rejected.has(state) && !unchanged) {

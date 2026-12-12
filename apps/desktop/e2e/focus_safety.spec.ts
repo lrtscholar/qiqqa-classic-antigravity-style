@@ -190,6 +190,56 @@ test('R10 an exported empty board pauses a queued peer sync, keeps Home and resu
   expect([...pageErrors, ...externalRequests]).toEqual([]);
 });
 
+test('Cram continues after a queued deletion, and restore owns its keyboard input', async ({ page, pageErrors, externalRequests }) => {
+  await boot(page);
+  await runPaletteAction(page, 'Open FSRS-6 flashcards');
+  for (const [i, front] of ['What is the setting?', 'What is the sampling unit?'].entries()) {
+    await page.locator('[data-ank-view=create]').click();
+    await page.getByLabel('Card front').fill(front);
+    await page.getByLabel('Card back').fill(i ? 'One trial' : 'An organization');
+    await page.locator('#ank-save-card-btn').click();
+    await expect.poll(async () => (await suite(page)).anki.cards.length).toBe(i + 1);
+  }
+  await page.locator('[data-ank-view=study]').click();
+  await page.locator('#ank-start-cram').click();
+  await expect.poll(async () => (await suite(page)).anki.cramQueueIds.length).toBe(2);
+  const [remove, keep] = (await suite(page)).anki.cramQueueIds;
+  await page.locator('[data-ank-view=browse]').click();
+  await page.locator(`[data-ank-del-card="${remove}"]`).click();
+  await expect.poll(async () => (await suite(page)).anki.cramQueueIds).toEqual([keep]);
+  await page.reload();
+  await expect(page.locator('.qiqqa-statusbar')).toBeVisible();
+  await runPaletteAction(page, 'Open FSRS-6 flashcards');
+  await page.locator('[data-ank-view=study]').click();
+  const show = page.locator('#ank-show-answer');
+  const good = page.locator('[data-ank-rate="3"]');
+  const dialog = page.getByRole('dialog', { name: 'Review Knowledge restore' });
+  const cancel = dialog.getByRole('button', { name: 'Cancel' });
+  const backup = await exportKnowledge(page);
+  const before = (await suite(page)).anki;
+  await file(page, backup);
+  await cancel.press('Enter');
+  await expect(dialog).toHaveCount(0);
+  await expect(show).toBeVisible();
+  await show.click();
+  await expect(good).toBeVisible();
+  await file(page, backup);
+  await cancel.focus();
+  for (const key of ['3', 'b', 's', 'Control+z']) await page.keyboard.press(key);
+  await expect(dialog).toBeVisible();
+  await cancel.press('Space');
+  await expect(dialog).toHaveCount(0);
+  await expect(good).toBeVisible();
+  expect((await suite(page)).anki).toEqual(before);
+  await good.click();
+  await expect.poll(async () => (await suite(page)).anki.cards[0].reps).toBe(1);
+  const result = (await suite(page)).anki;
+  expect(result.cards[0].id).toBe(keep);
+  expect(result.cramActive).toBe(false);
+  expect(result.cramQueueIds).toEqual([]);
+  expect([...pageErrors, ...externalRequests]).toEqual([]);
+});
+
 test('R10 restoring an exported red card clears local undo and rejects an undo queued behind a peer restore', async ({ page, pageErrors, externalRequests }) => {
   await boot(page);
   await runPaletteAction(page, 'Open FSRS-6 flashcards');

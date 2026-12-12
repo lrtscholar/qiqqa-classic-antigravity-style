@@ -127,7 +127,7 @@ export function readableCollections(value: unknown): boolean {
   return shape({}, {
     obsidian: shape({}, { folders: strings, notes: array(isObject), canvases: array(isObject) }),
     notion: shape({}, { databases: array(shape({ rows: array(isObject), properties: array(isObject) })) }),
-    anki: shape({}, { decks: strings, cards: array(isObject), cardMeta: isObject, reviewHistoryByDay: isObject }),
+    anki: shape({}, { decks: strings, cards: array(isObject), cardMeta: isObject, reviewHistoryByDay: isObject, cramQueueIds: strings }),
   })(value);
 }
 

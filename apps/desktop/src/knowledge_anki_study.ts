@@ -44,9 +44,18 @@ export function wireAnkiStudyControls({
 
   if (anki.subView === 'study') {
     const onKeyDown = (ev: KeyboardEvent) => {
-      if (!host.isConnected || state.activeSubSuite !== 'anki' || anki.subView !== 'study') return;
-      const activeTag = (document.activeElement?.tagName || '').toUpperCase();
-      if (['INPUT', 'TEXTAREA', 'SELECT'].includes(activeTag)) return;
+      if (ev.defaultPrevented || ev.isComposing || ev.repeat || !host.isConnected || !host.getClientRects().length ||
+        state.activeSubSuite !== 'anki' || anki.subView !== 'study') return;
+      const active = document.activeElement;
+      if (active instanceof HTMLElement) {
+        if (active !== document.body && !host.contains(active)) return;
+        if (active.isContentEditable || active.matches('input,textarea,select,[role=textbox]')) return;
+        if ((ev.key === ' ' || ev.key === 'Enter') && active.closest('button,a,summary,[role=button]')) return;
+      }
+      // A focused Cancel or Replace button belongs to the dialog. Suppress
+      // every study shortcut even if focus has yet to move into the modal.
+      const overlays = document.querySelectorAll('dialog[open],[aria-modal=true],.qiqqa-modal-backdrop,.q-drawer-backdrop');
+      if ([...overlays].some((el) => el.getClientRects().length)) return;
 
       if (ev.ctrlKey || ev.metaKey || ev.altKey) {
         if (!((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'z')) return;
