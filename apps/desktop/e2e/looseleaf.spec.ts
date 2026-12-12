@@ -149,3 +149,30 @@ test('Night editor errors and active timers in expanded Deep ocean retain readab
   expectAccessible(await audit(page), 'Timer on hover');
   expect(pageErrors).toEqual([]);
 });
+
+test('Studio clip picker uses the Ocean title and large type in Cream Stationery', async ({ page, pageErrors }) => {
+  await boot(page);
+  await page.evaluate(() => {
+    localStorage.setItem('folio_looseleaf_default_v090', '1');
+    localStorage.setItem('folio_appearance_v7', JSON.stringify({ themeId: 'g-st-cream' }));
+    localStorage.setItem('folio_research_layout_v1', JSON.stringify({ accent: 'ocean', typeSize: 'large' }));
+  });
+  await boot(page);
+  await expect(page.locator('html')).toHaveAttribute('data-q-theme', 'g-st-cream');
+  await clickToolbarButton(page, '#sp-btn-research');
+  await page.locator('[data-section-nav=evidence]').click();
+  await page.locator('[data-clip-import]').click();
+  const picker = page.locator('#rs-clip-picker');
+  const bar = picker.locator('.qiqqa-modal-titlebar');
+  await expect(bar).toHaveAttribute('data-accent', 'ocean');
+  await expect(bar).toHaveAttribute('data-type-size', 'large');
+  await expect(bar).toHaveCSS('background-color', 'rgb(24, 39, 62)');
+  await expect(bar).toHaveCSS('color', 'rgb(240, 246, 255)');
+  expect(await bar.evaluate((el) => parseFloat(getComputedStyle(el).fontSize))).toBeGreaterThanOrEqual(16);
+  await expect(picker.locator('[data-stack]')).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(picker.locator('[data-close-modal]')).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('[data-clip-import]')).toBeFocused();
+  expect(pageErrors).toEqual([]);
+});

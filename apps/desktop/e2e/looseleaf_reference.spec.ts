@@ -56,7 +56,9 @@ test('Evidence fields identify the source and keep a literal quote tied to its p
   await page.setViewportSize({ width: 690, height: 850 });
   await expect(card.locator('.dl-fields')).toBeInViewport();
   expectAccessible(await audit(page), 'Discourse ledger and paper picker');
-  await page.reload();
+  await expect.poll(() => page.evaluate(() =>
+    JSON.parse(localStorage.getItem('folio_discourse_qce_v7') ?? '[]')[0]?.evidence?.[0]?.quote)).toBe(quote);
+  await boot(page);
   await runPaletteAction(page, 'QCE');
   await expect(card.locator('blockquote')).toHaveText(quote);
   expect(pageErrors).toEqual([]);
