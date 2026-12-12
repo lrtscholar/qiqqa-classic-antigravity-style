@@ -1,6 +1,6 @@
 // One pass over the source, before formatting or injecting metadata. Keep absolute UTF-16
 // offsets so diagnostics, one-key repairs, renames and exports agree with the textarea.
-import { quotedText, sliceCaptures, verifiedCaptures, type TextRange } from './writing_ranges';
+import { compactCaptures, quotedText, sliceCaptures, verifiedCaptures, type TextRange } from './writing_ranges';
 export interface WritingCitation {
   key: string;
   /** Includes the @ sign. The end offset is exclusive. */
@@ -33,7 +33,20 @@ export const WRITER_KEY = /^[A-Za-z0-9_:-]+$/;
 /** A standalone {key} is InCite syntax. TeX commands may separate any of
  * their arguments with spaces, comments or a soft break. Read balanced
  * groups in order, without interpreting arbitrary TeX or expanding macros. */
-export function commandArguments(body: string): TextRange[] {
+export function commandArguments(body: string, captured?: TextRange[], quotes?: TextRange[], lines?: WritingLine[]): TextRange[] {
+  if (!body.includes('\\')) return [];
+  // A copied or quoted command name, code sample or URL cannot consume
+  // an independently authored placeholder in the following prose.
+  const skip = [...(quotes ?? writingQuotes(body, captured, lines))];
+  for (const { raw, start, code } of lines ?? writingLines(body, captured)) {
+    if (!raw.includes('\\')) continue;
+    if (code) { skip.push({ start, text: raw }); continue; }
+    for (const part of parseParts(raw, start, captured)) {
+      if (part.kind !== 'text' && part.kind !== 'citation') skip.push({ start: part.start, text: body.slice(part.start, part.end) });
+    }
+  }
+  skip.sort((a, b) => a.start - b.start);
+  let cursor = 0;
   const ranges: TextRange[] = [];
   const command = /\\(?:([A-Za-z@]+)\*?|[\s\S])/g;
   function skipSpace(at: number) {
@@ -53,6 +66,8 @@ export function commandArguments(body: string): TextRange[] {
   }
   for (let m = command.exec(body); m; m = command.exec(body)) {
     if (!m[1]) continue; // Includes an escaped backslash.
+    while (cursor < skip.length && skip[cursor].start + skip[cursor].text.length <= m.index) cursor++;
+    if (cursor < skip.length && skip[cursor].start < command.lastIndex) continue;
     const limit = /^(?:text(?:tt|it|bf|rm|sf|sc|sl|up|normal)|emph|url|label|ref|cite[pt]?|parencite|autocite|textcite)$/.test(m[1])
       ? 1 : /^(?:href|frac|textcolor)$/.test(m[1]) ? 2 : Infinity;
     let args = 0, pos = command.lastIndex;
@@ -66,16 +81,25 @@ export function commandArguments(body: string): TextRange[] {
       while (pos < body.length && closes.length) {
         const token = body[pos++];
         const close = closes.at(-1);
+        if (token === '\n' && /^[ \t]*\r?\n/.test(body.slice(pos))) break;
         if (token === '\\' && pos < body.length) pos++;
         else if (token === '{') closes.push('}');
         else if (token === '[' && close === ']') closes.push(']');
         else if (token === close) closes.pop();
       }
+      if (closes.length) break;
     }
     if (pos > command.lastIndex) ranges.push({ start: m.index, text: body.slice(m.index, pos) });
     command.lastIndex = pos;
   }
   return ranges;
+}
+
+/** Use the same literal spans for the source list, preview and export. */
+export function writingLiterals(body: string, captured?: TextRange[], lines?: WritingLine[], quotes?: TextRange[]) {
+  quotes ??= writingQuotes(body, captured, lines);
+  const commands = commandArguments(body, captured, quotes, lines);
+  return commands.length ? compactCaptures(body, [...quotes, ...commands].sort((a, b) => a.start - b.start)) : quotes;
 }
 
 /** Parse the end of one authored citation. Studio appends a parenthetical
@@ -206,7 +230,7 @@ export function writingInlineParts(raw: string, offset = 0, captured?: TextRange
   if (!raw.includes('@')) return parts;
   if (!quotes) {
     const ranges = captured && sliceCaptures(captured, offset, offset + raw.length);
-    quotes = writingQuotes(raw, ranges).map((q) => ({ ...q, start: offset + q.start }));
+    quotes = writingLiterals(raw, ranges).map((q) => ({ ...q, start: offset + q.start }));
   }
   let q = 0, high = quotes.length;
   while (q < high) {
@@ -313,7 +337,7 @@ export function writingCitationGroups(markdown: string, captured?: TextRange[]):
   const groups: WritingPart[] = [];
   const protectedText = verifiedCaptures(markdown, captured);
   const lines = writingLines(markdown, protectedText);
-  const quotes = writingQuotes(markdown, protectedText, lines);
+  const quotes = writingLiterals(markdown, protectedText, lines);
   for (const { raw, start, code } of lines) {
     if (code || !raw.includes('@')) continue;
     for (const part of writingInlineParts(raw, start, protectedText, quotes)) {

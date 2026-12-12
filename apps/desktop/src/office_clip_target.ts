@@ -5,7 +5,7 @@ import type { DocRecord } from './bridge';
 import { changeOfficeState, previousOfficeFile, writerSnapshot } from './office_state';
 import { followUntrackedEdit } from './office_writer_track';
 import { bindWriter, citationScope, matchesBinding } from './writing_bindings';
-import { writingQuotes } from './writing_citations';
+import { writingLiterals } from './writing_citations';
 import { overlaps, replaceWriterBody, type CitationBinding, type TextRange } from './writing_ranges';
 
 /** Keep both manuscripts byte-for-byte. Only complete the paragraph break between them. */
@@ -35,7 +35,7 @@ export async function appendToWriterProManuscript(
       return;
     }
     const scope = citationScope(docs, libraryId);
-    const quotes = writingQuotes(markdown, options.captures);
+    const quotes = writingLiterals(markdown, options.captures);
     if (options.bindings?.some((b) => b.docId && !overlaps(quotes, b.start, b.start + b.text.length) &&
         !matchesBinding(b, b.text.slice(1), scope.resolve(b.text.slice(1)), libraryId))) {
       problem = 'A citation changed papers. Check the project keys and confirm the draft again.';

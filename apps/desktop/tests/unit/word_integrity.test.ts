@@ -245,6 +245,37 @@ test('whitespace, soft breaks, comments, nested options and later TeX arguments 
   assert.equal((copy.blocks[1] as { text: string }).text, tag + ' then [1] ' + marker + '.');
 });
 
+test('TeX examples never rename or cite their arguments while unrelated prose still renders', async () => {
+  const command = '\\texttt\n{Example ' + marker + '} and \\href{https://example.org} {see ' + marker + '}.';
+  const body = command + ' Then ' + other + '.';
+  assert.equal(rewriteCitationBatch(body, rename).count, 0);
+  const explicit = '\\texttt{\\cite{' + key + '}} and \\cite{' + key + '}';
+  assert.equal(rewriteCitationBatch(explicit, rename).text, '\\texttt{\\cite{' + key + '}} and \\cite{Changed2025}');
+  assert.deepEqual(writingCitations(body).map((c) => c.key), [second.citekey]);
+  assert.equal(renderWritingPreview(body, catalog).toString().match(/data-rw-open=/g)?.length, 1);
+  const writer = { ...createDefaultState(docs).writer, bodyMarkdown: body, title: '', abstractText: '',
+    authors: '', affiliation: '', marginComments: [], trackedChanges: [] };
+  for (const doc of [model(body), { title: '', blocks: writerToWord(writer) }]) {
+    assert.equal(renameWordBatch(doc, rename), 0);
+    const plan = wordCitationPlan(doc, docs);
+    assert.deepEqual(plan.cited.map((p) => p.id), [second.id]);
+    assert.equal((await xml(buildQuickWordFile(doc, plan, true))).split(marker).length, 3);
+  }
+  assert.equal((await xml(buildWriterDocx(writer, docs).bytes)).split(marker).length, 3);
+});
+
+test('a command name in pasted evidence, code or a quotation cannot hide the next standalone citation', () => {
+  const literal = '\\texttt';
+  const tag = '{' + key + '}';
+  const body = literal + ' ' + tag + '. \x60\\texttt\x60 ' + tag + '. “\\texttt” ' + tag +
+    '.\n\x60\x60\x60\n\\texttt\n\x60\x60\x60\n' + tag + '. \\broken{unclosed\n\n' + tag;
+  const doc = model(body);
+  doc.blocks[0].captured = [{ start: 0, text: literal }];
+  pinWordReferences(doc, docs);
+  assert.equal(reformatWordReferences(doc, docs, 'ieee'), 5);
+  assert.equal((doc.blocks[0] as { text: string }).text, body.replaceAll(tag, '[1] ' + marker));
+});
+
 for (const pageEnd of [2, 5]) test('a page-two clip keeps one editable locator in all Word handoffs, end=' + pageEnd, async () => {
   const clip = addClip(createClipStackState(), {
     text: 'Compare ' + marker + ' as printed.', sourceDocId: first.id, sourceLibraryId: 'default',

@@ -13,7 +13,7 @@ import { renameLiteratureKey } from './literature_source';
 import type { VaultNote } from './knowledge_types';
 import type { WordDocumentModelDto } from './bridge';
 import { matrixLibraryKey, officeLibraryKey } from './studio_vault_core';
-import { WRITER_KEY, writingInlineParts, writingLines, writingQuotes } from './writing_citations';
+import { commandArguments, WRITER_KEY, writingInlineParts, writingLines, writingQuotes } from './writing_citations';
 import { wordContexts } from './word_citation_plan';
 import { bindingIndex, renamedBindings } from './writing_bindings';
 import { rebaseComments, rebaseTrackedChanges, type TextEdit } from './writing_changes';
@@ -262,15 +262,18 @@ export function rewriteCitationBatch(
   if (!renames.size) return { text, count: 0 };
   const spans = verifiedCaptures(text, captures);
   const quotes = context?.quotes ?? writingQuotes(text, spans);
+  const lines = writingLines(context?.text ?? text, spans);
+  const commands = commandArguments(context?.text ?? text, spans, quotes, lines);
   const protectedText = [...spans, ...quotes];
   let out = '';
   let cursor = 0;
   let count = 0;
-  function change(start: number, end: number, command = false) {
+  function change(start: number, end: number, command?: number) {
     // Authored @ tokens have already passed the inline quote, capture,
     // link and code checks. A quote mark inside code must not suppress
     // a reference outside it. LaTeX arguments need a separate check.
-    if (command && overlaps(protectedText, start, end)) return;
+    if (command !== undefined && overlaps(protectedText, start, end)) return;
+    if (commands.some((arg) => arg.start !== command && arg.start < end && arg.start + arg.text.length > start)) return;
     const key = text.slice(start, end);
     const change = renames.get(key.toLowerCase());
     if (!change || key === change.to) return;
@@ -287,7 +290,7 @@ export function rewriteCitationBatch(
     cursor = end;
     count++;
   }
-  for (const { raw, syntax, start, code } of writingLines(context?.text ?? text, spans)) {
+  for (const { raw, syntax, start, code } of lines) {
     if (code || /^\s*>/.test(syntax) || !(raw.includes('@') || raw.includes('\\'))) continue;
     for (const part of writingInlineParts(raw, start, spans, quotes)) {
       if (part.kind === 'citation') {
@@ -302,7 +305,7 @@ export function rewriteCitationBatch(
           const offset = part.start + m.index! + m[0].length - m[1].length - 1;
           for (const item of m[1].matchAll(/[^,]+/g)) {
             const at = offset + item.index! + item[0].search(/\S/);
-            change(at, at + item[0].trim().length, true);
+            change(at, at + item[0].trim().length, part.start + m.index!);
           }
         }
       }

@@ -18,7 +18,7 @@ import { checkedWriter } from './writing_bindings';
 import { changeRange } from './writing_changes';
 import { countWords as countWordsShared, proseWithMathLabels } from './submission_desk_core';
 import { doiUrl } from './doi_url';
-import { locatedLabel, locatorText, WRITER_KEY, writingCitationGroups, writingCitations, writingInlineParts, writingLines, writingQuotes } from './writing_citations';
+import { locatedLabel, locatorText, WRITER_KEY, writingCitationGroups, writingCitations, writingInlineParts, writingLines, writingLiterals } from './writing_citations';
 import { exportPassages, verifiedCaptures, type TextRange } from './writing_ranges';
 
 // ============================================================================
@@ -437,8 +437,8 @@ export function renderRichScholarlyMarkdown(
 ): { abstractHtml: SafeHtml; bodyHtml: string; referencesHtml: string; orderedEntries: ResolvedBibEntry[] } {
   const protectedText = verifiedCaptures(md, captured);
   const protectedAbstract = verifiedCaptures(abstractText, abstractCaptured);
-  const quotes = writingQuotes(md, protectedText);
-  const abstractQuotes = writingQuotes(abstractText, protectedAbstract);
+  const quotes = writingLiterals(md, protectedText);
+  const abstractQuotes = writingLiterals(abstractText, protectedAbstract);
   const { entries: orderedEntries, order: orderMap } = writerReferenceOrder(md, docs, abstractText, protectedText, protectedAbstract);
   const numbered = orderedEntries.slice();
   if (style === 'apa7' || style === 'amj' || style === 'chicago' || style === 'harvard') {

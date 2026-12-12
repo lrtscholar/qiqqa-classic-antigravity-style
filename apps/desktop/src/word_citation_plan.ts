@@ -1,7 +1,7 @@
 // The editor knows which text came from a source. Build exact UTF-16 ranges
 // here, before those origins disappear in the Rust WordDocumentModel.
 import type { DocRecord, WordBlockDto, WordDocumentModelDto } from './bridge';
-import { commandArguments, locatorValue, writingInlineParts, writingLines, writingQuotes, WRITER_KEY } from './writing_citations';
+import { locatorValue, writingInlineParts, writingLines, writingLiterals, writingQuotes, WRITER_KEY } from './writing_citations';
 import { isChapterSource } from './source_metadata';
 import { overlaps, sliceCaptures, verifiedCaptures, wordMarkerTokens, type TextRange, type WordCluster } from './writing_ranges';
 
@@ -75,14 +75,16 @@ function candidates(block: WordBlockDto, placeholders: boolean, context = wordCo
   const body = block.text;
   const { text, captures: captured, quotes } = context;
   const inspectPlaceholders = placeholders || Array.isArray(block.formatted) && block.formatted.some((r) => r?.markerOnly);
-  const frozen: TextRange[] = [...captured, ...quotes, ...commandArguments(text)];
+  const lines = writingLines(text, captured);
+  const literals = writingLiterals(text, captured, lines, quotes);
+  const frozen: TextRange[] = [...captured, ...literals];
   const hits: WordSite[] = [];
-  for (const { raw, syntax, start, code } of writingLines(text, captured)) {
+  for (const { raw, syntax, start, code } of lines) {
     if (code || /^\s*>/.test(syntax)) {
       frozen.push({ start, text: raw });
       continue;
     }
-    for (const part of writingInlineParts(raw, start, captured, quotes)) {
+    for (const part of writingInlineParts(raw, start, captured, literals)) {
       if (part.citations) {
         if (part.citations.every((c) => c.supported)) {
           const cluster = part.locator && { narrative: false, items: [{

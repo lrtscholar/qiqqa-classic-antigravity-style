@@ -12,7 +12,7 @@ import { packageWordDocument } from './word_package';
 import { visibleWordParagraph, wordParagraphs } from './word_xml';
 import { html, type SafeHtml } from './html_util';
 import { readZip, xmlText, xmlUnescape } from './ooxml_zip';
-import { locatedLabel, writingCitationGroups, writingInlineParts, writingLines, writingQuotes } from './writing_citations';
+import { locatedLabel, writingCitationGroups, writingInlineParts, writingLines, writingLiterals } from './writing_citations';
 import { buildCitationKeyLookup } from './citation_keys';
 import { changeRange, commentRange } from './writing_changes';
 import { verifiedCaptures, type TextRange } from './writing_ranges';
@@ -177,8 +177,8 @@ export function buildWriterDocx(w: WriterState, docs: DocRecord[], sampleNote = 
   w = checkedWriter(w, docs).writer;
   const captures = verifiedCaptures(w.bodyMarkdown, w.captured);
   const abstract = verifiedCaptures(w.abstractText, w.abstractCaptured);
-  const quotes = writingQuotes(w.bodyMarkdown, captures);
-  const abstractQuotes = writingQuotes(w.abstractText, abstract);
+  const quotes = writingLiterals(w.bodyMarkdown, captures);
+  const abstractQuotes = writingLiterals(w.abstractText, abstract);
   const { entries, order } = writerReferenceOrder(w.bodyMarkdown, docs, w.abstractText, captures, abstract);
   const style = w.citationStyle;
   const seg = (line: string, start?: number) => inlineSegments(line, style, docs, order, csl, start,

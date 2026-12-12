@@ -1,17 +1,16 @@
 import type { WordBlockDto } from './bridge';
 import type { WriterState } from './office_types';
 import { bindingIndex } from './writing_bindings';
-import { commandArguments, writingCitationGroups, writingLines, writingQuotes } from './writing_citations';
-import { compactCaptures, overlaps, sliceCaptures, verifiedCaptures, type CitationBinding, type GeneratedReference, type TextRange } from './writing_ranges';
+import { writingCitationGroups, writingLines, writingLiterals } from './writing_citations';
+import { overlaps, sliceCaptures, verifiedCaptures, type CitationBinding, type GeneratedReference, type TextRange } from './writing_ranges';
 
 /** A line break becomes a block boundary. Preserve a quoted example even
  * if someone later moves the block containing its opening quotation mark.
  * Keep exact pasted origins intact where the quoted text crosses a clip. */
 function protectedLines(text: string, captures: TextRange[]) {
   const protectedText = [...captures];
-  const spans = [...writingQuotes(text, captures), ...commandArguments(text)]
-    .filter((r) => r.text.includes('\n')).sort((a, b) => a.start - b.start);
-  for (const quote of compactCaptures(text, spans)) {
+  for (const quote of writingLiterals(text, captures)) {
+    if (!quote.text.includes('\n')) continue;
     const end = quote.start + quote.text.length;
     let cursor = quote.start;
     for (const span of sliceCaptures(captures, quote.start, end)) {
@@ -41,7 +40,7 @@ function wordOrigins(text: string, captured: TextRange[], index: Map<number, Cit
   }
   // Preserve a previously linked citation while a surrounding quotation
   // keeps it inactive. A never-linked example stays entirely unbound.
-  if (index.size) for (const quote of writingQuotes(text, captured)) {
+  if (index.size) for (const quote of writingLiterals(text, captured)) {
     for (const match of quote.text.matchAll(/@([A-Za-z0-9_:-]+)/g)) {
       const start = quote.start + match.index!;
       const b = index.get(offset + start);

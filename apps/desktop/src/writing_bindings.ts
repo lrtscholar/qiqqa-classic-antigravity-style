@@ -5,7 +5,7 @@ import { buildCitationKeyLookup } from './citation_keys';
 import type { WriterState } from './office_types';
 import { activePdfId } from './pdf_file_details';
 import { isChapterSource } from './source_metadata';
-import { citationLocator, writingCitations, writingQuotes } from './writing_citations';
+import { citationLocator, writingCitations, writingLiterals } from './writing_citations';
 import { moveBindings, overlaps, verifiedCaptures, type CitationBinding, type Replacement, type TextRange } from './writing_ranges';
 
 export function citationScope(docs: DocRecord[], libraryId: string) {
@@ -101,7 +101,7 @@ export function bindDraftCitations(
 ) {
   const active = bindCitations(text, spans, bindings, scope, fresh);
   if (!Array.isArray(bindings) || !bindings.length || bindings === active) return active;
-  const quotes = writingQuotes(text, spans);
+  const quotes = writingLiterals(text, spans);
   if (!quotes.length) return active;
   const captured = verifiedCaptures(text, spans);
   const byStart = bindingIndex(active);
