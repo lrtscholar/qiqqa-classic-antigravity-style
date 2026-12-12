@@ -32,6 +32,7 @@ import { quickSearchPlaceholder } from './quick_search_core';
 import {
   ITEM_PANE_SECTIONS,
   ZOTERO_SORT_FIELDS,
+  buildLibraryNote,
   childRowsOf,
   creatorSummary,
   dateSummary,
@@ -351,20 +352,8 @@ async function newNote(doc: DocRecord | null, o: ZoteroFrameOpts) {
   };
   const changed = () => ctx.onToast('The selected paper changed. Select it again before adding a note.');
   if (!stillCurrent()) return changed();
-  const id = newId('note');
-  const now = new Date().toISOString();
-  const title = doc ? `Note on ${doc.title.slice(0, 60)}` : 'New note';
-  const note = {
-    id,
-    title,
-    folder: '00 Inbox / Fleeting',
-    pinned: false,
-    ...(doc ? { citationLibraryId: ctx.libraryId, citationSource: 'literature' as const } : {}),
-    frontmatter: { tags: [] as string[], aliases: [] as string[], status: 'seedling' as const, citekey: doc?.citekey ?? '', ...(doc ? { docId: doc.id } : {}) },
-    body: `# ${title}\n\n`,
-    createdAt: now,
-    updatedAt: now,
-  };
+  const note = buildLibraryNote(source, ctx.libraryId, newId('note'), new Date().toISOString());
+  const { id, title } = note;
   const result = await withSuite('knowledge', (k) => k.upsertVaultNotes([note], id, undefined, stillCurrent));
   if (!result.saved && !stillCurrent()) return changed();
   if (!result.saved) return ctx.onToast('The note was not saved. Check storage and retry.');

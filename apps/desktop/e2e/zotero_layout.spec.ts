@@ -87,8 +87,10 @@ test('the live item owns expansion, attachments and child notes, even across a q
   const child = page.locator('.aug-menu-item', { hasText: 'New child note on' });
   const parents = () => page.evaluate(() => {
     const vault = JSON.parse(localStorage.getItem('folio_knowledge_suites_v1') ?? '{}').obsidian;
-    const notes: { frontmatter?: { docId?: string; citekey?: string } }[] = vault?.notes ?? [];
-    return notes.filter((n) => n.frontmatter?.docId).map((n) => [n.frontmatter?.docId, n.frontmatter?.citekey]);
+    type Parent = { citationLibraryId?: string; citationSource?: string; frontmatter?: { docId?: string; citekey?: string } };
+    const notes: Parent[] = vault?.notes ?? [];
+    return notes.filter((n) => n.frontmatter?.docId)
+      .map((n) => [n.frontmatter?.docId, n.frontmatter?.citekey, n.citationLibraryId, n.citationSource]);
   });
 
   await fsrs.click();
@@ -157,7 +159,7 @@ test('the live item owns expansion, attachments and child notes, even across a q
   await page.locator('#zl-new-note').click();
   await expect(child).toContainText('The Visual Display');
   await child.click();
-  await expect.poll(parents).toEqual(expect.arrayContaining([['doc-vanilla', 'tufte2001visual']]));
+  await expect.poll(parents).toEqual(expect.arrayContaining([['doc-vanilla', 'tufte2001visual', 'default', 'draft']]));
   expect(await parents()).toHaveLength(before.length + 1);
   expect(pageErrors).toEqual([]);
 });
@@ -179,15 +181,152 @@ test('Then by Creator determines the displayed order, arrow keys and Shift range
   await rows.nth(1).click();
   await page.locator('#lc-catalog-zone').press('ArrowDown');
   await expect(rows.nth(2)).toHaveAttribute('aria-selected', 'true');
+  const zone = page.locator('#lc-catalog-zone');
+  const picked = page.locator('tr[data-cat-id][aria-selected="true"]');
+  const ids = await rows.evaluateAll((els) => els.map((el) => el.getAttribute('data-cat-id')));
+  const selected = async (indices: number[]) => {
+    await expect(page.locator('.zl-count')).toContainText(`, ${indices.length} selected`);
+    await expect(page.locator('tr.zl-checked')).toHaveCount(indices.length);
+    expect(await picked.evaluateAll((els) => els.map((el) => el.getAttribute('data-cat-id'))))
+      .toEqual(indices.map((i) => ids[i]));
+  };
+  await rows.first().click();
+  await rows.nth(1).click({ modifiers: ['Control'] });
+  await selected([0, 1]);
+  await expect(page.locator('#zl-attach')).toBeDisabled();
+  await page.locator('#zl-new-note').click();
+  await expect(page.locator('.aug-menu-item', { hasText: 'New standalone note' })).toBeVisible();
+  await expect(page.locator('.aug-menu-item', { hasText: 'New child note on' })).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  const dragged = await rows.nth(1).evaluate((row) => {
+    const dataTransfer = new DataTransfer();
+    row.dispatchEvent(new DragEvent('dragstart', { bubbles: true, cancelable: true, dataTransfer }));
+    return JSON.parse(dataTransfer.getData('application/x-folio-doc-ids+json'));
+  });
+  expect(dragged).toEqual(ids.slice(0, 2));
+  await rows.first().click({ button: 'right' });
+  await expect(page.locator('.aug-menu-item', { hasText: 'Edit item data' })).toHaveCount(0);
+  await page.locator('.aug-menu-item', { hasText: 'Move to trash (2)' }).click();
+  const confirmation = page.locator('#lc-delete-confirm');
+  await expect(confirmation).toContainText('Firm Resources');
+  await expect(confirmation).toContainText('The Resource-Based');
+  await expect(confirmation).not.toContainText('Exploration and');
+  await page.locator('#del-cancel').click();
+
+  await rows.nth(1).click({ modifiers: ['Control'] });
+  await selected([0]);
+  await expect(page.locator('.zl-pane-title')).toContainText('Firm Resources');
+  await rows.first().click({ modifiers: ['Control'] });
+  await selected([]);
+  await expect(page.locator('#zl-attach')).toBeDisabled();
+  await zone.press('Delete');
+  await expect(confirmation).toHaveCount(0);
+
   await rows.first().click();
   await rows.last().click({ modifiers: ['Shift'] });
-  await expect(page.locator('tr.zl-checked')).toHaveCount(4);
+  await selected([0, 1, 2, 3]);
   await expect(page.locator('#zl-item-pane')).toContainText('4 items selected');
   await expect(page.locator('#zl-attach')).toBeDisabled();
+  await zone.press('Shift+ArrowUp');
+  await selected([0, 1, 2]);
+  await rows.nth(1).click({ modifiers: ['Shift'] });
+  await selected([0, 1]);
+  await rows.nth(2).click();
+  await selected([2]);
+  await expect(page.locator('#zl-attach')).toBeEnabled();
+  await zone.press('Delete');
+  await expect(confirmation).toContainText('Exploration and');
+  await expect(confirmation).not.toContainText('Firm Resources');
+  await page.locator('#del-cancel').click();
+  await page.evaluate(() => localStorage.setItem('folio_tag_colors_v1', JSON.stringify([{ name: 'Focused review', color: '#d93025' }])));
+  await zone.press('1');
+  await expect(page.locator('#zl-item-pane')).toContainText('Focused review');
+  await rows.nth(1).click();
+  await expect(page.locator('#zl-item-pane')).not.toContainText('Focused review');
+  await rows.last().click({ modifiers: ['Shift'] });
+  await selected([1, 2, 3]);
   await page.locator('[data-lm-scope="retracted"]').click();
   await expect(page.locator('#zl-item-pane')).toContainText('0 items in this view');
   await page.locator('#lc-catalog-zone').press('Delete');
   await expect(page.locator('#lc-delete-confirm')).toHaveCount(0);
   await expect(page.locator('#zl-item-pane')).toContainText('0 items in this view');
+  expect(pageErrors).toEqual([]);
+});
+
+test('only the owning library shows linked notes in the item pane and the expanded row', async ({ page, pageErrors }) => {
+  await boot(page);
+  await page.evaluate(() => {
+    const key = 'folio_knowledge_suites_v1';
+    const vault = JSON.parse(localStorage.getItem(key) ?? '{}');
+    const now = new Date().toISOString();
+    const make = (id: string, title: string, citationLibraryId: string) => ({
+      id, title, citationLibraryId, citationSource: 'literature', body: '# ' + title, pinned: false,
+      folder: '00 Inbox / Fleeting', createdAt: now, updatedAt: now,
+      frontmatter: { docId: 'doc-fsrs', citekey: 'ye2022stochastic', status: 'seedling', tags: [], aliases: [] },
+    });
+    vault.obsidian ??= {};
+    vault.obsidian.notes = [make('test-local', 'My reading notes', 'default'), make('test-peer', 'Peer reading notes', 'peer-B')];
+    localStorage.setItem(key, JSON.stringify(vault));
+  });
+  await runPaletteAction(page, 'Open Active Research Library');
+  await runPaletteAction(page, 'Library layout: switch to Zotero-familiar');
+  await page.locator('#lm-confirm-cancel').click();
+  await page.locator('tr[data-cat-id="doc-fsrs"]').click();
+  await expect(page.locator('#zl-item-pane [data-zl-note]')).toHaveText(['My reading notes']);
+  await page.locator('#lc-catalog-zone').press('ArrowRight');
+  await expect(page.locator('[data-zl-child="note"]')).toHaveCount(1);
+  await expect(page.locator('[data-zl-child="note"]')).toContainText('My reading notes');
+  await expect(page.locator('[data-zotero-layout]')).not.toContainText('Peer reading notes');
+  expect(pageErrors).toEqual([]);
+});
+
+test('BibTeX Sniffer drops a delayed response after Next and clears imports on a query edit', async ({ page, pageErrors }) => {
+  await boot(page);
+  const endpoint = /^https:\/\/api\.crossref\.org\/works\?/;
+  let release!: () => void;
+  const waitForNext = new Promise<void>((resolve) => { release = resolve; });
+  await page.route(endpoint, async (route) => {
+    await waitForNext;
+    await route.fulfill({
+      contentType: 'application/json',
+      body: JSON.stringify({ message: { items: [{
+        title: ['The Visual Display of Quantitative Information'], type: 'book',
+        author: [{ family: 'Tufte', given: 'Edward R.' }], issued: { 'date-parts': [[2001]] },
+      }] } }),
+    });
+  });
+  await runPaletteAction(page, 'Open Active Research Library');
+  await runPaletteAction(page, 'Library layout: switch to Zotero-familiar');
+  await page.locator('#lm-confirm-cancel').click();
+  await page.locator('tr[data-cat-id="doc-vanilla"]').click();
+  await page.locator('#zl-folio-tools').click();
+  await page.locator('.aug-menu-item', { hasText: 'BibTeX Sniffer' }).click();
+  await expect(page.locator('#snf-f-key')).toHaveValue('tufte2001visual');
+  const start = page.locator('#snf-run-search');
+  const imports = page.locator('[data-snf-import]');
+  const requested = page.waitForRequest(endpoint);
+  try {
+    await start.click();
+    await requested;
+    await page.locator('#snf-next').click();
+    await expect(page.locator('#snf-f-key')).not.toHaveValue('tufte2001visual');
+    await expect(start).toHaveText('Search Crossref');
+  } finally {
+    release();
+  }
+  const response = await (await requested).response();
+  expect(response?.status()).toBe(200);
+  await response?.finished();
+  await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+  await expect(imports).toHaveCount(0);
+  await expect(page.locator('#snf-f-title')).not.toHaveValue(/The Visual Display/);
+
+  // The same mocked response belongs on its original paper once a new search runs.
+  await page.locator('#snf-prev').click();
+  await expect(page.locator('#snf-f-key')).toHaveValue('tufte2001visual');
+  await start.click();
+  await expect(imports).toHaveCount(1);
+  await page.locator('#snf-query-input').fill('A different query');
+  await expect(imports).toHaveCount(0);
   expect(pageErrors).toEqual([]);
 });

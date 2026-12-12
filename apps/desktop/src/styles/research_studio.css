@@ -116,7 +116,9 @@
   padding: 3px 6px;
   border: 1px solid transparent;
   border-radius: 7px;
-  transition: border-color .14s, color .14s, background-color .14s, box-shadow .14s, transform .14s;
+  /* Switch paper and ink together. Fading across a light/dark preview
+     briefly puts pale text on pale paper (or dark text on dark paper). */
+  transition: border-color .14s, box-shadow .14s, transform .14s;
 }
 .rs-scope :where(button:disabled) { color: var(--rs-muted); cursor: default; }
 .rs-scope :where(select, input:not([type=checkbox], [type=radio], [type=range]), textarea) {
