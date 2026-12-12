@@ -55,6 +55,9 @@
   border: none;
   overflow: hidden;
 }
+/* The live notice always gets its own row, even when the scene and tools
+   share a scrollport. Keyboard focus cannot slip underneath it. */
+.ff-room[open] { display: grid; grid-template-rows: minmax(0, 1fr) auto; grid-template-columns: minmax(0, 1fr); }
 .ff-room::backdrop { background: #091c2f; }
 .ff-room[data-scene=dawn] {
   --fr-zenith: #185570;
@@ -168,7 +171,7 @@
   display: grid;
   height: 100%;
   grid-template-columns: minmax(0, 1fr) clamp(360px, 29vw, 462px);
-  grid-template-rows: minmax(0, 1fr) auto;
+  grid-template-rows: minmax(0, 1fr);
 }
 .ff-room[data-quiet=true] .fr-layout { grid-template-columns: minmax(0, 1fr); }
 .fr-stage {
@@ -411,6 +414,7 @@
   font-size: .94em;
 }
 .fr-tools [data-fr-details] { justify-content: space-between; }
+.fr-tools :is([data-fr-day], [data-fr-details]) { scroll-margin-block: 9px; }
 .fr-tools [data-fr-summary] strong { font-size: 1.65em; font-weight: 590; letter-spacing: -.04em; color: var(--fr-bright); }
 .fr-tools [data-fr-details] strong { font-weight: 580; color: var(--fr-light); }
 .fr-tools [data-fr-chart] {
@@ -494,7 +498,6 @@
   .fr-options { gap: 6px; justify-content: center; }
   .fr-bottom { justify-content: center; }
   .fr-dial { width: max(190px, min(100cqi, 45vh, 362px)); }
-  .ff-room [data-ff-message]:not(:empty) { position: sticky; bottom: 0; }
 }
 @media (max-width: 425px) {
   .ff-room .fr-stage { padding-inline: 10px; }

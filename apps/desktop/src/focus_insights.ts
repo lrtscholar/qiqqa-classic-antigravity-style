@@ -59,6 +59,15 @@ export function bindInsights(panel: HTMLElement): (sessions: FocusSessions) => v
   const details = panel.querySelector<HTMLElement>('[data-fr-details]')!;
   let range: ReturnType<typeof focusWindow>;
   const buttons = () => [...chart.querySelectorAll<HTMLButtonElement>('button')];
+  const reveal = (button: HTMLElement) => {
+    // Keep the detail in view on entry by Tab as well as during navigation.
+    // Prioritize the focused day when magnification leaves too little room for both.
+    details.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    button.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  };
+  chart.addEventListener('focusin', (event) => {
+    if (event.target instanceof HTMLButtonElement) reveal(event.target);
+  });
   const show = (ymd: string, move: boolean) => {
     const day = range.current.find((d) => d.ymd === ymd);
     if (!day) return;
@@ -73,7 +82,10 @@ export function bindInsights(panel: HTMLElement): (sessions: FocusSessions) => v
     const today = day === range.current[period - 1];
     setHtml(details, html`<span>${today ? 'Today' : weekdays.format(day.date)} · ${short.format(day.date)}</span>
       <strong>${describeMinutes(day.minutes)} · ${sessionsLabel(day.count)}</strong>`);
-    if (move) selected?.focus({ preventScroll: true });
+    if (move && selected) {
+      if (selected === document.activeElement) reveal(selected);
+      else selected.focus({ preventScroll: true });
+    }
   };
   const draw = (next: FocusSessions) => {
     source = next;

@@ -13,6 +13,7 @@ interface GoalDraft {
 
 const displayed = new WeakMap<HTMLInputElement, string>();
 let pending: GoalDraft | undefined;
+let goalVersion = 0;
 
 export function goalHtml(): SafeHtml {
   return html`<div class="ff-goal">
@@ -69,6 +70,7 @@ export function updateGoal(saved = loadFocusText('sprintIntention'), force = fal
 }
 
 async function submitGoal(base: string, text: string, expected = base, desired = text): Promise<boolean> {
+  goalVersion++;
   const draft: GoalDraft = { base, text, status: 'saving' };
   pending = draft;
   protectDraft('goal', {
@@ -106,6 +108,24 @@ async function submitGoal(base: string, text: string, expected = base, desired =
 export async function setFocusGoal(goal: string): Promise<boolean> {
   if (pending) return false;
   return submitGoal(loadFocusText('sprintIntention'), goal);
+}
+
+type TaskGoalResult = FocusTextWrite['status'] | 'busy' | 'stale' | 'superseded';
+
+/** A selected task is already saved on Home. Keep the existing goal visible
+ * until the source and destination have both been checked under the goal lock.
+ * A newer keystroke wins even if that edit has already finished saving. */
+export async function setTaskGoal(text: string, stillOpen: () => boolean): Promise<TaskGoalResult> {
+  if (pending) return 'busy';
+  const version = ++goalVersion;
+  const base = loadFocusText('sprintIntention');
+  let result: FocusTextWrite['status'] | 'stale' = 'unsaved';
+  await withFocusTextLock('sprintIntention', () => {
+    if (version !== goalVersion) return;
+    result = stillOpen() ? saveFocusIntention(base, text).status : 'stale';
+    updateGoal(loadFocusText('sprintIntention'), true);
+  });
+  return version === goalVersion ? result : 'superseded';
 }
 
 export function bindGoal(panel: HTMLElement): void {
