@@ -144,6 +144,49 @@ test('mention suggestions skip citation tokens, generated source text and bound 
   assert.equal(bound.bindings?.[0]?.start, 0);
 });
 
+test('Link never rewrites TeX keys, cite clusters, locators or InCite syntax before a plain mention', () => {
+  const protectedText = 'See \\cite{Alpha}, \\citep[pp. 2–4]{Beta, Alpha}, \\textcite[Alpha]{Beta},\r\n' +
+    '\\parencite{Alpha,\r\nBeta}, {Alpha}, {@Alpha}, [@Alpha, p. 3], @prefix.Alpha and [@Beta; @Alpha].';
+  assert.ok(createResearchNote('Reading log', protectedText, library, 'draft'));
+  const obs = loadSuiteState().obsidian;
+  const n = obs.notes.find((row) => row.id === obs.activeNoteId)!;
+  const target = { ...n, id: 'reading', body: '', title: 'Key source',
+    frontmatter: { ...n.frontmatter, aliases: ['Alpha'] } };
+  const notes = [n, target];
+  assert.deepEqual(computeUnlinkedMentions(n, notes, docs, library), []);
+  assert.deepEqual(computeUnlinkedMentions(target, notes, docs, library), []);
+  assert.ok(!linkUnlinkedMentionInNote(n, 'Alpha', '[[Key source|Alpha]]'));
+  n.body += ' Alpha matters.';
+  const suggestion = computeUnlinkedMentions(n, notes, docs, library)[0];
+  assert.equal(suggestion.matchedTerm, 'Alpha');
+  assert.ok(linkUnlinkedMentionInNote(n, suggestion.matchedTerm, suggestion.replacementLink));
+  assert.equal(n.body, protectedText + ' [[Key source|Alpha]] matters.');
+});
+
+test('unlinked mentions use an exact note ID when a title is ambiguous or contains link syntax', () => {
+  assert.ok(createResearchNote('Project', 'Compare research design.', library));
+  const obs = loadSuiteState().obsidian;
+  const n = obs.notes.find((row) => row.id === obs.activeNoteId)!;
+  const other = { ...n, id: 'unrelated', title: 'Protocols', body: '' };
+  for (const title of ['Protocols #2', 'Protocols|design', 'Protocols] 2', 'Protocols', '@Alpha']) {
+    const dst = { ...n, id: 'chosen', title, body: '', frontmatter: { ...n.frontmatter, aliases: ['research design'] } };
+    const source = { ...n };
+    const notes = [source, other, dst];
+    const outgoing = computeUnlinkedMentions(source, notes, docs, library)[0];
+    const incoming = computeUnlinkedMentions(dst, notes, docs, library)[0];
+    assert.equal(incoming.sourceNoteId, source.id);
+    assert.equal(outgoing.replacementLink, '[[chosen|research design]]');
+    assert.equal(incoming.replacementLink, outgoing.replacementLink);
+    assert.ok(linkUnlinkedMentionInNote(source, outgoing.matchedTerm, outgoing.replacementLink));
+    const rendered = renderObsidianMarkdownToHtml(source.body, notes, docs, 0, library, { libraryId: library, note: source });
+    assert.match(rendered, /data-fks-open-note="chosen"/);
+    assert.doesNotMatch(rendered, /data-fks-open-note="unrelated"|data-fks-open-doc=/);
+    const graph = buildVaultGraphModel({ ...obs, graphHops: 'all', notes }, docs, library);
+    const edges = graph.edges.filter((e) => e.source === 'note:' + source.id && e.kind === 'wikilink');
+    assert.deepEqual(edges.map((e) => e.target), ['note:chosen']);
+  }
+});
+
 test('link suggestions cannot rewrite a quote or dislodge its protected ranges', () => {
   const quote = { ...item, text: 'UniqueTerm — ' + phrase };
   assert.ok(createResearchNote('Evidence', evidenceNote(project, [quote], byId, library), library));

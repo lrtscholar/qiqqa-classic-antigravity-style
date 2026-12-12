@@ -86,6 +86,7 @@ export interface QiqqaLibraryCtx {
   getExtra: (d: DocRecord) => DocExtraUserMeta;
 
   onRerender: () => void;
+  onSearchInput: (q: string) => void;
   onSearchChange: (q: string) => void;
   onRunGroundedQa: (q?: string) => void;
   onCloseQa: () => void;
@@ -578,6 +579,7 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
     if (nextInp && typed !== val) scheduleQuickSearch(typed, applySearch);
   };
   qInput?.addEventListener('input', (e) => {
+    ctx.onSearchInput(qInput.value);
     if ((e as InputEvent).isComposing) return;
     scheduleQuickSearch(qInput.value, applySearch);
   });

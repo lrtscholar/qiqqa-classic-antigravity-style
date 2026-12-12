@@ -3,6 +3,8 @@
 import type { DocRecord } from './bridge';
 import { literalMask, moveBindings, moveCaptures } from './writing_ranges';
 import { literaturePrefix } from './literature_source';
+import { texCitationCalls } from './writing_markers';
+import { findNoteByTarget } from './knowledge_md_frontmatter';
 import type { VaultNote } from './knowledge_types';
 import { inNoteLibrary, noteBody, notePaperIndex, noteProse } from './note_sources';
 
@@ -26,18 +28,33 @@ function mentionText(note: VaultNote): string {
     const prefix = literaturePrefix(note.literatureSource);
     if (note.body.startsWith(prefix)) body = body.slice(0, prefix.length).replace(/[^\r\n]/g, '\uFFFC') + body.slice(prefix.length);
   }
+  // TeX commands may include multiple keys and optional locators. Hide
+  // the whole call before Markdown consumes the first backslash.
+  if (body.includes('\\')) body = literalMask(body, [...texCitationCalls(body)], '\uFFFC');
   // Generated snapshots escape the brackets and the at-sign. Hiding
   // punctuation alone leaves the word inside a literal example editable.
   const visible = body.replace(/\\\[\\\[[^\n]{0,1024}?\\\]\\\]|\\@[\p{L}\p{N}_.:-]+/gu,
     (s) => '\uFFFC'.repeat(s.length));
   // A key like @alpha.2026 can also be a literature note alias. Neither
   // the key nor any of its parts is a plain mention of another note.
-  return noteProse(visible).replace(/!?\[\[[^\]]+\]\]|^#{1,6} .*$|@[\p{L}\p{N}\p{M}_.:+/-]+/gmu,
+  return noteProse(visible).replace(/!?\[\[[^\]]+\]\]|^#{1,6} .*$|\{@?[\w:.-]+\}|@[\p{L}\p{N}\p{M}_.:+/-]+/gmu,
     (m) => '\uFFFC'.repeat(m.length));
 }
 
 export function escapeRegExp(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+// A heading fragment, a paper key or an ambiguous title can point at a
+// different note. Use the stable vault ID when a title cannot round-trip.
+function noteLink(notes: VaultNote[], target: VaultNote, matched: string): string | undefined {
+  if (/[\[\]|\r\n\\`]/.test(matched)) return undefined;
+  const title = target.title.trim();
+  if (title && !/^@|[\[\]#|\r\n\\`]/.test(title) && findNoteByTarget(notes, title) === target) {
+    return matched.toLowerCase() === title.toLowerCase() ? `[[${title}]]` : `[[${title}|${matched}]]`;
+  }
+  if (!/^[\w.:-]+$/.test(target.id) || findNoteByTarget(notes, target.id) !== target) return undefined;
+  return `[[${target.id}|${matched}]]`;
 }
 
 export function computeUnlinkedMentions(
@@ -62,10 +79,8 @@ export function computeUnlinkedMentions(
         const start = Math.max(0, m.index - 28);
         const end = Math.min(other.body.length, m.index + term.length + 32);
         const matchedExact = other.body.slice(m.index, m.index + term.length);
-        const replacement =
-          matchedExact.toLowerCase() === activeNote.title.toLowerCase()
-            ? `[[${activeNote.title}]]`
-            : `[[${activeNote.title}|${matchedExact}]]`;
+        const replacement = noteLink(allNotes, activeNote, matchedExact);
+        if (!replacement) continue;
         hits.push({
           kind: 'incoming_note',
           sourceNoteId: other.id,
@@ -74,6 +89,7 @@ export function computeUnlinkedMentions(
           replacementLink: replacement,
           snippet: `…${other.body.slice(start, end).replace(/\s+/g, ' ')}…`,
         });
+        if (hits.length === 18) return hits;
         break;
       }
     }
@@ -91,10 +107,8 @@ export function computeUnlinkedMentions(
       const m = re.exec(activeMasked);
       if (m) {
         const matchedExact = activeNote.body.slice(m.index, m.index + term.length);
-        const replacement =
-          matchedExact.toLowerCase() === other.title.toLowerCase()
-            ? `[[${other.title}]]`
-            : `[[${other.title}|${matchedExact}]]`;
+        const replacement = noteLink(allNotes, other, matchedExact);
+        if (!replacement) continue;
         const start = Math.max(0, m.index - 25);
         const end = Math.min(activeNote.body.length, m.index + term.length + 28);
         hits.push({
@@ -105,6 +119,7 @@ export function computeUnlinkedMentions(
           replacementLink: replacement,
           snippet: `…${activeNote.body.slice(start, end).replace(/\s+/g, ' ')}…`,
         });
+        if (hits.length === 18) return hits;
         break;
       }
     }
@@ -127,11 +142,12 @@ export function computeUnlinkedMentions(
           replacementLink: `[[@${ck}]]`,
           snippet: `${doc.title} (${doc.year ?? 'n.d.'})`,
         });
+        if (hits.length === 18) return hits;
       }
     }
   }
 
-  return hits.slice(0, 18);
+  return hits;
 }
 
 export function linkUnlinkedMentionInNote(

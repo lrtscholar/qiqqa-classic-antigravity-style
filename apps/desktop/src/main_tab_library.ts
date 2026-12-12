@@ -99,6 +99,11 @@ export function renderQiqqaLibraryTab(container: HTMLElement) {
 
     onRerender: () => shell.renderWorkspace(),
     onLibraryLookup: (doc) => libraryLookupNow(doc),
+    onSearchInput: (q) => {
+      // The list waits for typing to stop. A pending answer cannot wait,
+      // since its redraw would replace the new text before the debounce.
+      if (state.askAnswer?.libraryId === libraryId && state.searchQuery !== q) state.askAnswer = undefined;
+    },
     onSearchChange: (q) => {
       if (q !== state.searchQuery) state.askAnswer = undefined;
       state.searchQuery = q;

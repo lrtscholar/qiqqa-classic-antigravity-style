@@ -162,6 +162,39 @@ for (const indexed of [false, true]) {
   });
 }
 
+test('Ask cannot replace a new edit while the catalog filter is debounced', async ({ page, pageErrors }) => {
+  await mockNativeHydration(page);
+  await boot(page);
+  await runPaletteAction(page, 'Open Active Research Library');
+  await page.evaluate(() => {
+    const { __TAURI_INTERNALS__: tauri } = window as unknown as {
+      __TAURI_INTERNALS__: { invoke: (cmd: string, args: object) => Promise<unknown> };
+    };
+    const original = tauri.invoke;
+    tauri.invoke = async (cmd, args) => {
+      if (cmd !== 'search_grounded_qa') return original(cmd, args);
+      // Deliver the old answer in the very same turn as the next keystroke.
+      const input = document.querySelector<HTMLInputElement>('#lc-quick-search')!;
+      input.focus();
+      input.value = 'Different current study';
+      input.dispatchEvent(new InputEvent('input', { bubbles: true }));
+      return [[], [{ doc_id: 'current-native-paper', title: 'Different current study',
+        score: 1, location: 'abstract', sentence: 'Obsolete answer' }]];
+    };
+  });
+  const input = page.locator('#lc-quick-search');
+  await input.fill('Different');
+  await page.locator('#lc-ask-qa').click();
+  await expect(input).toHaveValue('Different current study');
+  // Check after both the original refresh and a possible rescheduled update.
+  await page.waitForTimeout(400);
+  await expect(input).toHaveValue('Different current study');
+  await expect(input).toBeFocused();
+  await expect(page.locator('#lc-close-qa')).toHaveCount(0);
+  await expect(page.getByText('Obsolete answer')).toHaveCount(0);
+  expect(pageErrors).toEqual([]);
+});
+
 test('Ask immediately after typing leaves its answer open', async ({ page, pageErrors }) => {
   await boot(page);
   await runPaletteAction(page, 'Open Active Research Library');
