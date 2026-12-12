@@ -58,6 +58,25 @@ test('Calc color scales keep readable numbers on every Looseleaf paper', () => {
   }
 });
 
+test('custom paper keeps the index, sheet and controls legible without changing saved swatches', () => {
+  const s = createDefaultAppearanceSettings();
+  for (const surface of ['#111111', '#ffffff', '#717171', '#787878', '#1f9717', '#0000ff']) {
+    for (const base of [s.customColors.base, '#101010', '#fcfcfc', '#927488']) {
+      const customColors = { ...s.customColors, base, surface };
+      const palette = resolveActivePalette({ ...s, themeId: 'custom', customColors });
+      const p = looseleafColors(palette);
+      assert.deepEqual(customColors, { ...s.customColors, base, surface });
+      for (const stock of ['desk', 'desk-deep', 'paper', 'paper-shade', 'slip', 'card', 'pad', 'photo',
+        'check', 'hi', 'hover-wash', 'sticky-yellow']) {
+        for (const ink of ['ink', 'ink-soft', 'ink-you', 'warning', 'control-color']) {
+          const ratio = contrastRatio(p[`--ll-${ink}`], p[`--ll-${stock}`]);
+          assert.ok(ratio >= (ink === 'control-color' ? 3 : 4.5), `${base}/${surface} ${ink} on ${stock}: ${ratio}`);
+        }
+      }
+    }
+  }
+});
+
 test('custom Looseleaf marker ink adapts even when the chosen accent matches the text', () => {
   const s = createDefaultAppearanceSettings();
   for (const accent of ['#2a2420', '#777777', '#faefa2', '#fffffa']) {
