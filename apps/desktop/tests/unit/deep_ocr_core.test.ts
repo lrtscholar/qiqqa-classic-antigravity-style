@@ -105,11 +105,12 @@ test('a blocked port explains the security policy', () => {
   if (!r.ok) assert.match(r.error, /security policy only lets the app reach ports 8080 .* and 11434/);
 });
 
-test('an unreachable Ollama suggests only the app origins, never "*"', async () => {
+test('an unreachable Ollama suggests only the app origins, never "*"', async (t) => {
   const { checkDeepOcrServer } = await import('../../src/deep_ocr.ts');
-  // Port 11434 on loopback with nothing listening in the test environment.
+  // A developer may have a running server with unrelated models installed.
+  t.mock.method(globalThis, 'fetch', async () => { throw new TypeError('Connection refused'); });
   const r = await checkDeepOcrServer({ ...ollama, endpointUrl: 'http://127.0.0.1:11434' });
-  if (r.ok) return; // a real Ollama is running here; nothing to check
+  assert.equal(r.ok, false);
   assert.match(r.message, /OLLAMA_ORIGINS="tauri:\/\/localhost,http:\/\/tauri\.localhost"/);
   assert.doesNotMatch(r.message, /OLLAMA_ORIGINS="\*"/);
 });
