@@ -47,6 +47,12 @@
 - `library_batch_ui.ts` submits edit instructions only. In `qiqqa_library_parity.ts`, the originating catalog, selected records and active paper must still match before any batch mutation, merge or move to Trash. In `qiqqa_library_layout.ts`, the Classic Edit checked button has its own ID so opening and dismissing the dialog preserves the button.
 - Node 22.24.0 passed all 90 tests in the ten second-round suites above. A complete source typecheck and a separate strict check of `e2e/zotero_layout.spec.ts` with cached Node declarations passed. The two additional Playwright tests exercise both directions of a Related link, hidden targets, a changed selection during Batch Edit, switching layouts while edits are pending, and the Classic trigger after cancellation. Browser execution is with the integrated build.
 
+## Fourth review follow-up
+
+- In `f57db5e`, the bibliography linter, Reader, Brainstorm, InCite and Expedition identify the exact paper and source library when opening Sniffer. The shell checks that the record is still live. A changed catalog also invalidates bulk fixes in the linter. Library controls additionally require the same visible single target. Palette and keyboard commands resolve the current view at invocation, including filtered Classic results and search-only records. The Sniffer session retains an explicit target outside its own filters, clears earlier results and cannot reopen records from a previous library.
+- The Classic keyboard test checks the original selected ID, stage, both tags and an unaffected second paper. It no longer depends on a notification that a follow-up synchronization can replace. `a415dd2` adds a three-pane regression for a missing DOI on a specific book with an unrelated, multiple or empty selection and an active PDF-only pool.
+- `sniffer_targets.test.ts` exercises the shell and linter callback under Node, including a reused ID in another library, a replaced or deleted paper, a Reader text selection and a search-only paper. All 98 Node 22 tests passed in the ten second-round suites plus `research_power_tools` and `sniffer_targets`. Browser execution, full typecheck and production build for this follow-up are with integration.
+
 ## Integration and limits
 
 - Implementation commits `a0657dd` and `1401265` build on the shared Looseleaf foundation and shell at `5c0158a`. The integration branch owns the import in `boot.ts`.
