@@ -259,6 +259,8 @@ export function restoredRevisions(before: Entries, after: Entries, activeTimer: 
       changes.push({ name: textLock, before: textRevision(previous), after: textRevision(next) });
     } else if (key === 'folio_workbook_v8') {
       changes.push({ name: 'folio-workbook', before: stableHash(previous), after: stableHash(next) });
+    } else if (key === 'folio_discourse_qce_v7') {
+      changes.push({ name: 'folio-discourse-ledger', before: stableHash(previous), after: stableHash(next) });
     } else if (key === 'folio_clip_stack_v1') {
       changes.push({ name: 'folio-clip-stack', before: stableHash(previous), after: stableHash(next) });
     } else if (key === 'folio_journal_alerts_v10') {

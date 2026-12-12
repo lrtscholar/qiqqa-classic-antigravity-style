@@ -61,6 +61,7 @@ test('Evidence fields identify the source and keep a literal quote tied to its p
     };
   });
   await card.locator('[data-dl-add-ev]').click();
+  await expect(page.locator('#status-toast')).toContainText('Could not save the evidence ledger');
   await expect(card.getByLabel('Quote or finding')).toHaveValue(quote);
   await expect(card.locator('blockquote')).toHaveCount(0);
   await expect(doc).toHaveValue('doc-fsrs');
@@ -83,4 +84,43 @@ test('Evidence fields identify the source and keep a literal quote tied to its p
   await runPaletteAction(page, 'QCE');
   await expect(card.locator('blockquote')).toHaveText(quote);
   expect(pageErrors).toEqual([]);
+});
+
+test('two evidence ledgers keep both quotes and the second window’s pending relationship', async ({ page, pageErrors }) => {
+  await boot(page);
+  await page.evaluate(() => localStorage.setItem('folio_discourse_qce_v7', JSON.stringify(['First', 'Second'].map((text) => ({
+    id: text, sourceLibraryId: 'default', questionText: text + '?', claimText: text, evidence: [],
+  })))));
+  const peer = await page.context().newPage();
+  peer.on('pageerror', (error) => pageErrors.push(error.message));
+  try {
+    await boot(peer);
+    await runPaletteAction(page, 'QCE');
+    await runPaletteAction(peer, 'QCE');
+    const first = page.locator('.dl-sheet').first();
+    const second = peer.locator('.dl-sheet').last();
+    for (const [card, text] of [[first, 'First passage'], [second, 'Second passage']] as const) {
+      const source = card.getByLabel('Paper', { exact: true });
+      await source.focus();
+      await source.selectOption('doc-fsrs');
+      await card.getByLabel('Quote or finding').fill(text);
+    }
+    await second.getByLabel('Relationship').selectOption('Contrasts');
+    await first.locator('[data-dl-add-ev]').click();
+    await expect(first.locator('blockquote')).toHaveText('First passage');
+    await second.locator('[data-dl-add-ev]').click();
+    // A stale ledger shows the newer saved content alongside the unfinished quote.
+    await expect(peer.locator('.dl-sheet').first().locator('blockquote')).toHaveText('First passage');
+    await expect(second.getByLabel('Quote or finding')).toHaveValue('Second passage');
+    await expect(second.getByLabel('Relationship')).toHaveValue('Contrasts');
+    await second.locator('[data-dl-add-ev]').click();
+    await expect(second.locator('blockquote')).toHaveText('Second passage');
+    await expect(second.locator('.dl-count')).toContainText('1 contrasting or critical');
+    await boot(page);
+    await runPaletteAction(page, 'QCE');
+    await expect(page.locator('.dl-sheet blockquote')).toHaveText(['First passage', 'Second passage']);
+    expect(pageErrors).toEqual([]);
+  } finally {
+    await peer.close();
+  }
 });

@@ -202,7 +202,7 @@ export function looseleafColors(pal: ThemePaletteTokens): Record<string, string>
     '--ll-studio-clay': ensureContrast(dark ? '#feb991' : '#934025', surfaces, target),
     '--ll-warning': ensureContrast(dark ? '#f87171' : '#b91c1c', surfaces, 5.2),
     '--ll-pencil-mark': pencil,
-    '--ll-control-color': ensureContrast(pencil, surfaces, 3.25),
+    '--ll-control-color': ensureContrast(pencil, surfaces, 3.4),
     '--ll-marker': marker,
     '--ll-hi': hi,
     '--ll-hover-wash': hover,
