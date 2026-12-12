@@ -54,3 +54,14 @@ Commit `8d3473a` updates `research_studio.ts`, `research_project.ts`, `research_
 - `e2e/research_guide_handoffs.spec.ts` adds 16 workflows. All 32 serial Chrome runs across Mateo and Arthur passed. These exercise two-window edits and navigation, a peer import and archive, a delayed Notes write, actual CSV and Notes contents, a 360-pixel-wide chooser, keyboard focus, contrast and escaped project titles.
 - All 96 existing Chrome runs for Guide, Studio, Brief, Timeline, Editor, Papers, Catalog, Topics and Writing passed. The targeted total was 128 passes across the two profiles.
 - Checks used disposable browser storage and a loopback preview. This pass did not include the full end-to-end suite, a native WebView, a screen reader or an independent re-review.
+
+## Round 4 fixes
+
+Commit `01d89b1` addresses both findings from the [round 4 review](judge-research-guide-r4.md).
+
+| Finding | Resolution |
+| --- | --- |
+| 1. A checked passage reached Notes after a peer withdrew its check | Done. In `research_brief.ts`, Save to Notes checks the same preview selection, project and source versions inside the vault writer. Closing or changing the preview cancels the old insert. A pending delivery remains busy until it settles. Copy and file downloads check that same preview immediately before handing off the content. |
+| 2. An old answer marked a corrected passage recalled | Done. In `research_practice.ts` and `research_project.ts`, the project writer checks the source and the exact passage the user rated. If a correction wins, the old answer stays visible for copying and the session does not advance. Reviewing the corrected passage starts with a blank answer. If the rating wins, the stale editor keeps its changes for review. A fresh correction removes the old rating and preserves other passages’ ratings. |
+
+All 38 serial Node 22 tests in `research_studio.test.ts`, `research_brief.test.ts` and `research_guide.test.ts` passed. Three new cases cover delayed delivery, missing or altered passages and both write orders. Four new scenarios in `e2e/research_guide_handoffs.spec.ts` exercise a withdrawn check, a replacement preview and the two orders of a queued correction and rating. The integration run owns browser and build verification. This lane did not rerun those checks or the full unit suite.
