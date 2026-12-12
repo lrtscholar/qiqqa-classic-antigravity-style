@@ -138,21 +138,58 @@ export function moveWriterSection(w: WriterState, from: number, to: number) {
 
 export interface BinderCallbacks {
   getBody: () => string;
-  captured?: TextRange[];
+  getCaptures: () => TextRange[] | undefined;
   move: (from: number, to: number, note: string) => void;
   setBody: (md: string, note: string) => void;
   jumpTo: (start: number, end: number) => void;
 }
 
-/** Renders the binder into `host` and wires its controls. */
-export function renderWriterBinder(host: HTMLElement, cb: BinderCallbacks, targetWords: number): void {
-  const md = cb.getBody();
-  const outline = parseOutline(md, cb.captured);
+function binderSummary(outline: OutlineSection[]) {
   const total = outline.reduce((a, s) => a + s.words, 0);
+  return `Binder · ${outline.length} section${outline.length === 1 ? '' : 's'} · ${total} words in sections`;
+}
+
+function wordShare(words: number, target: number) {
+  return target > 0 ? `${Math.round((words / target) * 100)}% of the ${target}-word target` : '';
+}
+
+/** Renders the binder into `host` and wires its controls. */
+export function renderWriterBinder(host: HTMLElement, cb: BinderCallbacks, targetWords: number) {
+  let md: string | undefined, captured: TextRange[] | undefined;
+  let outline: OutlineSection[] = [];
+  function refresh() {
+    const text = cb.getBody(), spans = cb.getCaptures();
+    if (text === md && captured === spans) return true;
+    const next = parseOutline(text, spans);
+    const redraw = md === undefined || outline.length !== next.length || next.some((s, i) =>
+      s.title !== outline[i].title || s.level !== outline[i].level);
+    if (!redraw && next.some((s, i) => s.words !== outline[i].words)) {
+      // Typing prose must not rebuild every heading and steal focus.
+      host.querySelector('[data-binder-summary]')!.textContent = binderSummary(next);
+      next.forEach((s, i) => {
+        if (s.words === outline[i].words) return;
+        const count = host.querySelector<HTMLElement>(`[data-binder-words="${i}"]`)!;
+        count.textContent = `${s.words} w`;
+        count.title = wordShare(s.words, targetWords);
+      });
+    }
+    md = text;
+    captured = spans;
+    outline = next;
+    if (redraw) drawBinder(host, cb, targetWords, next, refresh, (i) => outline[i]);
+    return false;
+  }
+  refresh();
+  return refresh;
+}
+
+function drawBinder(host: HTMLElement, cb: BinderCallbacks, targetWords: number, outline: OutlineSection[],
+  refresh: () => boolean, latest: (index: number) => OutlineSection) {
+  const open = host.querySelector('details')?.open ?? true;
   setHtml(host, html`
     <details class="aos-card aos-binder" open>
       <summary class="aos-card-title" style="cursor:pointer;">
-        <span>Binder · ${outline.length} section${outline.length === 1 ? '' : 's'} · ${total} words in sections</span>
+        <span data-binder-summary>${binderSummary(outline)}</span>
         <button class="aos-btn aos-btn-sm" id="aos-binder-add" title="Add a top-level section at the end">+ Section</button>
       </summary>
       ${
@@ -164,7 +201,7 @@ export function renderWriterBinder(host: HTMLElement, cb: BinderCallbacks, targe
                 style="display:flex;align-items:center;gap:6px;padding:2px 4px 2px ${4 + (s.level - 1) * 16}px;border-radius:4px;">
               <span aria-hidden="true" class="aos-muted" style="cursor:grab;">⠿</span>
               <button class="aos-btn aos-btn-sm" style="flex:1;min-width:0;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border:none;background:none;font-weight:${s.level === 1 ? '700' : '500'};" data-binder-jump="${i}" title="Go to “${s.title}”">${s.title}</button>
-              <span class="aos-muted" style="font-variant-numeric:tabular-nums;white-space:nowrap;" title="${targetWords > 0 ? `${Math.round((s.words / targetWords) * 100)}% of the ${targetWords}-word target` : ''}">${s.words} w</span>
+              <span data-binder-words="${i}" class="aos-muted" style="font-variant-numeric:tabular-nums;white-space:nowrap;" title="${wordShare(s.words, targetWords)}">${s.words} w</span>
               <button class="aos-btn aos-btn-sm" data-binder-move="${i}:-1" aria-label="Move “${s.title}” up" ${siblingIndex(outline, i, -1) < 0 ? 'disabled' : ''}>↑</button>
               <button class="aos-btn aos-btn-sm" data-binder-move="${i}:1" aria-label="Move “${s.title}” down" ${siblingIndex(outline, i, 1) < 0 ? 'disabled' : ''}>↓</button>
             </li>`
@@ -174,19 +211,29 @@ export function renderWriterBinder(host: HTMLElement, cb: BinderCallbacks, targe
     </details>
   `);
 
+  const details = host.querySelector('details')!;
+  details.open = open;
+  // Capture the exact text and source boundaries shown by this generation
+  // of controls. A queued button click or drag cannot target a newer outline.
+  function current() {
+    return details.isConnected && host.contains(details) && refresh();
+  }
   host.querySelector<HTMLButtonElement>('#aos-binder-add')?.addEventListener('click', (e) => {
     e.preventDefault();
+    if (!current()) return;
     const cur = cb.getBody();
     cb.setBody(`${cur}\n\n# Untitled section\n\n`, 'Added a section at the end of the manuscript.');
   });
   host.querySelectorAll<HTMLButtonElement>('[data-binder-jump]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      const s = outline[Number(btn.dataset.binderJump)];
-      if (s) cb.jumpTo(s.start, s.start + s.title.length + s.level + 1);
+      if (!current()) return;
+      const s = latest(Number(btn.dataset.binderJump));
+      if (s) cb.jumpTo(s.start, s.start + cb.getBody().slice(s.start, s.end).split(/\r?\n/, 1)[0].length);
     });
   });
   host.querySelectorAll<HTMLButtonElement>('[data-binder-move]').forEach((btn) => {
     btn.addEventListener('click', () => {
+      if (!current()) return;
       const [i, d] = (btn.dataset.binderMove ?? '0:1').split(':').map(Number);
       cb.move(i, siblingIndex(outline, i, d === -1 ? -1 : 1), `Moved “${outline[i]?.title ?? 'section'}” ${d === -1 ? 'up' : 'down'}.`);
     });
@@ -194,6 +241,7 @@ export function renderWriterBinder(host: HTMLElement, cb: BinderCallbacks, targe
   let dragFrom = -1;
   host.querySelectorAll<HTMLElement>('[data-binder-idx]').forEach((li) => {
     li.addEventListener('dragstart', (e) => {
+      if (!current()) return e.preventDefault();
       dragFrom = Number(li.dataset.binderIdx);
       e.dataTransfer?.setData('text/plain', String(dragFrom));
       if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move';
@@ -212,7 +260,7 @@ export function renderWriterBinder(host: HTMLElement, cb: BinderCallbacks, targe
       e.preventDefault();
       li.style.outline = '';
       const to = Number(li.dataset.binderIdx);
-      if (dragFrom < 0 || to === dragFrom) return;
+      if (dragFrom < 0 || to === dragFrom || !current()) return;
       cb.move(dragFrom, to, `Moved “${outline[dragFrom]?.title ?? 'section'}”.`);
       dragFrom = -1;
     });

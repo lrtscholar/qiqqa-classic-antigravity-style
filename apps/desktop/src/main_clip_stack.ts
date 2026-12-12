@@ -10,8 +10,9 @@ import { saveWordDocToStorage, setToast, state } from './app_state';
 import type { DocRecord } from './bridge';
 import { clipWordBlocks } from './word_transfer';
 import { activePdfId, pdfSourceAvailable, UNAVAILABLE_PDF, validPdfId } from './pdf_file_details';
-import { capturedNoteMarkdown } from './literature_source';
-import { clipInputEvent, type TextRange } from './writing_ranges';
+import { insertWritingText } from './writing_history';
+import { bindCitations, citationScope } from './writing_bindings';
+import { clipInputEvent, compactCaptures, protectExcept, type TextRange } from './writing_ranges';
 import {
   clipsToRows,
   clipCaptures,
@@ -95,9 +96,6 @@ function insertIntoField(text: string, captured: TextRange[] = [], clips: Clip[]
   if (!f || !f.el.isConnected) return false;
   const el = f.el;
   if (el.matches('#aos-w-body-ta, #aos-w-abs, .rs-writing-editor, [data-wblock]') && !checkWritingSources(clips)) return 'blocked';
-  // A note can belong to another library even in this window. Use the
-  // explicit note destination to create links with a recorded paper ID.
-  if (el.matches('#obs-md-textarea')) text = capturedNoteMarkdown(text);
   if (el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement) {
     // Single-line Word headings and bullets strip newlines. Retain the
     // resulting passage as one literal span if the field normalizes it.
@@ -108,6 +106,15 @@ function insertIntoField(text: string, captured: TextRange[] = [], clips: Clip[]
     }
     const start = el.selectionStart ?? el.value.length;
     const end = el.selectionEnd ?? start;
+    if (el instanceof HTMLTextAreaElement && el.matches('#aos-w-body-ta, #aos-w-abs, .rs-writing-editor, #obs-md-textarea')) {
+      // A note may belong to a different library. Its renderer escapes
+      // captured Markdown. Only the explicit note destination makes links.
+      if (el.matches('#obs-md-textarea') && text) {
+        captured = compactCaptures(text, [...captured, ...protectExcept(text, captured)].sort((a, b) => a.start - b.start));
+      }
+      insertWritingText(el, { edit: { start, end, replacement: text }, captured });
+      return true;
+    }
     el.focus();
     el.setRangeText(text, start, end, 'end');
     el.dispatchEvent(clipInputEvent({ start, end, replacement: text }, captured));
@@ -527,9 +534,10 @@ const TARGETS: ClipTarget[] = [
       const libraryId = state.activeLibraryId;
       const captures = clipCaptures(clips, format, formatted, getClipStack().separator);
       const docs = state.docs;
+      const bindings = bindCitations(formatted, captures, undefined, citationScope(docs, libraryId), true);
       return import('./academic_office_and_stats_lab').then(async (o) => {
         const isCurrent = () => libraryId === state.activeLibraryId && docs === state.docs;
-        const res = await o.appendToWriterProManuscript(docs, formatted, libraryId, { isCurrent, captures });
+        const res = await o.appendToWriterProManuscript(docs, formatted, libraryId, { isCurrent, captures, bindings });
         if (!isCurrent()) return;
         setToast(`Appended ${plural(clips.length)} (${res.words} words) to "${res.title}" in Writer Pro.`);
         shell.openOfficeStatsLabNow('writer', 'top-right');

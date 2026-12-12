@@ -262,8 +262,11 @@ export function rewriteCitationBatch(
   let out = '';
   let cursor = 0;
   let count = 0;
-  function change(start: number, end: number) {
-    if (overlaps(protectedText, start, end)) return;
+  function change(start: number, end: number, command = false) {
+    // Authored @ tokens have already passed the inline quote, capture,
+    // link and code checks. A quote mark inside code must not suppress
+    // a reference outside it. LaTeX arguments need a separate check.
+    if (command && overlaps(protectedText, start, end)) return;
     const key = text.slice(start, end);
     const change = renames.get(key.toLowerCase());
     if (!change || key === change.to) return;
@@ -296,7 +299,7 @@ export function rewriteCitationBatch(
           const offset = part.start + m.index! + m[0].length - m[1].length - 1;
           for (const item of m[1].matchAll(/[^,]+/g)) {
             const at = offset + item.index! + item[0].search(/\S/);
-            change(at, at + item[0].trim().length);
+            change(at, at + item[0].trim().length, true);
           }
         }
       }

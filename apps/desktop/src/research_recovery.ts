@@ -5,6 +5,7 @@ import { downloadBlobFile } from './home_pro_util';
 import { html, setHtml } from './html_util';
 import type { ResearchProject } from './research_project';
 import { openStudioModal } from './ui_modal';
+import { portableMarkdown } from './writing_ranges';
 
 type Draft = Pick<ResearchProject, 'draft' | 'draftCaptured' | 'draftBindings' | 'wordTarget'>;
 interface Pending { base: ResearchProject; patch: Draft }
@@ -69,7 +70,7 @@ export function openDraftRecovery(): void {
       for (const [i, [key, entry]] of items.entries()) {
         body.querySelector(`[data-download="${i}"]`)!.addEventListener('click', () => {
           const name = entry.base.title.replace(/[\\/:*?"<>|]/g, '-').slice(0, 90);
-          downloadBlobFile(`Folio - ${name} (unsaved).md`, entry.patch.draft, 'text/markdown;charset=utf-8');
+          downloadBlobFile(`Folio - ${name} (unsaved).md`, portableMarkdown(entry.patch.draft, entry.patch.draftCaptured), 'text/markdown;charset=utf-8');
         });
         body.querySelector(`[data-discard="${i}"]`)?.addEventListener('click', () => {
           confirmKey = key;

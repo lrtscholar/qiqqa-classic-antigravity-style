@@ -52,13 +52,13 @@ const transfers = new WeakMap<Event, SourceTransfer & { formatted?: GeneratedRef
 export function registerWordPaste(event: Event, transfer: SourceTransfer, formatted: GeneratedReference[]) {
   transfers.set(event, { ...transfer, formatted });
 }
-export function clipInputEvent(edit: Replacement, captured: TextRange[]) {
+export function clipInputEvent(edit: Replacement, captured: TextRange[], bindings?: CitationBinding[]) {
   const event = new Event('input', { bubbles: true });
-  transfers.set(event, { edit, captured });
+  transfers.set(event, { edit, captured, bindings });
   return event;
 }
 
-function transferAt(event: Event | undefined, prior: string, next: string) {
+export function transferAt(event: Event | undefined, prior: string, next: string) {
   const transfer = event && transfers.get(event);
   if (!transfer) return;
   const { start, end, replacement } = transfer.edit;
@@ -68,7 +68,6 @@ function transferAt(event: Event | undefined, prior: string, next: string) {
 
 type Field = HTMLTextAreaElement | HTMLInputElement;
 const selections = new WeakMap<EventTarget, { start: number; end: number; prior: string }>();
-const history = new WeakMap<EventTarget, Array<{ text: string; ranges: TextRange[] }>>();
 
 /** A diff alone cannot tell which occurrence of a repeated passage was
  * selected. Keep the actual location for this field's next input event. */
@@ -106,26 +105,15 @@ export function inputReplacement(prior: string, next: string, event?: Event, ran
   return { start, end, replacement: next.slice(start, end + diff) };
 }
 
-/** Quotes survive ordinary typing, a paste, a tracked restoration, and
- * browser undo. Keep only recent versions belonging to this live field. */
+/** Move only surviving source text. Undo restores a complete state in
+ * writing_history, before either a capture or a citation can be inferred. */
 export function editCaptures(
   prior: string, next: string, ranges?: TextRange[], event?: Event, supplied?: SourceTransfer,
 ): TextRange[] | undefined {
   const transfer = supplied ?? transferAt(event, prior, next);
   const edit = transfer?.edit ?? inputReplacement(prior, next, event, ranges);
   const field = event?.target;
-  const versions = field ? history.get(field) ?? [] : [];
-  const undo = /^history(?:Undo|Redo)$/.test((event as InputEvent | undefined)?.inputType ?? '');
-  const restored = undo && versions.find((version) => version.text === next);
-  if (field) {
-    selections.delete(field);
-    if ((ranges?.length || versions.length || transfer) && prior !== next) {
-      versions.unshift({ text: prior, ranges: verifiedCaptures(prior, ranges) });
-      versions.splice(Math.max(2, Math.min(80, Math.floor(2_000_000 / Math.max(1, prior.length)))));
-      history.set(field, versions);
-    }
-  }
-  if (restored) return restored.ranges.length ? restored.ranges : undefined;
+  if (field) selections.delete(field);
   if (transfer) {
     // A replacement has its own source. Never transfer the attribution of
     // a selected passage onto a different clip or its generated cite tag.
@@ -219,6 +207,8 @@ export function moveCaptures(
   const checked = verifiedCaptures(prior, entries);
   if (!checked.length) return;
   const changes = edits ?? textEdit(prior, next);
+  const last = checked[checked.length - 1];
+  if (!changes.length || changes[0].start >= last.start + last.text.length) return checked;
   const output: TextRange[] = [];
   let index = 0, shift = 0;
   for (const span of checked) {
@@ -269,8 +259,10 @@ export function portableMarkdown(body: string, ranges?: TextRange[]) {
 /** Extra protection for older user-entered quotes with no recorded ranges.
  * These spans can only suppress edits. They never authorize one. */
 export function quotedText(body: string): TextRange[] {
-  return Array.from(body.matchAll(/“[^”\n]*”|‘[^’\n]*’|"[^"\n]*"|(?<!\w)'[^'\n]+'(?!\w)/g),
-    (m) => ({ start: m.index!, text: m[0] }));
+  // An apostrophe between letters belongs to the word, including inside
+  // single-quoted examples such as ‘It’s [@Key] in the instructions’.
+  const quotes = /“[^”\n]*”|‘(?:[^’\n]|(?<=\p{L})’(?=\p{L}))*’|"(?:[^"\\\n]|\\.)*"|(?<![\p{L}\p{N}])'(?:[^'\n]|(?<=\p{L})'(?=\p{L}))+'(?![\p{L}\p{N}])|«[^»\n]*»|「[^」\n]*」|『[^』\n]*』/gu;
+  return Array.from(body.matchAll(quotes), (m) => ({ start: m.index!, text: m[0] }));
 }
 
 type WordSnapshot = WritingOrigins & { text: string; selection?: { start: number; end: number } };
@@ -560,6 +552,8 @@ export function moveBindings(
 ): CitationBinding[] | undefined {
   if (!Array.isArray(bindings) || !bindings.length) return;
   if (!edits.length && before === after) return bindings;
+  const last = bindings.at(-1);
+  if (last?.text && edits.length && edits[0].start >= last.start + last.text.length) return bindings;
   const next: CitationBinding[] = [];
   let shift = 0, i = 0;
   for (const b of bindings) {
@@ -575,26 +569,15 @@ export function moveBindings(
         const length = b.text.length + edit.replacement.length - (edit.end - edit.start);
         next.push({ ...b, start, text: after.slice(start, start + length) });
       }
-    } else if (before.startsWith(b.text, b.start) && after.startsWith(b.text, start)) next.push({ ...b, start });
+    } else if (before.startsWith(b.text, b.start) && after.startsWith(b.text, start)) next.push(start === b.start ? b : { ...b, start });
   }
   return next.length ? next : undefined;
 }
 
-const citationsHistory = new WeakMap<EventTarget, Array<{ text: string; bindings?: CitationBinding[] }>>();
-
 export function editBindings(
   before: string, after: string, bindings?: CitationBinding[], event?: Event, transfer?: SourceTransfer, ranges?: TextRange[],
 ) {
-  const field = event?.target;
-  const versions = field ? citationsHistory.get(field) ?? [] : [];
-  const undo = /^history(?:Undo|Redo)$/.test((event as InputEvent | undefined)?.inputType ?? '');
-  const restore = undo && versions.find((v) => v.text === after);
-  if (field && before !== after && (bindings?.length || versions.length)) {
-    versions.unshift({ text: before, bindings });
-    versions.splice(Math.max(2, Math.min(80, Math.floor(2_000_000 / Math.max(1, before.length)))));
-    citationsHistory.set(field, versions);
-  }
-  if (restore) return restore.bindings;
+  transfer ??= transferAt(event, before, after);
   const edit = transfer?.edit ?? inputReplacement(before, after, event, ranges);
   const kept = moveBindings(before, after, bindings, edit && [edit]);
   if (!transfer?.bindings?.length) return kept;

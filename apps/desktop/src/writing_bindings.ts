@@ -4,8 +4,9 @@ import type { DocRecord } from './bridge';
 import { buildCitationKeyLookup } from './citation_keys';
 import type { WriterState } from './office_types';
 import { activePdfId } from './pdf_file_details';
-import { writingCitations } from './writing_citations';
-import { moveBindings, verifiedCaptures, type CitationBinding, type Replacement, type TextRange } from './writing_ranges';
+import { isChapterSource } from './source_metadata';
+import { citationLocator, writingCitations } from './writing_citations';
+import { moveBindings, overlaps, verifiedCaptures, type CitationBinding, type Replacement, type TextRange } from './writing_ranges';
 
 export function citationScope(docs: DocRecord[], libraryId: string) {
   const lookup = buildCitationKeyLookup(docs, true);
@@ -72,17 +73,23 @@ export function bindCitations(
     const spelling = '@' + token.key;
     const kept = prior?.text === spelling ? prior : undefined;
     const { start, end } = token;
-    const locator = text[start - 1] === '[' ? /^\] \((?:p|ch)\. ([1-9]\d*)\)/.exec(text.slice(end, end + 36)) : null;
-    const page = Number(locator?.[1]);
+    const locator = text[start - 1] === '[' ? citationLocator(text.slice(end, end + 48)) : null;
+    const page = locator && !(locator.chapter && doc && !isChapterSource(doc)) &&
+      !overlaps(spans ?? [], start - 1, end + locator.length) ? locator.page : undefined;
+    if (kept && kept.page === page) {
+      out.push(kept);
+      continue;
+    }
     const bound: CitationBinding = kept ? { ...kept } : {
       start, text: spelling, libraryId: scope.libraryId, docId: invalid ? null : doc?.id ?? null,
     };
-    if (Number.isSafeInteger(page) && page > 0) {
+    if (page) {
       if (kept?.page !== page && !kept?.pdfId && fresh && doc && bound.docId === doc.id) bound.pdfId = activePdfId(doc);
       bound.page = page;
     } else delete bound.page;
     out.push(bound);
   }
+  if (out.length && Array.isArray(bindings) && bindings.length === out.length && out.every((item, i) => item === bindings[i])) return bindings;
   return out.length ? out : undefined;
 }
 

@@ -7,7 +7,7 @@ import { bindingIndex, citationScope, matchesBinding } from './writing_bindings'
 import { noteSourceUrl } from './reader_clip_events';
 import { attribution } from './literature_source';
 import { countWords } from './submission_desk_core';
-import { WRITER_KEY, writingCitations, writingLines } from './writing_citations';
+import { WRITER_KEY, citationLocator, writingCitations, writingLines } from './writing_citations';
 import { moveBindings, type CitationBinding, moveCaptures, overlaps, verifiedCaptures, type TextRange } from './writing_ranges';
 
 export interface WritingEvidence {
@@ -55,11 +55,13 @@ export function writingLocation(doc: DocRecord | undefined, page?: number, saved
 /** Earlier drafts used p. for both formats. Show their EPUB location as a chapter while
  * preserving the draft. Never interpret a manuscript's chapter reference as a PDF page. */
 export function writingLocator(source: string, doc: DocRecord) {
-  const match = source.match(/^ \((p|ch)\. ([1-9]\d*)\)/);
-  if (!match || (match[1] === 'ch' && !isChapterSource(doc))) return null;
-  const page = Number(match[2]);
-  const label = writingLocation(doc, page);
-  return label ? { page, label, length: match[0].length } : null;
+  const inside = source.startsWith(',');
+  const match = citationLocator(inside ? source : ']' + source);
+  if (!match || (match.chapter && !isChapterSource(doc))) return null;
+  const { page, last } = match;
+  const label = page === last ? writingLocation(doc, page)
+    : `${isChapterSource(doc) ? 'chs.' : 'pp.'} ${page}–${last}`;
+  return { page, label, inside, length: match.length - (inside ? 0 : 1) };
 }
 
 export function writingCitation(doc: DocRecord | undefined, catalog: WritingCatalog, page?: number): string {
@@ -214,21 +216,23 @@ export function draftForNotes(markdown: string, catalog: WritingCatalog, library
   const edits: { start: number; end: number; replacement: string }[] = [];
   const ranges = verifiedCaptures(markdown, captured);
   for (const cite of draftCitations(markdown, catalog, ranges, bindings)) {
-    if (!cite.doc || markdown[cite.start - 1] !== '[' || markdown[cite.end] !== ']') continue;
-    if (libraryId && markdown[cite.start - 2] === '[' && markdown[cite.end + 1] === ']' &&
+    if (!cite.doc || markdown[cite.start - 1] !== '[') continue;
+    const close = markdown[cite.end] === ']';
+    if (close && libraryId && markdown[cite.start - 2] === '[' && markdown[cite.end + 1] === ']' &&
         !overlaps(ranges, cite.start - 2, cite.end + 2)) {
       edits.push({ start: cite.start - 2, end: cite.end + 2, replacement: attribution(cite.doc.id, libraryId, cite.key) });
       continue;
     }
-    const locator = writingLocator(markdown.slice(cite.end + 1, cite.end + 32), cite.doc);
-    if (!locator || overlaps(ranges, cite.start - 1, cite.end + 1 + locator.length)) continue;
+    const at = cite.end + Number(close);
+    const locator = writingLocator(markdown.slice(at, at + 48), cite.doc);
+    if (!locator || locator.inside === close || overlaps(ranges, cite.start - 1, at + locator.length)) continue;
     const binding = byStart.get(cite.start);
     const pdfId = binding?.page === locator.page ? binding.pdfId : undefined;
     // A tagged link remains safe even when its PDF is no longer primary.
     // Untagged legacy pages are safe only on the original file.
     if (!pdfId && !pdfSourceAvailable(cite.doc, locator)) continue;
     const url = noteSourceUrl(cite.doc.id, locator.page, libraryId, pdfId);
-    edits.push({ start: cite.end + 2, end: cite.end + 1 + locator.length, replacement: `[${locator.label}](${url})` });
+    edits.push({ start: cite.end, end: at + locator.length, replacement: `] [${locator.label}](${url})` });
   }
   let output = '';
   let cursor = 0;
