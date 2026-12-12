@@ -41,6 +41,7 @@ export function openStudioModal(opts: {
 }): StudioModalHandle {
   document.getElementById(opts.id)?.remove();
   const previouslyFocused = document.activeElement as HTMLElement | null;
+  const parentModal = previouslyFocused?.closest<HTMLElement>('.qiqqa-modal-backdrop');
   const wrap = document.createElement('div');
   wrap.id = opts.id;
   wrap.className = 'qiqqa-modal-backdrop';
@@ -86,7 +87,13 @@ export function openStudioModal(opts: {
       window.removeEventListener('keydown', onKey, true);
       wrap.remove();
       opts.onClose?.();
-      previouslyFocused?.focus?.();
+      // The callback can open a different editor. Only restore abandoned focus.
+      if (document.activeElement !== document.body) return;
+      if (previouslyFocused?.isConnected) previouslyFocused.focus();
+      if (document.activeElement === document.body && parentModal?.isConnected) {
+        const parentBody = parentModal.querySelector<HTMLElement>('.studio-modal-body') ?? parentModal;
+        (focusableInside(parentBody)[0] ?? parentModal.querySelector<HTMLElement>('[data-close-modal]'))?.focus();
+      }
     },
     rerender: () => {
       const hadFocus = wrap.contains(document.activeElement);
