@@ -519,7 +519,7 @@ impl StudioEngine {
         if matches!(doc.doc_kind, DocKind::EpubReflow | DocKind::EpubFixed)
             && let Some(hash) = &doc.content_blake3
             && let Ok(raw) = self.cas.get_verified(hash, "epub")
-            && let Ok(parsed) = parse_epub_bytes(&raw)
+            && let Ok(parsed) = folio_epub::parse_epub_for_reader(&raw)
         {
             for ch in parsed.chapters {
                 let step = (ch.spine_index + 1) * 2;

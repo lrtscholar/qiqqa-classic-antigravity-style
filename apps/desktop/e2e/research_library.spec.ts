@@ -134,19 +134,20 @@ test('EPUB popup and toolbar pass distinct zero-based spine indexes and intact C
   expect(pageErrors).toEqual([]);
 });
 
-test('EPUB highlights return to the selected repeated words and wrap every paragraph in one range', async ({ page, pageErrors }) => {
+for (const nativeBlocks of [false, true]) test('EPUB highlights return to the selected repeated words across ' +
+  (nativeBlocks ? 'native XHTML blocks with legacy offsets' : 'separate indexed paragraphs'), async ({ page, pageErrors }) => {
   await mockNativeHydration(page, false, false, true);
   const text = ['Early: same phrase was rejected.', 'Later: same phrase was accepted.', 'This is a new paragraph.'];
   await boot(page);
-  await page.evaluate((text) => {
-    sessionStorage.setItem('book-paragraphs', text.join('\n\n'));
+  await page.evaluate(({ text, nativeBlocks }) => {
+    sessionStorage.setItem('book-paragraphs', text.join(nativeBlocks ? '\u2029' : '\n\n'));
     window.__folioHydrationTest.bookReady = true;
-  }, text);
+  }, { text, nativeBlocks });
   await runPaletteAction(page, 'Open Active Research Library');
   await page.locator('[data-cat-open]').first().click();
   const chapter = page.locator('#pr-epub-ch-sel');
   await chapter.selectOption('2');
-  const paras = page.locator('#pr-epub-host p[data-para-idx]');
+  const paras = page.locator('#pr-epub-host .epub-flow-content p');
   await expect(paras).toHaveText(text);
   const select = async (cross: boolean) => {
     await paras.nth(1).evaluate((paragraph, cross) => {
@@ -170,7 +171,10 @@ test('EPUB highlights return to the selected repeated words and wrap every parag
   await select(true);
   await expect(paras.locator('mark')).toHaveText(['same phrase', 'accepted.', 'This is a']);
   const rows = await page.evaluate(() => JSON.parse(sessionStorage.getItem('book-annotations')!));
-  expect(rows).toMatchObject([
+  expect(rows).toMatchObject(nativeBlocks ? [
+    { page: 2, quote: 'same phrase', epubCfi: 'epubcfi(/6/6!/4/2,/1:40,/1:51)' },
+    { page: 2, quote: 'accepted. This is a', epubCfi: 'epubcfi(/6/6!/4/2,/1:56,/1:75)' },
+  ] : [
     { page: 2, quote: 'same phrase', epubCfi: 'epubcfi(/6/6!/4/4,/1:7,/1:18)' },
     { page: 2, quote: 'accepted. This is a', epubCfi: 'epubcfi(/6/6!/4,/4/1:23,/6/1:9)' },
   ]);
