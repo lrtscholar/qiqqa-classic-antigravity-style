@@ -1,7 +1,7 @@
 // Home Hub persisted state: card layout, research wisdom quotes, to-dos and storage.
 
 import { RESEARCH_FIELDS, type PoolRankFilter, type ResearchFieldId } from './journal_alerts';
-import { preserveUnreadable, readLocal, saveLocalJson } from './local_store';
+import { isLocalStoreLocked, preserveUnreadable, readLocal, reportLocalStoreProblem, saveLocalJson } from './local_store';
 import { migrateCardOrder, normalizeSpan, type HomeCardSpan } from './home_card_layout';
 import { defaultTodoSyncState, normalizeTodoSyncState, type TodoSyncState } from './home_todo_sync';
 
@@ -105,6 +105,8 @@ export interface HomeHubPersistedState {
   focusMinutesLoggedToday: number;
   focusSessionsCompleted: number;
   focusDateYmd?: string;
+  /** Transient. Defaults shown during a failed read must never become migration data. */
+  focusHistoryUnavailable?: true;
   homeJournalField: ResearchFieldId | 'ALL_FIELDS';
   homeJournalRank: PoolRankFilter;
   homeJournalQuery: string;
@@ -176,9 +178,14 @@ export function loadHomeHubState(): HomeHubPersistedState {
     showHome3dShelf: true,
     todoSync: defaultTodoSyncState(),
   };
+  let source = HOME_HUB_STORAGE_KEY;
   try {
-    const raw = readLocal(HOME_HUB_STORAGE_KEY) ?? readLocal(LEGACY_HOME_HUB_KEY);
-    if (!raw) return def;
+    let raw = readLocal(source, undefined, 'Home settings');
+    if (raw === null && !isLocalStoreLocked(source)) {
+      source = LEGACY_HOME_HUB_KEY;
+      raw = readLocal(source, undefined, 'older Home settings');
+    }
+    if (!raw) return isLocalStoreLocked(source) ? { ...def, focusHistoryUnavailable: true } : def;
     const parsed = JSON.parse(raw) as Partial<HomeHubPersistedState>;
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('not a Start page state');
     const order = migrateCardOrder(parsed.cardOrder, DEFAULT_CARD_ORDER);
@@ -194,6 +201,7 @@ export function loadHomeHubState(): HomeHubPersistedState {
       // Legacy fields now seed the weekly focus chart. Keep the recorded day even when
       // someone first opens this version the morning after their last sprint.
       focusDateYmd: typeof parsed.focusDateYmd === 'string' ? parsed.focusDateYmd : undefined,
+      focusHistoryUnavailable: undefined,
       cardOrder: order,
       hiddenCards: Array.isArray(parsed.hiddenCards)
         ? parsed.hiddenCards.filter((id) => DEFAULT_CARD_ORDER.includes(id))
@@ -206,15 +214,16 @@ export function loadHomeHubState(): HomeHubPersistedState {
         : def.bookmarkedQuoteIds,
     };
   } catch {
-    preserveUnreadable(
-      readLocal(HOME_HUB_STORAGE_KEY) !== null ? HOME_HUB_STORAGE_KEY : LEGACY_HOME_HUB_KEY,
-      'Start page settings'
-    );
-    return def;
+    preserveUnreadable(source, 'Start page settings');
+    return { ...def, focusHistoryUnavailable: true };
   }
 }
 
 /** Saves the Home state; false (and the user is told) when the write failed. */
 export function saveHomeHubState(st: HomeHubPersistedState): boolean {
+  if (st.focusHistoryUnavailable) {
+    reportLocalStoreProblem('Home settings could not be read. Changes were not saved. Reopen Home to retry.');
+    return false;
+  }
   return saveLocalJson(HOME_HUB_STORAGE_KEY, st, 'the Start page settings');
 }

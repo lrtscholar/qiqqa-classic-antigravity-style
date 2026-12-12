@@ -90,7 +90,7 @@ test('one focus clock survives reload, pauses, and credits exactly once across w
   expect(pageErrors).toEqual([]);
 });
 
-test('two windows without Web Locks credit once while the goal and scratchpad are edited', async ({ page, context, pageErrors }) => {
+test('two windows without Web Locks credit once while goal, volume and scratchpad change', async ({ page, context, pageErrors }) => {
   await context.addInitScript(() => {
     Object.defineProperty(navigator, 'locks', { value: undefined });
     const write = Storage.prototype.setItem;
@@ -101,6 +101,11 @@ test('two windows without Web Locks credit once while the goal and scratchpad ar
   });
   await page.clock.install({ time: new Date(2026, 11, 10, 11, 0) });
   await boot(page);
+  await page.locator('[data-lib-charts]').first().click();
+  const weekly = page.locator('[data-library-weekly-activity]');
+  await expect(weekly.locator('[data-weekly-activity-empty]')).toHaveCount(1);
+  // Detect an unintended whole-Home redraw as well as stale chart data.
+  await weekly.evaluate((element) => element.setAttribute('data-chart-before', 'yes'));
   await page.locator('#sp-pomo-toggle').click();
   await expect(page.locator('#sp-pomo-toggle')).toHaveText('Pause');
   const other = await context.newPage();
@@ -113,14 +118,23 @@ test('two windows without Web Locks credit once while the goal and scratchpad ar
   await Promise.all([
     page.locator('#qcm-editor').fill('Draft from window A'),
     other.locator('#sp-sprint-intention').fill('Goal from window B'),
+    other.locator('[data-ff-vol]').evaluate((element: HTMLInputElement) => {
+      element.value = '0';
+      element.dispatchEvent(new Event('change', { bubbles: true }));
+    }),
     page.clock.fastForward(26 * 60_000),
   ]);
   for (const tab of [page, other]) {
+    await expect(tab.locator('[data-ff-vol]')).toHaveValue('0');
     await expect(tab.locator('[data-hub-card="quotes"] .ff-today')).toContainText('25 / 60 min');
     await expect(tab.getByRole('img', { name: /3 activity points from/ })).toHaveCount(1);
   }
+  await expect(weekly.getByRole('img', { name: '3 activity points in the last 7 days' })).toHaveCount(1);
+  await expect(weekly.locator('[data-weekly-activity-empty]')).toHaveCount(0);
+  await expect(weekly).toHaveAttribute('data-chart-before', 'yes');
   await other.close();
   await page.reload();
+  await expect(page.locator('[data-ff-vol]')).toHaveValue('0');
   await expect(page.locator('#sp-sprint-intention')).toHaveValue('Goal from window B');
   await page.keyboard.press('Alt+n');
   await expect(page.locator('#qcm-editor')).toHaveValue('Draft from window A');
@@ -223,7 +237,7 @@ test('a failed volume save never unmutes a playing audio graph, even after a red
   await panel.locator('[data-ff-play]').click();
   await expect(panel.locator('[data-ff-play]')).toHaveText('Stop');
   expect(await gain()).toBeGreaterThan(0);
-  await denyWrites(page, 'folio_focus_sessions_v1');
+  await denyWrites(page, 'folio_focus_preferences_v1');
   await volume.press('Home');
   const retry = panel.getByRole('button', { name: 'Retry saving volume' });
   await expect(retry).toBeVisible();
@@ -274,4 +288,73 @@ test('scratchpad retains a failed draft through every close path and retries the
   await page.keyboard.press('Alt+n');
   await expect(editor).toHaveValue(draft);
   expect(pageErrors).toEqual([]);
+});
+
+test('scratchpad protects both versions in a stale editor, on retry, and after dismissing a draft', async ({ page, context, pageErrors }) => {
+  await boot(page);
+  const other = await context.newPage();
+  const errors: string[] = [];
+  other.on('pageerror', (error) => errors.push(error.message));
+  await other.route(/^https?:\/\/(?!127\.0\.0\.1|localhost)/, (route) => route.abort('internetdisconnected'));
+  await other.goto('/');
+  await expect(other.locator('.qiqqa-statusbar')).toBeVisible();
+  const editor = page.locator('#qcm-editor');
+  const saved = page.getByRole('textbox', { name: 'Saved version' });
+  const retry = page.locator('#qcm-retry');
+  const stored = (tab = page) => tab.evaluate(() => JSON.parse(localStorage.getItem('folio_focus_scratchpad_v1')!));
+  const writeOther = async (text: string) => {
+    await other.locator('#qcm-editor').fill(text);
+    await expect.poll(() => stored()).toBe(text);
+  };
+  await page.keyboard.press('Alt+n');
+  await editor.fill('Initial notes');
+  await expect.poll(() => stored(other)).toBe('Initial notes');
+  await other.keyboard.press('Alt+n');
+  await expect(other.locator('#qcm-editor')).toHaveValue('Initial notes');
+  await writeOther('A new reference');
+  await editor.fill('A new idea');
+  await expect(saved).toHaveValue('A new reference');
+  await expect(editor).toHaveValue('A new idea');
+  expect(await stored()).toBe('A new reference');
+  expectAccessible(await audit(page), 'Scratchpad conflict');
+  // Even explicit resolution cannot clobber a third version that has not yet been reviewed.
+  await writeOther('Two references');
+  await page.locator('#qcm-append').click();
+  await expect(saved).toHaveValue('Two references');
+  expect(await stored()).toBe('Two references');
+  await page.locator('#qcm-append').click();
+  await expect(editor).toHaveValue('Two references\n\nA new idea');
+  await expect(saved).toBeHidden();
+  await other.locator('#qcm-done').click();
+  await expect.poll(() => stored(other)).toBe('Two references\n\nA new idea');
+  await other.keyboard.press('Alt+n');
+  await expect(other.locator('#qcm-editor')).toHaveValue('Two references\n\nA new idea');
+  // A storage failure can leave a pending draft in an open editor.
+  await denyWrites(page, 'folio_focus_scratchpad_v1');
+  await editor.fill('A pending edit');
+  await expect(retry).toBeVisible();
+  await writeOther('Another reference');
+  await allowWrites(page);
+  await retry.click();
+  await expect(saved).toHaveValue('Another reference');
+  await expect(editor).toHaveValue('A pending edit');
+  expect(await stored()).toBe('Another reference');
+  await page.locator('#qcm-use-saved').click();
+  await expect(editor).toHaveValue('Another reference');
+  // Closing a failed draft must preserve its original saved base and latest local edit.
+  await denyWrites(page, 'folio_focus_scratchpad_v1');
+  await editor.fill('A retained edit');
+  await expect(retry).toBeVisible();
+  await page.locator('#qcm-done').click();
+  await writeOther('Updated elsewhere');
+  await allowWrites(page);
+  await page.keyboard.press('Alt+n');
+  await expect(editor).toHaveValue('A retained edit');
+  await expect(saved).toHaveValue('Updated elsewhere');
+  expect(await stored()).toBe('Updated elsewhere');
+  await page.locator('#qcm-use-draft').click();
+  await expect.poll(() => stored(other)).toBe('A retained edit');
+  await expect(saved).toBeHidden();
+  await other.close();
+  expect([...errors, ...pageErrors]).toEqual([]);
 });

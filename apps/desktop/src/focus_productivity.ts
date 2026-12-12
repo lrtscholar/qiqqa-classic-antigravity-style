@@ -101,21 +101,42 @@ function readTextEntry(field: FocusTextField): string | null {
   return loadLocalJson<string | null>(key, label, (value) => typeof value === 'string' ? value : null, () => null);
 }
 
+function currentText(field: FocusTextField): string | null {
+  const value = readTextEntry(field);
+  if (isLocalStoreLocked(textFields[field].key)) return null;
+  if (value !== null) return value;
+  const legacy = loadProductivitySource();
+  return isLocalStoreLocked(FOCUS_PROD_KEY) ? null : legacy[field];
+}
+
 export function loadFocusText(field: FocusTextField): string {
-  return readTextEntry(field) ?? loadProductivitySource()[field];
+  return currentText(field) ?? '';
+}
+
+export function readScratchpad(): string | null {
+  return currentText('quickScratchpad');
 }
 
 /** Each live editor owns one key. An explicit empty string clears the field, including old text. */
-export function saveFocusText(field: FocusTextField, value: string): boolean {
-  const { key, label } = textFields[field];
-  const current = readTextEntry(field);
-  if (isLocalStoreLocked(key)) return false;
-  if (current === null) {
-    // A missing dedicated entry may mean this user's only copy is in a previous version's data.
-    readLocal(FOCUS_PROD_KEY, undefined, 'focus and sprint data');
-    if (isLocalStoreLocked(FOCUS_PROD_KEY)) return false;
-  }
+export function saveFocusIntention(value: string): boolean {
+  const { key, label } = textFields.sprintIntention;
+  if (currentText('sprintIntention') === null) return false;
   return saveLocalJson(key, value, label);
+}
+
+export type ScratchpadWrite =
+  | { status: 'saved'; text: string }
+  | { status: 'conflict'; current: string }
+  | { status: 'unsaved' };
+
+/** Compare inside the editor's write lock. Explicit resolutions also check the reviewed version. */
+export function saveScratchpadDraft(base: string, text: string): ScratchpadWrite {
+  const current = readScratchpad();
+  if (current === null) return { status: 'unsaved' };
+  if (current === text) return { status: 'saved', text };
+  if (current !== base) return { status: 'conflict', current };
+  if (!saveLocalJson(FOCUS_SCRATCHPAD_KEY, text, 'research scratchpad')) return { status: 'unsaved' };
+  return { status: 'saved', text };
 }
 
 /** Read-only projection. An interrupted finish needs no second write to the activity store. */
