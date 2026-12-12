@@ -7,3 +7,9 @@ The query and hits live separately from the Library filter drawer. A newer submi
 Implementation spans qiqqa_dock_layout, main_doc_detail, app_state, main_native, main_workspace and the Home and Library callbacks. The command finder also exposes Publisher and the scholarly browser. Status messages for direct edits take priority over background sync confirmations. The automatic sync journal still records changes.
 
 The browser and simulated desktop regressions in e2e/looseleaf_search.spec.ts exercise the query scope, keyboard controls, result destinations, empty search, untrusted text, duplicate index chunks, simultaneous queries and editing while results arrive. The library, clipboard, Reader and Word regression specs check the updated status and editor transitions.
+
+## Isolation and source locations
+
+The initial independent review caught the Rust hybrid engine ignoring the library argument. BM25 now constrains the index by library. A live ID projection from SQLite also filters deleted rows and restricts vectors before scoring. The native two-library regression covers a deleted row, 52 other-library chunks, an ID containing a colon, a dense-only hit and page provenance. Grounded text uses the actual matched snippet when available. Abstract, title and record excerpts no longer borrow a PDF page.
+
+Both views hide unknown document IDs and link page excerpts to the corresponding Reader page. The results sheet refreshes in place when the full catalog arrives. The fallback shares phrase handling and accent folding with quick search. Asking while typing flushes the pending search. Background LAN confirmations respect the same action window as the sync journal.

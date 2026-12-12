@@ -7,6 +7,7 @@
 import type { DocRecord, GroundedExcerptDto, SearchHitDto } from './bridge';
 import { icon, type IconName } from './icons';
 import { html, setHtml } from './html_util';
+import { snippetParts, snippetText } from './quick_search_core';
 let tabOverflowObserver: ResizeObserver | null = null;
 import { escapeHtml, openPopupBelowButton, openPopupMenuAt, type PopupMenuEntry } from './qiqqa_widgets';
 
@@ -626,19 +627,12 @@ export interface LibrarySearchSheet {
   excerpts: GroundedExcerptDto[];
 }
 
-// Tantivy supplies escaped text with bold match boundaries. Decode once as text,
-// then let the HTML tag escape the result. Never treat the snippet as markup.
-function snippetText(snippet: string) {
-  return snippet.replace(/<\/?b>/g, '').replace(/&(amp|lt|gt|quot|#x27|#39|#x2F);/g, (_, key: string) =>
-    ({ amp: '&', lt: '<', gt: '>', quot: '"', '#x27': "'", '#39': "'", '#x2F': '/' } as Record<string, string>)[key]);
-}
-
 export function renderCrossLibrarySearchView(
   container: HTMLElement,
   sheet: LibrarySearchSheet | undefined,
   docs: DocRecord[],
   onRunSearch: (q: string) => void,
-  onOpenDoc: (docId: string) => void
+  onOpenDoc: (docId: string, page?: number) => void
 ) {
   setHtml(container, html`
     <section class="cls-workspace" aria-label="Library search">
@@ -663,7 +657,7 @@ export function renderCrossLibrarySearchView(
   });
   root.addEventListener('click', (event) => {
     const button = (event.target as Element).closest<HTMLButtonElement>('[data-cls-open]');
-    if (button?.dataset.clsOpen) onOpenDoc(button.dataset.clsOpen);
+    if (button?.dataset.clsOpen) onOpenDoc(button.dataset.clsOpen, Number(button.dataset.clsPage) || undefined);
   });
   refreshLibrarySearch(root, sheet, docs);
 }
@@ -676,12 +670,17 @@ export function refreshLibrarySearch(root: HTMLElement, sheet: LibrarySearchShee
   const catalog = sheet?.source === 'catalog';
   const byId = new Map((query && !pending ? docs : []).map((doc) => [doc.id, doc]));
   const papers = new Map<string, SearchHitDto>();
-  for (const hit of sheet?.hits ?? []) if (!papers.has(hit.doc_id)) papers.set(hit.doc_id, hit);
-  const passages = sheet?.excerpts ?? [];
+  for (const hit of sheet?.hits ?? []) {
+    if (byId.has(hit.doc_id) && !papers.has(hit.doc_id)) papers.set(hit.doc_id, hit);
+  }
+  const passages = sheet?.excerpts.filter((ex) => byId.has(ex.doc_id)) ?? [];
   const source = catalog ? 'Titles, abstracts, authors and tags' : 'Library index';
   const status = !query ? 'Enter a title, author or topic.' : pending ? 'Searching…'
     : `${papers.size} ${papers.size === 1 ? 'paper' : 'papers'} for “${query}” · ${source}`;
-  const open = (id: string) => byId.has(id) ? html`data-cls-open="${id}"` : html`disabled`;
+  const page = (location: string) => /^page:([1-9]\d*)$/.exec(location)?.[1];
+  const label = (location: string) => page(location) ? `Page ${page(location)}` : location;
+  const open = (id: string, location: string) =>
+    html`data-cls-open="${id}" data-cls-page="${page(location)}"`;
   root.querySelector<HTMLElement>('.cls-status')!.textContent = status;
   const matches = root.querySelector<HTMLElement>('.cls-matches')!;
   matches.setAttribute('aria-busy', String(pending));
@@ -689,25 +688,24 @@ export function refreshLibrarySearch(root: HTMLElement, sheet: LibrarySearchShee
     ${!pending && query && !papers.size && html`<p>No papers found. Try a shorter phrase or a different spelling.</p>`}
     ${[...papers.values()].map((h, i) => {
       const d = byId.get(h.doc_id);
-      const detail = [d?.authors_display, d?.year, d?.venue].filter(Boolean).join(' · ');
-      const text = catalog ? h.snippet_html : snippetText(h.snippet_html);
-      return html`<button type="button" class="cls-paper" ${open(h.doc_id)}>
+      const where = catalog ? '' : h.location === 'semantic' ? 'Related paper' : label(h.location);
+      const detail = [d?.authors_display, d?.year, d?.venue, where].filter(Boolean).join(' · ');
+      const text = catalog || h.location === 'semantic' ? h.snippet_html : snippetText(snippetParts(h.snippet_html));
+      return html`<button type="button" class="cls-paper" ${open(h.doc_id, h.location)}>
         <span class="cls-rank">${i + 1}</span>
         <span><strong>${d?.title || h.title}</strong>
           ${detail && html`<span class="cls-byline">${detail}</span>`}
           ${text && html`<span>${text}</span>`}
-          ${!d && html`<span>Paper unavailable in the current library</span>`}
         </span>
       </button>`;
     })}`);
   setHtml(root.querySelector('.cls-notepad')!, html`
     <h2>${catalog ? 'Abstracts' : 'Passages'}</h2>
     ${passages.length ? passages.map((ex) => html`
-      <button type="button" class="cls-passage" ${open(ex.doc_id)}>
+      <button type="button" class="cls-passage" ${open(ex.doc_id, ex.location)}>
         <span>${ex.sentence}</span>
         <strong>${byId.get(ex.doc_id)?.title || ex.title || ex.location}</strong>
-        ${!byId.has(ex.doc_id) && html`<span>Paper unavailable</span>`}
-        ${!catalog && ex.location && html`<span>${ex.location}</span>`}
+        ${!catalog && ex.location && html`<span>${label(ex.location)}</span>`}
       </button>`) : html`<p>${!query || pending ? 'Excerpts from your papers will appear here.'
         : catalog ? 'No abstracts to display.' : 'No matching passages.'}</p>`}`);
 }

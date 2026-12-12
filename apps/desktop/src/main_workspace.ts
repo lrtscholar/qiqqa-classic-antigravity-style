@@ -443,8 +443,8 @@ function renderPaneByDockTab(container: HTMLElement, tab: DockTab) {
         state.searchSheet?.libraryId === state.activeLibraryId ? state.searchSheet : undefined,
         state.docs,
         (q) => void runGroundedSearchQa(true, q),
-        (docId) => {
-          if (state.docs.some((doc) => doc.id === docId)) openDocInReader(docId);
+        (docId, page) => {
+          if (state.docs.some((doc) => doc.id === docId)) openDocInReader(docId, page);
         }
       );
       break;

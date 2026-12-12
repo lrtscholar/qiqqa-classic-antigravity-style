@@ -1,19 +1,19 @@
-import { audit, boot, expect, expectAccessible, test } from './fixtures';
+import { audit, boot, expect, expectAccessible, runPaletteAction, test } from './fixtures';
 import { mockNativeHydration } from './native_library_fixture';
 
 test('Library search shows each paper, clears old matches and opens the selected abstract', async ({ page, pageErrors }) => {
   await boot(page);
   const home = page.locator('#sp-global-search');
   await expect(home).toHaveAccessibleName('Search this library');
-  await home.fill('review');
+  await home.fill('"systematic reviews"');
   await home.press('Enter');
   const query = page.locator('#cls-input');
   await expect(query).toHaveAccessibleName('Search this library');
   await expect(page.locator('.cls-paper[data-cls-open=doc-asreview]')).toHaveCount(1);
   await expect(page.locator('.cls-status')).toContainText('Titles, abstracts, authors and tags');
-  await query.fill('<img src=x>');
+  await query.fill('<zznomatch555>');
   await page.locator('#cls-go').click();
-  await expect(page.locator('.cls-status')).toContainText('<img src=x>');
+  await expect(page.locator('.cls-status')).toContainText('<zznomatch555>');
   await expect(page.locator('.cls-workspace img, .cls-paper, .cls-passage')).toHaveCount(0);
   await query.fill('');
   await query.press('Enter');
@@ -64,5 +64,55 @@ test('Search rejects a late native response and keeps edits while the index retu
   await expect(page.locator('.cls-paper img')).toHaveCount(0);
   await expect(query).toHaveValue('still editing');
   await expect(query).toBeFocused();
+  expect(pageErrors).toEqual([]);
+});
+
+test('A late catalog page enables its result, with no unknown title or passage exposed', async ({ page, pageErrors }) => {
+  await mockNativeHydration(page, true);
+  await boot(page);
+  await page.evaluate(() => {
+    const { __TAURI_INTERNALS__: tauri } = window as unknown as {
+      __TAURI_INTERNALS__: { invoke: (cmd: string, args: { question: string }) => Promise<unknown> };
+    };
+    const original = tauri.invoke;
+    tauri.invoke = async (cmd, args) => {
+      if (cmd !== 'search_grounded_qa') return original(cmd, args);
+      const hit = { doc_id: 'old-native-paper', title: 'An archived study', location: 'page:2',
+        score: 1.8, snippet_html: '<b>Older</b> passage' };
+      const foreign = { ...hit, doc_id: 'new-library-paper', title: 'Wrong library', snippet_html: 'Foreign text' };
+      return [[hit, foreign], [{ ...foreign, sentence: 'Wrong location' }, { ...hit, sentence: 'A second page' }]];
+    };
+  });
+  const home = page.locator('#sp-global-search');
+  await home.fill('Older');
+  await home.press('Enter');
+  const sheet = page.locator('.cls-workspace');
+  await expect(sheet.locator('.cls-status')).toContainText('Library index');
+  await expect(sheet.locator('.cls-paper, .cls-passage')).toHaveCount(0);
+  await page.locator('#cls-input').fill('Next query');
+  await page.evaluate(() => window.__folioHydrationTest.finishCatalog());
+  await expect(sheet.locator('.cls-paper')).toHaveCount(1);
+  await expect(sheet.locator('.cls-passage')).toHaveAttribute('data-cls-page', '2');
+  await expect(sheet).not.toContainText(/Wrong library|Foreign text|Wrong location/);
+  await expect(page.locator('#cls-input')).toHaveValue('Next query');
+  await expect(page.locator('#cls-input')).toBeFocused();
+  expect(pageErrors).toEqual([]);
+});
+
+test('Ask immediately after typing leaves its answer open', async ({ page, pageErrors }) => {
+  await boot(page);
+  await runPaletteAction(page, 'Open Active Research Library');
+  await page.locator('#lc-quick-search').evaluate((input: HTMLInputElement) => {
+    input.value = 'FSRS';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    document.getElementById('lc-ask-qa')!.click();
+  });
+  const answer = page.locator('[data-qa-open="doc-fsrs"]');
+  await expect(answer).toBeVisible();
+  // Cross the 160 ms debounce window as part of the assertion.
+  await page.waitForTimeout(300);
+  await expect(answer).toBeVisible();
+  await answer.click();
+  await expect(page.locator('[data-reader-document-id="doc-fsrs"] #pr-stage')).toBeVisible();
   expect(pageErrors).toEqual([]);
 });

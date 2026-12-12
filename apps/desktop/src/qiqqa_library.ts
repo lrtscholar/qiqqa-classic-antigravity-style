@@ -595,6 +595,7 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
     }
   });
   container.querySelector('#lc-ask-qa')?.addEventListener('click', () => {
+    if (qInput && qInput.value !== ctx.searchQuery) scheduleQuickSearch(qInput.value, applySearch, true);
     if (qInput?.value) recordSearchHistory(qInput.value);
     ctx.onRunGroundedQa(qInput?.value);
   });
@@ -646,7 +647,7 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
   container.querySelector('#lc-ov-pivot')?.addEventListener('click', ctx.onOpenPivot);
   container.querySelector('#lc-close-qa')?.addEventListener('click', ctx.onCloseQa);
   container.querySelectorAll<HTMLButtonElement>('[data-qa-open]').forEach((b) =>
-    b.addEventListener('click', () => ctx.onOpenDocTab(b.dataset.qaOpen!))
+    b.addEventListener('click', () => ctx.onOpenDocTab(b.dataset.qaOpen!, Number(b.dataset.qaPage) || undefined))
   );
   container.querySelector('#lc-hide-empty')?.addEventListener('click', () => {
     f.hideEmptyBanner = true;
