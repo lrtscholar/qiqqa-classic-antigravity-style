@@ -159,7 +159,7 @@ test('the live item owns expansion, attachments and child notes, even across a q
   await page.locator('#zl-new-note').click();
   await expect(child).toContainText('The Visual Display');
   await child.click();
-  await expect.poll(parents).toEqual(expect.arrayContaining([['doc-vanilla', 'tufte2001visual', 'default', 'literature']]));
+  await expect.poll(parents).toEqual(expect.arrayContaining([['doc-vanilla', 'tufte2001visual', 'default', 'draft']]));
   expect(await parents()).toHaveLength(before.length + 1);
   expect(pageErrors).toEqual([]);
 });

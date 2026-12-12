@@ -300,6 +300,23 @@ export function hasChildRows(d: DocRecord, notes: LinkedNote[]): boolean {
   return d.doc_kind !== 'vanilla' || notes.length > 0;
 }
 
+/** A free-form child belongs to its paper. Keep it separate from the
+ * generated Literature Note that receives synced highlights and clips. */
+export function buildLibraryNote(doc: Pick<DocRecord, 'id' | 'title' | 'citekey'> | null, libraryId: string, id: string, now: string) {
+  const title = doc ? `Note on ${doc.title.slice(0, 60)}` : 'New note';
+  return {
+    id,
+    title,
+    folder: '00 Inbox / Fleeting',
+    pinned: false,
+    ...(doc ? { citationLibraryId: libraryId, citationSource: 'draft' as const } : {}),
+    frontmatter: { tags: [] as string[], aliases: [] as string[], status: 'seedling' as const, citekey: doc?.citekey ?? '', ...(doc ? { docId: doc.id } : {}) },
+    body: `# ${title}\n\n`,
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+
 /** Only the owning library may resolve a child. Older unscoped notes use
  * the shared Notes policy, which also excludes unowned clipboard excerpts. */
 export function linkedNotesIndex(vaultJson: string | null, libraryId?: string): Map<string, LinkedNote[]> {
