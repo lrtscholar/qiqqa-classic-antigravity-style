@@ -20,10 +20,10 @@ import { wordWorkspace } from './word_workspace';
 import { mountSources, type WordSourceState } from './word_sources';
 import { reviewWordCitation, type ReviewSite } from './word_review';
 import { WRITER_KEY } from './writing_citations';
-import { quotedText, setWordText, useWordHistory, verifiedCaptures, watchWritingInput, type WordCluster } from './writing_ranges';
+import { setWordText, useWordHistory, verifiedCaptures, watchWritingInput, type WordCluster } from './writing_ranges';
 import {
   canFormatWordReference, insideWordReference, pinWordReferences, wordCitationPlan, wordMarkerCopy, wordReviewWarning,
-  wordWithoutList, wordSourceIndex, type WordCitationPlan,
+  wordContexts, wordWithoutList, wordSourceIndex, type WordCitationPlan,
 } from './word_citation_plan';
 import { reformatWordReferences, wordFormattingReview } from './word_citations';
 
@@ -131,7 +131,8 @@ export function insertTextIntoWordModelAtCursor(
   // overwrite the selection or rewrite the inside of an existing marker.
   const at = Math.max(0, Math.min(caret.selectionEnd ?? current.length, current.length));
   const inside = (range: { start: number; text: string }) => range.start < at && at < range.start + range.text.length;
-  if (insideWordReference(block, at) || verifiedCaptures(current, block.captured).some(inside) || quotedText(current).some(inside)
+  const quotes = target ? wordContexts(docModel.blocks)[idx].quotes : [];
+  if (insideWordReference(block, at) || verifiedCaptures(current, block.captured).some(inside) || quotes.some(inside)
       || Array.isArray(block.formatted) && block.formatted.some((r) => r && typeof r.text === 'string' && inside(r))) return false;
   const left = current.slice(0, at);
   const right = current.slice(at);
@@ -145,7 +146,9 @@ export function insertTextIntoWordModelAtCursor(
     const ref = { start, text: snippet, keys: [...generatedKeys], docIds, ...(keepLabel && { keepLabel: true }),
       ...(typeof keepLabel === 'object' && { cluster: structuredClone(keepLabel) }) };
     (draft.formatted ??= []).push(ref);
-    if (!canFormatWordReference(draft, start, snippet)) return false;
+    const blocks = docModel.blocks.slice();
+    blocks[idx] = draft;
+    if (!canFormatWordReference(draft, start, snippet, wordContexts(blocks)[idx])) return false;
   }
   if (target) Object.assign(target, draft);
   else {

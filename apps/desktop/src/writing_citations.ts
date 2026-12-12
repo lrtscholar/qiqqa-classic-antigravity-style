@@ -1,6 +1,6 @@
 // One pass over the source, before formatting or injecting metadata. Keep absolute UTF-16
 // offsets so diagnostics, one-key repairs, renames and exports agree with the textarea.
-import { quotedText, verifiedCaptures, type TextRange } from './writing_ranges';
+import { quotedText, sliceCaptures, verifiedCaptures, type TextRange } from './writing_ranges';
 export interface WritingCitation {
   key: string;
   /** Includes the @ sign. The end offset is exclusive. */
@@ -110,26 +110,47 @@ function atBoundary(raw: string, at: number): boolean {
   return !at || /[\s[;(,]/.test(previous) || (previous === '-' && /[\s[;]/.test(raw[at - 2] ?? ''));
 }
 
+/** Pair quotation marks before splitting a manuscript into renderable lines.
+ * Quotes inside copied passages, code, links and math belong to those parts.
+ * Keep original offsets including CRLF and UTF-16 surrogate pairs. */
+export function writingQuotes(markdown: string, captured?: TextRange[], lines?: WritingLine[]): TextRange[] {
+  if (!/["'“‘«「『]/.test(markdown)) return [];
+  const spans = verifiedCaptures(markdown, captured);
+  let source = '', cursor = 0;
+  function mask(start: number, end: number) {
+    source += markdown.slice(cursor, start) + ' '.repeat(end - start);
+    cursor = end;
+  }
+  for (const { raw, start, code } of lines ?? writingLines(markdown, spans)) {
+    if (!/["'“”‘’«»「」『』]/.test(raw)) continue;
+    if (code) { mask(start, start + raw.length); continue; }
+    for (const part of parseParts(raw, start, spans)) {
+      if (part.kind !== 'citation' && part.kind !== 'text') mask(part.start, part.end);
+    }
+  }
+  return quotedText(source + markdown.slice(cursor)).map(({ start, text }) =>
+    ({ start, text: markdown.slice(start, start + text.length) }));
+}
+
 /** Tokenize one non-code line. Escaped mentions, addresses, inline code, links, and
  * formulas are never reparsed as citations, even when a renderer removes their delimiters. */
-export function writingInlineParts(raw: string, offset = 0, captured?: TextRange[]): WritingPart[] {
+export function writingInlineParts(raw: string, offset = 0, captured?: TextRange[], quotes?: TextRange[]): WritingPart[] {
   const parts = parseParts(raw, offset, captured);
-  // Match the entire line, even when emphasis splits a quoted example into
-  // several runs. A quote in a copied passage or code cannot close an author's
-  // quotation. Preserve every source character and offset for DOCX comments.
-  if (!raw.includes('@') || !/["'“‘«「『]/.test(raw)) return parts;
-  let source = '', cursor = 0;
-  for (const part of parts) {
-    if (part.kind === 'citation' || part.kind === 'text') continue;
-    source += raw.slice(cursor, part.start - offset) + ' '.repeat(part.end - part.start);
-    cursor = part.end - offset;
+  if (!raw.includes('@')) return parts;
+  if (!quotes) {
+    const ranges = captured && sliceCaptures(captured, offset, offset + raw.length);
+    quotes = writingQuotes(raw, ranges).map((q) => ({ ...q, start: offset + q.start }));
   }
-  const quotes = quotedText(source + raw.slice(cursor));
-  let q = 0;
+  let q = 0, high = quotes.length;
+  while (q < high) {
+    const mid = (q + high) >>> 1;
+    if (quotes[mid].start + quotes[mid].text.length <= offset) q = mid + 1;
+    else high = mid;
+  }
   for (const part of parts) {
     if (part.kind !== 'citation') continue;
-    while (q < quotes.length && quotes[q].start + quotes[q].text.length <= part.start - offset) q++;
-    if (q < quotes.length && quotes[q].start < part.end - offset) {
+    while (q < quotes.length && quotes[q].start + quotes[q].text.length <= part.start) q++;
+    if (q < quotes.length && quotes[q].start < part.end) {
       part.kind = 'literal';
       delete part.citations;
     }
@@ -208,9 +229,11 @@ function parseParts(raw: string, offset: number, captured?: TextRange[]): Writin
 export function writingCitationGroups(markdown: string, captured?: TextRange[]): WritingPart[] {
   const groups: WritingPart[] = [];
   const protectedText = verifiedCaptures(markdown, captured);
-  for (const { raw, start, code } of writingLines(markdown, protectedText)) {
+  const lines = writingLines(markdown, protectedText);
+  const quotes = writingQuotes(markdown, protectedText, lines);
+  for (const { raw, start, code } of lines) {
     if (code || !raw.includes('@')) continue;
-    for (const part of writingInlineParts(raw, start, protectedText)) {
+    for (const part of writingInlineParts(raw, start, protectedText, quotes)) {
       if (part.citations) groups.push(part);
     }
   }

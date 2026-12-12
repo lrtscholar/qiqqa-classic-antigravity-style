@@ -6,7 +6,7 @@ import { downloadBlobFile } from './home_pro_util';
 import { html, setHtml, type SafeHtml } from './html_util';
 import { icon } from './icons';
 import { isSampleDoc } from './sample_library';
-import { citationLocator, writingInlineParts } from './writing_citations';
+import { citationLocator, writingInlineParts, writingQuotes } from './writing_citations';
 import { bindingIndex, bindCitations, matchesBinding } from './writing_bindings';
 import { editBindings, type CitationBinding, editCaptures, portableMarkdown, sliceCaptures, transferAt, verifiedCaptures, type TextRange } from './writing_ranges';
 import { insertWritingText, watchWritingHistory } from './writing_history';
@@ -71,8 +71,8 @@ function countLabel(n: number, what: string): string {
 // A deliberately small, network-free preview. HTML, image URLs and other external markup
 // are text. Only a citation that maps to a single local record gets a working source button.
 function previewLine(line: string, catalog: WritingCatalog, captured: TextRange[], atBlock: number,
-  bindings: Map<number, CitationBinding>): SafeHtml {
-  const parts = writingInlineParts(line, 0, captured);
+  bindings: Map<number, CitationBinding>, quotes: TextRange[]): SafeHtml {
+  const parts = writingInlineParts(line, 0, captured, quotes);
   // A Stack locator such as [@Key, p. 2] shares its closing bracket with
   // the key. Move the opening bracket inside the button too, without
   // changing @key offsets or consuming delimiters from captured text.
@@ -130,6 +130,7 @@ function previewLine(line: string, catalog: WritingCatalog, captured: TextRange[
 export function renderWritingPreview(markdown: string, catalog: WritingCatalog, captured?: TextRange[], bindings?: CitationBinding[]): SafeHtml {
   const byStart = bindingIndex(bindings);
   const protectedText = verifiedCaptures(markdown, captured);
+  const quotes = writingQuotes(markdown, protectedText);
   const content: SafeHtml[] = [];
   let list: SafeHtml[] = [];
   const closeList = () => {
@@ -143,7 +144,8 @@ export function renderWritingPreview(markdown: string, catalog: WritingCatalog, 
       continue;
     }
     const spans = sliceCaptures(protectedText, block.start, block.start + block.text.length);
-    const line = previewLine(block.text, catalog, spans, block.start, byStart);
+    const line = previewLine(block.text, catalog, spans, block.start, byStart,
+      sliceCaptures(quotes, block.start, block.start + block.text.length));
     if (block.kind === 'heading') content.push(html`<h3>${line}</h3>`);
     else if (block.kind === 'item') list.push(html`<li>${line}</li>`);
     else if (block.kind === 'quote') content.push(html`<blockquote>${line}</blockquote>`);

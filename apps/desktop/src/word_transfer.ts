@@ -1,8 +1,27 @@
 import type { WordBlockDto } from './bridge';
 import type { WriterState } from './office_types';
 import { bindingIndex } from './writing_bindings';
-import { writingCitationGroups, writingLines } from './writing_citations';
+import { writingCitationGroups, writingLines, writingQuotes } from './writing_citations';
 import { sliceCaptures, verifiedCaptures, type CitationBinding, type GeneratedReference, type TextRange } from './writing_ranges';
+
+/** A line break becomes a block boundary. Preserve a quoted example even
+ * if someone later moves the block containing its opening quotation mark.
+ * Keep exact pasted origins intact where the quoted text crosses a clip. */
+function protectedLines(text: string, captures: TextRange[]) {
+  const protectedText = [...captures];
+  for (const quote of writingQuotes(text, captures)) {
+    if (!quote.text.includes('\n')) continue;
+    const end = quote.start + quote.text.length;
+    let cursor = quote.start;
+    for (const span of sliceCaptures(captures, quote.start, end)) {
+      const start = quote.start + span.start;
+      if (cursor < start) protectedText.push({ start: cursor, text: text.slice(cursor, start) });
+      cursor = start + span.text.length;
+    }
+    if (cursor < end) protectedText.push({ start: cursor, text: text.slice(cursor, end) });
+  }
+  return protectedText.sort((a, b) => a.start - b.start);
+}
 
 /** Pin a whole authored group, using block-relative offsets. Quick Word
  * verifies the exact syntax and ordered IDs before it formats the group. */
@@ -35,7 +54,7 @@ export function writerToWord(w: WriterState): WordBlockDto[] {
   }
 
   const index = bindingIndex(w.bindings);
-  const protectedText = verifiedCaptures(w.bodyMarkdown, w.captured);
+  const protectedText = protectedLines(w.bodyMarkdown, verifiedCaptures(w.bodyMarkdown, w.captured));
   for (const { raw, syntax, start, code } of writingLines(w.bodyMarkdown, protectedText)) {
     if (!syntax.trim()) continue;
     const heading = !code && /^ {0,3}(#{1,9})[ \t]+/.exec(syntax);

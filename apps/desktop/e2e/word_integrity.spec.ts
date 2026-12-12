@@ -1,0 +1,123 @@
+import { readFile } from 'node:fs/promises';
+import type { Page } from '@playwright/test';
+import { readZip } from '../src/ooxml_zip';
+import { boot, expect, runPaletteAction, test } from './fixtures';
+
+const word = 'folio_word_doc_v8:default';
+const office = 'folio_office_stats_lab_v1:default';
+const key = 'ye2022stochastic';
+const marker = '[@' + key + ']';
+const other = '[@ahrens2022smart]';
+const draft = (page: Page) => page.evaluate((k) => JSON.parse(localStorage.getItem(k) ?? '{}'), word);
+const field = (page: Page) => page.locator('[data-wblock="0"]').first();
+
+test.beforeEach(async ({ context }) => {
+  await context.route(/^https?:\/\/(?!127\.0\.0\.1|localhost)/, (route) => route.abort('internetdisconnected'));
+  await context.addInitScript(() => {
+    let text = '';
+    Object.defineProperty(navigator, 'clipboard', { value: {
+      writeText: async (s: string) => { text = s; }, readText: async () => text,
+    } });
+  });
+});
+
+async function start(page: Page) {
+  await page.addInitScript((key) => {
+    if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify({
+      libraryId: 'default', version: 1, sampleContent: false, activeSubSuite: 'writer',
+      writer: { title: 'Manuscript', mode: 'manuscript', bodyMarkdown: '', citationStyle: 'ieee',
+        abstractText: '', authors: '', affiliation: '', trackedChanges: [], marginComments: [] },
+    }));
+  }, office);
+  await boot(page);
+}
+
+async function download(page: Page, button = '[data-wact=save-docx]') {
+  const pending = page.waitForEvent('download');
+  await page.locator(button).first().click();
+  const file = await readFile(await (await pending).path());
+  return new TextDecoder().decode((await readZip(file)).get('word/document.xml'));
+}
+
+async function review(page: Page) {
+  const edit = page.locator('[data-ww-edit="0"]').first();
+  if (!await edit.isVisible()) await page.locator('[data-ww-toggle]').first().click();
+  await edit.click();
+  await expect(page.locator('#ww-review')).toBeVisible();
+}
+
+async function sendToWriter(page: Page) {
+  await page.locator('[data-rw-writer]').click();
+  await page.locator('[data-append]').click();
+  await expect(page.locator('#aos-w-body-ta')).toBeVisible();
+}
+
+async function rename(page: Page, reuse = false) {
+  await runPaletteAction(page, 'Open Active Research Library');
+  await page.locator('[data-cat-id="doc-fsrs"]').first().click();
+  const properties = page.locator('[data-dm-tab=properties]');
+  if (!await properties.isVisible()) await page.getByTitle(/^Expand Document Inspector/).first().click();
+  await properties.click();
+  const input = page.locator('#dm-bib-key');
+  await input.fill('Changed2025');
+  await input.blur();
+  if (reuse) {
+    await page.locator('[data-cat-id="doc-asreview"]').first().click();
+    await input.fill(key);
+    await input.blur();
+    await expect(input).toHaveValue(key);
+  }
+}
+
+for (const project of [false, true]) test('a quoted example across a line break remains literal in ' +
+  (project ? 'Project Writing, Writer and Quick Word' : 'Quick Word'), async ({ page, pageErrors }) => {
+  await start(page);
+  const quote = 'Instructions said “Use the abbreviation\n' + marker + ' in the text.” Then cite ' + other + '.';
+  if (project) {
+    await runPaletteAction(page, 'Research Studio · Project draft');
+    await page.getByLabel('Project draft').fill(quote);
+    await page.locator('[data-rw-preview]').click();
+    await expect(page.locator('.rs-writing-preview [data-rw-open]')).toHaveCount(1);
+    await sendToWriter(page);
+    const xml = await download(page, '[data-wexp=docx]');
+    expect(xml).toContain(marker);
+    expect(xml).not.toContain('Stochastic Shortest Path');
+    await page.locator('#aos-w-push-word').click();
+  } else {
+    await runPaletteAction(page, 'Open Built-In Word');
+    await field(page).fill(quote);
+  }
+  await expect(page.locator('[data-ww-count]').first()).toContainText('1 source');
+  await page.locator('[data-wact=toggle-num]').first().check();
+  await rename(page, true);
+  await runPaletteAction(page, 'Open Built-In Word');
+  await expect(page.locator('[data-ww-count]').first()).toContainText('1 source');
+  const xml = await download(page);
+  expect(xml).toContain(marker + ' in the text.” Then cite [1].');
+  expect(xml).toContain('How to Take Smart Notes');
+  expect(xml).not.toMatch(/Changed2025|Stochastic Shortest Path|ASReview/i);
+  expect(pageErrors).toEqual([]);
+});
+
+test('a quoted prefix in the citation editor leaves a verified span and a bibliography on reload', async ({ page, pageErrors }) => {
+  await start(page);
+  await runPaletteAction(page, 'Open Built-In Word');
+  await page.locator('[data-wact=toggle-num]').check();
+  await field(page).fill('First ' + marker + '.');
+  await expect(page.locator('[data-ww-count]')).toContainText('1 source');
+  await review(page);
+  await page.locator('[data-ww-prefix]').fill('see “Results”');
+  await page.locator('[data-ww-suffix]').fill(' «Table 1»');
+  await page.locator('[data-ww-choice=original]').click();
+  await expect(field(page)).toHaveValue('First see “Results” [1] «Table 1» ' + marker + '.');
+  await expect.poll(async () => (await draft(page)).blocks[0].formatted[0].cluster.items[0].prefix).toBe('see “Results”');
+  await page.reload();
+  await expect(page.locator('#sp-btn-research').first()).toBeAttached();
+  await runPaletteAction(page, 'Open Built-In Word');
+  await expect(page.locator('[data-ww-count]')).toContainText('1 source');
+  const xml = await download(page);
+  expect(xml).toContain('First see “Results” [1] «Table 1».');
+  expect(xml).toContain('Stochastic Shortest Path');
+  expect(xml).not.toContain(marker);
+  expect(pageErrors).toEqual([]);
+});

@@ -57,6 +57,8 @@ export function reviewedWord(
   if (!sources.every((d): d is DocRecord => !!d && WRITER_KEY.test(d.citekey))) return;
   const keys = sources.map((d) => d.citekey);
   const docIds = sources.map((d) => d.id);
+  if (cluster && (cluster.items.length !== keys.length || cluster.items.some((item) =>
+    [item.prefix, item.suffix, item.locatorValue].some((value) => /\[@|[\r\n]/.test(value))))) return;
   const generated = !!cluster || site.kind === 'generated';
   const replacement = generated ? keys.map((k) => '[@' + k + ']').join(' ')
     : '[' + keys.map((k) => '@' + k).join('; ') + ']';
@@ -65,9 +67,22 @@ export function reviewedWord(
   (block.formatted ??= []).push({ start, text: replacement, keys, docIds, ...(source && { source }),
     ...(!generated && { markerOnly: true }), ...(cluster && { keepLabel: true, cluster }) });
   block.formatted.sort((a, b) => a.start - b.start);
-  if (!wordCitationPlan(draft, docs).spans.some((s) => s.block === site.block && s.start === start &&
-      s.text === replacement && s.docIds.length === docIds.length && s.docIds.every((id, i) => docIds[i] === id))) return;
-  reformatWordReferences(draft, docs, numeric ? 'ieee' : 'apa', true);
+  const matched = (offset: number, value: string) => wordCitationPlan(draft, docs).spans.find((s) =>
+    s.block === site.block && s.start === offset && s.text === value && s.docIds.length === docIds.length &&
+    s.docIds.every((id, i) => docIds[i] === id) && s.keys.every((key, i) => keys[i] === key));
+  if (!matched(start, replacement)) return;
+  let offset = start, value = replacement;
+  reformatWordReferences(draft, docs, numeric ? 'ieee' : 'apa', true, (index, edits) => {
+    if (index !== site.block) return;
+    for (const edit of edits) {
+      if (edit.end <= start) offset += edit.replacement.length - (edit.end - edit.start);
+      if (edit.start === start) value = edit.replacement;
+    }
+  });
+  // Validate the displayed label as well as the intermediate raw marker.
+  // An affix must never turn a successful review into an inactive citation.
+  const final = matched(offset, value);
+  if (!final || cluster && (!final.keepLabel || JSON.stringify(final.cluster) !== JSON.stringify(cluster))) return;
   return draft;
 }
 

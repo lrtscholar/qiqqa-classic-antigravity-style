@@ -1,0 +1,108 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import type { WordDocumentModelDto } from '../../src/bridge.ts';
+import { SEED_DOCUMENTS } from '../../src/data.ts';
+import { createDefaultState } from '../../src/office_state.ts';
+import { buildWriterDocx } from '../../src/office_docx.ts';
+import { buildWriterLatex, renderRichScholarlyMarkdown } from '../../src/office_writer_core.ts';
+import { readZip } from '../../src/ooxml_zip.ts';
+import { renameWordBatch, rewriteCitationBatch } from '../../src/research_bus_core.ts';
+import { renderWritingPreview } from '../../src/research_writing.ts';
+import { writingCatalog } from '../../src/research_writing_core.ts';
+import { buildQuickWordFile } from '../../src/word_browser.ts';
+import { pinWordReferences, wordCitationPlan } from '../../src/word_citation_plan.ts';
+import { reformatWordReferences } from '../../src/word_citations.ts';
+import { reviewedWord } from '../../src/word_review.ts';
+import { writerToWord } from '../../src/word_transfer.ts';
+import { bindCitations } from '../../src/writing_bindings.ts';
+import { writingCitations } from '../../src/writing_citations.ts';
+import { setWordText } from '../../src/writing_ranges.ts';
+
+const first = { ...SEED_DOCUMENTS.find((d) => d.id === 'doc-fsrs')!, browserStoredPdf: true, browserPdfId: 'file-a' };
+const second = SEED_DOCUMENTS.find((d) => d.id === 'doc-epub-book')!;
+const docs = [first, second];
+const key = first.citekey;
+const marker = '[@' + key + ']';
+const other = '[@' + second.citekey + ']';
+const catalog = writingCatalog(docs, 'default');
+const model = (...texts: string[]): WordDocumentModelDto => ({
+  title: '', blocks: texts.map((text) => ({ kind: 'paragraph', text })),
+});
+const xml = async (bytes: Uint8Array) => new TextDecoder().decode((await readZip(bytes)).get('word/document.xml'));
+const rename = [{ from: key, to: 'Changed2025', docId: first.id }];
+const page = { locatorType: 'page', locatorValue: '7', prefix: '', suffix: '', suppressAuthor: false };
+const cluster = (prefix: string, suffix = '') => ({ narrative: false, items: [{ ...page, prefix, suffix }] });
+
+test('multi-line examples survive renames, preview, Writer and Quick Word exports without adding a source', async () => {
+  for (const pair of ['“”', '‘’', '""', "''", '«»', '「」', '『』']) {
+    const before = '📝 Instructions said ' + pair[0] + 'Use the abbreviation';
+    const after = marker + ' in the text.' + pair[1] + ' Then cite ' + other + '.';
+    const body = before + '\r\n' + after;
+    assert.deepEqual(writingCitations(body).map((t) => t.start), [body.lastIndexOf('@')]);
+    assert.equal(rewriteCitationBatch(body, rename).count, 0);
+    const preview = renderWritingPreview(body, catalog).toString();
+    assert.ok(preview.includes(marker));
+    assert.equal(preview.match(/data-rw-open=/g)?.length, 1);
+    const rich = renderRichScholarlyMarkdown(body, 'ieee', docs, []);
+    assert.ok(rich.bodyHtml.includes(marker));
+    assert.deepEqual(rich.orderedEntries.map((e) => e.docId), [second.id]);
+    const writer = { ...createDefaultState(docs).writer, bodyMarkdown: body, abstractText: body,
+      title: '', authors: '', affiliation: '', marginComments: [], trackedChanges: [],
+      bindings: bindCitations(body, undefined, undefined, catalog, true) };
+    assert.equal((await xml(buildWriterDocx(writer, docs).bytes)).split(marker).length, 3);
+    assert.equal(buildWriterLatex(writer, docs).split(marker).length, 3);
+    for (const doc of [model(body), model(before, after), { title: '', blocks: writerToWord(writer) }]) {
+      pinWordReferences(doc, docs);
+      assert.equal(renameWordBatch(doc, rename), 0);
+      const plan = wordCitationPlan(doc, docs);
+      assert.deepEqual(plan.cited.map((d) => d.id), [second.id]);
+      const output = await xml(buildQuickWordFile(doc, plan, true));
+      assert.ok(output.includes(marker));
+      assert.ok(output.includes('Then cite [1].'));
+      assert.ok(!output.includes('Stochastic Shortest Path'));
+    }
+  }
+});
+
+test('captured quote marks, inline and fenced code cannot open or close an author quotation', () => {
+  const captured = '” inside a source';
+  const body = '“Read ' + captured + '\n```\n”\n```\n' + marker + '” then `“`\n' + other + ' `”`';
+  const spans = [{ start: body.indexOf(captured), text: captured, source: { libraryId: 'default', docId: first.id } }];
+  const draft = model(body);
+  draft.blocks[0].captured = spans;
+  assert.deepEqual(wordCitationPlan(draft, docs).cited, [second]);
+  assert.deepEqual(writingCitations(body, spans).map((c) => c.key), [second.citekey]);
+  const writer = { ...createDefaultState(docs).writer, bodyMarkdown: body, abstractText: '', captured: spans };
+  assert.ok(buildWriterLatex(writer, docs).includes(marker));
+  const word = { title: '', blocks: writerToWord(writer) };
+  assert.ok(word.blocks.some((b) => b.captured?.some((s) => s.source?.docId === first.id && s.text === captured)));
+  assert.deepEqual(wordCitationPlan(word, docs).cited, [second]);
+});
+
+test('quoted generated fields stay active, surrounding quotes stay literal, and failed reviews leave text intact', async () => {
+  for (const options of [cluster('see “Results”'), cluster('“', '”'), cluster('see `method` @personal', ' «and others»')]) {
+    const doc = model('First ' + marker + ' then ' + other + '.');
+    pinWordReferences(doc, docs);
+    const initial = structuredClone(doc);
+    const site = wordCitationPlan(doc, docs).spans[0];
+    const next = reviewedWord(doc, site, docs, 'original', true, options)!;
+    assert.ok(next);
+    const plan = wordCitationPlan(next, docs);
+    assert.deepEqual(plan.cited, docs);
+    const output = await xml(buildQuickWordFile(next, plan, true));
+    assert.ok(output.includes('[1, page 7]'));
+    assert.ok(!output.includes(marker));
+    assert.ok(output.includes('References'));
+    assert.equal(reformatWordReferences(next, docs, 'apa', true), 1);
+    assert.equal(renameWordBatch(next, rename), 1);
+    const block = next.blocks[0];
+    assert.ok(block.kind === 'paragraph');
+    assert.ok(block.text.includes('[@Changed2025]'));
+    const wrapped = '“' + block.text + '”';
+    setWordText(block, wrapped);
+    assert.deepEqual(wordCitationPlan(next, docs).spans, []);
+    assert.equal(renameWordBatch(next, [{ from: 'Changed2025', to: 'Later', docId: first.id }]), 0);
+    assert.equal(reviewedWord(doc, site, docs, 'original', true, cluster('bad ' + other)), undefined);
+    assert.deepEqual(doc, initial);
+  }
+});

@@ -1,8 +1,8 @@
 // The editor knows which text came from a source. Build exact UTF-16 ranges
 // here, before those origins disappear in the Rust WordDocumentModel.
 import type { DocRecord, WordBlockDto, WordDocumentModelDto } from './bridge';
-import { writingInlineParts, writingLines, WRITER_KEY } from './writing_citations';
-import { overlaps, quotedText, verifiedCaptures, wordMarkerTokens, type TextRange, type WordCluster } from './writing_ranges';
+import { writingInlineParts, writingLines, writingQuotes, WRITER_KEY } from './writing_citations';
+import { overlaps, sliceCaptures, verifiedCaptures, wordMarkerTokens, type TextRange, type WordCluster } from './writing_ranges';
 
 export interface WordCitationSpan extends TextRange {
   block: number;
@@ -52,18 +52,58 @@ function commandArguments(body: string): TextRange[] {
   return ranges;
 }
 
-function candidates(block: WordBlockDto, placeholders: boolean) {
+/** An InCite display label is data. A quotation mark, backtick, TeX
+ * command or @name inside an affix cannot change the surrounding grammar.
+ * Keep the final markers and UTF-16 offsets available for verified renames. */
+function wordProse(block: WordBlockDto) {
+  if (block.kind === 'table' || block.kind === 'quote' || block.generatedList) return '';
+  const { text, formatted } = block;
+  if (!Array.isArray(formatted)) return text;
+  let result = '', cursor = 0;
+  for (const r of [...formatted].sort((a, b) => a?.start - b?.start)) {
+    if (!Number.isSafeInteger(r?.start) || r.start < cursor || r.markerOnly ||
+        !Array.isArray(r.keys) || !r.keys.length || typeof r.text !== 'string' || !text.startsWith(r.text, r.start)) continue;
+    const markers = r.keys.map((key) => '[@' + key + ']').join(' ');
+    if (!r.damaged && !r.text.endsWith(' ' + markers)) continue;
+    const end = r.start + r.text.length - (r.damaged ? 0 : markers.length);
+    result += text.slice(cursor, r.start) + text.slice(r.start, end).replace(/[^\r\n]/g, 'x');
+    cursor = end;
+  }
+  return result + text.slice(cursor);
+}
+
+/** A quotation may span several imported Word paragraphs. Pair its marks
+ * only once and slice back into block-relative offsets for all consumers. */
+export function wordContexts(blocks: WordBlockDto[]) {
+  const texts = blocks.map(wordProse);
+  const spans: TextRange[] = [];
+  let at = 0;
+  const contexts = texts.map((text, i) => {
+    const start = at;
+    const block = blocks[i];
+    const captures = block.kind === 'table' || !text ? [] : verifiedCaptures(block.text, block.captured);
+    for (const range of captures) spans.push({ start: start + range.start, text: text.slice(range.start, range.start + range.text.length) });
+    at += text.length + 2;
+    return { start, text, captures };
+  });
+  const quotes = writingQuotes(texts.join('\n\n'), spans);
+  return contexts.map(({ start, text, captures }) => ({
+    text, captures, quotes: sliceCaptures(quotes, start, start + text.length),
+  }));
+}
+
+function candidates(block: WordBlockDto, placeholders: boolean, context = wordContexts([block])[0]) {
   if (block.kind === 'quote' || block.kind === 'table' || block.generatedList) return [];
   const body = block.text;
-  const captured = verifiedCaptures(body, block.captured);
-  const frozen: TextRange[] = [...captured, ...quotedText(body), ...commandArguments(body)];
+  const { text, captures: captured, quotes } = context;
+  const frozen: TextRange[] = [...captured, ...quotes, ...commandArguments(text)];
   const hits: WordSite[] = [];
-  for (const { raw, syntax, start, code } of writingLines(body, captured)) {
+  for (const { raw, syntax, start, code } of writingLines(text, captured)) {
     if (code || /^\s*>/.test(syntax)) {
       frozen.push({ start, text: raw });
       continue;
     }
-    for (const part of writingInlineParts(raw, start, captured)) {
+    for (const part of writingInlineParts(raw, start, captured, quotes)) {
       if (part.citations) {
         if (part.citations.every((c) => c.supported)) {
           hits.push({ kind: 'author', start: part.start, text: body.slice(part.start, part.end),
@@ -134,9 +174,10 @@ export function importedCitationRanges(block: WordBlockDto): TextRange[] {
  * draft must not silently bind an old key to a different paper. */
 export function pinWordReferences(model: WordDocumentModelDto, library: DocRecord[] | ReturnType<typeof wordSourceIndex>) {
   const byKey = Array.isArray(library) ? wordSourceIndex(library) : library;
-  for (const block of model.blocks) {
+  const contexts = wordContexts(model.blocks);
+  for (const [i, block] of model.blocks.entries()) {
     if (block.formatted !== undefined && !Array.isArray(block.formatted)) continue;
-    for (const site of candidates(block, false)) {
+    for (const site of candidates(block, false, contexts[i])) {
       if (site.kind !== 'author' || site.owners?.every((id) => id !== undefined)) continue;
       const ids = site.keys.map((key) => byKey.get(key.toLowerCase())?.id);
       if (!site.owners?.some((id) => id !== undefined) && ids.every((id): id is string => !!id)) {
@@ -156,11 +197,12 @@ export function pinWordReferences(model: WordDocumentModelDto, library: DocRecor
 export function wordMarkerCopy(model: WordDocumentModelDto) {
   const stripped = wordWithoutList(model);
   // With no remaining markers the list cannot be rebuilt by the recipient.
-  const copy = structuredClone(stripped && stripped !== model && stripped.blocks.some((b) => candidates(b, false).some((s) => !s.damaged))
-    ? stripped : model);
-  for (const block of copy.blocks) {
+  const contexts = wordContexts(model.blocks);
+  const sites = model.blocks.map((b, i) => candidates(b, false, contexts[i]));
+  const copy = structuredClone(model);
+  for (const [i, block] of copy.blocks.entries()) {
     if (block.kind === 'table' || block.kind === 'quote') continue;
-    for (const site of candidates(block, false).reverse()) {
+    for (const site of sites[i].reverse()) {
       if (site.kind !== 'generated' || site.damaged) continue;
       const markers = '[' + site.keys.map((key) => '@' + key).join('; ') + ']';
       block.text = block.text.slice(0, site.start) + markers + block.text.slice(site.start + site.text.length);
@@ -168,11 +210,11 @@ export function wordMarkerCopy(model: WordDocumentModelDto) {
     delete block.formatted;
     delete block.captured;
   }
-  return copy;
+  return stripped && stripped !== model && sites.some((s) => s.some((site) => !site.damaged)) ? wordWithoutList(copy)! : copy;
 }
 
-export function canFormatWordReference(block: WordBlockDto, start: number, text: string) {
-  return candidates(block, false).some((site) => site.kind === 'generated' && site.start === start && site.text === text);
+export function canFormatWordReference(block: WordBlockDto, start: number, text: string, context?: ReturnType<typeof wordContexts>[number]) {
+  return candidates(block, false, context).some((site) => site.kind === 'generated' && site.start === start && site.text === text && !site.damaged);
 }
 
 export function insideWordReference(block: WordBlockDto, offset: number) {
@@ -198,8 +240,9 @@ export function wordCitationPlan(
   const cited: DocRecord[] = [];
   const issues = new Set<string>();
   const spans: WordCitationPlan['spans'] = [];
+  const contexts = wordContexts(model.blocks);
   model.blocks.forEach((block, index) => {
-    for (const site of candidates(block, placeholders)) {
+    for (const site of candidates(block, placeholders, contexts[index])) {
       const found: DocRecord[] = [];
       for (const [i, name] of site.keys.entries()) {
         const doc = byKey.get(name.toLowerCase());

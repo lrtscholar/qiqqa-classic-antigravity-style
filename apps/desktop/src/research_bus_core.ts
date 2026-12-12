@@ -13,10 +13,11 @@ import { renameLiteratureKey } from './literature_source';
 import type { VaultNote } from './knowledge_types';
 import type { WordDocumentModelDto } from './bridge';
 import { matrixLibraryKey, officeLibraryKey } from './studio_vault_core';
-import { WRITER_KEY, writingInlineParts, writingLines } from './writing_citations';
+import { WRITER_KEY, writingInlineParts, writingLines, writingQuotes } from './writing_citations';
+import { wordContexts } from './word_citation_plan';
 import { bindingIndex, renamedBindings } from './writing_bindings';
 import { rebaseComments, rebaseTrackedChanges, type TextEdit } from './writing_changes';
-import { type CitationBinding, moveCaptures, overlaps, quotedText, setWordText, verifiedCaptures, type TextRange } from './writing_ranges';
+import { type CitationBinding, moveCaptures, overlaps, setWordText, verifiedCaptures, type TextRange } from './writing_ranges';
 import { applyMatrixCitationEdits } from './matrix_authorship';
 import type { MatrixCellData } from './matrix_store';
 
@@ -254,11 +255,14 @@ function validChanges(changes: readonly Change[]) {
 export function rewriteCitationBatch(
   text: string, changes: readonly Change[], edits?: TextEdit[], captures?: TextRange[], bindings?: CitationBinding[],
   libraryId?: string, word?: import('./writing_ranges').GeneratedReference[],
+  context?: ReturnType<typeof wordContexts>[number],
 ): { text: string; count: number } {
   const renames = new Map(validChanges(changes).map((change) => [change.from.toLowerCase(), change]));
   const byStart = bindingIndex(bindings);
   if (!renames.size) return { text, count: 0 };
-  const protectedText = [...verifiedCaptures(text, captures), ...quotedText(text)];
+  const spans = verifiedCaptures(text, captures);
+  const quotes = context?.quotes ?? writingQuotes(text, spans);
+  const protectedText = [...spans, ...quotes];
   let out = '';
   let cursor = 0;
   let count = 0;
@@ -283,10 +287,9 @@ export function rewriteCitationBatch(
     cursor = end;
     count++;
   }
-  const spans = verifiedCaptures(text, captures);
-  for (const { raw, syntax, start, code } of writingLines(text, spans)) {
+  for (const { raw, syntax, start, code } of writingLines(context?.text ?? text, spans)) {
     if (code || /^\s*>/.test(syntax) || !(raw.includes('@') || raw.includes('\\'))) continue;
-    for (const part of writingInlineParts(raw, start, spans)) {
+    for (const part of writingInlineParts(raw, start, spans, quotes)) {
       if (part.kind === 'citation') {
         for (const token of part.citations ?? []) {
           if (token.supported) change(token.start + 1, token.end);
@@ -315,10 +318,11 @@ export function renameWordCitations(document: WordDocumentModelDto, from: string
 
 export function renameWordBatch(document: WordDocumentModelDto, changes: readonly Change[]): number {
   let count = 0;
-  for (const block of document.blocks) {
-    if (block.kind === 'table' || block.kind === 'quote') continue;
+  const contexts = wordContexts(document.blocks);
+  for (const [index, block] of document.blocks.entries()) {
+    if (block.kind === 'table' || block.kind === 'quote' || block.generatedList) continue;
     const edits: TextEdit[] = [];
-    const result = rewriteCitationBatch(block.text, changes, edits, block.captured, undefined, undefined, block.formatted);
+    const result = rewriteCitationBatch(block.text, changes, edits, block.captured, undefined, undefined, block.formatted, contexts[index]);
     if (result.count) setWordText(block, result.text, edits, changes);
     count += result.count;
   }

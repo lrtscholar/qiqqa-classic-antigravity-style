@@ -190,7 +190,16 @@ export function protectExcept(body: string, tags: TextRange[]): TextRange[] {
 
 export function sliceCaptures(entries: readonly TextRange[], start: number, end: number) {
   const spans: TextRange[] = [];
-  for (const item of entries) {
+  // The verified spans are disjoint and ordered. Avoid rescanning all prior
+  // paragraphs for every line in a long quotation-heavy manuscript.
+  let low = 0, high = entries.length;
+  while (low < high) {
+    const mid = (low + high) >>> 1;
+    if (entries[mid].start + entries[mid].text.length <= start) low = mid + 1;
+    else high = mid;
+  }
+  for (let i = low; i < entries.length && entries[i].start < end; ++i) {
+    const item = entries[i];
     const left = Math.max(item.start, start);
     const right = Math.min(item.start + item.text.length, end);
     if (right > left) spans.push({ ...item, start: left - start, text: item.text.slice(left - item.start, right - item.start) });
@@ -259,10 +268,34 @@ export function portableMarkdown(body: string, ranges?: TextRange[]) {
 /** Extra protection for older user-entered quotes with no recorded ranges.
  * These spans can only suppress edits. They never authorize one. */
 export function quotedText(body: string): TextRange[] {
-  // An apostrophe between letters belongs to the word, including inside
-  // single-quoted examples such as ‘It’s [@Key] in the instructions’.
-  const quotes = /“[^”\n]*”|‘(?:[^’\n]|(?<=\p{L})’(?=\p{L}))*’|"(?:[^"\\\n]|\\.)*"|(?<![\p{L}\p{N}])'(?:[^'\n]|(?<=\p{L})'(?=\p{L}))+'(?![\p{L}\p{N}])|«[^»\n]*»|「[^」\n]*」|『[^』\n]*』/gu;
-  return Array.from(body.matchAll(quotes), (m) => ({ start: m.index!, text: m[0] }));
+  // Pair across soft breaks. Scan once even for a file containing many
+  // unclosed quotation marks. Apostrophes in words never close a quotation.
+  const ends: Record<string, string> = { '“': '”', '‘': '’', '«': '»', '「': '」', '『': '』', '"': '"', "'": "'" };
+  const pending = new Map<string, number[]>();
+  const pairs: { start: number; end: number }[] = [];
+  const letter = /[\p{L}\p{N}]/u;
+  for (const m of body.matchAll(/\\[\s\S]|[“”‘’«»「」『』"']/gu)) {
+    const mark = m[0], at = m.index!;
+    if (mark.startsWith('\\')) continue;
+    const left = letter.test(body[at - 1] ?? ''), right = letter.test(body[at + 1] ?? '');
+    if (left && right && (mark === "'" || mark === '’')) continue;
+    const open = pending.get(mark);
+    if (open?.length && (mark !== "'" || !right)) {
+      pairs.push({ start: open.pop()!, end: at + 1 });
+    } else if (ends[mark] && (mark !== "'" || !left)) {
+      const starts = pending.get(ends[mark]) ?? [];
+      starts.push(at);
+      pending.set(ends[mark], starts);
+    }
+  }
+  const spans: TextRange[] = [];
+  for (const { start, end } of pairs.sort((a, b) => a.start - b.start)) {
+    const prev = spans.at(-1);
+    if (prev && start < prev.start + prev.text.length) {
+      if (end > prev.start + prev.text.length) prev.text = body.slice(prev.start, end);
+    } else spans.push({ start, text: body.slice(start, end) });
+  }
+  return spans;
 }
 
 type WordSnapshot = WritingOrigins & { text: string; selection?: { start: number; end: number } };
