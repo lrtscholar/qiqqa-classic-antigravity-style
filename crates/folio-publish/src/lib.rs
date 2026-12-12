@@ -392,8 +392,8 @@ pub fn process_docx_incite_citations(
                             escape_xml_text(entry)
                         );
                     }
-                    bib_xml.push_str("</w:body>");
-                    xml = xml.replacen("</w:body>", &bib_xml, 1);
+                    let at = bibliography_position(&xml)?;
+                    xml.insert_str(at, &bib_xml);
                 }
                 data = xml.into_bytes();
             }
@@ -406,6 +406,30 @@ pub fn process_docx_incite_citations(
             .map_err(|e| std::io::Error::other(e.to_string()))?;
     }
     Ok((out_buf.into_inner(), replacements))
+}
+
+// Word requires the final section settings to remain the last body child.
+// Earlier paragraphs may have their own section breaks inside w:pPr.
+fn bibliography_position(xml: &str) -> std::io::Result<usize> {
+    use std::io::{Error, ErrorKind};
+
+    let doc = roxmltree::Document::parse(xml).map_err(|e| Error::new(ErrorKind::InvalidData, e))?;
+    let root = doc.root_element();
+    let ns = root.tag_name().namespace();
+    let body = root
+        .children()
+        .find(|n| n.has_tag_name("body") && n.tag_name().namespace() == ns)
+        .ok_or_else(|| Error::new(ErrorKind::InvalidData, "Missing Word document body"))?;
+    if let Some(section) = body
+        .children()
+        .find(|n| n.has_tag_name("sectPr") && n.tag_name().namespace() == ns)
+    {
+        return Ok(section.range().start);
+    }
+    xml[body.range()]
+        .rfind("</w:body>")
+        .map(|offset| body.range().start + offset)
+        .ok_or_else(|| Error::new(ErrorKind::InvalidData, "Missing Word body end"))
 }
 
 fn escape_xml_text(s: &str) -> String {
@@ -596,6 +620,19 @@ mod tests {
     }
 
     #[test]
+    fn bibliography_precedes_only_the_body_section_properties() {
+        let start = r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:pPr><w:sectPr/></w:pPr></w:p><w:p/>"#;
+        for end in [
+            "",
+            "<w:sectPr/>",
+            "<w:sectPr><w:pgSz/><w:sectPrChange><w:sectPr/></w:sectPrChange></w:sectPr>",
+        ] {
+            let xml = format!("{start}{end}</w:body></w:document>");
+            assert_eq!(bibliography_position(&xml).unwrap(), start.len());
+        }
+    }
+
+    #[test]
     fn processes_real_docx_incite_citations_and_exports_pandoc_and_latex() {
         use std::io::{Cursor, Read, Write};
         let mut buf = Cursor::new(Vec::new());
@@ -604,7 +641,7 @@ mod tests {
             let opts = zip::write::SimpleFileOptions::default();
             z.start_file("word/document.xml", opts).unwrap();
             z.write_all(
-                br#"<?xml version="1.0"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>FSRS improves memory [@ye2022stochastic].</w:t></w:r></w:p></w:body></w:document>"#,
+                br#"<?xml version="1.0"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>FSRS improves memory [@ye2022stochastic].</w:t></w:r></w:p><w:sectPr><w:pgSz/></w:sectPr></w:body></w:document>"#,
             )
             .unwrap();
             z.finish().unwrap();
@@ -628,6 +665,7 @@ mod tests {
         assert!(xml.contains("(Ye et al., 2022)"));
         assert!(xml.contains("References"));
         assert!(xml.contains("Stochastic Shortest Path for FSRS"));
+        assert!(xml.ends_with("</w:p><w:sectPr><w:pgSz/></w:sectPr></w:body></w:document>"));
 
         let pandoc = export_pandoc_markdown(
             "Study",
