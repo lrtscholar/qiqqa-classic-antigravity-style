@@ -71,6 +71,7 @@ function literal(text: string): string {
     .split(/\r\n?|\n/g).map((line) => line.trim()
       .replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
       .replace(/([\\`*_{}\[\]()#!|~$^@])/g, '\\$1')
+      .replace(/={2,}/g, (run) => '\\='.repeat(run.length))
       .replace(/^([+=-])/, '\\$1').replace(/^(\d+)\./, '$1\\.')).join('  \n');
 }
 
