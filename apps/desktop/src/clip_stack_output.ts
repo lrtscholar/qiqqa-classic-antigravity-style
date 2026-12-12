@@ -1,6 +1,8 @@
-// Only Stack outputs that this window has written. Never poll the clipboard,
-// persist a second history or retain image payloads for a plain-text paste.
-import { formatClips, queueCurrent, type Clip, type ClipStackState } from './clip_stack_core';
+// Keep full copies in this window only. Peers can reconstruct the current
+// queued output from the shared clip and a receipt, without clipboard reads.
+import { formatClips, PASTE_FORMATS, queueCurrent, type Clip, type ClipStackState } from './clip_stack_core';
+import { stableHash } from './import_merge_core';
+import { newId } from './new_id';
 
 export function stackOutput(clips: Clip[], state: ClipStackState, queued = false) {
   const { format, separator, queue } = state;
@@ -8,16 +10,65 @@ export function stackOutput(clips: Clip[], state: ClipStackState, queued = false
     text: formatClips(clips, format, separator),
     clips: clips.map((c) => ({ ...c, tags: [...c.tags], imageDataUrl: null })),
     format, separator,
-    queue: queued && queue ? { ids: [...queue.ids], index: queue.index } : null,
+    queue: queued && queue ? { ...queue, ids: [...queue.ids] } : null,
   };
 }
 export type StackOutput = ReturnType<typeof stackOutput>;
 
 const lines = (s: string) => s.replace(/\r\n?/g, '\n');
 
+function sourceDigest(state: ClipStackState, revision: string, format: string) {
+  const clip = queueCurrent(state);
+  return stableHash([revision, format, state.queue?.ids, state.queue?.index,
+    { ...clip, pinned: undefined, recaptures: undefined, tags: undefined, imageDataUrl: undefined }]);
+}
+
+/** Start a new revision even when Next/Previous returns to identical text.
+ * Only a successful clipboard write can confirm this revision. */
+export function prepareQueue(state: ClipStackState): ClipStackState {
+  const clip = queueCurrent(state);
+  if (!clip || !state.queue) return state;
+  const revision = newId('queue');
+  const { format, separator } = state;
+  const text = formatClips([clip], format, separator);
+  const receipt = { revision, format, source: sourceDigest(state, revision, format),
+    digest: stableHash([revision, lines(text)]), confirmed: false };
+  return { ...state, queue: { ...state.queue, receipt } };
+}
+
+export function sameQueueSource(state: ClipStackState) {
+  const r = state.queue?.receipt;
+  return !!r && r.source === sourceDigest(state, r.revision, r.format);
+}
+
+export function matchesQueueWrite(output: StackOutput, state: ClipStackState) {
+  const r = state.queue?.receipt;
+  return !!r && r.revision === output.queue?.receipt?.revision && r.format === output.format &&
+    r.digest === stableHash([r.revision, lines(output.text)]) && sameHead(output, state) && sameQueueSource(state);
+}
+
+function peerPaste(text: string, state: ClipStackState) {
+  const head = queueCurrent(state);
+  if (!head || !text) return;
+  const r = state.queue?.receipt;
+  const sameText = r && r.digest === stableHash([r.revision, text]);
+  if (r?.confirmed && sameText && sameQueueSource(state)) {
+    const restored = stackOutput([head], { ...state, format: r.format }, true);
+    // A digest alone must never authorize a link or an automatic step.
+    if (lines(restored.text) === text) return restored;
+  }
+  // A legacy or pending queue is not proof of ownership. Protect its text
+  // even after a format change or a head edit, without linking or stepping.
+  if (sameText || PASTE_FORMATS.some(({ id }) => (!r?.confirmed || id === r.format) &&
+    lines(formatClips([head], id, state.separator)) === text)) {
+    return stackOutput([{ ...head, text, sourceLibraryId: undefined }], { ...state, format: 'plain' });
+  }
+}
+
 function sameHead(output: StackOutput, state: ClipStackState) {
   const { queue, clips } = output;
-  if (!queue || !state.queue || queue.index !== state.queue.index || queue.ids.length !== state.queue.ids.length ||
+  if (!queue || !state.queue || queue.receipt?.revision !== state.queue.receipt?.revision ||
+      queue.index !== state.queue.index || queue.ids.length !== state.queue.ids.length ||
       queue.ids.some((id, i) => id !== state.queue!.ids[i])) return false;
   const head = queueCurrent(state);
   if (!head || head.id !== clips[0]?.id) return false;
@@ -75,8 +126,25 @@ export class StackOutputs {
     if (this.eligible && !sameHead(this.eligible, state)) this.eligible = undefined;
   }
 
-  match(text: string) {
-    return this.recent.get(lines(text));
+  match(text: string, state?: ClipStackState) {
+    const normalized = lines(text);
+    const local = this.recent.get(normalized);
+    if (!state?.queue || !normalized) return local;
+    if (local?.queue && local.queue.receipt?.revision === state.queue.receipt?.revision) return local;
+    const peer = peerPaste(normalized, state);
+    if (!peer?.queue) return local ?? peer;
+    if (local) {
+      // The same visible bytes can come from two different libraries. When
+      // provenance conflicts, preserve the text without assigning a paper.
+      const a = local.clips[0], b = peer.clips[0];
+      if (local.clips.length !== 1 || a.sourceLibraryId !== b.sourceLibraryId ||
+          a.sourceDocId !== b.sourceDocId || a.citekey !== b.citekey) {
+        return stackOutput([{ ...b, text: normalized, sourceLibraryId: undefined }], { ...state, format: 'plain' });
+      }
+      if (local === this.current && !local.queue) return local;
+    }
+    this.begin(peer)();
+    return peer;
   }
 
   mayAdvance(output: StackOutput, state: ClipStackState) {
