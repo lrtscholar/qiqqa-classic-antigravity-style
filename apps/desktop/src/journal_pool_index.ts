@@ -99,21 +99,25 @@ export function poolScanText(pool: JournalWorkItemDto[]): string[] {
   return hay;
 }
 
-/** Scan results per pool array and term, so the next letter typed only re-checks the last matches. */
-const scanTerms = new WeakMap<JournalWorkItemDto[], Map<string, Uint8Array>>();
+// Keep the location of the first match as well as the matching articles.
+// A longer word cannot start before that location, even if the remaining
+// letters force a later occurrence. Limit the temporary cache per pool.
+interface ScanResult { bits: Uint8Array; starts?: Int32Array }
+const scanTerms = new WeakMap<JournalWorkItemDto[], Map<string, ScanResult>>();
 
 const isWord = (term: string) => /^[a-z0-9]+$/.test(term);
 
 /** Use exactly the same word boundaries as WORD. In particular, a query
  * for "risk" never switches its answer for "brisk" when the build finishes. */
-function containsPrefix(text: string, term: string): boolean {
-  let at = text.indexOf(term);
+function firstPrefix(text: string, term: string, start: number): number {
+  if (text.startsWith(term, start)) return start;
+  let at = text.indexOf(term, start + 1);
   while (at > 0) {
     const c = text.charCodeAt(at - 1);
     if ((c < 97 || c > 122) && (c < 48 || c > 57)) break;
     at = text.indexOf(term, at + 1);
   }
-  return at >= 0;
+  return at;
 }
 
 /** Match word prefixes or literal punctuation-bearing terms during the build. */
@@ -122,22 +126,28 @@ export function scanMatches(pool: JournalWorkItemDto[], term: string): Uint8Arra
   let cache = scanTerms.get(pool);
   if (!cache) scanTerms.set(pool, (cache = new Map()));
   const hit = cache.get(term);
-  if (hit) return hit;
+  if (hit) return hit.bits;
   const prefix = isWord(term);
   // Don't narrow a substring search such as "10." by the word prefix "10".
   // "ab10.1" must appear even if the preceding keystrokes ruled it out.
-  let from: Uint8Array | undefined;
+  let from: ScanResult | undefined;
   if (prefix) {
     for (let k = term.length - 1; k > 0 && !from; k--) from = cache.get(term.slice(0, k));
   }
-  const out = new Uint8Array(pool.length);
+  const bits = new Uint8Array(pool.length);
+  const starts = prefix ? new Int32Array(pool.length) : undefined;
   for (let i = 0; i < pool.length; i++) {
-    if (from && !from[i]) continue;
-    if (prefix ? containsPrefix(hay[i], term) : hay[i].includes(term)) out[i] = 1;
+    if (from && !from.bits[i]) continue;
+    if (starts) {
+      const first = firstPrefix(hay[i], term, from?.starts?.[i] ?? 0);
+      if (first < 0) continue;
+      starts[i] = first;
+    } else if (!hay[i].includes(term)) continue;
+    bits[i] = 1;
   }
-  if (cache.size > 256) cache.clear();
-  cache.set(term, out);
-  return out;
+  if (cache.size >= 256) cache.clear();
+  cache.set(term, { bits, starts });
+  return bits;
 }
 
 let current: PoolIndex | null = null;
