@@ -1,3 +1,4 @@
+import { catalogThemes } from './qiqqa_expedition_core';
 // Classic Qiqqa Reader tab: wires the PDF/EPUB reader to annotations, flashcards, read-aloud and pop-outs.
 
 import { escapeHtml, getSelectedDoc, setToast, state } from './app_state';
@@ -54,7 +55,7 @@ export function renderQiqqaReaderTab(container: HTMLElement, tab: DockTab) {
     doc,
     allDocs: state.docs,
     rState: rs,
-    themes: state.liveExpedition?.themes,
+    themes: catalogThemes(state.liveExpedition, state.docs),
     citationNet: state.liveCitationNet,
     marginNotes: state.marginNotes,
     ttsPlaying: state.ttsPlaying,
