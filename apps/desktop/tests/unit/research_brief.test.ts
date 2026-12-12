@@ -199,3 +199,18 @@ test('Notes renders Markdown literals once without interpreting imported markup 
   assert.match(rendered, /A &amp; B \(early\) #2<\/a>/);
   assert.doesNotMatch(rendered, /<img|data-fks-tag-chip|data-fks-open-doc|&amp;amp;/);
 });
+
+test('brief text and reference titles preserve paired equality tests when opened in Notes', () => {
+  const { project, docs } = fixture();
+  const expression = 'arm == 1 and visit == 2';
+  project.question = 'p = .05, ' + expression;
+  for (const doc of docs) doc.title = 'Rule === exact and a == b';
+  for (const links of [true, false]) {
+    const { markdown } = projectMarkdown(reviewProject(project, docs), { ...DEFAULT_BRIEF_EXPORT, links }, 'default');
+    assert.match(markdown, /p = \.05/);
+    const rendered = renderObsidianMarkdownToHtml(markdown, [], docs);
+    assert.ok(rendered.includes(expression));
+    assert.ok(rendered.includes('Rule === exact and a == b'));
+    assert.doesNotMatch(rendered, /<mark\b/);
+  }
+});

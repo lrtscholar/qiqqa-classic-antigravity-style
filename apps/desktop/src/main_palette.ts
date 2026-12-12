@@ -52,6 +52,12 @@ export function buildPaletteActions(): PaletteActionItem[] {
       onExecute: () => openResearchStudio(),
     },
     {
+      id: 'research:guide', category: 'Research Suites',
+      title: 'Research Studio · Project guide', subtitle: 'Pick a goal and see what you can do next with this project',
+      keywords: 'get started help how to plan research walkthrough steps', iconName: 'expedition',
+      onExecute: () => openResearchStudio('overview', { guide: true }),
+    },
+    {
       id: 'research:atlas', category: 'Research Suites',
       title: 'Research Studio · Library atlas', subtitle: 'Explore publication years, reading stages, ratings and evidence',
       keywords: 'charts visualizations sankey graph', iconName: 'chart',

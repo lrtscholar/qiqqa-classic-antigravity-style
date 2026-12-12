@@ -4,7 +4,9 @@ import type { DocRecord, NoteRecord } from './bridge';
 import type { VaultNote } from './knowledge_types';
 import { writingLines } from './writing_citations';
 
-type Identity = Pick<VaultNote, 'citationLibraryId'> & { frontmatter?: { docId?: string; citekey?: string } };
+type Identity = Pick<VaultNote, 'citationLibraryId' | 'capturedPapers'> & {
+  id?: string; frontmatter?: { docId?: string; citekey?: string; tags?: string[] };
+};
 export interface NoteScope {
   libraryId?: string;
   note?: Identity;
@@ -12,6 +14,14 @@ export interface NoteScope {
 }
 
 export function inNoteLibrary(note: Identity | undefined, libraryId?: string): boolean {
+  if (note?.capturedPapers !== undefined) {
+    return Boolean(libraryId && note.citationLibraryId === libraryId && Array.isArray(note.capturedPapers)
+      && note.capturedPapers.length && note.capturedPapers.every((p) => p?.libraryId === libraryId && p.docId));
+  }
+  // Collections created before the stack recorded per-paper origins cannot
+  // be safely associated with whichever library the reader opens next.
+  if (note?.id?.startsWith('excerpts-') || (note?.frontmatter?.tags?.includes('clipboard') &&
+      note.frontmatter.tags.includes('excerpts'))) return false;
   return !note?.citationLibraryId || note.citationLibraryId === libraryId;
 }
 
@@ -39,6 +49,12 @@ export function notePaperIndex(docs: DocRecord[], libraryId?: string) {
     if (!inNoteLibrary(note, libraryId)) return;
     const fm = note?.frontmatter;
     const key = keyOf(target ?? fm?.citekey ?? '');
+    if (note?.capturedPapers) {
+      if (!key) return;
+      const papers = note.capturedPapers.filter((p) => p.libraryId === libraryId && p.docId &&
+        (keyOf(p.citekey ?? '') === key || p.docId.toLowerCase() === key));
+      return papers.length === 1 ? byId(papers[0].docId!) : undefined;
+    }
     // The note's primary reference is stable even across a rename or when
     // the old key is now attached to a different document in this library.
     if (fm?.docId && (target === undefined || key === keyOf(fm.citekey ?? '') || key === fm.docId.toLowerCase())) {
@@ -71,16 +87,21 @@ export function wikiTargets(body: string): string[] {
 export function linkedNotePapers(
   record: NoteRecord, index: ReturnType<typeof notePaperIndex>, libraryId?: string,
 ): Set<string> {
-  const note = { citationLibraryId: record.source_library_id,
+  const note = { id: record.id, citationLibraryId: record.source_library_id, capturedPapers: record.captured_papers,
     frontmatter: { docId: record.doc_id, citekey: record.source_citekey } };
   const out = new Set<string>();
   if (!inNoteLibrary(note, libraryId)) return out;
   const add = (doc?: DocRecord) => { if (doc) out.add(doc.id); };
   add(index.resolve(note));
+  if (note.capturedPapers) {
+    for (const paper of note.capturedPapers) if (paper.docId) add(index.byId(paper.docId));
+    return out;
+  }
   // A generated literature note already has an exact record. Titles and
   // copied abstracts are source material, not the author's cross-references.
   const body = record.source_kind === 'literature'
-    ? record.markdown_cache.split('## Personal Synthesis & Connections').slice(1).join('\n')
+    ? record.generated_prefix && record.markdown_cache.startsWith(record.generated_prefix)
+      ? record.markdown_cache.slice(record.generated_prefix.length) : ''
     : record.markdown_cache;
   for (const key of wikiTargets(body)) if (key.startsWith('@')) add(index.resolve(note, key));
   const prose = noteProse(body).replace(/!?\[\[[^\]\n]*\]\]|^\s*(?:>|#\s).*$/gm, '');

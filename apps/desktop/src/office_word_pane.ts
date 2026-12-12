@@ -10,6 +10,7 @@ import {
   type WordDocumentModelDto,
 } from './bridge';
 import { escapeHtml } from './html_util';
+import { literalMask, setWordText } from './writing_ranges';
 
 export interface WordPaneContext {
   libraryId: string;
@@ -38,7 +39,9 @@ const lastWordCursorState: WordCursorState = {
 
 export function insertTextIntoWordModelAtCursor(
   docModel: WordDocumentModelDto,
-  snippet: string
+  snippet: string,
+  generatedKeys?: string[],
+  docIds?: string[],
 ) {
   const idx = Math.max(0, Math.min(lastWordCursorState.blockIdx, docModel.blocks.length - 1));
   const target = docModel.blocks[idx];
@@ -84,12 +87,16 @@ export function insertTextIntoWordModelAtCursor(
     const padBefore = before.length > 0 && !/\s$/.test(before) ? ' ' : '';
     const padAfter = after.length > 0 && !/^[\s.,;:!?)\]]/.test(after) ? ' ' : '';
     const inserted = `${padBefore}${snippet}${padAfter}`;
-    target.text = `${before}${inserted}${after}`;
+    setWordText(target, before + inserted + after, [{ start: s, end: e, replacement: inserted }]);
+    if (generatedKeys?.length && target.kind !== 'quote') {
+      (target.formatted ??= []).push({ start: s + padBefore.length, text: snippet, keys: [...generatedKeys], docIds });
+    }
     const newCaret = before.length + inserted.length;
     lastWordCursorState.selectionStart = newCaret;
     lastWordCursorState.selectionEnd = newCaret;
   } else {
-    docModel.blocks.push({ kind: 'paragraph', text: snippet });
+    docModel.blocks.push({ kind: 'paragraph', text: snippet,
+      ...(generatedKeys?.length && { formatted: [{ start: 0, text: snippet, keys: [...generatedKeys], docIds }] }) });
     lastWordCursorState.blockIdx = docModel.blocks.length - 1;
     lastWordCursorState.tableRow = null;
     lastWordCursorState.tableCol = null;
@@ -141,7 +148,7 @@ export function mountWordEditorPane(host: HTMLElement, ctx: WordPaneContext) {
 
         <div class="word-paper-scroll">
           <div class="word-paper-page">
-            <input class="word-doc-title-input" data-wact="doc-title" value="${escapeHtml(model.title)}" placeholder="Document Title" />
+            <input aria-label="Document title" class="word-doc-title-input" data-wact="doc-title" value="${escapeHtml(model.title)}" placeholder="Document Title" />
             <div class="word-blocks-list">
               ${model.blocks
                 .map((b, idx) => renderWordBlock(b, idx, idx === activeBlockIdx, model.blocks.length))
@@ -207,7 +214,9 @@ export function mountWordEditorPane(host: HTMLElement, ctx: WordPaneContext) {
       const key = citePicker.value;
       if (!key) return;
       lastWordCursorState.blockIdx = activeBlockIdx;
-      insertTextIntoWordModelAtCursor(ctx.docModel, `[@${key}]`);
+      const matches = ctx.docs.filter((doc) => doc.citekey.toLowerCase() === key.toLowerCase());
+      if (matches.length !== 1) return ctx.onToast('Select a paper with a unique citekey.');
+      insertTextIntoWordModelAtCursor(ctx.docModel, `[@${key}]`, [key], [matches[0].id]);
       activeBlockIdx = lastWordCursorState.blockIdx;
       ctx.onChange(ctx.docModel);
       ctx.onToast(`Inserted citation [@${key}] at cursor in Word document`);
@@ -332,11 +341,11 @@ export function mountWordEditorPane(host: HTMLElement, ctx: WordPaneContext) {
       el.addEventListener('blur', syncCaret);
       el.addEventListener('keyup', syncCaret);
       el.addEventListener('select', syncCaret);
-      el.addEventListener('input', () => {
+      el.addEventListener('input', (event) => {
         syncCaret();
         const blk = ctx.docModel.blocks[idx];
         if (blk && blk.kind !== 'table') {
-          blk.text = el.value;
+          setWordText(blk, el.value, undefined, undefined, event);
           ctx.onChange(ctx.docModel);
         }
       });
@@ -454,11 +463,7 @@ function extractCitekeysFromWord(doc: WordDocumentModelDto): string[] {
     for (const m of matches) keys.add(m[1]);
   };
   for (const b of doc.blocks) {
-    if (b.kind === 'table') {
-      b.rows.forEach((r) => r.forEach(scan));
-    } else {
-      scan(b.text);
-    }
+    if (b.kind !== 'quote' && b.kind !== 'table') scan(literalMask(b.text, b.captured));
   }
   return Array.from(keys);
 }
@@ -474,7 +479,7 @@ function renderWordBlock(b: WordBlockDto, idx: number, isActive: boolean, totalB
     return `
       <div class="word-block-row${activeCls}">
         <span class="word-block-badge">H${b.level}</span>
-        <input class="word-block-input" data-wblock="${idx}" style="font-family:var(--font-serif);font-size:${size};font-weight:700;" value="${escapeHtml(b.text)}" />
+        <input aria-label="Heading level ${b.level}, block ${idx + 1}" class="word-block-input" data-wblock="${idx}" style="font-family:var(--font-serif);font-size:${size};font-weight:700;" value="${escapeHtml(b.text)}" />
         <div class="word-block-actions">
           ${moveBtns}
           <button aria-label="Remove block" class="word-mini-btn" data-wdel="${idx}" title="Remove block">×</button>
@@ -487,11 +492,11 @@ function renderWordBlock(b: WordBlockDto, idx: number, isActive: boolean, totalB
     return `
       <div class="word-block-row${activeCls}">
         <span class="word-block-badge">¶</span>
-        <textarea class="word-block-textarea" data-wblock="${idx}" rows="3" style="font-weight:${weight};font-style:${style};">${escapeHtml(b.text)}</textarea>
+        <textarea aria-label="Paragraph, block ${idx + 1}" class="word-block-textarea" data-wblock="${idx}" rows="3" style="font-weight:${weight};font-style:${style};">${escapeHtml(b.text)}</textarea>
         <div class="word-block-actions">
           ${moveBtns}
-          <button class="word-mini-btn${b.bold ? ' on' : ''}" data-wbold="${idx}" title="Bold"><strong>B</strong></button>
-          <button class="word-mini-btn${b.italic ? ' on' : ''}" data-witalic="${idx}" title="Italic"><em>I</em></button>
+          <button class="word-mini-btn${b.bold ? ' on' : ''}" data-wbold="${idx}" aria-label="Bold paragraph ${idx + 1}" title="Bold"><strong>B</strong></button>
+          <button class="word-mini-btn${b.italic ? ' on' : ''}" data-witalic="${idx}" aria-label="Italicize paragraph ${idx + 1}" title="Italic"><em>I</em></button>
           <button aria-label="Remove" class="word-mini-btn" data-wdel="${idx}" title="Remove">×</button>
         </div>
       </div>`;
@@ -500,7 +505,7 @@ function renderWordBlock(b: WordBlockDto, idx: number, isActive: boolean, totalB
     return `
       <div class="word-block-row${activeCls}">
         <span class="word-block-badge">•</span>
-        <input class="word-block-input" data-wblock="${idx}" value="${escapeHtml(b.text)}" />
+        <input aria-label="Bullet, block ${idx + 1}" class="word-block-input" data-wblock="${idx}" value="${escapeHtml(b.text)}" />
         <div class="word-block-actions">
           ${moveBtns}
           <button aria-label="Remove" class="word-mini-btn" data-wdel="${idx}" title="Remove">×</button>
@@ -511,7 +516,7 @@ function renderWordBlock(b: WordBlockDto, idx: number, isActive: boolean, totalB
     return `
       <div class="word-block-row quote${activeCls}">
         <span class="word-block-badge">“”</span>
-        <textarea class="is-797cd01 word-block-textarea" data-wblock="${idx}" rows="2">${escapeHtml(b.text)}</textarea>
+        <textarea aria-label="Quotation, block ${idx + 1}" class="is-797cd01 word-block-textarea" data-wblock="${idx}" rows="2">${escapeHtml(b.text)}</textarea>
         <div class="word-block-actions">
           ${moveBtns}
           <button aria-label="Remove" class="word-mini-btn" data-wdel="${idx}" title="Remove">×</button>
@@ -527,7 +532,7 @@ function renderWordBlock(b: WordBlockDto, idx: number, isActive: boolean, totalB
               (row, rIdx) => `<tr>${row
                 .map(
                   (cell, cIdx) =>
-                    `<td><input class="word-tbl-input" data-wtbl-block="${idx}" data-wtbl-row="${rIdx}" data-wtbl-col="${cIdx}" style="${rIdx === 0 ? 'font-weight:600;' : ''}" value="${escapeHtml(cell)}" /></td>`
+                    `<td><input aria-label="Table block ${idx + 1}, row ${rIdx + 1}, column ${cIdx + 1}" class="word-tbl-input" data-wtbl-block="${idx}" data-wtbl-row="${rIdx}" data-wtbl-col="${cIdx}" style="${rIdx === 0 ? 'font-weight:600;' : ''}" value="${escapeHtml(cell)}" /></td>`
                 )
                 .join('')}</tr>`
             )

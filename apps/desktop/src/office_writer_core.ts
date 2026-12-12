@@ -18,6 +18,7 @@ import { changeRange } from './writing_changes';
 import { countWords as countWordsShared, proseWithMathLabels } from './submission_desk_core';
 import { doiUrl } from './doi_url';
 import { WRITER_KEY, writingCitationGroups, writingCitations, writingInlineParts, writingLines } from './writing_citations';
+import { verifiedCaptures, type TextRange } from './writing_ranges';
 
 // ============================================================================
 // Academic Writer Pro: Templates, Phrasebank, Citations, Diagnostics & Exports
@@ -30,7 +31,7 @@ export interface WriterTemplateMeta {
   defaultCiteStyle: CitationStyleId;
   latexClass: string;
   summary: string;
-  starterSections: (c1: string, c2: string) => string;
+  headings: string[];
 }
 
 export const WRITER_TEMPLATES: readonly WriterTemplateMeta[] = [
@@ -41,8 +42,7 @@ export const WRITER_TEMPLATES: readonly WriterTemplateMeta[] = [
     defaultCiteStyle: 'amj',
     latexClass: '\\documentclass[12pt,letterpaper]{article}\n\\usepackage{setspace}\\doublespacing',
     summary: 'Double-spaced serif, strong theoretical tension, explicit H1–H3 hypotheses & managerial implications.',
-    starterSections: (_c1, _c2) =>
-      `# 1. Introduction\n\nWhy do firms with similar strategic resources diverge in innovation yield [@citekey]? Addressing this tension...\n\n# 2. Theory and Hypotheses\n\n**Hypothesis 1:** *Codified synthesis intensity positively moderates R&D productivity.*\n\n# 3. Methods & Empirical Sample\n\nFollowing longitudinal panel conventions [@citekey], we analyze...\n\n# 4. Results\n\n$$Y_{it} = \\alpha_i + \\lambda_t + \\beta D_{it} + \\varepsilon_{it}$$\n\n# 5. Discussion & Managerial Implications\n\nOur findings advance organizational learning theory in three ways.`,
+    headings: ['# 1. Introduction', '# 2. Theory and Hypotheses', '# 3. Methods and Sample', '# 4. Results', '# 5. Discussion and Managerial Implications'],
   },
   {
     id: 'apa7',
@@ -51,8 +51,7 @@ export const WRITER_TEMPLATES: readonly WriterTemplateMeta[] = [
     defaultCiteStyle: 'apa7',
     latexClass: '\\documentclass[man,floatsintext]{apa7}',
     summary: 'APA 7th IMRaD structure (Participants, Design, Materials, Procedure, Transparency & Openness).',
-    starterSections: (_c1, _c2) =>
-      `# Introduction\n\nCognitive load during complex evidence evaluation shapes judgment accuracy [@citekey].\n\n# Method\n\n## Participants and Power Justification\nA-priori power analysis ($d = 0.50, \\alpha = .05, 1-\\beta = .80$) indicated $N = 128$ [@citekey].\n\n## Measures and Procedure\nParticipants completed two counterbalanced synthesis tasks.\n\n# Results\n\nStructured tables reduced judgment error, $t(126) = 3.42, p < .001, d = 0.61$.\n\n# Discussion\n\n Constraints on generality and boundary conditions are discussed.`,
+    headings: ['# Introduction', '# Method', '## Participants and Power Justification', '## Measures and Procedure', '# Results', '# Discussion'],
   },
   {
     id: 'aer',
@@ -61,8 +60,7 @@ export const WRITER_TEMPLATES: readonly WriterTemplateMeta[] = [
     defaultCiteStyle: 'chicago',
     latexClass: '\\documentclass[AER]{AEA}',
     summary: 'Identification-first economics structure: Institutional Background, Econometric Model, Main Estimates, Mechanisms.',
-    starterSections: (_c1, _c2) =>
-      `# I. Introduction\n\nEstimating causal returns to organizational practices requires exogenous variation [@citekey].\n\n# II. Institutional Setting and Data\n\nWe merge administrative patent records with staggered R&D tax-documentation mandates.\n\n# III. Empirical Framework\n\n$$Y_{it} = \\alpha_i + \\lambda_t + \\sum_{k \\neq -1} \\delta_k \\mathbb{1}[t - E_i = k] + \\varepsilon_{it}$$\n\n# IV. Main Estimates and Event-Study Pre-Trends\n\nPre-treatment coefficients are jointly indistinguishable from zero ($F = 0.48, p = .79$).\n\n# V. Conclusion`,
+    headings: ['# I. Introduction', '# II. Institutional Setting and Data', '# III. Empirical Framework', '# IV. Main Estimates and Robustness Checks', '# V. Conclusion'],
   },
   {
     id: 'ieee',
@@ -71,8 +69,7 @@ export const WRITER_TEMPLATES: readonly WriterTemplateMeta[] = [
     defaultCiteStyle: 'ieee',
     latexClass: '\\documentclass[conference]{IEEEtran}',
     summary: 'Live two-column conference layout, Roman section headings, bracketed [1] numbered citations.',
-    starterSections: (_c1, _c2) =>
-      `# I. Introduction\n\nHigh-throughput literature synthesis pipelines require calibrated retrieval and verification [@citekey].\n\n# II. System Architecture & Formulation\n\nLet precision weight $w_i = (\\sigma_i^2 + \\hat{\\tau}^2)^{-1}$ [@citekey]:\n\n$$\\hat{\\theta} = \\frac{\\sum_{i=1}^{k} w_i y_i}{\\sum_{i=1}^{k} w_i}$$\n\n# III. Experimental Evaluation\n\nAcross 12 benchmark corpora, recall@50 improves by 18.4%.\n\n# IV. Conclusion`,
+    headings: ['# I. Introduction', '# II. System Architecture and Formulation', '# III. Experimental Evaluation', '# IV. Conclusion'],
   },
   {
     id: 'nature',
@@ -81,8 +78,7 @@ export const WRITER_TEMPLATES: readonly WriterTemplateMeta[] = [
     defaultCiteStyle: 'nature',
     latexClass: '\\documentclass[10pt]{article} % Nature Brief',
     summary: 'High-impact concise report: bold summary lead, streamlined main findings, superscript references, Methods last.',
-    starterSections: (_c1, _c2) =>
-      `# Main Report\n\n**Scientific output expands exponentially, yet quantitative synthesis remains largely manual [@citekey]. Here we show across 420 laboratories that precision-weighted synthesis protocols elevate citation-weighted discovery yield by 34%.**\n\nAcross eight replication cohorts, pooled transfer effects remain robust [@citekey].\n\n$$g = J(df) \\cdot \\frac{\\bar{X}_1 - \\bar{X}_2}{s_p}$$\n\n# Methods\n\nLongitudinal fixed-effects and DerSimonian–Laird estimators were pre-registered prior to data lock.`,
+    headings: ['# Main Report', '# Methods'],
   },
   {
     id: 'misq',
@@ -91,8 +87,7 @@ export const WRITER_TEMPLATES: readonly WriterTemplateMeta[] = [
     defaultCiteStyle: 'apa7',
     latexClass: '\\documentclass[12pt]{article} % MISQ Submission',
     summary: 'Sociotechnical IT artifact theorizing, research model, empirical validation & IS design principles.',
-    starterSections: (_c1, _c2) =>
-      `# 1. Introduction\n\nHow do epistemic IT artifacts reshape collective sensemaking in R&D organizations [@citekey]?\n\n# 2. Sociotechnical Theoretical Model\n\nWe conceptualize verification-aware synthesis systems as boundary objects [@citekey].\n\n# 3. Mixed-Methods Research Design\n\nStudy 1 analyzes panel telemetry; Study 2 conducts axial coding across five field sites.\n\n# 4. Implications for IS Theory and Design`,
+    headings: ['# 1. Introduction', '# 2. Theoretical Model', '# 3. Research Design', '# 4. Implications for Theory and Design'],
   },
   {
     id: 'phd_chapter',
@@ -101,8 +96,7 @@ export const WRITER_TEMPLATES: readonly WriterTemplateMeta[] = [
     defaultCiteStyle: 'harvard',
     latexClass: '\\documentclass[12pt,oneside]{book}',
     summary: 'Comprehensive doctoral chapter with Chapter Overview, Exhaustive Literature Matrix, Analytical Model & Chapter Bridge.',
-    starterSections: (_c1, _c2) =>
-      `# Chapter 2: Quantitative Synthesis and Organizational Absorptive Capacity\n\n> *"Cumulative science depends not merely on generating observations, but on disciplined synthesis."*\n\n## 2.1 Chapter Overview\nThis chapter develops the formal bridge between meta-analytic estimation [@citekey] and R&D resource allocation [@citekey].\n\n## 2.2 Critical Synthesis of Prior Streams\nWe synthesize 42 empirical studies spanning 1995–2026.\n\n## 2.3 Formal Analytical Model\n$$Y_{it} = \\alpha_i + \\lambda_t + \\beta D_{it} + \\varepsilon_{it}$$\n\n## 2.4 Summary and Bridge to Chapter 3`,
+    headings: ['# Chapter Title', '## Chapter Overview', '## Synthesis of Prior Work', '## Analytical Model', '## Summary and Transition'],
   },
 ];
 
@@ -312,18 +306,18 @@ function bibliographyEntryForKey(cleanKey: string, match: CitationKeyMatch<DocRe
   };
 }
 
-export function extractCitedKeysInOrder(text: string): string[] {
-  return [...new Set(writingCitations(text).filter((cite) => cite.supported).map((cite) => cite.key))];
+export function extractCitedKeysInOrder(text: string, captured?: TextRange[]): string[] {
+  return [...new Set(writingCitations(text, captured).filter((cite) => cite.supported).map((cite) => cite.key))];
 }
 
 /** Source spellings share a reference number when they identify the same paper. */
-export function writerReferenceOrder(text: string, docs: DocRecord[], abstract = ''): { entries: ResolvedBibEntry[]; order: Map<string, number> } {
+export function writerReferenceOrder(text: string, docs: DocRecord[], abstract = '', captured?: TextRange[]): { entries: ResolvedBibEntry[]; order: Map<string, number> } {
   const lookup = buildCitationKeyLookup(docs, true);
   const byDoc = new Map<string, number>();
   const order = new Map<string, number>();
   const entries: ResolvedBibEntry[] = [];
   // Parse fields separately. An unfinished fence in an abstract cannot swallow the body.
-  for (const key of new Set([...extractCitedKeysInOrder(abstract), ...extractCitedKeysInOrder(text)])) {
+  for (const key of new Set([...extractCitedKeysInOrder(abstract), ...extractCitedKeysInOrder(text, captured)])) {
     const match = lookup(key);
     const docId = match.doc?.id;
     const existingNumber = docId === undefined ? undefined : byDoc.get(docId);
@@ -436,9 +430,11 @@ export function renderRichScholarlyMarkdown(
   style: CitationStyleId,
   docs: DocRecord[],
   trackedChanges: TrackedChangeItem[],
-  abstractText = ''
+  abstractText = '',
+  captured?: TextRange[],
 ): { abstractHtml: SafeHtml; bodyHtml: string; referencesHtml: string; orderedEntries: ResolvedBibEntry[] } {
-  const { entries: orderedEntries, order: orderMap } = writerReferenceOrder(md, docs, abstractText);
+  const protectedText = verifiedCaptures(md, captured);
+  const { entries: orderedEntries, order: orderMap } = writerReferenceOrder(md, docs, abstractText, protectedText);
   const numbered = orderedEntries.slice();
   if (style === 'apa7' || style === 'amj' || style === 'chicago' || style === 'harvard') {
     orderedEntries.sort((a, b) => a.authors.localeCompare(b.authors));
@@ -471,7 +467,7 @@ export function renderRichScholarlyMarkdown(
       output.push(text.slice(from));
       return safeHtml`${output}`;
     }
-    const pieces = writingInlineParts(rawLine, offset).map((part) => {
+    const pieces = writingInlineParts(rawLine, offset, offset === undefined ? undefined : protectedText).map((part) => {
       let value: SafeHtml;
       if (part.citations?.every((cite) => cite.supported)) {
         const keys = part.citations.map((cite) => cite.key);
@@ -633,7 +629,7 @@ export function renderSentenceSparklineSvg(counts: number[]): string {
 
 // --- Multi-Format Exporters (.fodt, .doc/.html, .tex, .typ, .md & R&R Letter) ---
 export function buildWriterFodtXml(w: WriterState, docs: DocRecord[]): string {
-  const rendered = renderRichScholarlyMarkdown(w.bodyMarkdown, w.citationStyle, docs, w.trackedChanges, w.abstractText);
+  const rendered = renderRichScholarlyMarkdown(w.bodyMarkdown, w.citationStyle, docs, w.trackedChanges, w.abstractText, w.captured);
   const paraBlocks = w.bodyMarkdown
     .split('\n')
     .filter((l) => l.trim().length > 0)
@@ -694,7 +690,7 @@ export function buildWriterFodtXml(w: WriterState, docs: DocRecord[]): string {
 
 export function buildWriterLatex(w: WriterState, docs: DocRecord[]): string {
   const tpl = WRITER_TEMPLATES.find((t) => t.id === w.templateId) ?? WRITER_TEMPLATES[0];
-  const keys = [...new Set([...extractCitedKeysInOrder(w.abstractText), ...extractCitedKeysInOrder(w.bodyMarkdown)])];
+  const keys = [...new Set([...extractCitedKeysInOrder(w.abstractText), ...extractCitedKeysInOrder(w.bodyMarkdown, w.captured)])];
   const lookup = buildCitationKeyLookup(docs, true);
   const byKey = new Map(keys.map((key) => {
     const entry = bibliographyEntryForKey(key, lookup(key));
@@ -705,10 +701,10 @@ export function buildWriterLatex(w: WriterState, docs: DocRecord[]): string {
   const entries = [...new Map([...byKey.values()].map((entry) => [entry.citekey, entry])).values()];
   // Replace only source citation clusters. Names inside code, addresses and escaped
   // mentions must remain ordinary text when the author exports to LaTeX.
-  function markCitations(text: string): string {
+  function markCitations(text: string, captured?: TextRange[]): string {
     let marked = '';
     let cursor = 0;
-    for (const group of writingCitationGroups(text)) {
+    for (const group of writingCitationGroups(text, captured)) {
       if (!group.citations?.every((cite) => cite.supported)) continue;
       const names = [...new Set(group.citations.map((cite) => byKey.get(cite.key)!.citekey))];
       marked += text.slice(cursor, group.start) + `\\cite{${names.join(',')}}`;
@@ -716,7 +712,7 @@ export function buildWriterLatex(w: WriterState, docs: DocRecord[]): string {
     }
     return marked + text.slice(cursor);
   }
-  const texBody = markCitations(w.bodyMarkdown)
+  const texBody = markCitations(w.bodyMarkdown, w.captured)
     .replace(/^# (.+)$/gm, '\\section{$1}')
     .replace(/^## (.+)$/gm, '\\subsection{$1}')
     .replace(/^### (.+)$/gm, '\\subsubsection{$1}')
@@ -749,7 +745,7 @@ ${bibItems}
 }
 
 export function buildWriterTypst(w: WriterState, docs: DocRecord[]): string {
-  const { entries } = writerReferenceOrder(w.bodyMarkdown, docs, w.abstractText);
+  const { entries } = writerReferenceOrder(w.bodyMarkdown, docs, w.abstractText, w.captured);
   const typBody = w.bodyMarkdown
     .replace(/^# (.+)$/gm, '= $1')
     .replace(/^## (.+)$/gm, '== $1')

@@ -2,7 +2,7 @@ import { noteSourceUrl } from './reader_clip_events';
 import { isChapterSource } from './source_metadata';
 import type { DocRecord } from './bridge';
 import type { DocExtraUserMeta } from './qiqqa_doc_extra';
-import { html, type SafeHtml } from './html_util';
+import { html, setHtml, type SafeHtml } from './html_util';
 import { icon } from './icons';
 import { isSampleDoc } from './sample_library';
 import type { AtlasFilter } from './research_atlas_core';
@@ -12,7 +12,11 @@ import type { Evidence, Idea, ProjectPatch, ResearchLayout, ResearchProject, Res
 export type ResearchTool = 'library' | 'matrix' | 'discourse' | 'discovery' | 'journals' | 'review' | 'copilot'
   | 'commands' | 'quick' | 'brainstorm' | 'notes' | 'anki' | 'writer' | 'themes' | 'submission' | 'clips';
 
+/** A one-shot destination within a section. Ordinary navigation retains the last view. */
+export type StudioStart = 'unchecked' | 'unassigned' | 'export' | 'decision' | 'missing';
+
 export interface ResearchStudioOptions {
+  initialGuide?: boolean;
   libraryId: string;
   isCurrent: (sourceIds?: string[]) => boolean;
   checkSources: (sourceIds: string[]) => Promise<boolean>;
@@ -46,7 +50,7 @@ export interface Studio {
   paperDocs: DocRecord[];
   save: (patch: ProjectPatch, sourceIds?: string[]) => Promise<boolean>;
   refresh: (focusSelector?: string) => Studio;
-  navigate: (section: ResearchSection, docId?: string) => void;
+  navigate: (section: ResearchSection, docId?: string, start?: StudioStart) => void;
   atlas: (filter: AtlasFilter) => void;
   capture: (source?: Source, existing?: Evidence, claim?: string) => void;
   idea: (input?: { prompt?: string; paperIds?: string[]; text?: string }, existing?: Idea) => void;
@@ -106,4 +110,20 @@ export function sourceLink(doc: DocRecord, page?: number, libraryId?: string): s
 export function clipText(value: string, length = 100): string {
   const clean = value.replace(/\s+/g, ' ').trim();
   return clean.length <= length ? clean : `${clean.slice(0, length - 1).trimEnd()}…`;
+}
+
+/** Apply the active Studio palette to both sides of the shared dialog chrome. */
+export function themeStudioModal(body: HTMLElement, layout: ResearchLayout) {
+  const bar = body.parentElement?.querySelector<HTMLElement>('.qiqqa-modal-titlebar');
+  for (const el of [body, bar]) {
+    if (!el) continue;
+    el.classList.add('rs-scope');
+    el.dataset.accent = layout.accent;
+    el.dataset.typeSize = layout.typeSize;
+  }
+  const close = bar?.querySelector<HTMLButtonElement>('[data-close-modal]');
+  if (close && !close.classList.contains('rs-close')) {
+    close.className = 'rs-button is-quiet rs-close';
+    setHtml(close, icon('close', 18));
+  }
 }

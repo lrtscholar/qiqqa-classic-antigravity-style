@@ -14,7 +14,7 @@ export interface UnsavedWriting {
 
 type Fields = Record<string, unknown>;
 const officeTools = ['calc', 'slides', 'prismaStats'];
-const manuscript = ['bodyMarkdown', 'trackedChanges', 'marginComments', 'baselineSnapshot'];
+const manuscript = ['bodyMarkdown', 'trackedChanges', 'marginComments', 'baselineSnapshot', 'captured', 'baselineCaptured'];
 const labels: Record<string, string> = {
   calc: 'Calc', slides: 'Slides', prismaStats: 'PRISMA', title: 'Title', blocks: 'Text and tables',
   bodyMarkdown: 'Manuscript', trackedChanges: 'Tracked changes', marginComments: 'Margin comments',
@@ -74,7 +74,7 @@ export function writingProposal(item: UnsavedWriting, raw: string) {
     const target = top ? current : now;
     const value = (top ? local : mine)[key];
     if (!changed(target[key], value)) continue;
-    if (value === undefined && key !== 'docxCslStyle') continue;
+    if (value === undefined && !['docxCslStyle', 'captured', 'baselineCaptured'].includes(key)) continue;
     changes.push({ name: labels[key] ?? key, saved: display(target[key]), proposed: display(value) });
     target[key] = value;
   }

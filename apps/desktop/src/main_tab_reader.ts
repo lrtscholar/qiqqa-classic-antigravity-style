@@ -173,7 +173,7 @@ export function renderQiqqaReaderTab(container: HTMLElement, tab: DockTab) {
         if (!created) return setToast('Could not save the literature note. Try again from the Reader.');
         recordResearchActivityPulse(2);
         shell.openKnowledgeSuiteNow('obsidian', 'top-right');
-        setToast(`Synced "${created.title}" into Obsidian Vault (${hls.length} highlights).`);
+        setToast(created.needsReview ? 'Your note was preserved. Review the proposed source update in Notes.' : `Synced "${created.title}" into Obsidian Vault (${hls.length} highlights).`);
       });
     },
     onGenerateAnkiFromHighlights: (d) => {

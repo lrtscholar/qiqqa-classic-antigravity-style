@@ -353,8 +353,8 @@
   .rs-root[data-navigation=sidebar][data-compact=true] .rs-nav button { padding-block: 7px; }
 }
 @container studio (max-width: 910px) {
-  .rs-toolbar :is([data-customize], [data-expand-studio]) span { display: none; }
-  .rs-toolbar .rs-actions :is([data-customize], [data-expand-studio]) { padding-inline: 8px; }
+  .rs-toolbar :is([data-guide], [data-customize], [data-expand-studio]) span { display: none; }
+  .rs-toolbar .rs-actions :is([data-guide], [data-customize], [data-expand-studio]) { padding-inline: 8px; }
 }
 @container studio (max-width: 760px) {
   .rs-toolbar { padding-block: 9px 4px; gap: 6px 12px; }

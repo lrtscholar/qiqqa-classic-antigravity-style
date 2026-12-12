@@ -179,6 +179,12 @@ export interface LibraryRecord {
   created_at_ms: number;
 }
 
+export interface CapturedPaper {
+  libraryId?: string;
+  docId: string | null;
+  citekey: string;
+}
+
 export interface NoteRecord {
   id: string;
   title: string;
@@ -190,6 +196,8 @@ export interface NoteRecord {
   source_library_id?: string;
   source_citekey?: string;
   source_kind?: 'draft' | 'snapshot' | 'literature';
+  captured_papers?: CapturedPaper[];
+  generated_prefix?: string;
 }
 
 export interface CanvasBoardRecord {
@@ -328,12 +336,12 @@ export interface SpreadsheetWorkbookDto {
   sheets: SpreadsheetSheetDto[];
 }
 
-export type WordBlockDto =
+export type WordBlockDto = import('./writing_ranges').WritingOrigins & (
   | { kind: 'heading'; level: number; text: string }
   | { kind: 'paragraph'; text: string; bold?: boolean; italic?: boolean }
   | { kind: 'bullet'; text: string }
   | { kind: 'quote'; text: string }
-  | { kind: 'table'; rows: string[][] };
+  | { kind: 'table'; rows: string[][] });
 
 export interface WordDocumentModelDto {
   title: string;

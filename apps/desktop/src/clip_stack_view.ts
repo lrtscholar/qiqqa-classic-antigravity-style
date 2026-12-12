@@ -10,6 +10,7 @@ import {
   allTags,
   clearUnpinned,
   clipPaperKey,
+  clipCaptures,
   collectionClips,
   filterClips,
   formatClips,
@@ -414,7 +415,9 @@ function wire(
   });
   $('cs-to-cursor')?.addEventListener('click', () => {
     const where = ctx.cursorLabel();
-    if (ctx.insertAtCursor(formatted)) ctx.onToast(`Inserted ${plural} at the caret in ${where ?? 'the text field'}.`);
+    const result = ctx.insertAtCursor(formatted, clipCaptures(toPaste, s.format, formatted, s.separator), toPaste);
+    if (result === 'blocked') return;
+    if (result) ctx.onToast(`Inserted ${plural} at the caret in ${where ?? 'the text field'}.`);
     else ctx.onToast('Could not insert: the text field is gone. Click into it again, then retry.');
   });
   for (const btn of root.querySelectorAll<HTMLButtonElement>('[data-target]')) {

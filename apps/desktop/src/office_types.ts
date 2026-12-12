@@ -1,5 +1,5 @@
 // Data types for the Academic Office & Stats Lab (stored under folio_office_stats_lab_v1).
-import type { DocRecord } from './bridge';
+import type { DocRecord, WordBlockDto } from './bridge';
 
 export type OfficeStatsSubSuite = 'writer' | 'calc' | 'slides' | 'prisma_stats';
 
@@ -9,7 +9,7 @@ export interface AcademicOfficeStatsCtx {
   isCurrent: () => boolean;
   docs: DocRecord[];
   onOpenDoc: (docId: string, page?: number) => void;
-  onExportToMainWord?: (blocks: { heading?: string; body: string }[]) => void;
+  onExportToMainWord?: (blocks: WordBlockDto[]) => void;
   onToast: (msg: string) => void;
   /** The Synthesis Matrix as saved (meta-analysis imports effect sizes typed into it). */
   /** Effect-size fields from Review → Extraction, one entry per included study (same shape as matrix papers). */
@@ -83,6 +83,8 @@ export interface TrackedChangeItem {
   offset?: number;
   /** Another edit crossed this range. Review it instead of guessing a new location. */
   unplaced?: boolean;
+  /** A deliberate headings-only insert is independent of the comparison snapshot. */
+  sectionHeadings?: boolean;
 }
 
 export interface MarginCommentReply {
@@ -128,6 +130,8 @@ export interface WriterState {
   keywords: string;
   targetWords: number;
   bodyMarkdown: string;
+  captured?: import('./writing_ranges').TextRange[];
+  baselineCaptured?: import('./writing_ranges').TextRange[];
   baselineSnapshot: string;
   trackChangesEnabled: boolean;
   currentAuthor: string;
