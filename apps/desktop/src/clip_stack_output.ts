@@ -1,6 +1,6 @@
 // Keep full copies in this window only. Peers reconstruct the current
 // output from saved clips and a device receipt, without clipboard reads.
-import { formatClips, PASTE_FORMATS, queueCurrent, type Clip, type ClipStackState } from './clip_stack_core';
+import { formatClips, PASTE_FORMATS, queueCurrent, type Clip, type ClipStackState, type PasteFormatId } from './clip_stack_core';
 import { devicePaste } from './clip_stack_receipt';
 import { stableHash } from './import_merge_core';
 import { newId } from './new_id';
@@ -17,6 +17,41 @@ export function stackOutput(clips: Clip[], state: ClipStackState, queued = false
 export type StackOutput = ReturnType<typeof stackOutput>;
 
 const lines = (s: string) => s.replace(/\r\n?/g, '\n');
+
+/** A text selection is a manual copy, even inside the queued preview. Only
+ * an exact, complete rendering can carry the original source positions. */
+export function selectedOutput(text: string, preview?: StackOutput): StackOutput {
+  if (preview && lines(preview.text) === lines(text)) return { ...preview, text, queue: null };
+  return { text, clips: [], format: 'plain', separator: '', queue: null };
+}
+
+const reference = /@\S|\[\[|folio:\/\/doc\//iu;
+
+/** An ordinary Markdown editor cannot remember which characters were
+ * quoted. Only verified, formatter-generated tags are safe to pass through
+ * as links. Never find a tag by searching a quote for matching text. */
+export function canPasteInNote(
+  text: string, clips: Clip[], format: PasteFormatId, owns: (clip: Clip) => boolean,
+  left = '', right = '',
+): boolean {
+  // A partial selection can complete an existing @key or wiki link at the caret.
+  const joins = (a: string, b: string) => (a.endsWith('[') && b.startsWith('[')) ||
+    (/^[\p{L}\p{N}_:.-]/u.test(b) && /@[\p{L}\p{N}_:.-]*$/u.test(a));
+  if (joins(left, text) || joins(text, right)) return false;
+  if (!reference.test(text)) return true;
+  if (!clips.length || !clips.every((c) => owns(c) && (!c.citekey || /^[A-Za-z0-9_:.-]*[A-Za-z0-9_]$/.test(c.citekey)))) return false;
+  if (lines(formatClips(clips, format)) !== lines(text)) return false;
+  // Re-render without the verified keys. This removes only generated tags
+  // and fallback author labels. Grouping still uses the verified document
+  // IDs. Identical tokens inside the passage, notes or title remain visible.
+  const table = format === 'tsv' || format === 'mdtable';
+  const literal = formatClips(clips.map((clip) => ({
+    ...clip, citekey: '',
+    // Avoid introducing a previously hidden title as the table label.
+    title: table && clip.citekey ? '' : clip.title,
+  })), format);
+  return !reference.test(literal);
+}
 
 function sourceDigest(state: ClipStackState, revision: string, format: string) {
   const clip = queueCurrent(state);
@@ -162,7 +197,7 @@ export class StackOutputs {
     if (!state || !normalized) return local;
     const peer = peerPaste(normalized, state);
     const device = devicePaste(normalized, state);
-    const unknown = () => unverified(normalized, peer?.clips[0] ?? local?.clips[0] ?? state.clips[0], state);
+    const unknown = () => unverified(normalized, peer?.clips[0] ?? local?.clips[0], state);
     if (device === 'unverified') return unknown();
     // A pending UI edit can still show a different queue. It can restrict
     // attribution but only the committed queue may authorize a link or step.

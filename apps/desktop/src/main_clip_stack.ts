@@ -30,13 +30,14 @@ import {
   type ClipContentType,
   type ClipInput,
   type FolioClipDetail,
+  type PasteFormatId,
 } from './clip_stack_core';
 import type { ClipStackCtx, ClipTarget } from './clip_stack_list';
 import { openClipPicker } from './clip_stack_picker';
 import { nativeSaveWarning } from './native_close';
 import { advanceQueueCopy, captureClip, committedClipStack, confirmQueueCopy, getClipStack, clipClosePending, publishClipView, subscribeClipStack, unsavedClips } from './clip_stack_store';
-import { copyQueueHead, queueAction, renderClipStackPane } from './clip_stack_view';
-import { matchesQueueWrite, reservedQueueCopy, stackOutput, StackOutputs, type StackOutput } from './clip_stack_output';
+import { copyQueueHead, queueAction, renderClipStackPane, stackTextSelection } from './clip_stack_view';
+import { canPasteInNote, matchesQueueWrite, reservedQueueCopy, selectedOutput, stackOutput, StackOutputs, type StackOutput } from './clip_stack_output';
 import { deviceQueueMatches, protectOlderQueue, reserveOutput, withOutputWriter } from './clip_stack_receipt';
 import { copyText, onTextCopied, type CopyOrigin } from './copy_text';
 import { readerCopies } from './reader_clip_events';
@@ -94,18 +95,14 @@ function rememberField(el: HTMLElement) {
 }
 
 function insertIntoField(text: string, captured: TextRange[] = [], clips: Clip[] = [],
-  transfer?: { target: HTMLElement; inputType: 'insertFromPaste' | 'insertFromDrop' }): boolean | 'blocked' {
+  transfer?: { target: HTMLElement; format: PasteFormatId; inputType: 'insertFromPaste' | 'insertFromDrop' }): boolean | 'blocked' {
   const el = transfer?.target ?? lastField?.el;
   if (!el?.isConnected || !text) return false;
   if (el.matches('#aos-w-body-ta, #aos-w-abs, .rs-writing-editor, [data-wblock]') && !checkWritingSources(clips)) return 'blocked';
   if (el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement) {
     // Split notes and memo fields lack the vault editor's captured ranges.
     const memo = el.matches('#not-peek-md, #not-peek-title');
-    if ((memo || el.matches('[data-nbody], [data-ntitle], #obs-note-title')) &&
-        /@[\p{L}\p{N}_:.-]|\[\[|folio:\/\/doc\//iu.test(text) && (!clips.length || !clipSources(clips).owned.every(Boolean))) {
-      setToast(`Cannot verify this source. Use Clipboard Stack → ${memo ? 'Notion row' : 'Obsidian note'} to keep the passage without linking it to a local paper.`);
-      return 'blocked';
-    }
+    const note = el.matches('#obs-note-title, [data-nbody], [data-ntitle]');
     if (transfer) {
       if (el instanceof HTMLInputElement && /[\r\n]/.test(text)) {
         setToast('This field accepts one line. Choose a multiline editor to keep all lines.');
@@ -128,6 +125,13 @@ function insertIntoField(text: string, captured: TextRange[] = [], clips: Clip[]
     }
     const start = el.selectionStart ?? el.value.length;
     const end = el.selectionEnd ?? start;
+    if (memo || note) {
+      const owned = clipSources(clips).owned.every(Boolean);
+      if (!canPasteInNote(text, clips, transfer?.format ?? getClipStack().format, () => owned, before.slice(0, start), before.slice(end))) {
+        setToast(`Cannot verify every reference. Use Clipboard Stack → ${memo ? 'Notion row' : 'Obsidian note'} to keep the passage with its original sources.`);
+        return 'blocked';
+      }
+    }
     if (el.maxLength >= 0 && before.length - (end - start) + text.length > el.maxLength) {
       setToast('The full passage does not fit in this field. Choose a longer text field.');
       return 'blocked';
@@ -264,23 +268,44 @@ function collectionOutput() {
   return stackOutput(collectionClips(s), s);
 }
 
-function copyCollection(event: ClipboardEvent) {
-  const output = collectionOutput();
-  const reservation = protectOlderQueue(committedClipStack()) && reserveOutput(output, true);
+function copyStackEvent(event: ClipboardEvent, selection?: StackOutput) {
+  // Do not fall back to an unguarded copy of a Stack preview if storage
+  // refuses the check. A collection failure can still copy the original text.
+  if (selection) event.preventDefault();
+  if (!event.clipboardData || !event.cancelable) {
+    setToast('Cannot copy this selection here. Use Copy in Clipboard Stack.');
+    return;
+  }
+  const output = selection ?? collectionOutput();
+  const before = committedClipStack();
+  const reservation = protectOlderQueue(before) && reserveOutput(output, true);
   if (!reservation) {
-    setToast('Could not check the collection sources. Only the ordinary copy is available. Review Clipboard Stack and retry.');
+    setToast(selection ? 'Could not save the clipboard source check. Check storage and retry.'
+      : 'Could not check the collection sources. Only the ordinary copy is available. Review Clipboard Stack and retry.');
     return;
   }
   try {
-    event.clipboardData!.setData('text/plain', output.text);
+    event.clipboardData.setData('text/plain', output.text);
   } catch {
     reservation.reject();
-    setToast('Could not copy the collection. Review Clipboard Stack and retry.');
+    setToast('Could not copy this text. Review Clipboard Stack and retry.');
     return;
   }
   event.preventDefault();
+  if (selection) {
+    // Only inspect the payload we just supplied to this event. If its
+    // acceptance is uncertain, retain both the old and the new guards.
+    let supplied: string | undefined;
+    try { supplied = event.clipboardData.getData('text/plain'); } catch { supplied = undefined; }
+    if (supplied !== output.text) {
+      replaceQueuedCopy();
+      setToast('Could not verify this selection. Use Copy in Clipboard Stack and retry.');
+      return;
+    }
+  }
   outputs.begin(output)();
-  if (!reservation.confirm()) setToast('Could not confirm the collection sources. Review Clipboard Stack and retry.');
+  if (!reservation.confirm()) setToast('Could not confirm the copied sources. Review Clipboard Stack and retry.');
+  if (selection && before.queue?.receipt) void confirmQueueCopy(output, before.queue.receipt);
 }
 
 // A queued copy is saved on this device before its shared stack write.
@@ -323,17 +348,24 @@ function replaceQueuedCopy() {
 }
 
 function onCopyEvent(e: ClipboardEvent): void {
-  replaceQueuedCopy();
   const reader = readerCopies.get(e);
+  const field = selectingTextField(document.activeElement);
+  // Capture the visible selection before invalidating the queue can rerender
+  // this pane. Manual copies never enter capture or Collection Mode again.
+  if (reader === undefined && !e.defaultPrevented) {
+    const selected = !field ? stackTextSelection(window.getSelection())
+      : field.closest('.cs-edit') ? selectedOutput(field.value.slice(field.selectionStart!, field.selectionEnd!)) : undefined;
+    if (selected?.text) return copyStackEvent(e, selected);
+  }
+  replaceQueuedCopy();
   if (reader !== undefined) {
     readerCopies.delete(e);
     if (reader && automaticClipMode() === 'collection' && e.clipboardData) {
-      copyCollection(e);
+      copyStackEvent(e);
     }
     return;
   }
   const target = e.target instanceof Element ? e.target : null;
-  const field = selectingTextField(document.activeElement);
   const anchor = window.getSelection()?.anchorNode ?? null;
   const anchorEl = anchor instanceof Element ? anchor : anchor?.parentElement ?? null;
   // Copies made inside the Clipboard Stack itself are not recorded again.
@@ -347,7 +379,7 @@ function onCopyEvent(e: ClipboardEvent): void {
   const got = record({ ...contextAt(sel.node ?? target), text }, 'copy');
   // A refused copy keeps its normal clipboard text rather than being replaced by the collection.
   if (got === 'queued' && mode === 'collection' && e.clipboardData) {
-    copyCollection(e);
+    copyStackEvent(e);
   }
 }
 
@@ -499,7 +531,7 @@ function onPasteEvent(e: ClipboardEvent): void {
     e.preventDefault();
     const { clips, format, text, separator } = output;
     const captured = clipCaptures(clips, format, text, separator);
-    if (insertIntoField(text, captured, clips, { target, inputType: 'insertFromPaste' }) !== true) return;
+    if (insertIntoField(text, captured, clips, { target, format, inputType: 'insertFromPaste' }) !== true) return;
     if (!outputs.mayAdvance(output, committedClipStack())) return;
     queueAction(clipCtx(), async () => {
       if (!outputs.isCurrent(output)) return;
@@ -531,7 +563,7 @@ function onClipDrag(e: DragEvent): void {
     return;
   }
   const { format, separator } = getClipStack();
-  insertIntoField(text, clipCaptures(clips, format, text, separator), clips, { target, inputType: 'insertFromDrop' });
+  insertIntoField(text, clipCaptures(clips, format, text, separator), clips, { target, format, inputType: 'insertFromDrop' });
 }
 
 // ---------------------------------------------------------------------------------------------

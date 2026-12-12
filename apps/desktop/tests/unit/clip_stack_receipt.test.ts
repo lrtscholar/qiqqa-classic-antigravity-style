@@ -4,7 +4,7 @@ import {
   addClip, createClipStackState, formatClips, MAX_CLIPS, PASTE_FORMATS, queueCurrent, removeClips, startQueue, stepQueue,
   updateClip, type ClipStackState,
 } from '../../src/clip_stack_core';
-import { prepareQueue, reservedQueueCopy, StackOutputs, stackOutput } from '../../src/clip_stack_output';
+import { prepareQueue, reservedQueueCopy, selectedOutput, StackOutputs, stackOutput } from '../../src/clip_stack_output';
 import {
   devicePaste, deviceQueueMatches, OUTPUT_PREFIX, protectOlderQueue, reserveOutput,
 } from '../../src/clip_stack_receipt';
@@ -98,6 +98,47 @@ test('a manual selection keeps its ordered owners across windows without saving 
   unlinked(output.text, removeClips(saved, ['foreign']));
   unlinked(output.text, removeClips(saved, ['foreign', 'local']));
   unlinked(output.text, updateClip(saved, 'foreign', { sourceLibraryId: 'default' }));
+});
+
+test('selecting the current preview verbatim never republishes a queue step, even before invalidation saves', async () => {
+  const { initial, receipts } = library();
+  const { output, saved } = await first(initial);
+  const manual = selectedOutput(output.text.replace(/\n/g, '\r\n'), output);
+  assert.equal(manual.queue, null);
+  assert.deepEqual(manual.clips, output.clips);
+  assert.equal(reserveOutput(manual, true)!.confirm(), true);
+  assert.equal(await advanceQueueCopy(output), undefined);
+  assert.equal(deviceQueueMatches(saved), false);
+  const peer = new StackOutputs();
+  const match = peer.match(manual.text, reloadClipStack())!;
+  assert.equal(match.clips[0].sourceLibraryId, 'peer-B');
+  assert.equal(match.queue, null);
+  assert.equal(peer.mayAdvance(match, saved), false);
+  assert.equal(receipts().length, 1);
+  assert.equal(await confirmQueueCopy(manual, saved.queue!.receipt), true);
+  assert.equal(reloadClipStack().queue!.receipt!.confirmed, false);
+});
+
+test('a partial tag uses only a vetoing fingerprint through peer restart, deletion and quota failure', () => {
+  const { initial, receipts, fault } = library();
+  const preview = stackOutput([initial.clips[0]], initial);
+  const part = selectedOutput('[[@ye2022stochastic]]', preview);
+  assert.equal(reserveOutput(part), undefined);
+  assert.equal(reserveOutput(part, true)!.confirm(), true);
+  assert.equal(receipts().length, 1);
+  const snapshot = receipts();
+  assert.doesNotMatch(JSON.stringify(snapshot), /ye2022stochastic|peer-B|doc-fsrs|Evidence|Private/);
+  assert.deepEqual(JSON.parse(snapshot[0][1]).sources, []);
+  const reopened = reloadClipStack();
+  unlinked(part.text, reopened);
+  unlinked(part.text, removeClips(reopened, ['foreign', 'local']));
+  assert.deepEqual(new StackOutputs().match(part.text, reopened)?.clips, []);
+  for (const mode of ['silent', 'quota']) {
+    fault.writes = mode;
+    assert.equal(reserveOutput(preview, true), undefined);
+    assert.deepEqual(receipts(), snapshot);
+    unlinked(part.text, reloadClipStack());
+  }
 });
 
 test('a manual replacement with identical text cannot grant the peer queue a link or a step', async () => {
