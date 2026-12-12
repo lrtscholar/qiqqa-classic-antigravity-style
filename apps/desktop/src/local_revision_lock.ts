@@ -7,6 +7,8 @@ export interface LocalRevisionLock {
   subject: string;
   /** A short identifier of the stored value, containing no document or draft text. */
   currentRevision: () => string | undefined;
+  /** Revalidate external references after a queued writer gets its turn. */
+  preflight?: () => Promise<boolean>;
 }
 
 const STORE = 'writers';
@@ -67,10 +69,20 @@ function underIdbLock<T>({ name, subject, currentRevision }: LocalRevisionLock, 
 /** One synchronous mutation per acquisition. Never fall back to a
  * concurrent write when the browser refuses the lock. */
 export async function localRevisionWrite<T>(lock: LocalRevisionLock, edit: () => T, failure: T): Promise<T> {
+  // IndexedDB protects the edit but the data itself lives in localStorage.
+  // A receipt failure after the callback returned cannot undo a saved record.
+  let completed = false;
+  let result = failure;
+  const commit = () => {
+    result = edit();
+    completed = true;
+    return result;
+  };
   try {
     const acquire = async () => {
       for (let attempt = 0; attempt < 8; attempt++) {
-        const value = await underIdbLock(lock, edit);
+        if (lock.preflight && !await lock.preflight()) return failure;
+        const value = await underIdbLock(lock, commit);
         if (value !== behind) return value;
         await new Promise((resolve) => setTimeout(resolve, 4 * 2 ** attempt));
       }
@@ -82,6 +94,10 @@ export async function localRevisionWrite<T>(lock: LocalRevisionLock, edit: () =>
     return await acquire();
   } catch (error) {
     const details = error instanceof Error ? error.message : 'Storage unavailable';
+    if (completed) {
+      reportLocalStoreProblem(`Could not synchronize the latest change to ${lock.subject} across windows. Reopen Folio before editing in another window. ${details}`);
+      return result;
+    }
     reportLocalStoreProblem(`Could not safely update ${lock.subject}. ${details}`);
     return failure;
   }

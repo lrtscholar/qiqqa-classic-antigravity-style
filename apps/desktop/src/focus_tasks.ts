@@ -2,7 +2,7 @@
 // the Home task until both destinations have acknowledged this exact task id.
 import { withHomeKnowledgeWrite } from './knowledge_store_lock';
 import { localYmd } from './date_local';
-import { recordResearchActivityPulse } from './focus_productivity';
+import { isStillParked, recordResearchActivityPulse, unparkDistraction, type ParkedDistraction } from './focus_productivity';
 import { newId } from './new_id';
 import { loadHomeHubState, saveHomeHubState, type ResearchTodoItem } from './qiqqa_start_hub_state';
 import type { CaptureTaskResult } from './quick_capture';
@@ -27,7 +27,8 @@ export async function captureHomeTask(
     () => confirmTask(task), { status: 'confirmation-failed', taskId: task.id },
   );
   if (result !== 'credit') return result;
-  await recordResearchActivityPulse(1);
+  const day = localYmd();
+  if (!await recordResearchActivityPulse(1, day)) return { status: 'activity-failed', taskId: task.id, day };
   return { status: 'saved' };
 }
 
@@ -67,4 +68,27 @@ function confirmTask(task: ResearchTodoItem): CaptureTaskResult | 'credit' {
     return 'credit';
   }
   return { status: 'saved' };
+}
+
+type ParkResult = 'saved' | 'stale' | 'failed' | 'parked';
+
+/** Save the destination before removing the original. A stable id lets two
+ * windows (or a retry after a failed removal) finish the very same move. */
+export async function captureParkedTask(item: ParkedDistraction): Promise<ParkResult> {
+  if (!await isStillParked(item)) return 'stale';
+  const id = `td-parked-${item.id}`;
+  const destination = await withHomeKnowledgeWrite<ParkResult>(() => {
+    const current = loadHomeHubState();
+    const existing = current.todos.find((task) => task.id === id);
+    if (existing) return existing.text === item.text ? 'saved' : 'stale';
+    current.todos.unshift({
+      id, text: item.text, done: false, priority: 'medium',
+      milestone: 'Literature Review', dueDate: '', createdAt: localYmd(),
+      linkedCitekeys: Array.from(item.text.matchAll(/@([a-zA-Z0-9_-]+)/g)).map((m) => m[1]),
+    });
+    return saveHomeHubState(current) ? 'saved' : 'failed';
+  }, 'failed');
+  if (destination !== 'saved') return destination;
+  if (await unparkDistraction(item.id)) return 'saved';
+  return await isStillParked(item) === false ? 'saved' : 'parked';
 }

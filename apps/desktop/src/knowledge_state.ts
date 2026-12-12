@@ -1,27 +1,36 @@
 // Loading and saving the knowledge suites' state in localStorage, with recovery of unreadable data.
 import { createDefaultState } from './knowledge_seed';
 import { purgeUntouchedSamples } from './knowledge_sample_purge';
-import { preserveUnreadable, readLocal, saveLocalJson } from './local_store';
-import type { KnowledgeSuiteCtx, PersistedKnowledgeSuitesState } from './knowledge_types';
+import { KNOWLEDGE_KEY, knowledgeRevision, withHomeKnowledgeWrite } from './knowledge_store_lock';
+import { isLocalStoreLocked, preserveUnreadable, readLocal, reportLocalStoreProblem, saveLocalJson } from './local_store';
+import { newId } from './new_id';
+import { mergeDatabaseInPlace } from './notion_db_merge';
+import type { KnowledgeSuiteCtx, PersistedKnowledgeSuitesState, VaultNote } from './knowledge_types';
 
-export const STORAGE_KEY = 'folio_knowledge_suites_v1';
+export const STORAGE_KEY = KNOWLEDGE_KEY;
 
 let cachedSuiteState: PersistedKnowledgeSuitesState | null = null;
+let transaction: { saved: boolean; editor?: PersistedKnowledgeSuitesState } | undefined;
 
 export function loadSuiteState(): PersistedKnowledgeSuitesState {
-  if (cachedSuiteState) return cachedSuiteState;
+  return cachedSuiteState ??= readSuiteState() ?? createDefaultState();
+}
+
+function readSuiteState(): PersistedKnowledgeSuitesState | null {
   const fallback = createDefaultState();
   try {
-    const raw = readLocal(STORAGE_KEY);
+    const raw = readLocal(STORAGE_KEY, undefined, 'Obsidian, Notion and Anki data');
+    if (isLocalStoreLocked(STORAGE_KEY)) return null;
     if (!raw) {
       // Not saved here: an empty default written before the desktop vault has loaded could replace
       // the vault's copy. It is saved with the user's first change.
-      cachedSuiteState = fallback;
       return fallback;
     }
     const parsed = JSON.parse(raw) as Partial<PersistedKnowledgeSuitesState>;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('Invalid knowledge data.');
     const merged: PersistedKnowledgeSuitesState = {
       version: 1,
+      ...(typeof parsed.knowledgeRevision === 'string' && { knowledgeRevision: parsed.knowledgeRevision }),
       activeSubSuite:
         parsed.activeSubSuite === 'notion' || parsed.activeSubSuite === 'anki'
           ? parsed.activeSubSuite
@@ -56,7 +65,6 @@ export function loadSuiteState(): PersistedKnowledgeSuitesState {
       legacyImported: Array.isArray(parsed.legacyImported) ? parsed.legacyImported : [],
       samplesPurged: parsed.samplesPurged === true,
     };
-    cachedSuiteState = merged;
     // Older releases filled new profiles with made-up samples; drop the ones exactly as shipped,
     // once. Not saved here (the vault may still be loading); it is saved with the next change.
     purgeUntouchedSamples(merged);
@@ -65,9 +73,27 @@ export function loadSuiteState(): PersistedKnowledgeSuitesState {
     // Never let the empty defaults silently replace unreadable data: keep a copy first, or lock the
     // key so the defaults are never saved over it.
     preserveUnreadable(STORAGE_KEY, 'Obsidian, Notion and Anki data');
-    cachedSuiteState = fallback;
-    return fallback;
+    return null;
   }
+}
+
+/** Reads inside the shared Home/Knowledge lock. The job must be synchronous. A failed
+ * insert never replaces a live editor's cache with a partially mutated object. */
+export function withKnowledgeWrite<T>(job: () => T, failure: T): Promise<T> {
+  return withHomeKnowledgeWrite(() => {
+    const fresh = readSuiteState();
+    if (!fresh) return failure;
+    const previous = cachedSuiteState;
+    const current = { saved: false, editor: activeBoardEditor() };
+    transaction = current;
+    cachedSuiteState = fresh;
+    try {
+      return job();
+    } finally {
+      transaction = undefined;
+      if (!current.saved) cachedSuiteState = previous?.knowledgeRevision === fresh.knowledgeRevision ? previous : null;
+    }
+  }, failure);
 }
 
 /** Saves the suites' state; false (and the user is told) when the write failed. */
@@ -75,18 +101,124 @@ export function saveSuiteState(
   state: PersistedKnowledgeSuitesState,
   { publishAfterSave = false } = {},
 ): boolean {
-  if (!publishAfterSave) cachedSuiteState = state;
-  const saved = saveLocalJson(STORAGE_KEY, state, 'the Obsidian, Notion and Anki data');
-  if (saved && publishAfterSave) cachedSuiteState = state;
+  // A view created before a transfer must not overwrite its new records.
+  if (knowledgeRevision() !== state.knowledgeRevision) {
+    reportLocalStoreProblem('The knowledge suite changed in another window. Copy any pending edits and reopen the view.');
+    return false;
+  }
+  if (!transaction && !publishAfterSave) cachedSuiteState = state;
+  const candidate = transaction ? { ...state, knowledgeRevision: newId('knowledge') } : state;
+  const saved = saveLocalJson(STORAGE_KEY, candidate, 'the Obsidian, Notion and Anki data');
+  if (saved) {
+    if (transaction) {
+      transaction.saved = true;
+      state.knowledgeRevision = candidate.knowledgeRevision;
+    }
+    cachedSuiteState = publishToBoardEditor(transaction?.editor, state);
+  }
   return saved;
 }
+
+// An insertion from another pane can change the active note while this pane is
+// still typing. Commit just the edited fields by id, never a whole old snapshot.
+interface NoteEdit {
+  view: PersistedKnowledgeSuitesState;
+  visible: VaultNote;
+  draft: VaultNote;
+  text: string;
+  yaml: boolean;
+  base: string;
+  status: 'saving' | 'conflict' | 'unsaved';
+}
+
+const edits = new Map<string, NoteEdit>();
+let showRecovery: (() => void) | undefined;
+
+export function watchNoteRecovery(refresh: () => void): void {
+  showRecovery = refresh;
+  refresh();
+}
+
+export function failedNoteEdits(): Readonly<NoteEdit>[] {
+  return Array.from(edits.values()).filter((edit) => edit.status !== 'saving');
+}
+
+function editableValue(note: VaultNote, yaml: boolean): string {
+  return yaml ? JSON.stringify([note.body, note.title, note.frontmatter]) : note.body;
+}
+
+export function saveLiveNote(
+  view: PersistedKnowledgeSuitesState, visible: VaultNote, draft: VaultNote, text: string, yaml: boolean,
+): Promise<boolean> {
+  const previous = edits.get(visible.id);
+  const base = previous?.base ?? editableValue(visible, yaml);
+  const edit: NoteEdit = { view, visible, draft, text, yaml, base, status: 'saving' };
+  edits.set(visible.id, edit);
+  if (previous && previous.status !== 'saving') showRecovery?.();
+  return commitNoteEdit(edit, false);
+}
+
+export function retryNoteEdit(id: string, asCopy: boolean): Promise<boolean> {
+  const edit = edits.get(id);
+  if (!edit || edit.status === 'saving') return Promise.resolve(false);
+  edit.status = 'saving';
+  showRecovery?.();
+  return commitNoteEdit(edit, asCopy);
+}
+
+async function commitNoteEdit(edit: NoteEdit, asCopy: boolean): Promise<boolean> {
+  const { visible, draft, view, yaml } = edit;
+  const id = visible.id;
+  const result = await withKnowledgeWrite<'saved' | 'conflict' | 'unsaved'>(() => {
+    if (edits.get(id) !== edit) return 'unsaved'; // a later input superseded this queued keystroke
+    const latest = loadSuiteState();
+    const sameView = latest.knowledgeRevision === view.knowledgeRevision;
+    const target = latest.obsidian.notes.find((n) => n.id === id);
+    if (asCopy) {
+      const copy = { ...draft, id: newId('note'), title: `${draft.title} (recovered)`, createdAt: new Date().toISOString() };
+      delete copy.nativeId;
+      delete copy.importHash;
+      latest.obsidian.notes.unshift(copy);
+      latest.obsidian.activeNoteId = copy.id;
+    } else {
+      if (!target || editableValue(target, yaml) !== edit.base) return 'conflict';
+      target.body = draft.body;
+      target.updatedAt = draft.updatedAt;
+      if (yaml) {
+        target.title = draft.title;
+        target.frontmatter = draft.frontmatter;
+      }
+    }
+    if (!saveSuiteState(latest)) return 'unsaved';
+    // Publish synchronously, before the next keystroke can compare its base.
+    edits.delete(id);
+    if (!asCopy) {
+      Object.assign(visible, target);
+      if (sameView) view.knowledgeRevision = latest.knowledgeRevision;
+    }
+    return 'saved';
+  }, 'unsaved');
+  if (result !== 'saved' && edits.get(id) === edit) {
+    edit.status = result;
+    showRecovery?.();
+  }
+  return result === 'saved';
+}
+
 // Another window (a popped-out pane) saved the suites: drop the cache so this window does not
 // write its older copy back over that change.
 if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  window.addEventListener('beforeunload', (ev) => {
+    if (edits.size === 0) return;
+    ev.preventDefault();
+    ev.returnValue = true;
+  });
   window.addEventListener('storage', (ev) => {
     if (ev.key !== STORAGE_KEY) return;
-    cachedSuiteState = null;
-    refreshActiveMountIfConnected();
+    const editor = activeBoardEditor();
+    const updated = editor && readSuiteState();
+    cachedSuiteState = updated ? publishToBoardEditor(editor, updated) : null;
+    refreshActiveMountUnlessEditing();
   });
 }
 
@@ -136,6 +268,32 @@ function isEditingInside(container: HTMLElement): boolean {
     container.contains(focused) &&
     (focused.matches('input, textarea, select') || (focused as HTMLElement).isContentEditable)
   );
+}
+
+// The board drawer holds references to the displayed database and row until
+// blur. Keep those objects live across a successful transfer or a remote save.
+function activeBoardEditor(): PersistedKnowledgeSuitesState | undefined {
+  if (cachedSuiteState?.activeSubSuite !== 'notion' || !activeMount?.container.isConnected) return;
+  if (isEditingInside(activeMount.container)) return cachedSuiteState;
+}
+
+function publishToBoardEditor(
+  editor: PersistedKnowledgeSuitesState | undefined, next: PersistedKnowledgeSuitesState,
+): PersistedKnowledgeSuitesState {
+  if (!editor || editor === next) return next;
+  const live = editor.notion;
+  const byId = new Map(live.databases.map((db) => [db.id, db]));
+  const databases = next.notion.databases.map((db) => {
+    const matching = byId.get(db.id);
+    if (!matching) return db;
+    mergeDatabaseInPlace(matching, db);
+    byId.delete(db.id);
+    return matching;
+  });
+  // A drawer for a removed row uses the old rows array to detect the deletion.
+  for (const removed of byId.values()) removed.rows.length = 0;
+  Object.assign(live, next.notion, { databases });
+  return Object.assign(editor, next, { notion: live });
 }
 
 export function refreshActiveMountUnlessEditing(): void {

@@ -60,7 +60,7 @@ function mountWriter(host: HTMLElement, studio: Studio, key: string) {
     studio.navigate('writing');
   });
   mountResearchWriting(host.querySelector<HTMLElement>('[data-workspace]')!, {
-    projectId: key, title: project.title, question: project.question,
+    libraryId: options.libraryId, projectId: key, title: project.title, question: project.question,
     draft: saved?.patch.draft ?? project.draft, wordTarget: saved?.patch.wordTarget ?? project.wordTarget,
     docs: options.docs, paperIds: project.paperIds, evidence: project.evidence, savePending: !!saved,
     onSave: async (draft, wordTarget) => {
@@ -144,7 +144,7 @@ export function mountResearchStudio(container: HTMLElement, options: ResearchStu
     const studio: Studio = {
       options, project, layout, byId, paperDocs: papers,
       hasPendingDraft: () => !!pendingDraft(key),
-      save: async (patch) => {
+      save: async (patch, sources = []) => {
         if (!options.isCurrent()) {
           options.onToast('The library changed. Reopen Research Studio to continue.');
           return false;
@@ -154,7 +154,12 @@ export function mountResearchStudio(container: HTMLElement, options: ResearchStu
           return false;
         }
         const base = studio.project;
-        const result = await projectWrite(() => patchProject(libraryId, base, patch), { ok: false, conflict: false });
+        const known = new Set(base.paperIds);
+        const ids = [...new Set([...sources, ...(patch.paperIds?.filter((id) => !known.has(id)) ?? [])])];
+        const failure = { ok: false, conflict: false } as const;
+        const result = await projectWrite(() => options.isCurrent(ids)
+          ? patchProject(libraryId, base, patch) : failure, failure,
+        ids.length ? () => options.checkSources(ids) : undefined);
         if (!result.ok) return false;
         // Retain the rendered version of other fields for optimistic concurrency checks.
         studio.project = { ...studio.project, ...patch, updatedAt: result.project.updatedAt };
@@ -243,7 +248,7 @@ export function mountResearchStudio(container: HTMLElement, options: ResearchStu
     const chooser = container.querySelector<HTMLSelectElement>('[data-project]')!;
     chooser.addEventListener('change', async () => {
       const id = chooser.value;
-      if (options.isCurrent() && await projectWrite(() => selectProject(libraryId, id), false)) studio.navigate('overview');
+      if (options.isCurrent() && await projectWrite(() => options.isCurrent() && selectProject(libraryId, id), false)) studio.navigate('overview');
       else chooser.value = project.id;
     });
     container.querySelector('[data-new-project]')!.addEventListener('click', () => projectEditor(studio, true));
@@ -264,7 +269,7 @@ export function mountResearchStudio(container: HTMLElement, options: ResearchStu
         break;
       case 'papers':
         mountResearchPapers(body, {
-          projectId: key, docs: options.docs, getExtra: options.getExtra,
+          libraryId: options.libraryId, projectId: key, docs: options.docs, getExtra: options.getExtra,
           paperIds: [...project.paperIds], question: project.question, initialDocId: docId,
           onOpen: options.onOpen, onCapture: studio.capture, onToast: options.onToast,
           onCompareMatrix: () => options.onTool('matrix'), onOpenLibrary: () => options.onTool('library'),

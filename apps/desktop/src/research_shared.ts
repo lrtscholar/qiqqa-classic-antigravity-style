@@ -1,3 +1,4 @@
+import { noteSourceUrl } from './reader_clip_events';
 import { isChapterSource } from './source_metadata';
 import type { DocRecord } from './bridge';
 import type { DocExtraUserMeta } from './qiqqa_doc_extra';
@@ -13,7 +14,8 @@ export type ResearchTool = 'library' | 'matrix' | 'discourse' | 'discovery' | 'j
 
 export interface ResearchStudioOptions {
   libraryId: string;
-  isCurrent: () => boolean;
+  isCurrent: (sourceIds?: string[]) => boolean;
+  checkSources: (sourceIds: string[]) => Promise<boolean>;
   libraryTitle: string;
   docs: DocRecord[];
   getExtra: (doc: DocRecord) => DocExtraUserMeta;
@@ -42,7 +44,7 @@ export interface Studio {
   /** All current sources keyed by their immutable library id. */
   byId: Map<string, DocRecord>;
   paperDocs: DocRecord[];
-  save: (patch: ProjectPatch) => Promise<boolean>;
+  save: (patch: ProjectPatch, sourceIds?: string[]) => Promise<boolean>;
   refresh: () => void;
   navigate: (section: ResearchSection, docId?: string) => void;
   atlas: (filter: AtlasFilter) => void;
@@ -96,9 +98,9 @@ export function formError(host: HTMLElement, message: string): void {
 }
 
 /** Keep notes portable while preserving an exact Folio source link in the vault. */
-export function sourceLink(doc: DocRecord, page?: number): string {
+export function sourceLink(doc: DocRecord, page?: number, libraryId?: string): string {
   const title = paperTitle(doc).replace(/[\\[\]]/g, '\\$&').replace(/[\r\n]+/g, ' ');
-  return `[${title}${page ? `, ${sourceLocator(page, isChapterSource(doc))}` : ''}](folio://doc/${encodeURIComponent(doc.id).replaceAll('(', '%28').replaceAll(')', '%29')}${page ? `?page=${page}` : ''})`;
+  return `[${title}${page ? `, ${sourceLocator(page, isChapterSource(doc))}` : ''}](${noteSourceUrl(doc.id, page, libraryId)})`;
 }
 
 export function clipText(value: string, length = 100): string {

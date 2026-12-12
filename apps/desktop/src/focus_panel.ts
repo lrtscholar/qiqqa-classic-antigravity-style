@@ -17,6 +17,7 @@ import { bindGoal, goalHtml, updateGoal } from './focus_goal';
 export { setFocusGoal } from './focus_goal';
 import { html, setHtml, type SafeHtml } from './html_util';
 import { icon } from './icons';
+import { onLocalStoreChange } from './local_store';
 import { formatPomoClock, renderWeeklyActivityHtml } from './qiqqa_start_format';
 import { loadHomeHubState } from './qiqqa_start_hub_state';
 
@@ -213,6 +214,7 @@ function schedule(): void {
 
 /** Leave Home editors and the user's place in the daily counts alone when a sprint finishes. */
 function refreshActivityCharts(): void {
+  if (!document.querySelector('[data-library-weekly-activity], [data-ff-heat]')) return;
   const activity = loadFocusProductivityState().dailyActivityByYmd;
   document.querySelectorAll<HTMLElement>('[data-library-weekly-activity]').forEach((host) => {
     setHtml(host, renderWeeklyActivityHtml(activity));
@@ -336,9 +338,13 @@ function init(onToast: Toast): void {
   toast = onToast;
   if (installed) return;
   installed = true;
+  onLocalStoreChange((key) => {
+    if (key === FOCUS_PROD_KEY) refreshActivityCharts();
+  });
   window.addEventListener('storage', (e) => {
     if (!e.key || e.key === FOCUS_RUN_KEY || e.key === FOCUS_SESSIONS_KEY || e.key === FOCUS_PREFERENCES_KEY) refresh();
     if (!e.key || e.key === FOCUS_PROD_KEY || e.key === FOCUS_GOAL_KEY) updateGoal();
+    if (!e.key || e.key === FOCUS_PROD_KEY) refreshActivityCharts();
   });
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden) refresh();

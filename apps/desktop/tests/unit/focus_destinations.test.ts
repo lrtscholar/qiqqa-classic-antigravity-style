@@ -107,6 +107,18 @@ test('a retry cannot recreate a task changed or removed in another tab', async (
   assert.equal(rows().length, 0);
 });
 
+test('denied credit after both task saves returns a distinct partial result with its original day', async () => {
+  denied = 'folio_focus_productivity_v10';
+  const result = await captureHomeTask(line, board);
+  assert.equal(result.status, 'activity-failed');
+  const task = loadHomeHubState().todos[0];
+  assert.equal(result.taskId, task.id);
+  assert.equal(result.day, task.createdAt);
+  assert.equal(task.quickCaptureBoardPending, undefined);
+  assert.deepEqual(rows().map((row) => row.id), [task.id]);
+  assert.equal(points(), 0);
+});
+
 test('an already confirmed retry never adds a duplicate task or awards the same point twice', async () => {
   const first = await captureHomeTask(line, async () => false);
   assert.equal(first.status, 'board-failed');

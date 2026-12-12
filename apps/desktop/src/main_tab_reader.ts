@@ -41,6 +41,7 @@ export function renderQiqqaReaderTab(container: HTMLElement, tab: DockTab) {
   }
 
   renderQiqqaReaderView(container, {
+    libraryId: state.activeLibraryId,
     doc,
     allDocs: state.docs,
     rState: rs,
@@ -62,10 +63,11 @@ export function renderQiqqaReaderTab(container: HTMLElement, tab: DockTab) {
       initialSource: selection ? { ...selection, docId: d.id, kind: 'Direct quote' } : undefined,
     }),
     onClipToNote: async (d, passage, loc) => {
-      if (!await shell.appendQuickCaptureToVaultLazy(`> [!evidence] Excerpt from [[@${d.citekey}]] (${loc})\n> "${passage}"`, 'fleeting_note')) return;
-      recordResearchActivityPulse(1);
-      setToast(`Clipped the excerpt with a [[@${d.citekey}]] link into a new note in 00 Inbox / Fleeting.`);
+      if (!await shell.appendQuickCaptureToVaultLazy(`> [!evidence] Excerpt from [[@${d.citekey}]] (${loc})\n> "${passage}"`, 'fleeting_note')) return false;
+      const credited = await recordResearchActivityPulse(1);
+      setToast(`Clipped the excerpt with a [[@${d.citekey}]] link into a new note in 00 Inbox / Fleeting.${credited ? '' : ' Activity could not be recorded.'}`);
       shell.openToolMdiTab('notes', undefined, 'notes', 'top-right');
+      return true;
     },
     onOpenSpeedRead: (txt, title) => openSpeedReadModal(txt, title),
     onToggleReadAloud: (d, fullTxt) => void shell.toggleKokoroReadAloud(d, fullTxt),

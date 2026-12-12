@@ -40,19 +40,19 @@ afterEach(() => {
   else Reflect.deleteProperty(globalThis, 'localStorage');
 });
 
-function blank(doc: DocRecord, id: string) {
+async function blank(doc: DocRecord, id: string) {
   const state = loadState([doc], id);
   state.sampleContent = false;
   Object.assign(state.writer, { bodyMarkdown: '', abstractText: '', title: 'Document ' + id,
     citationStyle: 'ieee', baselineSnapshot: '', trackedChanges: [], marginComments: [] });
   state.slides.slides = [];
-  assert.equal(saveState(state), true);
+  assert.equal(await saveState(state), true);
 }
 
 test('different libraries with one key never share a Writer draft, preview entry or exported Word bibliography', async () => {
   for (const [id, doc] of [[first, docA], [second, docB]] as const) {
-    blank(doc, id);
-    appendToWriterProManuscript([doc], 'From ' + id + ' [@Old] (p. 7)', id);
+    await blank(doc, id);
+    await appendToWriterProManuscript([doc], 'From ' + id + ' [@Old] (p. 7)', id);
   }
   for (const [id, doc, other] of [[first, docA, docB], [second, docB, docA]] as const) {
     const state = loadState([doc], id);
@@ -67,57 +67,57 @@ test('different libraries with one key never share a Writer draft, preview entry
     assert.ok(!xml.includes(other.title));
   }
   const stale = loadState([docA], first);
-  appendToWriterProManuscript([docA], 'Newer edit.', first);
+  await appendToWriterProManuscript([docA], 'Newer edit.', first);
   stale.writer.bodyMarkdown = 'A stale tab';
-  assert.equal(saveState(stale), false);
+  assert.equal(await saveState(stale), false);
   assert.match(loadState([docA], first).writer.bodyMarkdown, /Newer edit\.$/);
   store.setItem(officeLibraryKey(second), store.getItem(officeLibraryKey(first))!);
   assert.throws(() => loadState([docB], second), /unreadable or belongs to another/);
-  assert.throws(() => appendToWriterProManuscript([docB], 'Wrong library', second), /unreadable or belongs/);
+  await assert.rejects(() => appendToWriterProManuscript([docB], 'Wrong library', second), /could not|Could not|unreadable or belongs/);
 });
 
-test('legacy Office is read-only until explicitly copied, cancellation or a changed source never destroys a draft', () => {
+test('legacy Office is read-only until explicitly copied, cancellation or a changed source never destroys a draft', async () => {
   const raw = JSON.stringify({ version: 1, sampleContent: false, writer: {
     bodyMarkdown: 'Original [@Old]', title: 'Legacy', abstractText: 'Summary' }, calc: { cells: { 'A1': '371' } } });
   store.setItem(LEGACY_OFFICE_KEY, raw);
   assert.equal(previousOfficeFile(first)?.title, 'Legacy');
   assert.equal(getWriterProSnapshot([docA], first), null);
   assert.throws(() => loadState([docA], first), /Choose an Office file/);
-  assert.throws(() => appendToWriterProManuscript([docA], 'Never silently append', first), /choose/);
-  assert.equal(chooseOfficeFile([docA], first, 'stale', true), false);
+  await assert.rejects(() => appendToWriterProManuscript([docA], 'Never silently append', first), /choose/);
+  assert.equal(await chooseOfficeFile([docA], first, 'stale', true), false);
   assert.equal(store.getItem(officeLibraryKey(first)), null);
-  assert.equal(chooseOfficeFile([docA], first, raw, true), true);
+  assert.equal(await chooseOfficeFile([docA], first, raw, true), true);
   assert.equal(getWriterProSnapshot([docA], first)?.bodyMarkdown, 'Original [@Old]');
   assert.equal(loadState([docA], first).calc.cells.A1, '371');
-  assert.equal(chooseOfficeFile([docA], first, raw, false), false);
+  assert.equal(await chooseOfficeFile([docA], first, raw, false), false);
   assert.equal(previousOfficeFile(first), null);
   assert.equal(previousOfficeFile(second)?.title, 'Legacy');
-  assert.equal(chooseOfficeFile([docB], second, raw, false), true);
+  assert.equal(await chooseOfficeFile([docB], second, raw, false), true);
   assert.equal(getWriterProSnapshot([docB], second)?.isSample, true);
   assert.doesNotMatch(getWriterProSnapshot([docB], second)!.bodyMarkdown, /Original/);
   assert.equal(store.getItem(LEGACY_OFFICE_KEY), raw);
 });
 
-test('mutating the label on a live Office state cannot transfer its draft to an empty library', () => {
+test('mutating the label on a live Office state cannot transfer its draft to an empty library', async () => {
   const draft = loadState([docA], first);
   draft.libraryId = second;
-  assert.equal(saveState(draft), false);
+  assert.equal(await saveState(draft), false);
   assert.equal(store.getItem(officeLibraryKey(first)), null);
   assert.equal(store.getItem(officeLibraryKey(second)), null);
   draft.libraryId = undefined;
-  assert.equal(saveState(draft), false);
+  assert.equal(await saveState(draft), false);
   assert.equal(store.getItem(LEGACY_OFFICE_KEY), null);
 });
 
-test('real Writer and Notes copies follow only their source library’s genuine citation tokens', () => {
-  blank(docA, first);
+test('real Writer and Notes copies follow only their source library’s genuine citation tokens', async () => {
+  await blank(docA, first);
   const catalog = writingCatalog([docA]);
   const quote = evidenceMarkdown({ id: 'capture', docId: docA.id, page: 7, kind: 'Highlight', claim: '',
     stance: 'context', interpretation: '', text: 'x@Old and @Old and `@Old` and [@Old] are quoted.' }, catalog);
   const markdown = [quote, 'Author [@old] then [@OLD].', '`[@Old]`', '```md', '[@Old]', '```',
     '    [@Old]', '> [@Old]', 'x@Old \\@Old https://example.test/@Old', '[$2](https://example.test/@Old)'].join('\n');
   const notes = markdownForNotes(markdown, catalog);
-  appendToWriterProManuscript([docA], markdown, first);
+  await appendToWriterProManuscript([docA], markdown, first);
   assert.equal(createResearchNote('A title @Old', notes, first, 'draft'), true);
   assert.equal(createResearchNote('B title', notes, second, 'draft'), true);
   assert.equal(createResearchNote('Unassigned title', notes), true);
@@ -214,10 +214,10 @@ test('typed renames leave unknown stores, extracted cells, quotes, comments, tit
   assert.equal(cells.manual.value, '[@New]');
 });
 
-test('two native libraries sharing the matrix only update their own manually edited cells', () => {
+test('native libraries have private matrices and an extra ownership check for manual edits', () => {
   const other = '98446dbe-70d7-4a04-abbb-3af5c75089bd';
-  const base = 'folio_synthesis_matrix_v7';
-  assert.equal(citationStores(other).matrix, base);
+  const base = 'folio_synthesis_matrix_v7:' + second;
+  assert.notEqual(citationStores(other).matrix, base);
   assert.equal(citationStores(second).matrix, base);
   const field = (id: string) => ({ value: '[@Old]', autoExtracted: false, citationLibraryId: id });
   const payloads = { [base]: JSON.stringify({ cells: { row: { left: field(second), right: field(other) } } }) };
@@ -227,25 +227,25 @@ test('two native libraries sharing the matrix only update their own manually edi
   assert.equal(rewriteCitekeyAcrossPayloads(payloads, 'Old', 'New', first).total, 0);
 });
 
-test('Quick Word preserves the previous file and separates real documents, stale tabs, quotes and tables', () => {
+test('Quick Word preserves the previous file and separates real documents, stale tabs, quotes and tables', async () => {
   const legacy: WordDocumentModelDto = { title: 'Legacy [@Old]', blocks: [
     { kind: 'paragraph', text: 'Author [@old]. x@Old \\@Old `@Old`' }, { kind: 'quote', text: '[@Old]' },
     { kind: 'table', rows: [['[@Old]']] },
   ] };
   store.setItem(LEGACY_WORD_KEY, JSON.stringify(legacy));
   const words = wordFiles();
-  assert.equal(words.previous(first, [docA])!.choose(true), true);
+  assert.equal(await words.previous(first, [docA])!.choose(true), true);
   const copy = structuredClone(words.open(first, [docA]).doc);
   assert.equal(renameWordCitations(copy, 'Old', 'New'), 1);
-  assert.equal(words.save(first, copy), true);
+  assert.equal(await words.save(first, copy), true);
   assert.equal(words.previous(first, [docA]), null);
   const other = words.open(second, [docB]).doc;
   assert.notEqual(other.title, legacy.title);
   other.title = 'Another title';
-  assert.equal(words.save(second, other), true);
+  assert.equal(await words.save(second, other), true);
   const pending = words.previous(second, [docB])!;
   assert.equal(pending.append, true);
-  assert.equal(pending.choose(true), true);
+  assert.equal(await pending.choose(true), true);
   const after = words.open(second, [docB]).doc;
   assert.equal(after.title, 'Another title');
   assert.deepEqual(after.blocks.slice(-3), legacy.blocks);
@@ -256,15 +256,15 @@ test('Quick Word preserves the previous file and separates real documents, stale
   ] });
   assert.equal(rewriteCitekeyInText('Unverified example @Old.suffix', 'Old', 'New').count, 0);
   store.setItem(wordLibraryKey(first), 'changed-elsewhere');
-  assert.equal(words.save(first, copy), false);
+  assert.equal(await words.save(first, copy), false);
   assert.equal(store.getItem(wordLibraryKey(first)), 'changed-elsewhere');
 });
 
 test('browser and native scoped Office and Word files have named inventory rows and round-trip through suite backups', async () => {
   const words = wordFiles();
   for (const lib of [first, second, 'lib-browser-1']) {
-    blank(docA, lib);
-    assert.equal(words.save(lib, words.open(lib, [docA]).doc), true);
+    await blank(docA, lib);
+    assert.equal(await words.save(lib, words.open(lib, [docA]).doc), true);
   }
   const entries = collectSuiteEntries(store);
   assert.equal(Object.keys(entries).length, 6);

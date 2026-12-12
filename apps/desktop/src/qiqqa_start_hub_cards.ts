@@ -15,7 +15,7 @@ import { html, type SafeHtml } from './html_util';
 import { computeSmartReadingQueue } from './research_power_tools';
 import type { StartPageCtx, StartPageState } from './qiqqa_start';
 import { docKindLabel, renderLibraryStageChartHtml } from './qiqqa_start_format';
-import { type HomeHubCardId, type HomeHubPersistedState, RESEARCH_WISDOM_QUOTES } from './qiqqa_start_hub_state';
+import { type HomeHubCardId, type HomeHubPersistedState, visibleQuotes } from './qiqqa_start_hub_state';
 import { renderCardTools, renderParkingLotBody, renderTodoSyncBar } from './home_hub_panels';
 import type { ParkedDistraction } from './focus_productivity';
 
@@ -57,10 +57,7 @@ export function renderHomeHubCardHtml(hc: HubCardRenderCtx, cardId: HomeHubCardI
 
   // 1. Inspiring Research Wisdom + Focus Sprint Timer + WebAudio Focus Soundscapes
   if (cardId === 'quotes') {
-    const pool = hub.showSavedQuotesOnly
-      ? RESEARCH_WISDOM_QUOTES.filter((q) => hub.bookmarkedQuoteIds.includes(q.id))
-      : RESEARCH_WISDOM_QUOTES;
-    const safePool = pool.length > 0 ? pool : RESEARCH_WISDOM_QUOTES;
+    const safePool = visibleQuotes(hub);
     const q = safePool[Math.abs(hub.quoteIdx) % safePool.length];
     const isSaved = hub.bookmarkedQuoteIds.includes(q.id);
 
@@ -74,9 +71,9 @@ export function renderHomeHubCardHtml(hc: HubCardRenderCtx, cardId: HomeHubCardI
               </span>
               <div class="is-122b3a0 sp-q-actions">
                 <button class="aug-small-btn" id="sp-q-shuffle" title="Next / Shuffle research quote">${icon('shuffle', 12)} Shuffle</button>
-                <button class="aug-small-btn ${isSaved ? 'primary' : ''}" id="sp-q-save" title="Bookmark this quote">${isSaved ? '★ Saved' : '☆ Save'}</button>
+                <button class="aug-small-btn ${isSaved ? 'primary' : ''}" id="sp-q-save" data-quote="${q.id}" title="Bookmark this quote">${isSaved ? '★ Saved' : '☆ Save'}</button>
                 <button class="aug-small-btn ${hub.showSavedQuotesOnly ? 'primary' : ''}" id="sp-q-filter-saved" title="Filter bookmarked quotes">Saved (${hub.bookmarkedQuoteIds.length})</button>
-                <button class="aug-small-btn" id="sp-q-clip" title="Append quote to Research Notes">Clip to Note</button>
+                <button class="aug-small-btn" id="sp-q-clip" data-quote="${q.id}" title="Append quote to Research Notes">Clip to Note</button>
               </div>
             </div>
             <blockquote class="q-wisdom-blockquote">“${q.text}”</blockquote>

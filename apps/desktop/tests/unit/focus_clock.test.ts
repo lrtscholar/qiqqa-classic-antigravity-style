@@ -10,6 +10,7 @@ import { MUSIC_SAMPLE_RATE, renderFocusMusic } from '../../src/focus_music';
 import {
   FOCUS_GOAL_KEY, FOCUS_PROD_KEY, FOCUS_SCRATCHPAD_KEY, loadFocusProductivityState,
   parkDistraction, readScratchpad, recordResearchActivityPulse, render365DayContributionHeatmapHtml,
+  restoreParkedDistraction, unparkDistraction,
   saveFocusIntention, saveScratchpadDraft,
 } from '../../src/focus_productivity';
 import { getFocusSoundscapeState, setFocusSoundscape, setFocusSoundscapeVolume, stopFocusSoundscape } from '../../src/focus_soundscape';
@@ -288,7 +289,7 @@ test('a retry in a different time zone still recognizes the original completion'
   assert.deepEqual(loadFocusSessions(legacy).days, st.days);
 });
 
-test('an unreadable productivity key protects the original goal, scratchpad and activity bytes', () => {
+test('an unreadable productivity key protects the original goal, scratchpad and activity bytes', async () => {
   const original = JSON.stringify({
     quickScratchpad: 'Exact working text', sprintIntention: 'Finish paragraph',
     dailyActivityByYmd: { [date]: 5 }, activityRecordedOnly: true,
@@ -298,7 +299,7 @@ test('an unreadable productivity key protects the original goal, scratchpad and 
   const run = startOrPause(idleTimer(), initialFocusSessions(), start);
   saveFocusRun(run);
   assert.equal(finishIfDue(run, start + 25 * 60_000).status, 'completed');
-  recordResearchActivityPulse(2, date);
+  assert.equal(await recordResearchActivityPulse(2, date), false);
   assert.equal(saveFocusIntention('Finish paragraph', 'Changed').status, 'unsaved');
   assert.equal(saveScratchpadDraft('Exact working text', 'New draft').status, 'unsaved');
   assert.equal(data.get(FOCUS_PROD_KEY), original);
@@ -356,7 +357,7 @@ test('a stale scratchpad draft and a stale resolution never overwrite a newer sa
   assert.equal(readScratchpad(), '');
 });
 
-test('a failed or interrupted activity-store write cannot lose or duplicate focus points', () => {
+test('a failed or interrupted activity-store write cannot lose or duplicate focus points', async () => {
   const original = JSON.stringify({ activityRecordedOnly: true, dailyActivityByYmd: { [date]: 8 } });
   data.set(FOCUS_PROD_KEY, original);
   const old = initialFocusSessions();
@@ -375,10 +376,29 @@ test('a failed or interrupted activity-store write cannot lose or duplicate focu
   assert.equal(finishIfDue(loadFocusRun(), due).status, 'completed');
   assert.equal(loadFocusProductivityState().dailyActivityByYmd[date], 11);
   failWriteTo = '';
-  recordResearchActivityPulse(1, date);
-  parkDistraction('Look up the appendix');
+  assert.equal(await recordResearchActivityPulse(1, date), true);
+  assert.equal(await parkDistraction('Look up the appendix'), true);
   assert.equal(loadFocusProductivityState().dailyActivityByYmd[date], 12);
   assert.equal(JSON.parse(data.get(FOCUS_PROD_KEY)!).dailyActivityByYmd[date], 9);
+});
+
+test('only successful pulses add points and retries leave parking lot edits alone', async () => {
+  assert.equal(await recordResearchActivityPulse(2, date), true);
+  assert.equal(await parkDistraction('Compare measures'), true);
+  assert.equal(await parkDistraction(' '), false);
+  const item = loadFocusProductivityState().distractionPark[0];
+  failWriteTo = FOCUS_PROD_KEY;
+  assert.equal(await recordResearchActivityPulse(2, date), false);
+  assert.equal(await unparkDistraction(item.id), null);
+  assert.equal(loadFocusProductivityState().dailyActivityByYmd[date], 2);
+  failWriteTo = '';
+  assert.equal(await recordResearchActivityPulse(2, date), true);
+  assert.deepEqual(await unparkDistraction(item.id), item);
+  assert.equal(await recordResearchActivityPulse(0, date), false);
+  assert.equal(await restoreParkedDistraction(item), true);
+  assert.equal(await restoreParkedDistraction(item), true);
+  assert.deepEqual(loadFocusProductivityState().distractionPark, [item]);
+  assert.equal(loadFocusProductivityState().dailyActivityByYmd[date], 4);
 });
 
 test('two pre-completion snapshots and interleaved text edits yield one durable credit', () => {

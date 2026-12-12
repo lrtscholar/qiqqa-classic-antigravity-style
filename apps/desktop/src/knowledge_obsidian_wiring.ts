@@ -7,8 +7,8 @@ import {
   renderObsidianMarkdownToHtml,
   serializeNoteToMarkdownWithYaml,
 } from './knowledge_markdown';
-import { appendQuickCaptureToVault, createOrUpdateLiteratureNoteForDoc } from './knowledge_actions';
-import { saveSuiteState } from './knowledge_state';
+import { captureKnowledgeItem, createOrUpdateLiteratureNoteForDoc } from './knowledge_actions';
+import { saveLiveNote, saveSuiteState } from './knowledge_state';
 import type {
   KnowledgeSuiteCtx,
   ObsidianVaultState,
@@ -256,10 +256,10 @@ export function wireObsidianVaultControls({
   });
 
   host.querySelectorAll<HTMLElement>('[data-fks-promote-anki]').forEach((btn) => {
-    btn.addEventListener('click', () => {
+    btn.addEventListener('click', async () => {
       const raw = btn.dataset.fksPromoteAnki || '';
       if (raw) {
-        const saved = appendQuickCaptureToVault(raw, 'anki_card');
+        const saved = await captureKnowledgeItem(raw, 'anki_card');
         ctx.onToast(saved ? 'Promoted callout to Anki Studio.' : 'Flashcard not saved. Retry when storage is available.');
       }
     });
@@ -596,21 +596,23 @@ export function wireObsidianLiveEditor({
   });
 
   mdTextarea?.addEventListener('input', () => {
+    const draft = structuredClone(activeNote);
     if (obs.showRawYaml) {
-      applyRawYamlFrontmatterToNote(activeNote, mdTextarea.value);
+      applyRawYamlFrontmatterToNote(draft, mdTextarea.value);
     } else {
-      activeNote.body = mdTextarea.value;
+      draft.body = mdTextarea.value;
     }
-    activeNote.updatedAt = new Date().toISOString();
-    saveSuiteState(state);
+    draft.updatedAt = new Date().toISOString();
+    void saveLiveNote(state, activeNote, draft, mdTextarea.value, obs.showRawYaml);
 
     // Live-update preview without losing textarea cursor!
     if (previewContainer) {
       previewContainer.innerHTML = renderObsidianMarkdownToHtml(
-        activeNote.body,
+        draft.body,
         obs.notes,
-        ctx.docs,
-        0
+        activeNote.citationLibraryId && activeNote.citationLibraryId !== ctx.libraryId ? [] : ctx.docs,
+        0,
+        activeNote.citationLibraryId
       );
       wirePreviewCheckboxes();
     }

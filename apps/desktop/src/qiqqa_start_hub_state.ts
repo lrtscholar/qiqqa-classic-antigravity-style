@@ -79,6 +79,12 @@ export const RESEARCH_WISDOM_QUOTES: ResearchQuote[] = [
   },
 ];
 
+export function visibleQuotes(hub: HomeHubPersistedState): ResearchQuote[] {
+  const saved = hub.showSavedQuotesOnly
+    ? RESEARCH_WISDOM_QUOTES.filter((q) => hub.bookmarkedQuoteIds.includes(q.id)) : [];
+  return saved.length ? saved : RESEARCH_WISDOM_QUOTES;
+}
+
 export interface ResearchTodoItem {
   id: string;
   text: string;
@@ -298,4 +304,33 @@ export function saveHomeHubState(st: HomeHubPersistedState): boolean {
 
 export function persistHomeChanges(st: HomeHubPersistedState): Promise<boolean> {
   return withHomeKnowledgeWrite(() => saveHomeHubState(st), false);
+}
+
+/** Detach exactly this action before the first await. An unrelated control
+ * must never pick up an in-flight or rejected deletion from a shared view. */
+export async function persistHomeAction(view: HomeHubPersistedState): Promise<boolean> {
+  const base = snapshots.get(view);
+  if (!base) return persistHomeChanges(view);
+  const edit = structuredClone(view);
+  snapshots.set(edit, base);
+  Object.assign(view, structuredClone(base));
+  if (!await persistHomeChanges(edit)) return false;
+  Object.assign(view, edit);
+  snapshots.set(view, structuredClone(edit));
+  return true;
+}
+
+type ToggleResult = 'changed' | 'unchanged' | 'conflict' | 'failed';
+
+/** Only the window that actually changes an open task to done earns credit. */
+export function setHomeTaskDone(shown: ResearchTodoItem, done: boolean): Promise<ToggleResult> {
+  const expected = structuredClone(shown);
+  return withHomeKnowledgeWrite<ToggleResult>(() => {
+    const home = loadHomeHubState();
+    const current = home.todos.find((t) => t.id === expected.id);
+    if (!current || current.text !== expected.text) return 'conflict';
+    if (current.done === done) return 'unchanged';
+    current.done = done;
+    return saveHomeHubState(home) ? 'changed' : 'failed';
+  }, 'failed');
 }

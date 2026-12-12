@@ -2,6 +2,7 @@
 
 import type { DocRecord } from './bridge';
 import { copyTextReporting } from './copy_text';
+import { localYmd } from './date_local';
 import { readScratchpad, saveScratchpadDraft, withFocusTextLock, type FocusTextWrite } from './focus_productivity';
 import { html, setHtml } from './html_util';
 import { openStudioModal } from './ui_modal';
@@ -18,6 +19,7 @@ let sending = false;
 
 export type CaptureTaskResult =
   | { status: 'saved' | 'home-failed' | 'home-changed' }
+  | { status: 'activity-failed'; taskId: string; day: string }
   | { status: 'board-failed' | 'confirmation-failed'; taskId: string };
 
 function setSending(active: boolean): void {
@@ -51,6 +53,7 @@ function submitDraft(draft: ScratchpadDraft, expected = draft.base, text = draft
 export function openGlobalQuickCaptureModal(opts: {
   docs: DocRecord[];
   onSendToObsidian: (markdown: string) => Promise<boolean>;
+  onRecordActivity: (points: 1 | 2, day: string) => Promise<boolean>;
   onAddTodo: (taskText: string, retryId?: string) => Promise<CaptureTaskResult>;
   onToast: (msg: string) => void;
 }) {
@@ -195,7 +198,8 @@ export function openGlobalQuickCaptureModal(opts: {
   };
   const toTask = wrap.querySelector<HTMLButtonElement>('#qcm-to-todo')!;
   const addLabel = toTask.textContent;
-  let retryTask: { line: string; id: string } | undefined;
+  let retryTask: { line: string; id: string; activityDay?: string } | undefined;
+  const taskCreditFailed = 'Task saved on Home and on the board. Retry activity only to add the missing point before closing.';
   ed.addEventListener('input', () => {
     retryTask = undefined;
     toTask.textContent = addLabel;
@@ -213,7 +217,23 @@ export function openGlobalQuickCaptureModal(opts: {
     if (!line) return report('Enter a task or select some text first.');
     const draft = ed.value;
     void deliver(async () => {
+      if (retryTask?.activityDay) {
+        const pending = retryTask;
+        if (!await opts.onRecordActivity(1, retryTask.activityDay)) return report(taskCreditFailed);
+        if (retryTask === pending) {
+          retryTask = undefined;
+          toTask.textContent = addLabel;
+        }
+        return report('Activity recorded for the saved task.');
+      }
       const result = await opts.onAddTodo(line, retryTask?.id);
+      if (result.status === 'activity-failed') {
+        if (ed.value === draft) {
+          retryTask = { line, id: result.taskId, activityDay: result.day };
+          toTask.textContent = 'Retry task activity only';
+        }
+        return report(taskCreditFailed);
+      }
       if (result.status === 'board-failed' || result.status === 'confirmation-failed') {
         if (ed.value === draft) {
           retryTask = { line, id: result.taskId };
@@ -231,11 +251,30 @@ export function openGlobalQuickCaptureModal(opts: {
     });
   });
 
-  wrap.querySelector('#qcm-to-obsidian')?.addEventListener('click', () => {
+  const toNote = wrap.querySelector<HTMLButtonElement>('#qcm-to-obsidian')!;
+  const sendLabel = toNote.textContent;
+  // The note and the activity log are separate stores. Never submit the note
+  // twice to repair a failed credit, even if the retry is after midnight.
+  const missedCredits = new Map<string, string>();
+  const updateLabel = () => {
+    toNote.textContent = missedCredits.has(ed.value.trim()) ? 'Retry activity only' : sendLabel;
+  };
+  ed.addEventListener('input', updateLabel);
+  toNote.addEventListener('click', () => {
     const draft = ed.value;
-    if (!draft.trim()) return report('Enter note text first.');
+    const text = draft.trim();
+    if (!text) return report('Enter note text first.');
     void deliver(async () => {
-      if (!await opts.onSendToObsidian(draft.trim())) return report('Note not saved. Your draft is still here. Retry when storage is available.');
+      const retryDay = missedCredits.get(text);
+      if (!retryDay && !await opts.onSendToObsidian(text)) return report('Note not saved. Your draft is still here. Retry when storage is available.');
+      const day = retryDay ?? localYmd();
+      if (!await opts.onRecordActivity(2, day)) {
+        missedCredits.set(text, day);
+        updateLabel();
+        return report('Note saved. Activity could not be recorded. Retry before closing to add the points without sending another note.');
+      }
+      missedCredits.delete(text);
+      updateLabel();
       report('Saved to the Obsidian vault in 00 Inbox / Fleeting.');
       // An edit during a lazy module load or a pending conflict still needs its editor.
       if (wrap.isConnected && ed.value === draft && !pendingDraft) close();

@@ -166,12 +166,80 @@ test('Quick Capture confirms Home, board and note writes before success or point
   await allowWrites(page);
   await task.click();
   await expect(result).toContainText('Added to Home and the board');
-  expect(await capture()).toEqual({ tasks: 1, rows: 1, notes: 0, points: 1 });
+  await expect.poll(capture).toEqual({ tasks: 1, rows: 1, notes: 0, points: 1 });
   await note.click();
   await expect(editor).toHaveCount(0);
   await page.reload();
   await expect(page.locator('.qiqqa-statusbar')).toBeVisible();
   expect(await capture()).toEqual({ tasks: 1, rows: 1, notes: 1, points: 3 });
+  expect(pageErrors).toEqual([]);
+});
+
+test('Quick Capture distinguishes lock denial from a lost receipt after durable storage', async ({ page, pageErrors }) => {
+  await boot(page);
+  const editor = page.locator('#qcm-editor');
+  const note = page.locator('#qcm-to-obsidian');
+  const count = () => page.evaluate(() => {
+    const suite = JSON.parse(localStorage.getItem('folio_knowledge_suites_v1') ?? '{}');
+    return suite.obsidian?.notes?.length ?? 0;
+  });
+  await page.keyboard.press('Alt+n');
+  await editor.fill('Preserve this exact note');
+  await expect(page.locator('#qcm-wc')).toContainText('Saved locally');
+  await page.evaluate(() => {
+    const open = indexedDB.open.bind(indexedDB);
+    indexedDB.open = (name, version) => {
+      if (name === 'folio-home-knowledge-writes') throw new DOMException('IndexedDB unavailable', 'SecurityError');
+      return open(name, version);
+    };
+    window.addEventListener('permit-but-drop-receipt', () => {
+      indexedDB.open = open;
+      const put = IDBObjectStore.prototype.put;
+      IDBObjectStore.prototype.put = function (value, key) {
+        if (key === 'lock' && ['folio-home-knowledge-writes', 'folio-focus-activity'].includes(this.transaction.db.name)) {
+          throw new DOMException('Receipt quota', 'QuotaExceededError');
+        }
+        return put.call(this, value, key);
+      };
+    }, { once: true });
+  });
+  await note.click();
+  await expect(page.locator('#qcm-result')).toContainText('Note not saved');
+  await expect(editor).toHaveValue('Preserve this exact note');
+  expect(await count()).toBe(0);
+  await page.evaluate(() => window.dispatchEvent(new Event('permit-but-drop-receipt')));
+  await note.click();
+  await expect(editor).toHaveCount(0);
+  expect(await count()).toBe(1);
+  await expect(page.getByRole('img', { name: /2 activity points from/ })).toHaveCount(1);
+  expect(pageErrors).toEqual([]);
+});
+
+test('Quick Capture retries only the failed task point, never either destination', async ({ page, pageErrors }) => {
+  await boot(page);
+  await page.keyboard.press('Alt+n');
+  await page.locator('#qcm-editor').fill('Read the appendix');
+  await expect(page.locator('#qcm-wc')).toContainText('Saved locally');
+  const send = page.locator('#qcm-to-todo');
+  const saved = () => page.evaluate(() => {
+    const get = (key: string) => JSON.parse(localStorage.getItem(key) ?? '{}');
+    const rows = get('folio_knowledge_suites_v1').notion.databases.flatMap((d: { rows: unknown[] }) => d.rows);
+    const tasks = get('folio_home_hub_v10').todos;
+    const days = get('folio_focus_productivity_v10').dailyActivityByYmd ?? {};
+    return [tasks.length, rows.length, (Object.values(days) as number[]).reduce((a, b) => a + b, 0)];
+  });
+  await denyWrites(page, 'folio_focus_productivity_v10');
+  for (let i = 0; i < 2; i++) {
+    await send.click();
+    await expect(page.locator('#qcm-result')).toContainText('Task saved on Home and on the board. Retry activity only');
+    await expect(send).toHaveText('Retry task activity only');
+    expect(await saved()).toEqual([1, 1, 0]);
+  }
+  await allowWrites(page);
+  await send.click();
+  await expect(page.locator('#qcm-result')).toHaveText('Activity recorded for the saved task.');
+  expect(await saved()).toEqual([1, 1, 1]);
+  await expect(page.getByRole('img', { name: /1 activity point from/ })).toHaveCount(1);
   expect(pageErrors).toEqual([]);
 });
 
@@ -562,6 +630,7 @@ test('Quick Capture in the knowledge suite retains failed notes, board tasks and
     await input.fill(text);
     await denyWrites(page, key);
     await input.press('Enter');
+    await expect(page.locator('#fks-quick-submit')).toBeEnabled();
     await expect(input).toHaveValue(text);
     expect(await counts()).toEqual(expected);
     await allowWrites(page);

@@ -19,6 +19,7 @@ import {
   setStoredTrashState,
   saveStoredDocs,
   idsDeletedByThisTab,
+  storedSourcesAvailable,
   storedVersion,
 } from './browser_library_store';
 import { SEED_DOCUMENTS } from './data';
@@ -35,6 +36,14 @@ const CHECK_EVERY_MS = 5000;
 let restored = false;
 let saving: Promise<void> | null = null;
 let lastErrorAt = 0;
+let lastSaveError = '';
+let catalogWriting = false;
+let onCatalogSaved: (() => void) | undefined;
+
+/** A late sync summary must not mask a save conflict or publish a rejected edit. */
+export function catalogWriteBlocked(): boolean {
+  return catalogWriting || !!lastSaveError;
+}
 let askedPersist = false;
 /** Versions actually read or committed by this tab. A pending edit never advances its baseline. */
 let baseline = new Map<string, string>();
@@ -52,6 +61,13 @@ export function userDocs(docs: DocRecord[] = state.docs): DocRecord[] {
   return docs.filter((d) => !SEED_IDS.has(d.id));
 }
 
+export async function browserSourcesAvailable(ids: string[]): Promise<boolean> {
+  const stored = ids.filter((id) => !SEED_IDS.has(id));
+  if (!stored.length) return true;
+  if (saving) await saving;
+  return storedSourcesAvailable(stored);
+}
+
 /** What this browser keeps: the user's records plus the ones in the trash (until deleted for good). */
 function persistedDocs(): DocRecord[] {
   return [...userDocs(), ...userDocs(browserTrashDocs())];
@@ -63,7 +79,8 @@ function splitTrashed(docs: DocRecord[]): DocRecord[] {
   return docs.filter((d) => typeof d.trashed_at_ms !== 'number');
 }
 
-export async function startBrowserLibrary(): Promise<void> {
+export async function startBrowserLibrary(afterCatalogSave?: () => void): Promise<void> {
+  onCatalogSaved = afterCatalogSave;
   docExtraStore.onNoteProtectionChanged = () => {
     protectDetails();
     if (isTauriRuntime()) void protectDesktopNotes();
@@ -136,7 +153,9 @@ const restorable = '#lc-quick-search, #zl-tag-filter, #zl-add-tag, #dm-tag-input
  * destroy a live editor while the user's text is still only in the control. */
 function editing(): HTMLElement | null {
   const input = document.activeElement;
-  if (!(input instanceof HTMLElement) || input.matches(restorable)) return null;
+  // Research dialogs commit explicitly, independently from the catalog. Keep
+  // the live list current so the form can reject a removed source on save.
+  if (!(input instanceof HTMLElement) || input.matches(restorable) || input.closest('#rs-editor')) return null;
   if (input.isContentEditable || input instanceof HTMLTextAreaElement) return input;
   return input instanceof HTMLInputElement &&
     !input.matches('[type=button],[type=checkbox],[type=radio],[type=submit],[type=range]') ? input : null;
@@ -170,7 +189,7 @@ function guardDetails(event: BeforeUnloadEvent) {
 
 function protectDetails(unsaved = unsavedDetails) {
   unsavedDetails = unsaved;
-  if (unsaved || pendingDetails.size || docExtraStore.hasPendingNotes) window.addEventListener('beforeunload', guardDetails);
+  if (unsaved || pendingDetails.size || docExtraStore.hasPendingNotes || catalogWriteBlocked()) window.addEventListener('beforeunload', guardDetails);
   else window.removeEventListener('beforeunload', guardDetails);
 }
 
@@ -300,8 +319,25 @@ async function commitBrowserExtras(cleanup?: ReadonlySet<string>): Promise<boole
   return saved?.saved ?? false;
 }
 
+let deferredRedraw: MutationObserver | undefined;
+
 /** Keep a draft tag and the search cursor on their original control, never on a different paper. */
 function redrawBrowserCatalog(): void {
+  const dialog = document.getElementById('rs-editor');
+  if (dialog) {
+    // A refreshed array is not a new library. Keep the form's original project
+    // and source selection until Save or Cancel, then redraw from the live list.
+    if (!deferredRedraw) {
+      deferredRedraw = new MutationObserver(() => {
+        if (dialog.isConnected) return;
+        deferredRedraw?.disconnect();
+        deferredRedraw = undefined;
+        redrawBrowserCatalog();
+      });
+      deferredRedraw.observe(document.body, { childList: true });
+    }
+    return;
+  }
   const input = document.activeElement;
   const control = input instanceof HTMLInputElement && input.matches(restorable) ? input : null;
   const selection = control && [control.selectionStart, control.selectionEnd] as const;
@@ -351,7 +387,16 @@ function refreshFromOtherTab(deleted: string[]): Promise<void> {
 /** Saves when the records differ from the last save (cheap enough to call after any change). */
 export function saveBrowserLibraryIfChanged(): void {
   if (!restored) return;
-  if (saving || !hasStoredChanges(persistedDocs(), baseline)) return;
+  if (saving) return;
+  if (!hasStoredChanges(persistedDocs(), baseline)) {
+    // A user can undo an edit locally after a failed save.
+    if (lastSaveError) {
+      lastSaveError = '';
+      protectDetails();
+      onCatalogSaved?.();
+    }
+    return;
+  }
   void saveBrowserLibraryNow();
 }
 
@@ -479,6 +524,11 @@ export function saveBrowserLibraryNow(): Promise<BrowserSaveResult> {
   const current = new Set(docs.map((d) => d.id));
   const deleted = idsDeletedByThisTab(baseline.keys(), current);
   const pending = changedStoredDocs(docs, baseline);
+  const protect = !!(pending.length || deleted.length || lastSaveError);
+  if (protect) {
+    catalogWriting = true;
+    protectDetails();
+  }
   const run: Promise<BrowserSaveResult> = saveStoredDocs(pending, deleted, browserCatalogId, baseline)
     .then(async ({ written, purged }): Promise<BrowserSaveResult> => {
       // Acknowledge the snapshot, never a newer edit made while IndexedDB was writing it.
@@ -507,19 +557,26 @@ export function saveBrowserLibraryNow(): Promise<BrowserSaveResult> {
         const kept = await requestPersistentStorage();
         if (!kept) setToast('Saved in this browser. The browser may clear site data when space runs low, so export a backup now and then.');
       }
+      lastSaveError = '';
       return { saved: true };
     })
     .catch((err: unknown): BrowserSaveResult => {
       const reason = err instanceof Error ? err.message : String(err);
       const now = Date.now();
-      if (now - lastErrorAt > 30000) {
+      if (lastSaveError !== reason || now - lastErrorAt > 30000) {
         lastErrorAt = now;
         setToast(`Could not save your library in this browser (${reason}). Your changes are still open in this tab.`);
       }
+      if (protect) lastSaveError = reason;
       return { saved: false, reason };
     })
     .finally(() => {
       saving = null;
+      if (protect) {
+        catalogWriting = false;
+        protectDetails();
+        if (!lastSaveError) onCatalogSaved?.();
+      }
     });
   saving = run.then(() => undefined);
   return run;
