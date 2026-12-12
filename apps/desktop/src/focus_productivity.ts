@@ -96,12 +96,12 @@ function loadProductivitySource(): FocusProductivityPersisted {
 
 /** Activity and the parking lot share a record. Load and edit it inside one
  * transaction, independently of the clock, goal and scratchpad. */
-async function withProductivityWrite<T>(edit: (st: FocusProductivityPersisted) => T, failure: T): Promise<T> {
+async function withProductivityWrite<T>(edit: (st: FocusProductivityPersisted) => T, failure: T, readOnly = false): Promise<T> {
   const commit = () => {
     const st = loadProductivitySource();
     if (isLocalStoreLocked(FOCUS_PROD_KEY)) return failure;
     const result = edit(st);
-    if (result === failure) return failure;
+    if (readOnly || result === failure) return result;
     return saveLocalJson(FOCUS_PROD_KEY, st, 'the focus and sprint data') ? result : failure;
   };
   if (typeof window === 'undefined' && typeof indexedDB === 'undefined') return commit();
@@ -210,6 +210,11 @@ export async function parkDistraction(text: string): Promise<boolean> {
     st.distractionPark.unshift({ id: newId('dp'), text: clean.slice(0, 500), createdAt: localYmd() });
     return true;
   }, false);
+}
+
+/** Recheck a stale window against the last committed parking lot before conversion. */
+export function isStillParked(item: ParkedDistraction): Promise<boolean | null> {
+  return withProductivityWrite<boolean | null>((st) => st.distractionPark.some((x) => x.id === item.id && x.text === item.text), null, true);
 }
 
 /** Takes one parked thought out of the lot and returns it (for undo or "make it a to-do"). */

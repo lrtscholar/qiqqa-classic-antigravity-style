@@ -1,9 +1,10 @@
 import { localYmd } from './date_local';
+import { recordResearchActivityPulse } from './focus_productivity';
 import { mountFocusPanel } from './focus_panel';
 import { bindTodoSyncHooks, scheduleTodoSync } from './home_todo_sync_wiring';
 import { html, setHtml } from './html_util';
 import { icon, type IconName } from './icons';
-import { loadHomeHubState, persistHomeChanges, type ResearchTodoItem } from './qiqqa_start_hub_state';
+import { loadHomeHubState, setHomeTaskDone, type ResearchTodoItem } from './qiqqa_start_hub_state';
 import { computeSmartReadingQueue } from './reading_queue';
 import { mountLibraryChart } from './research_charts';
 import { clipText, paperButton, plural, sampleTag, wirePaperButtons, type ResearchTool, type Studio } from './research_shared';
@@ -120,14 +121,15 @@ function mountTasks(host: HTMLElement, studio: Studio): void {
       if (task) studio.focus(task.text);
     }));
     host.querySelectorAll<HTMLInputElement>('[data-task]').forEach((input, i) => input.addEventListener('change', async () => {
-      const current = loadHomeHubState();
-      const task = current.todos.find((t) => t.id === input.dataset.task);
-      if (!task || task.text !== tasks[i].text) {
-        studio.options.onToast('The task changed in another window. The list has been refreshed.');
-      } else {
-        task.done = input.checked;
-        if (await persistHomeChanges(current)) scheduleTodoSync();
-        else studio.options.onToast('Could not save the task status.');
+      if (input.disabled) return;
+      input.disabled = true;
+      const done = input.checked;
+      const result = await setHomeTaskDone(tasks[i], done);
+      if (result === 'conflict') studio.options.onToast('The task changed in another window. The list has been refreshed.');
+      if (result === 'failed') studio.options.onToast('Could not save the task status.');
+      if (result === 'changed') {
+        scheduleTodoSync();
+        if (done) await recordResearchActivityPulse(2);
       }
       render();
       const next = host.querySelectorAll<HTMLInputElement>('[data-task]')[i] ?? host.querySelector<HTMLButtonElement>('[data-flip]');
