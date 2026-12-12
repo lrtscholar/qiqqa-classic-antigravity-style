@@ -106,7 +106,7 @@ export interface ResearchBusCtx {
     highlights?: { id: string; page: number; text: string; semanticLabel: string; color: string; comment: string; rects?: { left: number; top: number; width: number; height: number }[] }[];
   };
   /** Rewrites citekeys inside the shell's in-memory documents (Quick Word, manuscript, notes). */
-  rewriteInMemoryCitekey: (from: string, to: string) => number;
+  rewriteInMemoryCitekey: (from: string, to: string) => number | Promise<number | null>;
   onNewSrsCards: (cards: SrsCardItem[]) => void;
   /** Re-renders visible suite panes so Notion/Dataview/Galaxy/Writer reflect the change. */
   onRefreshVisibleSuites: () => void;
@@ -232,7 +232,10 @@ async function propagate(events: ResearchEvent[], previous: ResearchSnapshot, ne
           if (!saveLocal(key, value, `the renamed citekey @${ev.to}`)) incomplete = true;
           else targets.push('Writing');
         }
-        if (ctx.rewriteInMemoryCitekey(ev.from, ev.to)) targets.push('Manuscripts');
+        const memory = await ctx.rewriteInMemoryCitekey(ev.from, ev.to);
+        if (!isCurrent()) return;
+        if (memory === null) incomplete = true;
+        else if (memory) targets.push('Manuscripts');
       }
       getLoadedSuite('shelf3d')?.invalidateShelf3dCache();
       const summary = verified.map(({ from, to }) => `@${from} → @${to}`).join(', ');
