@@ -44,7 +44,7 @@ export interface ResearchStudioOptions {
   initialSource?: Source;
   onClassic: () => void;
   onNavigate: (section: ResearchSection) => void;
-  onOpen: (docId: string, page?: number, quote?: string) => void;
+  onOpen: (docId: string, page?: number, quote?: string, pdfId?: string) => void;
   onTool: (tool: ResearchTool) => void;
   onToast: (message: string) => void;
   onWriter: (text: string, captures?: import('./writing_ranges').TextRange[]) => void;

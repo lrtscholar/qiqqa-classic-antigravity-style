@@ -1,5 +1,6 @@
 // Shell-level actions: BibTeX import, document extras, dock tab management, Crossref import, workspace presets and the command palette.
 import { saveBrowserExtras, saveBrowserLibraryNow } from './browser_library';
+import { activePdfId } from './pdf_file_details';
 import { docExtraStore, setToast, state } from './app_state';
 import { setBibDetailsLookup } from './bib_details';
 import { desktopStep, isTauriRuntime, mapNativeDocToRecord } from './bridge';
@@ -381,6 +382,12 @@ export function openDocInReader(docId: string, page?: number, targetLocation?: D
     state.dockLayout.tabs.push(existing);
   } else if (targetLocation) {
     existing.location = targetLocation;
+  }
+  if (doc?.browserStoredPdf) {
+    const reader = state.readerStateByTab[existing.id] ??= createDefaultPdfReaderTabState(state.qConfig.isNovice);
+    // A pending page jump is tied to the file that the source view displayed.
+    reader.requestedPdfId = page ? activePdfId(doc) : undefined;
+    if (!page && reader.browserPdfRevision === undefined) reader.page = state.pdfPageByDoc[doc.id] || 1;
   }
   if (page && state.readerStateByTab[existing.id]) {
     state.readerStateByTab[existing.id].page = page;

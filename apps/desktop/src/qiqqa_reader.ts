@@ -12,6 +12,8 @@
 // layout (markup), sidebar, nav, search, ocr, loader (PDF stream), tools, menus and keyboard.
 
 import { ensureBrowserPdfBytes } from './browser_library_store';
+import { activePdfId, UNAVAILABLE_PDF } from './pdf_file_details';
+import { clearPendingEvidence } from './reader_evidence';
 import { openExternal } from './open_external';
 import { isTauriRuntime, type DocRecord } from './bridge';
 import type { EpubChapterPayload } from './epub_reader';
@@ -78,13 +80,36 @@ export function renderQiqqaReaderView(container: HTMLElement, ctx: QiqqaReaderCt
     });
     return;
   }
+  if (rs.requestedPdfId && activePdfId(doc) !== rs.requestedPdfId) {
+    clearPendingEvidence(doc.id);
+    const warning = document.createElement('p');
+    warning.setAttribute('role', 'status');
+    warning.textContent = UNAVAILABLE_PDF;
+    const open = document.createElement('button');
+    open.type = 'button';
+    open.className = 'aug-small-btn';
+    open.textContent = 'Open current PDF';
+    open.addEventListener('click', () => {
+      rs.requestedPdfId = undefined;
+      rs.page = 1;
+      renderQiqqaReaderView(container, ctx);
+    });
+    container.replaceChildren(warning, open);
+    return;
+  }
+  rs.requestedPdfId = undefined;
   if (doc.browserStoredPdf && rs.browserPdfRevision !== doc.browserPdfRevision) {
     rs.browserPdfRevision = doc.browserPdfRevision;
+    rs.browserPdfPages = undefined;
     rs.inPdfHits = [];
     rs.inPdfActiveIdx = 0;
     rs.inPdfQuery = '';
     rs.marginCrop = null;
     rs.detectedScannedPdf = false;
+    rs.sidePanel = undefined;
+    rs.pageInkStrokes = {};
+    rs.bookmarks = {};
+    rs.visitedHistory = [];
   }
   if (rs.continuousScroll === undefined) rs.continuousScroll = true;
   if (!rs.fitMode) rs.fitMode = 'width';
@@ -135,9 +160,13 @@ export function renderQiqqaReaderView(container: HTMLElement, ctx: QiqqaReaderCt
           ]
         : [];
 
-  const totalPages = isEpub ? Math.max(1, epubChapters.length) : Math.max(1, doc.page_or_spine_cnt || 1);
-  rs.page = Math.min(totalPages, Math.max(1, rs.page));
-  rs.secondaryPage = Math.min(totalPages, Math.max(1, rs.secondaryPage));
+  const measured = doc.browserStoredPdf ? rs.browserPdfPages : undefined;
+  const totalPages = isEpub ? Math.max(1, epubChapters.length) : Math.max(1, measured ?? (doc.page_or_spine_cnt || 1));
+  // A newly promoted PDF can have a one-page estimate. Preserve a requested
+  // annotation page until PDF.js has read the real page tree.
+  const limit = doc.browserStoredPdf && !measured ? Infinity : totalPages;
+  rs.page = Math.min(limit, Math.max(1, rs.page));
+  rs.secondaryPage = Math.min(limit, Math.max(1, rs.secondaryPage));
   if (isEpub) {
     rs.epubChapterIdx = Math.min(epubChapters.length - 1, Math.max(0, rs.epubChapterIdx));
   }

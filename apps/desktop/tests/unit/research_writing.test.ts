@@ -21,6 +21,16 @@ const evidence: WritingEvidence = {
   claim: 'How the mechanisms differ', stance: 'supports', interpretation: 'Check the time scale.',
 };
 
+test('a historical excerpt keeps its locator but cannot cite a different PDF as its source', () => {
+  const book = { ...first, browserStoredPdf: true, browserPdfId: 'updated' };
+  const catalog = writingCatalog([book]);
+  const entry = { ...evidence, pdfId: 'prior' };
+  const history = evidenceMarkdown(entry, catalog);
+  assert.match(history, /Original PDF unavailable .*p\. 6/);
+  assert.doesNotMatch(history, /\[@Renewal2022\]/);
+  assert.match(evidenceMarkdown(entry, writingCatalog([{ ...book, browserPdfId: 'prior' }])), /\[@Renewal2022\] \(p\. 6\)/);
+});
+
 test('source identity uses the active library and refuses ambiguous or unsupported Writer keys', () => {
   const noKey = paper('unkeyed', '');
   const dotted = paper('dotted', 'Renewal2022.v2');

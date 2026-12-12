@@ -7,6 +7,7 @@ import { browserLibraryStatus, browserSourcesAvailable } from './browser_library
 import { setFocusGoal } from './focus_panel';
 import { html, setHtml } from './html_util';
 import { clearPendingEvidence, setPendingEvidence } from './reader_evidence';
+import { pdfSourceAvailable, UNAVAILABLE_PDF } from './pdf_file_details';
 import { loadResearchLayout, type ResearchSection, type Source } from './research_project';
 import type { ResearchTool } from './research_shared';
 import { loadSuite } from './suite_loader';
@@ -160,12 +161,13 @@ async function offerWriterAppend(markdown: string, libraryId: string, docs: DocR
   }
 }
 
-function jumpToPaper(libraryId: string, id: string, page?: number, quote?: string) {
+function jumpToPaper(libraryId: string, id: string, page?: number, quote?: string, pdfId?: string) {
   const doc = state.docs.find((d) => d.id === id);
   if (state.activeLibraryId !== libraryId || !doc) {
     setToast('That paper is unavailable in the current library.');
     return;
   }
+  if (pdfId && !pdfSourceAvailable(doc, { page, pdfId })) return setToast(UNAVAILABLE_PDF);
   if (page && quote && doc.doc_kind === 'pdf') setPendingEvidence(id, page, quote);
   else clearPendingEvidence(id);
   shell.openDocInReader(id, doc.doc_kind === 'vanilla' ? undefined : page);
@@ -248,7 +250,7 @@ export function renderResearchHome(container: HTMLElement): boolean {
       initialGuide: target?.guide, initialDocId: target?.initialDocId, initialSource: target?.initialSource, incomingPapers: target?.incomingPapers,
       onClassic: classicHome,
       onNavigate: (next) => { section = next; },
-      onOpen: (id, page, quote) => jumpToPaper(libraryId, id, page, quote),
+      onOpen: (id, page, quote, pdfId) => jumpToPaper(libraryId, id, page, quote, pdfId),
       onTool: openTool, onToast: setToast,
       onWriter: (text, spans) => void offerWriterAppend(text, libraryId, docs, spans),
       onNote: (title, text, source, spans) => void sendToNotes(title, text, libraryId, source, spans),

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { DocRecord } from '../../src/bridge.ts';
+import { pdfSourceAvailable } from '../../src/pdf_file_details';
 import { SEED_DOCUMENTS } from '../../src/data.ts';
 import type { DocExtraUserMeta, PdfHighlightItem } from '../../src/qiqqa_doc_extra.ts';
 import {
@@ -166,6 +167,29 @@ test('comments, highlights and box excerpts are separate, ordered and page-addre
     { docId: 'a', page: 7, text: ' a  quote ', kind: 'Highlight' },
     { docId: 'a', page: 7, text: 'my comment', kind: 'Highlight comment' },
   ]);
+});
+
+test('a saved matrix source and archived marks keep their own file, including when the PDF is absent', () => {
+  const doc = paper('x', { browserStoredPdf: true, browserPdfId: 'replacement' });
+  const saved = matrix(['Old', 'New', 'Legacy', 'Note'], { x: {
+    Old: cell('Earlier', { sourcePage: 3, sourcePdfId: 'prior', sourceQuote: 'Earlier text' }),
+    New: cell('Current', { sourcePage: 1, sourcePdfId: 'replacement', sourceQuote: 'Current text' }),
+    Legacy: cell('Unbound', { sourcePage: 2, sourceQuote: 'Legacy text' }),
+    Note: cell('Shared note', { sourceKind: 'your notes', sourcePage: 1 }),
+  } });
+  const rows = savedMatrixCells(doc, saved);
+  assert.deepEqual(rows.map((row) => pdfSourceAvailable(doc, row.source)), [false, true, false, true]);
+  assert.equal(pdfSourceAvailable(doc, rows[0].quote!), false);
+  assert.equal(pdfSourceAvailable(doc, rows[1].quote!), true);
+  const sources = annotationSources(doc, extra({
+    browserPdfId: 'replacement', comments: 'Shared reading note', highlights: [highlight(1, 'current')],
+    otherPdfFiles: { prior: { highlights: [highlight(3, 'old text', 'old comment')] } },
+  }));
+  assert.deepEqual(sources.map((source) => source.pdfId), [undefined, 'replacement', 'prior', 'prior']);
+  assert.deepEqual(sources.map((source) => pdfSourceAvailable(doc, source)), [true, true, false, false]);
+  const missing = { ...doc, browserStoredPdf: false, browserPdfId: undefined };
+  assert.deepEqual(sources.map((source) => pdfSourceAvailable(missing, source)), [true, false, false, false]);
+  assert.equal(pdfSourceAvailable({ ...doc, browserPdfId: 'prior' }, sources[2]), true);
 });
 
 test('saved matrix cells retain status and real page references, omitting removed or empty columns', () => {

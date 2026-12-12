@@ -1,4 +1,5 @@
 import { isChapterSource } from './source_metadata';
+import { pdfSourceAvailable, UNAVAILABLE_PDF } from './pdf_file_details';
 import { html, setHtml } from './html_util';
 import { icon } from './icons';
 import { STANCES, type RecallRating, type RecallReview } from './research_project';
@@ -97,14 +98,14 @@ export function mountPractice(host: HTMLElement, studio: Studio): void {
         <p class="rs-passage">${e.text}</p>
         ${e.interpretation && html`<p class="rs-response"><strong>My interpretation</strong> ${e.interpretation}</p>`}
         ${prior?.answer && html`<details><summary>Previous answer</summary><p>${prior.answer}</p></details>`}
-        ${doc ? html`<div class="rs-actions"><button class="rs-link" data-source>${icon('book', 15)} ${title}${e.page ? ` · ${sourceLocator(e.page, isChapterSource(doc))}` : ''}</button>
-          <button class="rs-button" data-card>Make flashcard</button></div>` : html`<small>Source no longer in this library</small>`}
+        ${doc && pdfSourceAvailable(doc, e) ? html`<div class="rs-actions"><button class="rs-link" data-source>${icon('book', 15)} ${title}${e.page ? ` · ${sourceLocator(e.page, isChapterSource(doc))}` : ''}</button>
+          <button class="rs-button" data-card>Make flashcard</button></div>` : html`<small>${doc ? UNAVAILABLE_PDF : 'Source no longer in this library'}</small>`}
       </article>
       <p>How much did you remember? Your rating saves this answer.</p>
       <p data-rs-error hidden role="alert" class="rs-error"></p>
       <div class="rs-actions">${ratings.map((r) => html`<button class="rs-button" data-rating="${r}">${RATING_LABELS[r]}</button>`)}</div>`);
       solution.querySelector('h4')?.focus();
-      solution.querySelector('[data-source]')?.addEventListener('click', () => options.onOpen(e.docId, e.page, verbatimText(e)));
+      solution.querySelector('[data-source]')?.addEventListener('click', () => options.onOpen(e.docId, e.page, verbatimText(e), e.pdfId));
       solution.querySelector('[data-card]')?.addEventListener('click', () => {
         if (doc) options.onCard(doc, prompt, recallAnswer(e, isChapterSource(doc)), e.id);
       });

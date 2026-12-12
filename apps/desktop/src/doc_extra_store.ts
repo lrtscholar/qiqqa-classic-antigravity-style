@@ -6,6 +6,7 @@ import {
   asRecord, isLocalStoreLocked, preserveUnreadable, readLocal, reportLocalStoreProblem, saveLocalJson,
 } from './local_store';
 import { stableHash } from './import_merge_core';
+import { selectPdf, validPdfId } from './pdf_file_details';
 
 type Extras = Record<string, DocExtraUserMeta>;
 type Fields = Record<string, unknown>;
@@ -37,6 +38,17 @@ function hasEdits(local: DocExtraUserMeta, before?: DocExtraUserMeta): boolean {
 export function readableDocExtra(value: unknown): boolean {
   const record = asRecord(value);
   if (!record || (record.comments !== undefined && typeof record.comments !== 'string')) return false;
+  if (record.primaryFileName !== undefined && typeof record.primaryFileName !== 'string') return false;
+  if (record.pdfPassword !== undefined && typeof record.pdfPassword !== 'string') return false;
+  if (record.browserPdfId !== undefined && !validPdfId(record.browserPdfId)) return false;
+  if (record.otherPdfFiles !== undefined) {
+    const files = asRecord(record.otherPdfFiles);
+    if (!files || !Object.entries(files).every(([id, item]) => {
+      const file = asRecord(item);
+      return validPdfId(id) && id !== record.browserPdfId && file
+        && !Object.hasOwn(file, 'otherPdfFiles') && !Object.hasOwn(file, 'browserPdfId') && readableDocExtra(file);
+    })) return false;
+  }
   return ['highlights', 'boxAnnotations', 'customBibFields', 'userOutline'].every((key) => {
     const items = record[key];
     return items === undefined || (Array.isArray(items) && items.every(asRecord));
@@ -137,7 +149,7 @@ function merge(base: unknown, local: unknown, peer: unknown, save: boolean, fiel
       return result;
     }
   }
-  if (['inkStrokes', 'ocrPages', 'deepOcrPages'].includes(field)) {
+  if (['inkStrokes', 'ocrPages', 'deepOcrPages', 'otherPdfFiles'].includes(field)) {
     const a = asRecord(base ?? {}), b = asRecord(local), c = asRecord(peer);
     if (a && b && c) return fields(a, b, c, save);
   }
@@ -171,6 +183,8 @@ export class DocExtraStore {
   readonly records: Extras;
   private readonly key: string;
   private base: Extras;
+  private readonly activeFiles = new Map<string, string>();
+  private readonly changedFiles = new Set<string>();
   // Looking at a paper materializes its defaults. Their empty strings and arrays are not edits.
   private readonly defaults = new Map<string, DocExtraUserMeta>();
   // A focused note belongs to the live record so a redraw can restore it. Unrelated
@@ -186,7 +200,23 @@ export class DocExtraStore {
   }
 
   rememberDefaults(id: string, extra: DocExtraUserMeta) {
+    const file = this.activeFiles.get(id);
+    if (file) extra.browserPdfId = file;
     this.defaults.set(id, structuredClone(extra));
+  }
+
+  /** Switch the working view and its edit baseline together. A peer still on
+   * an earlier PDF can update that file without moving marks to this one. */
+  selectFile(id: string, file: string | undefined, changed = false) {
+    if (!file) return;
+    if (changed) this.changedFiles.add(id);
+    else if (this.activeFiles.get(id) !== file) this.changedFiles.delete(id);
+    this.activeFiles.set(id, file);
+    const show = (extra: DocExtraUserMeta) => ensureDocExtraNormalized(selectPdf(extra, file));
+    if (this.records[id]) this.records[id] = show(this.records[id]);
+    if (this.base[id]) this.base[id] = show(this.base[id]);
+    const defaults = this.defaults.get(id);
+    if (defaults) this.defaults.set(id, show(defaults));
   }
 
   get hasPendingNotes(): boolean {
@@ -255,7 +285,8 @@ export class DocExtraStore {
         reportLocalStoreProblem('Save or discard your unsaved reading note before importing changes to the same paper.');
         return failed;
       }
-      const peer = stored[id] && ensureDocExtraNormalized({ ...stored[id] });
+      const file = this.activeFiles.get(id);
+      const peer = stored[id] && ensureDocExtraNormalized(file ? selectPdf({ ...stored[id] }, file) : { ...stored[id] });
       if (purged?.has(id) || (previous && !peer)) {
         delete stored[id];
         // A removed paper must not return on the next save. Leave a competing draft in
@@ -295,7 +326,12 @@ export class DocExtraStore {
       }
       next[id] = result.live as unknown as DocExtraUserMeta;
       known[id] = result.base as unknown as DocExtraUserMeta;
-      if (save && !same(peer, result.disk)) stored[id] = result.disk as unknown as DocExtraUserMeta;
+      if (save && (this.changedFiles.has(id) || !same(peer, result.disk))) {
+        const data = result.disk as unknown as DocExtraUserMeta;
+        const active = stored[id].browserPdfId;
+        // A delayed edit in an old tab must not republish the previous primary.
+        stored[id] = file && active && file !== active && !this.changedFiles.has(id) ? selectPdf(data, active) : data;
+      }
       if (result.conflict) conflicts.add(id);
     }
 
@@ -305,6 +341,7 @@ export class DocExtraStore {
       if (replacements) return failed;
     }
     if (write && original !== JSON.stringify(stored) && !saveLocalJson(this.key, stored, subject)) return failed;
+    if (write && !cleanup && !replacements) this.changedFiles.clear();
     // Editors retain their extra object. Change fields in place without invalidating their
     // event handlers, and never let an editor mutate the baseline through a shared reference.
     this.base = structuredClone(known);

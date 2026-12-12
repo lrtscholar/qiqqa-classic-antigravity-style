@@ -1,5 +1,6 @@
 import { isTauriRuntime } from './bridge';
 import { isChapterSource } from './source_metadata';
+import { activePdfId } from './pdf_file_details';
 import { html, setHtml, type SafeHtml } from './html_util';
 import { icon } from './icons';
 import { newId } from './new_id';
@@ -357,10 +358,12 @@ export function evidenceEditor(studio: Studio, source?: Source, existing?: Evide
         return false;
       }
       const page = Number(field(data, 'page')) || undefined;
+      const pdfId = page ? input?.pdfId ?? (!existing && doc ? activePdfId(doc) : undefined) : undefined;
       const cleanKind = doc && isSampleDoc(doc.id) && !/^sample\b/i.test(kind) ? `Sample · ${kind}` : kind;
       const entry: Evidence = {
         id: existing?.id ?? newId('evidence'), docId, title: doc ? paperTitle(doc) : existing!.title, text,
         kind: cleanKind, page, locator: doc ? (isChapterSource(doc) ? 'chapter' : 'page') : existing?.locator,
+        ...(pdfId && { pdfId }),
         claim: field(data, 'claim'), interpretation: field(data, 'interpretation'),
         stance: field(data, 'stance') as Stance, checked: data.has('checked'),
         createdAt: existing?.createdAt ?? new Date().toISOString(),

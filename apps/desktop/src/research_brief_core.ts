@@ -9,6 +9,7 @@ import { evidenceMap } from './research_map_core';
 import { BRIEF_FIELDS, emptyBrief, groupEvidence, STANCES, type BriefField, type ProjectBrief, type ResearchProject } from './research_project';
 import { analyzeDraft, writingCatalog, writingLocation } from './research_writing_core';
 import { isSampleDoc } from './sample_library';
+import { pdfSourceAvailable } from './pdf_file_details';
 
 export const BRIEF_PROMPTS: Record<ProjectBrief['mode'], Record<BriefField, [string, string]>> = {
   research: {
@@ -91,13 +92,15 @@ export function projectMarkdown(view: ProjectReview, settings: BriefExport, libr
     if (!ids.has(id)) ids.set(id, `S${ids.size + 1}`);
     return ids.get(id)!;
   };
-  function ref(id: string, page?: number, unit?: 'chapter' | 'page') {
+  function ref(id: string, page?: number, unit?: 'chapter' | 'page', pdfId?: string) {
     const doc = byId.get(id);
     const name = settings.references === 'none'
       ? oneLine(doc?.title || view.recordedTitles.get(id) || 'Source') : identify(id);
     const locator = writingLocation(doc, page, unit);
-    const label = [name, locator, !doc ? 'unavailable' : '', isSampleDoc(id) ? 'sample' : ''].filter(Boolean).join(' · ');
-    return settings.links && doc ? `[${label}](${noteSourceUrl(id, page, libraryId)})` : label;
+    const available = doc && pdfSourceAvailable(doc, { page, pdfId });
+    const label = [name, locator, !doc ? 'unavailable' : available ? '' : 'original PDF unavailable',
+      isSampleDoc(id) ? 'sample' : ''].filter(Boolean).join(' · ');
+    return settings.links && available ? `[${label}](${noteSourceUrl(id, page, libraryId)})` : label;
   }
   const linked = new Set(BRIEF_FIELDS.flatMap((field) => memo[field].trim() ? memo.links?.[field] ?? [] : []));
   const selected = settings.evidence === 'none' ? []
@@ -113,7 +116,7 @@ export function projectMarkdown(view: ProjectReview, settings: BriefExport, libr
     for (const id of memo.links?.[field] ?? []) {
       const entry = visible.get(id);
       if (entry) {
-        const page = ref(entry.docId, entry.page, entry.locator);
+        const page = ref(entry.docId, entry.page, entry.locator, entry.pdfId);
         trail.push(`${STANCES[entry.stance]} · ${page}${entry.checked ? '' : ' · unchecked'}`);
       } else if (!existing.has(id)) trail.push('Linked entry no longer available');
     }
@@ -131,7 +134,7 @@ export function projectMarkdown(view: ProjectReview, settings: BriefExport, libr
         const group = new Map<string, string[]>();
         for (const e of items) {
           const label = STANCES[e.stance];
-          const text = `${ref(e.docId, e.page, e.locator)}${e.checked ? '' : ' · unchecked'}`;
+          const text = `${ref(e.docId, e.page, e.locator, e.pdfId)}${e.checked ? '' : ' · unchecked'}`;
           const list = group.get(label) ?? [];
           list.push(text);
           group.set(label, list);
@@ -139,7 +142,7 @@ export function projectMarkdown(view: ProjectReview, settings: BriefExport, libr
         lines.push([...group].map(([label, refs]) => `- **${label}** — ${refs.join(' / ')}`).join('\n'));
       } else {
         for (const e of items) {
-          lines.push(`**${STANCES[e.stance]}** · ${ref(e.docId, e.page, e.locator)} · ${oneLine(e.kind)} · ${e.checked ? 'checked' : 'unchecked'}`,
+          lines.push(`**${STANCES[e.stance]}** · ${ref(e.docId, e.page, e.locator, e.pdfId)} · ${oneLine(e.kind)} · ${e.checked ? 'checked' : 'unchecked'}`,
             literal(e.text));
           if (e.interpretation) lines.push(`**My interpretation** — ${literal(e.interpretation)}`);
         }

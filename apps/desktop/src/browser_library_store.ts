@@ -8,6 +8,7 @@
 import type { DocRecord } from './bridge';
 import { browserCatalogId, catalogKey } from './browser_catalog';
 import { newId } from './new_id';
+import { identifyPdf, validPdfId } from './pdf_file_details';
 
 const DB_NAME = 'folio-studio-browser-library';
 const DB_VERSION = 2;
@@ -116,7 +117,8 @@ export function changedStoredDocs(docs: readonly DocRecord[], baseline: Readonly
 /** Basic shape check, so a damaged entry is skipped instead of breaking the library. */
 export function isStoredDoc(v: unknown): v is StoredDoc {
   const d = v as Partial<StoredDoc> | null;
-  return Boolean(d && typeof d.id === 'string' && typeof d.title === 'string' && typeof d.doc_kind === 'string' && Array.isArray(d.tags));
+  return Boolean(d && typeof d.id === 'string' && typeof d.title === 'string' && typeof d.doc_kind === 'string' && Array.isArray(d.tags)
+    && (d.browserPdfId === undefined || validPdfId(d.browserPdfId)));
 }
 
 /** Puts stored records ahead of the samples, skipping any id already in memory. */
@@ -159,7 +161,8 @@ export function mergeBrowserUpdate(
       if (!needsPdfWrite(local) && saved.browserStoredPdf && saved.browserPdfRevision !== local.browserPdfRevision) {
         const { localPdfBytes: _oldPdf, ...draft } = local;
         retained.push({ ...draft, browserStoredPdf: true, browserPdfRevision: saved.browserPdfRevision,
-          browserPdfName: saved.browserPdfName, doc_kind: saved.doc_kind, content_blake3: saved.content_blake3 });
+          browserPdfName: saved.browserPdfName, browserPdfId: saved.browserPdfId, doc_kind: saved.doc_kind,
+          page_or_spine_cnt: saved.page_or_spine_cnt, ocr_status: saved.ocr_status, content_blake3: saved.content_blake3 });
         continue;
       }
       // A move keeps its place in the live/trash lists even while a local draft awaits resolution.
@@ -340,8 +343,9 @@ export async function readPrimaryForSwap(doc: DocRecord): Promise<Uint8Array | u
 /** Only exchange the exact file already copied into durable attachment storage.
  * The metadata, new revision and bytes commit together or all stay unchanged. */
 export async function replaceStoredPrimary(
-  doc: DocRecord, original: Uint8Array | undefined, bytes: Uint8Array, fileName: string, validate: () => void,
+  doc: DocRecord, original: Uint8Array | undefined, bytes: Uint8Array, fileName: string, fileId: string, validate: () => void,
 ): Promise<DocRecord> {
+  if (!validPdfId(fileId)) throw new Error('The attachment has an invalid file identifier.');
   const db = await openDb();
   const tx = db.transaction([DOCS, PDFS, PURGES], 'readwrite');
   const docs = tx.objectStore(DOCS);
@@ -362,7 +366,7 @@ export async function replaceStoredPrimary(
         || read.result.trashed_at_ms != null || storedVersion(read.result) !== storedVersion(doc)) {
         throw new Error('The paper or its primary file changed. Reload before trying again.');
       }
-      next = { ...read.result, doc_kind: 'pdf', browserStoredPdf: false, browserPdfName: fileName,
+      next = { ...read.result, doc_kind: 'pdf', browserStoredPdf: false, browserPdfName: fileName, browserPdfId: fileId,
         content_blake3: null, localPdfBytes: bytes, page_or_spine_cnt: 1, ocr_status: 'none' };
       storeDocument(next, docs, pdfs);
       next.browserStoredPdf = true;
@@ -411,6 +415,7 @@ export async function saveStoredDocs(
   docs: DocRecord[], deletedIds: string[] = [], catalogId = browserCatalogId,
   baseline: ReadonlyMap<string, string> = new Map(),
 ): Promise<{ written: string[]; purged: string[] }> {
+  for (const doc of docs) if (needsPdfWrite(doc)) doc.browserPdfId = await identifyPdf(doc.localPdfBytes!);
   const db = await openDb(catalogId);
   const tx = db.transaction([DOCS, PDFS, PURGES], 'readwrite');
   const docStore = tx.objectStore(DOCS);
@@ -586,6 +591,14 @@ export async function loadStoredPdf(docId: string): Promise<Uint8Array | null> {
   return null;
 }
 
+let primaryChanged: ((doc: DocRecord, saved: StoredDoc) => void) | undefined;
+
+/** The library owns edit baselines. Let it acknowledge a replacement discovered
+ * while opening a PDF, even when the peer's notification never arrived. */
+export function onStoredPrimaryChange(listener: (doc: DocRecord, saved: StoredDoc) => void) {
+  primaryChanged = listener;
+}
+
 /** For a browser-stored record, loads its PDF into memory once; true when bytes are ready. */
 export type PdfBytesResult = { ok: true } | { ok: false; missing: boolean; reason: string };
 
@@ -603,9 +616,20 @@ export async function ensureBrowserPdfBytes(doc: DocRecord): Promise<PdfBytesRes
   if (!doc.browserStoredPdf) return { ok: false, missing: true, reason: 'no PDF is saved for this record' };
   try {
     const revision = doc.browserPdfRevision;
-    const bytes = await loadStoredPdf(doc.id);
+    const db = await openDb();
+    const tx = db.transaction([DOCS, PDFS], 'readonly');
+    const [saved, raw] = await Promise.all([
+      request(tx.objectStore(DOCS).get(doc.id)), request(tx.objectStore(PDFS).get(doc.id)),
+    ]);
     if (doc.browserPdfRevision !== revision) return ensureBrowserPdfBytes(doc);
-    if (!bytes) return { ok: false, missing: true, reason: 'the saved PDF is no longer in this browser' };
+    const bytes = pdfBytes(raw);
+    if (!bytes || !isStoredDoc(saved) || !saved.browserStoredPdf || saved.doc_kind !== 'pdf' || saved.trashed_at_ms != null) {
+      return { ok: false, missing: true, reason: 'the saved PDF is no longer in this browser' };
+    }
+    if (saved.browserPdfRevision !== revision || saved.content_blake3 !== doc.content_blake3) {
+      if (primaryChanged) primaryChanged(doc, saved);
+      else Object.assign(doc, saved);
+    }
     doc.localPdfBytes = bytes;
     return { ok: true };
   } catch (err) {

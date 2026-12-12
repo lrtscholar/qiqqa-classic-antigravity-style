@@ -255,3 +255,31 @@ checks. Vite reported the existing mixed import and large chunk warnings. All 36
 Chrome checks passed serially on port 45722 across Mateo and Arthur. After sharing the same
 restore path with desktop suite recovery, both additional Chrome cases passed through
 the simulated Tauri bridge. This lane did not run an installed executable or the full suite.
+
+## Round 8 PDF locations, file ownership and peer edits
+
+Merged the pinned Studio revision `79d22be` first. The separate `fffe02a` comment
+records the Focus lane's change to locked Knowledge writes.
+
+- Keep a stable identity for each browser PDF, separate from the change token used
+  for Reader invalidation. Newly imported files use SHA-256 when available and a
+  persistent random ID otherwise. The legacy original keeps its per-paper identity.
+  Keep the imported filename and the chosen display name through both promotions.
+- Project the matching highlights, boxes, ink, OCR, outline and password into Reader.
+  Preserve archived file details through saves and metadata restores. Strip passwords
+  from all exported versions. Personal review comments stay with their paper.
+- Check metadata and bytes together on Reader open, including missed notifications.
+  Discard stale searches and delayed results when the primary changes. Keep the
+  requested page through PDF loading and cache the actual count by file revision.
+- Keep previous-file marks, extracts and pages as readable history. Papers, Evidence,
+  Practice, Writing, matrix and brief links require a matching file before jumping.
+  A stale jump can explicitly open the current PDF without drawing previous marks.
+  Old external locators without a verifiable mapping remain historical text.
+- Route attachment redraws through the editor guard so changing another paper's
+  primary in a peer window leaves a live review comment and its selection alone.
+
+Node 22.24.0 passed TypeScript, the production build and 385 targeted unit and guardrail
+checks. Vite retained the existing mixed import and large chunk warnings. Chrome passed
+all 24 targeted Mateo checks serially on port 45722, including real page-three selection,
+warm and cold jumps, missed events, file recovery after restore, focus, backup rollback
+and simulated desktop validation. No installed executable or full-suite claim.

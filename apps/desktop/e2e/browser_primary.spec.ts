@@ -1,6 +1,7 @@
 import type { Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
-import { boot, expect, runPaletteAction, test } from './fixtures';
+import { boot, clickToolbarButton, expect, runPaletteAction, test } from './fixtures';
+import { pdfWithText } from './native_library_fixture';
 
 /** Builds a one-page PDF whose text layer must contain `text`. Offsets are computed so PDF.js parses the xref cleanly. */
 function makePdf(text: string): Buffer {
@@ -70,9 +71,10 @@ async function saved(page: Page) {
       const records = await request(attachments.transaction('meta').objectStore('meta').getAll());
       const files = await request(attachments.transaction('files').objectStore('files').getAll());
       return {
-        id: row.id, revision: row.browserPdfRevision, name: row.browserPdfName, title: row.title,
+        id: row.id, revision: row.browserPdfRevision, fileId: row.browserPdfId, name: row.browserPdfName, title: row.title,
         primary: bytes && Array.from(bytes), files: files.map((f: Uint8Array) => Array.from(f)),
-        records: records.map((r) => ({ id: r.id, owner: r.doc_id, name: r.file_name, size: r.size_bytes })),
+        records: records.map((r) => ({ id: r.id, owner: r.doc_id, name: r.file_name, fileId: r.browserPdfId,
+          displayName: r.browserPrimaryName, size: r.size_bytes })),
       };
     } finally { library.close(); attachments.close(); }
   });
@@ -89,6 +91,8 @@ async function checkSwap(page: Page, prior: Awaited<ReturnType<typeof saved>>) {
   const after = await saved(page);
   expect(after.revision).toBeTruthy();
   expect(after.revision).not.toBe(prior.revision);
+  expect(after.fileId).not.toBe(prior.fileId);
+  expect(after.records[0].fileId).toBe(prior.fileId);
   expect(after.primary).toEqual([...supplement]);
   expect(after.files).toEqual([[...original]]);
   expect(after.records).toHaveLength(1);
@@ -100,6 +104,146 @@ async function checkSwap(page: Page, prior: Awaited<ReturnType<typeof saved>>) {
   await expect(page.locator('.att-row.is-primary')).toContainText('supplement.pdf');
   await expect(page.locator('.att-row:not(.is-primary)')).toContainText('original.pdf');
 }
+
+const details = (page: Page, id: string) =>
+  page.evaluate((id) => JSON.parse(localStorage.getItem('folio_qiqqa_doc_extra_v5') ?? '{}')[id], id);
+
+async function otherWindow(page: Page, errors: string[]) {
+  const peer = await page.context().newPage();
+  peer.on('pageerror', (error) => errors.push(error.message));
+  await peer.route(/^https?:\/\/(?!127\.0\.0\.1|localhost)/, (route) => route.abort('internetdisconnected'));
+  await boot(peer);
+  await expect(peer.locator('#status-toast')).toContainText('Loaded');
+  await inspect(peer);
+  return peer;
+}
+
+async function papers(page: Page) {
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Control+k');
+  await page.locator('#qcp-input').fill('Research Studio');
+  await page.locator('[data-qcp-id="research:studio"]').click();
+  await page.locator('[data-section-nav=papers]').click();
+  await page.locator('[data-rp-search]').fill(title);
+  await expect(page.locator('[data-rp-open]').first()).toBeVisible();
+}
+
+async function underline(page: Page, id: string, n: number) {
+  await clickToolbarButton(page, '#pr-tool-hl');
+  await page.locator('[data-markup-style=underline]').click();
+  const span = page.locator('[data-pdf-text-layer="' + n + '"] span').first();
+  await page.locator('#pr-stage [data-page-sheet="' + n + '"]').scrollIntoViewIfNeeded();
+  await expect(span).toBeVisible();
+  await span.scrollIntoViewIfNeeded();
+  // A trial click waits for PDF.js and the fit-width observer to finish laying out the text.
+  await span.click({ trial: true, force: false });
+  const b = (await span.boundingBox())!;
+  await page.mouse.move(b.x + 2, b.y + b.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(b.x + b.width - 2, b.y + b.height / 2, { steps: 8 });
+  await page.mouse.up();
+  await expect(page.locator('[data-pdf-hl-layer="' + n + '"] .pdf-mark-underline').first()).toBeVisible();
+  await expect.poll(async () => (await details(page, id))?.highlights?.[0]?.page).toBe(n);
+}
+
+test('a page-three underline opens its real page in both warm and cold Readers', async ({ page, pageErrors }) => {
+  await setup(page);
+  const text = 'Cover sheet\fStudy methods\fPage three reference Indigo mountains';
+  const [picker] = await Promise.all([page.waitForEvent('filechooser'), page.locator('#att-add').click()]);
+  await picker.setFiles(file('report.pdf', Buffer.from(pdfWithText(text))));
+  const report = page.locator('.att-row').filter({ hasText: 'report.pdf' });
+  await report.locator('summary').click();
+  await report.locator('[data-att-primary]').click();
+  await expect(page.locator('#status-toast')).toContainText('now the primary file');
+  const before = await saved(page);
+  await page.locator('#att-p-open').click();
+  await expect(layer(page)).toContainText('Cover sheet');
+  await underline(page, before.id, 3);
+  for (const cold of [false, true]) {
+    if (cold) {
+      await page.reload();
+      await expect(page.locator('#status-toast')).toContainText('Loaded 1 reference');
+    }
+    await papers(page);
+    await page.locator('[data-rp-section=annotations]').click();
+    await page.getByRole('button', { name: 'Open p. 3' }).click();
+    await expect(page.locator('#pr-total-pages-lbl')).toContainText('3');
+    await expect(page.locator('#pr-page-input')).toHaveValue('3');
+    await expect(page.locator('[data-pdf-text-layer="3"] span').first()).toBeInViewport();
+    await expect.poll(() => page.locator('#pr-stage').evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+    expect(await saved(page)).toEqual(before);
+  }
+  expect(pageErrors).toEqual([]);
+});
+
+test('a custom name, annotations and saved evidence follow their original file through swaps and a restore', async ({ page, pageErrors }) => {
+  await setup(page);
+  const before = await saved(page);
+  const custom = 'User-selected manuscript.pdf';
+  await page.locator('#att-p-rename').click();
+  await page.locator('#att-rn-file').fill(custom);
+  await page.locator('#att-rn-form button[type=submit]').click();
+  await expect.poll(async () => (await details(page, before.id)).primaryFileName).toBe(custom);
+  await page.locator('#att-p-open').click();
+  await expect(layer(page)).toContainText(originalText);
+  await underline(page, before.id, 1);
+  await papers(page);
+  await page.locator('[data-rp-section=annotations]').click();
+  const originalCard = page.locator('.rs-papers-source').filter({ hasText: originalText });
+  await originalCard.locator('[data-rp-capture]').click();
+  await page.locator('#rs-editor form').getByRole('button', { name: 'Save evidence' }).click();
+  await expect(page.locator('#rs-editor')).toHaveCount(0);
+  await page.keyboard.press('Control+Alt+b');
+  const [download] = await Promise.all([page.waitForEvent('download'), page.locator('#svm-export').click()]);
+  const backup = await readFile((await download.path())!);
+  await page.keyboard.press('Escape');
+  await page.reload();
+  await expect(page.locator('#status-toast')).toContainText('Loaded 1 reference');
+  await inspect(page);
+  await promote(page);
+  await expect(page.locator('#status-toast')).toContainText('now the primary file');
+  await expect.poll(async () => (await details(page, before.id)).primaryFileName).toBe('supplement.pdf');
+  const promoted = await saved(page);
+  expect(promoted.records[0]).toMatchObject({ fileId: before.fileId, displayName: custom });
+  await page.locator('#att-p-open').click();
+  await expect(layer(page)).toContainText(supplementText);
+  await expect(page.locator('.pdf-mark-underline')).toHaveCount(0);
+  await underline(page, before.id, 1);
+  await page.keyboard.press('Control+Alt+b');
+  await page.locator('#svm-restore-file').setInputFiles({ name: 'earlier.json', mimeType: 'application/json', buffer: backup });
+  await Promise.all([page.waitForEvent('load'), page.locator('#svm-restore-confirm').click()]);
+  await expect(page.locator('#status-toast')).toContainText('Loaded 1 reference');
+  await inspect(page);
+  await expect(page.locator('.att-row.is-primary')).toContainText('supplement.pdf');
+  expect(await saved(page)).toEqual(promoted);
+  expect((await details(page, before.id)).highlights[0].text).toContain(supplementText);
+  await papers(page);
+  await page.locator('[data-rp-section=annotations]').click();
+  await expect(originalCard).toContainText('different PDF');
+  await expect(originalCard.locator('[data-rp-page], [data-rp-capture]')).toHaveCount(0);
+  await expect(page.locator('.rs-papers-source').filter({ hasText: supplementText }).locator('[data-rp-page]')).toHaveCount(1);
+  await page.locator('[data-section-nav=evidence]').click();
+  await expect(page.locator('[data-evidence]')).toContainText('different PDF');
+  await expect(page.locator('[data-act=source]')).toHaveCount(0);
+  await inspect(page);
+  await promote(page);
+  await expect(page.locator('.att-row.is-primary')).toContainText(custom);
+  await page.reload();
+  await expect(page.locator('#status-toast')).toContainText('Loaded 1 reference');
+  await inspect(page);
+  await expect(page.locator('.att-row.is-primary')).toContainText(custom);
+  const returned = await saved(page);
+  expect(returned.fileId).toBe(before.fileId);
+  expect(returned.revision).not.toBe(before.revision);
+  expect(returned.primary).toEqual([...original]);
+  expect(returned.files).toEqual([[...supplement]]);
+  await papers(page);
+  await page.locator('[data-section-nav=evidence]').click();
+  await page.locator('[data-act=source]').click();
+  await expect(layer(page)).toContainText(originalText);
+  await expect(page.locator('.pdf-mark-underline').first()).toBeVisible();
+  expect(pageErrors).toEqual([]);
+});
 
 for (const restore of [false, true]) {
   test('a cold primary swap preserves both PDFs after ' + (restore ? 'an in-place backup restore' : 'a reload'), async ({ page, pageErrors }) => {
@@ -141,6 +285,96 @@ test('a warm Reader and Papers open the new equal-size PDF after a peer promotio
   await page.locator('[data-rp-search]').fill(title);
   await page.locator('[data-rp-open]').first().click();
   await expect(layer(page)).toContainText(supplementText, { timeout: 15000 });
+  await peer.close();
+  expect(pageErrors).toEqual([]);
+});
+
+for (const jump of [false, true]) {
+  test('a missed promotion clears old search hits on ' + (jump ? 'a stale annotation jump' : 'a direct Reader open'), async ({ page, pageErrors }) => {
+    await page.context().addInitScript(() => {
+      Object.defineProperty(window, 'BroadcastChannel', { value: undefined });
+      window.addEventListener('storage', (event) => event.stopImmediatePropagation(), true);
+    });
+    await setup(page);
+    const before = await saved(page);
+    const peer = await otherWindow(page, pageErrors);
+    await page.locator('#att-p-open').click();
+    await expect(layer(page)).toContainText(originalText);
+    await underline(page, before.id, 1);
+    const search = page.locator('#pr-pdf-search');
+    await search.fill('Original');
+    await search.press('Enter');
+    const hits = page.locator('#pr-search-hits-drawer');
+    await expect(hits).toContainText(originalText);
+    await page.locator('#pr-root-focus').focus();
+    await papers(page);
+    await page.locator('[data-rp-section=annotations]').click();
+    await promote(peer);
+    await expect(peer.locator('#status-toast')).toContainText('now the primary file');
+    if (jump) {
+      await page.locator('[data-rp-page="1"]').first().click();
+      await expect(page.getByText('This source belongs to a different PDF.', { exact: false }).first()).toBeVisible();
+      await expect(page.locator('.pdf-mark-underline')).toHaveCount(0);
+      await page.getByRole('button', { name: 'Open current PDF' }).click();
+    } else await page.locator('[data-rp-open]').first().click();
+    await expect(layer(page)).toContainText(supplementText);
+    await expect(page.locator('.pdf-mark-underline')).toHaveCount(0);
+    await expect(search).toHaveValue('');
+    await expect(hits).not.toContainText(originalText);
+    await search.fill('Original');
+    await search.press('Enter');
+    await expect(page.locator('#status-toast')).toContainText('No occurrences');
+    await expect(hits).not.toContainText(originalText);
+    await search.fill('Replaced');
+    await search.press('Enter');
+    await expect(hits).toContainText(supplementText);
+    await peer.close();
+    expect(pageErrors).toEqual([]);
+  });
+}
+
+test('a peer promotion waits for intentional blur before saving an unrelated review draft', async ({ page, pageErrors }) => {
+  await setup(page);
+  const beta = 'An unrelated paper with pending comments';
+  await page.locator('#hidden-file-picker').setInputFiles({
+    name: 'beta.bib', mimeType: 'text/plain',
+    buffer: Buffer.from('@article{beta, title={' + beta + '}, author={Example, Mara}, year={2010}}'),
+  });
+  await expect(page.locator('#status-toast')).toContainText('Imported 1 reference');
+  const peer = await otherWindow(page, pageErrors);
+  await runPaletteAction(page, 'Open Active Research Library');
+  await page.locator('#lc-listview').getByText(beta, { exact: true }).first().click();
+  await page.locator('[data-dm-tab=annotations]').click();
+  const note = page.getByLabel('Personal review comments');
+  const id = (await note.getAttribute('data-catalog-doc'))!;
+  const draft = 'Still composing this private comment';
+  await note.fill(draft);
+  await note.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(4, 9));
+  await expect(note).toBeFocused();
+  expect((await details(page, id))?.comments).not.toBe(draft);
+  await page.evaluate(() => {
+    const channel = new BroadcastChannel('folio-browser-library');
+    channel.onmessage = (event) => {
+      if (event.data.primary) {
+        document.body.dataset.peerPromotion = 'received';
+        channel.close();
+      }
+    };
+  });
+  await promote(peer);
+  await expect(peer.locator('#status-toast')).toContainText('now the primary file');
+  await expect(page.locator('body')).toHaveAttribute('data-peer-promotion', 'received');
+  // Wait through both asynchronous attachment-list and catalog reads.
+  await expect.poll(async () => (await saved(page)).records[0]?.name).toBe('original.pdf');
+  await expect(note).toBeFocused();
+  await expect(note).toHaveValue(draft);
+  expect(await note.evaluate((el: HTMLTextAreaElement) => [el.selectionStart, el.selectionEnd])).toEqual([4, 9]);
+  expect((await details(page, id))?.comments).not.toBe(draft);
+  await note.press('Tab');
+  await expect.poll(async () => (await details(page, id))?.comments).toBe(draft);
+  await page.reload();
+  await expect(page.locator('#status-toast')).toContainText('Loaded 2 references');
+  expect((await details(page, id)).comments).toBe(draft);
   await peer.close();
   expect(pageErrors).toEqual([]);
 });

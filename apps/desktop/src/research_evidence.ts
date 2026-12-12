@@ -1,5 +1,6 @@
 import { studioForm } from './research_dialogs';
 import { isChapterSource } from './source_metadata';
+import { pdfSourceAvailable, UNAVAILABLE_PDF } from './pdf_file_details';
 import { html, setHtml, type SafeHtml } from './html_util';
 import { icon } from './icons';
 import { getClipStack } from './clip_stack_store';
@@ -19,8 +20,10 @@ export function evidenceRows(entries: Evidence[], byId: Map<string, DocRecord>):
     ['Claim', 'Role', 'Paper', 'Citation key', 'Location', 'Source type', 'Source material', 'My interpretation', 'Source checked', 'Document ID'],
     ...entries.map((e) => {
       const doc = byId.get(e.docId);
+      const location = sourceLocator(e.page, isChapterSource(doc) || e.locator === 'chapter');
       return [e.claim, STANCES[e.stance], doc ? paperTitle(doc) : e.title, doc?.citekey ?? '',
-        sourceLocator(e.page, isChapterSource(doc) || e.locator === 'chapter'), e.kind, e.text, e.interpretation, e.checked ? 'Yes' : 'No', e.docId].map(safeCell);
+        doc && !pdfSourceAvailable(doc, e) ? `${location} · original PDF unavailable` : location,
+        e.kind, e.text, e.interpretation, e.checked ? 'Yes' : 'No', e.docId].map(safeCell);
     }),
   ];
 }
@@ -31,7 +34,8 @@ export function evidenceNote(project: ResearchProject, entries: Evidence[], byId
     parts.push(`## ${claim || 'Unassigned evidence'}`);
     for (const e of items) {
       const doc = byId.get(e.docId);
-      const source = doc ? sourceLink(doc, e.page, libraryId) : `${e.title}${e.page ? `, ${sourceLocator(e.page, e.locator === 'chapter')}` : ''} (source unavailable)`;
+      const source = doc && pdfSourceAvailable(doc, e) ? sourceLink(doc, e.page, libraryId)
+        : `${e.title}${e.page ? `, ${sourceLocator(e.page, e.locator === 'chapter')}` : ''} (${doc ? 'original PDF unavailable' : 'source unavailable'})`;
       parts.push(`**${STANCES[e.stance]}** · ${source} · ${e.kind} · ${e.checked ? 'Checked' : 'Needs checking'}`);
       parts.push(e.text.split('\n').map((line) => `> ${line}`).join('\n'));
       if (e.interpretation) parts.push(`My interpretation — ${e.interpretation}`);
@@ -83,6 +87,7 @@ function chooseClip(studio: Studio): void {
 
 function evidenceCard(e: Evidence, studio: Studio): SafeHtml {
   const doc = studio.byId.get(e.docId);
+  const available = doc && pdfSourceAvailable(doc, e);
   const title = doc ? paperTitle(doc) : e.title;
   return html`<article class="rs-entry" data-stance="${e.stance}" data-evidence="${e.id}">
     <div class="rs-entry-lead"><span class="rs-role">${STANCES[e.stance]}</span>
@@ -90,11 +95,11 @@ function evidenceCard(e: Evidence, studio: Studio): SafeHtml {
       <span>${e.checked ? 'Source checked' : 'Needs checking'}</span></div>
     <div class="rs-passage">${e.text}</div>
     ${e.interpretation && html`<p class="rs-response"><strong>My interpretation</strong> ${e.interpretation}</p>`}
-    <div class="rs-entry-source">${doc ? html`<button class="rs-link" data-act="source" title="${title}">${icon('book', 15)}${title}</button>`
-      : html`<span>${title} · Source unavailable in this library</span>`}</div>
+    <div class="rs-entry-source">${available ? html`<button class="rs-link" data-act="source" title="${title}">${icon('book', 15)}${title}</button>`
+      : html`<span>${title} · ${doc ? UNAVAILABLE_PDF : 'Source unavailable in this library'}</span>`}</div>
     <div class="rs-actions">
       <button class="rs-button" data-act="edit">Edit</button>
-      ${doc && html`<button class="rs-button" data-act="card">${icon('cards', 15)} Make flashcard</button>`}
+      ${available && html`<button class="rs-button" data-act="card">${icon('cards', 15)} Make flashcard</button>`}
       <button class="rs-button" data-act="idea">Explore an idea</button>
       <button class="rs-button is-quiet" data-act="remove">Remove</button>
     </div>
@@ -120,7 +125,7 @@ function removeEvidence(studio: Studio, entry: Evidence): void {
 
 function bindEntry(el: HTMLElement, entry: Evidence, studio: Studio): void {
   const { onOpen, onCard } = studio.options;
-  el.querySelector('[data-act=source]')?.addEventListener('click', () => onOpen(entry.docId, entry.page, verbatimText(entry)));
+  el.querySelector('[data-act=source]')?.addEventListener('click', () => onOpen(entry.docId, entry.page, verbatimText(entry), entry.pdfId));
   el.querySelector('[data-act=edit]')?.addEventListener('click', () => studio.capture(undefined, entry));
   el.querySelector('[data-act=remove]')?.addEventListener('click', () => removeEvidence(studio, entry));
   el.querySelector('[data-act=idea]')?.addEventListener('click', () => studio.idea({

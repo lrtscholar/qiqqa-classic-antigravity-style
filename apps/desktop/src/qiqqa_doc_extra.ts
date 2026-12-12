@@ -122,7 +122,14 @@ export interface DocExtraUserMeta {
   importedPdfAnnots?: string[];
   /** Name of the primary file (used when it is opened in another app or exported); see rename_template.ts. */
   primaryFileName?: string;
+  /** File-specific fields above belong to this file. A previous primary keeps its own marks. */
+  browserPdfId?: string;
+  otherPdfFiles?: Record<string, PdfFileExtra>;
 }
+
+export type PdfFileExtra = Partial<Pick<DocExtraUserMeta,
+  'primaryFileName' | 'pdfPassword' | 'highlights' | 'boxAnnotations' | 'inkStrokes' |
+  'ocrPages' | 'deepOcrPages' | 'userOutline' | 'importedPdfAnnots'>>;
 
 export function ensureDocExtraNormalized(ex: DocExtraUserMeta): DocExtraUserMeta {
   if (!Array.isArray(ex.boxAnnotations)) ex.boxAnnotations = [];

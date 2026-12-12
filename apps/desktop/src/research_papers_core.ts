@@ -4,6 +4,7 @@ import type { DocRecord } from './bridge';
 import { parseAuthors } from './citation_format';
 import { isPlaceholder } from './metadata_resolve_core';
 import type { DocExtraUserMeta } from './qiqqa_doc_extra';
+import { activePdfId } from './pdf_file_details';
 import { isSampleDoc } from './sample_library';
 import type { SynthesisMatrixPersistedState } from './synthesis_matrix';
 
@@ -184,28 +185,41 @@ export interface PaperSource {
   text: string;
   kind: string;
   page?: number;
+  pdfId?: string;
+  pdfName?: string;
 }
 
 export function paperSource(doc: DocRecord, text: string, kind: string, page?: number): PaperSource {
   const label = isSampleDoc(doc.id) ? `Sample · ${kind}` : kind;
   const hasPage = typeof page === 'number' && Number.isSafeInteger(page) && page > 0 && page <= 10_000_000;
-  return { docId: doc.id, text, kind: label, ...(hasPage && { page }) };
+  const pdfId = hasPage ? activePdfId(doc) : undefined;
+  return { docId: doc.id, text, kind: label, ...(hasPage && { page }), ...(pdfId && { pdfId }) };
 }
 
 /** User notes, OCR text and source quotations remain independently selectable, even for a single annotation. */
 export function annotationSources(doc: DocRecord, extra: DocExtraUserMeta): PaperSource[] {
   const out: PaperSource[] = [];
-  const add = (text: string | undefined, kind: string, page?: number) => {
-    if (text?.trim()) out.push(paperSource(doc, text, kind, page));
+  if (extra.comments?.trim()) out.push(paperSource(doc, extra.comments, 'Reading note'));
+  const addFile = (file: Partial<DocExtraUserMeta>, pdfId?: string) => {
+    const add = (text: string | undefined, kind: string, page?: number) => {
+      if (!text?.trim()) return;
+      const source = paperSource(doc, text, kind, page);
+      if (pdfId) source.pdfId = pdfId;
+      if (pdfId && file.primaryFileName) source.pdfName = file.primaryFileName;
+      out.push(source);
+    };
+    for (const mark of file.highlights ?? []) {
+      add(mark.text, 'Highlight', mark.page);
+      add(mark.comment, 'Highlight comment', mark.page);
+    }
+    for (const box of file.boxAnnotations ?? []) {
+      add(box.text, 'Box note', box.page);
+      add(box.extractedText, 'Box excerpt', box.page);
+    }
   };
-  add(extra.comments, 'Reading note');
-  for (const mark of extra.highlights ?? []) {
-    add(mark.text, 'Highlight', mark.page);
-    add(mark.comment, 'Highlight comment', mark.page);
-  }
-  for (const box of extra.boxAnnotations ?? []) {
-    add(box.text, 'Box note', box.page);
-    add(box.extractedText, 'Box excerpt', box.page);
+  addFile(extra, extra.browserPdfId);
+  for (const [id, file] of Object.entries(extra.otherPdfFiles ?? {})) {
+    addFile(file, id);
   }
   return out.sort((a, b) => (a.page ?? 0) - (b.page ?? 0));
 }
@@ -249,12 +263,19 @@ export function savedMatrixCells(doc: DocRecord, matrix: SynthesisMatrixPersiste
     // A matrix can cite a reader's notes, a box or OCR. Preserve the recorded origin without
     // presenting every saved passage as a verified quotation from the published article.
     const origin = sourceKind ? `Saved matrix text · ${sourceKind}` : 'Saved matrix text';
+    const linked = (text: string, label: string) => {
+      const source = paperSource(doc, text, label, page);
+      // Old matrix rows without a file key refer to the pre-swap original.
+      if (source.page && cell.sourcePdfId) source.pdfId = cell.sourcePdfId;
+      else delete source.pdfId;
+      return source;
+    };
     cells.push({
       columnId: column.id,
       label: column.label || column.id,
-      source: paperSource(doc, cell.value, kind, page),
+      source: linked(cell.value, kind),
       unsupported: missingQuote && cell.verified !== true,
-      quote: quote && !missingQuote ? paperSource(doc, quote, origin, page) : undefined,
+      quote: quote && !missingQuote ? linked(quote, origin) : undefined,
       sourceKind,
     });
   }

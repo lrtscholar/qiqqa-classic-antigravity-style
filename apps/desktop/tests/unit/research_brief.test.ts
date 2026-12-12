@@ -42,6 +42,21 @@ function render(settings: Partial<BriefExport> = {}) {
   return projectMarkdown(reviewProject(project, docs), { ...DEFAULT_BRIEF_EXPORT, ...settings }, 'lib + 1');
 }
 
+test('a historical PDF locator remains legible without linking a different primary or a missing file', () => {
+  const { project, docs } = fixture();
+  const pdf = docs[1];
+  pdf.browserStoredPdf = true;
+  pdf.browserPdfId = 'supplement';
+  project.evidence[2].pdfId = 'original';
+  const report = () => projectMarkdown(reviewProject(project, docs), { ...DEFAULT_BRIEF_EXPORT, links: true }, 'library').markdown;
+  assert.match(report(), /p\. 5 · original PDF unavailable/);
+  assert.doesNotMatch(report(), /folio:\/\/doc\/b\?page=5/);
+  pdf.browserPdfId = 'original';
+  assert.match(report(), /folio:\/\/doc\/b\?page=5/);
+  pdf.browserStoredPdf = false;
+  assert.doesNotMatch(report(), /folio:\/\/doc\/b\?page=5/);
+});
+
 test('brief counts preserve units, holes, disagreement within one source, and separate draft errors from recall', () => {
   const { docs, project } = fixture();
   const review = reviewProject(project, docs);

@@ -26,6 +26,8 @@ export interface MatrixCellData {
   /** Sentence in the paper the value came from (custom-column fills). */
   sourceQuote?: string;
   sourcePage?: number;
+  /** The primary PDF that supplied a page quote, retained through later file swaps. */
+  sourcePdfId?: string;
   sourceKind?: string;
   /** How the value was filled: best-matching sentence, or the local model (quote checked). */
   fillMethod?: 'sentence-match' | 'local-model';

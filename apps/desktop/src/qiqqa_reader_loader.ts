@@ -38,6 +38,7 @@ export function cleanupStageObservers(container: HTMLElement) {
 
 export function mountPdfStream(rv: ReaderSession) {
   const { container, ctx, doc, rs, extra } = rv;
+  const revision = doc.browserPdfRevision;
   const pdfSource = doc.localPdfBytes
     ? { data: doc.localPdfBytes, password: extra.pdfPassword }
     : isTauriRuntime() && doc.content_blake3
@@ -62,9 +63,16 @@ export function mountPdfStream(rv: ReaderSession) {
 
   void loadPdfDocument(`reader-v8-${doc.id}-${extra.pdfPassword || ''}`, pdfSource)
     .then(async (handle) => {
-      if (cleanupGroup.disposed || !container.isConnected) return;
+      if (cleanupGroup.disposed || !container.isConnected || doc.browserPdfRevision !== revision) return;
       rv.loadedPdfProxy = handle.doc;
-      if (doc.page_or_spine_cnt !== handle.numPages) {
+      if (doc.browserStoredPdf) {
+        rs.browserPdfPages = handle.numPages;
+        rs.page = Math.min(handle.numPages, Math.max(1, rs.page));
+        rs.secondaryPage = Math.min(handle.numPages, Math.max(1, rs.secondaryPage));
+        const page = container.querySelector<HTMLInputElement>('#pr-page-input');
+        if (page) page.value = String(rs.page);
+      }
+      if (rv.totalPages !== handle.numPages) {
         // Rendering a stored PDF must not turn a passive reader into a catalog writer.
         if (!doc.browserStoredPdf) doc.page_or_spine_cnt = handle.numPages;
         rv.totalPages = handle.numPages;

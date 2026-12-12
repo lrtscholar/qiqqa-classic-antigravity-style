@@ -10,6 +10,7 @@ import { deleteBrowserAttachment, loadBrowserAttachmentBytes, loadBrowserAttachm
 import { readPrimaryForSwap, replaceStoredPrimary, undoStoredPrimary } from './browser_library_store';
 import { loadAttachmentBaseDir } from './attachment_prefs';
 import { newId } from './new_id';
+import { activePdfId, identifyPdf } from './pdf_file_details';
 import type { ProxyRule } from './connector_proxies';
 import type { DocExtraUserMeta } from './qiqqa_doc_extra';
 
@@ -27,6 +28,10 @@ export interface SnapshotHighlightRec {
 
 export interface AttachmentRecord {
   id: string;
+  /** A promoted browser attachment can return to its original annotations. */
+  browserPdfId?: string;
+  /** Preserve the effective user or template name separately from the imported file name. */
+  browserPrimaryName?: string;
   library_id: string;
   doc_id: string;
   kind: AttachmentKind;
@@ -256,7 +261,10 @@ export function renameAttachment(a: AttachmentRecord, names: { title?: string; f
   }
   return browserUpdate(a.id, (x) => {
     if (names.title !== undefined) x.title = names.title.trim().slice(0, 300) || x.title;
-    if (names.fileName !== undefined) x.file_name = names.fileName;
+    if (names.fileName !== undefined) {
+      x.file_name = names.fileName;
+      delete x.browserPrimaryName;
+    }
   });
 }
 
@@ -399,6 +407,7 @@ export async function setAttachmentPrimaryInBrowser(
     record: {
       id: newId('att'), library_id: source.library_id, doc_id: doc.id, kind: 'stored',
       title: 'Previous: ' + previousName.replace(/\.pdf$/i, ''), file_name: doc.browserPdfName || previousName,
+      browserPdfId: activePdfId(doc), browserPrimaryName: previousName,
       content_blake3: doc.content_blake3 ?? null, ext: 'pdf', link_path: null, link_relative: false,
       mime: 'application/pdf', size_bytes: original.byteLength, source_url: '', highlights: [],
       added_at_ms: now, modified_at_ms: now, deleted_hlc: null,
@@ -408,7 +417,8 @@ export async function setAttachmentPrimaryInBrowser(
   const bytes = await preparePrimarySwap(source, keep);
   let next: DocRecord | undefined;
   try {
-    next = await replaceStoredPrimary(doc, original, bytes, source.file_name, validate);
+    const fileId = source.browserPdfId ?? await identifyPdf(bytes);
+    next = await replaceStoredPrimary(doc, original, bytes, source.file_name, fileId, validate);
     await deleteBrowserAttachment(source, bytes, keep);
     return next;
   } catch (error) {

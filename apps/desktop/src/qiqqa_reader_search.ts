@@ -249,6 +249,7 @@ export function updateSearchUiInPlace(rv: ReaderSession, jumpToActive = false) {
 
 export async function runInPdfSearch(rv: ReaderSession, q: string, stepDirection: 0 | 1 | -1 = 0) {
   const { ctx, rs, extra, isEpub, epubChapters } = rv;
+  const revision = rs.browserPdfRevision;
   const clean = q.trim().toLowerCase();
   if (stepDirection !== 0 && clean === rs.inPdfQuery.trim().toLowerCase() && rs.inPdfHits.length > 0) {
     rs.inPdfActiveIdx =
@@ -268,6 +269,7 @@ export async function runInPdfSearch(rv: ReaderSession, q: string, stepDirection
   const hits: InPdfMatchItem[] = [];
   if (rv.loadedPdfProxy) {
     for (let p = 1; p <= rv.loadedPdfProxy.numPages; p++) {
+      if (revision !== rs.browserPdfRevision || q !== rs.inPdfQuery) return;
       let pageStr = '';
       try {
         const pageObj = await rv.loadedPdfProxy.getPage(p);
@@ -316,6 +318,7 @@ export async function runInPdfSearch(rv: ReaderSession, q: string, stepDirection
     });
   }
 
+  if (revision !== rs.browserPdfRevision || q !== rs.inPdfQuery) return;
   if (hits.length === 0) {
     ctx.onToast(`No occurrences of "${q}" found in this document`);
   }
@@ -337,7 +340,7 @@ export function wireSearchBox(rv: ReaderSession) {
       return;
     }
     searchDebounceTimer = window.setTimeout(() => {
-      void runInPdfSearch(rv, val, 0);
+      if (pdfS.isConnected) void runInPdfSearch(rv, val, 0);
     }, 150);
   });
   pdfS?.addEventListener('keydown', (e) => {

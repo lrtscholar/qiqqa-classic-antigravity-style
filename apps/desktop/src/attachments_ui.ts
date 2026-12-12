@@ -126,7 +126,7 @@ async function openAttachment(doc: DocRecord, a: AttachmentRecord): Promise<void
   }
   const bytes = await readAttachmentBytes(a);
   if (!bytes.ok) return host().toast(`Could not read the file: ${bytes.error}`);
-  triggerBrowserDownload(a.file_name || `${a.title}.${a.ext}`, bytes.value, a.mime || 'application/octet-stream');
+  triggerBrowserDownload(a.browserPrimaryName || a.file_name || `${a.title}.${a.ext}`, bytes.value, a.mime || 'application/octet-stream');
 }
 
 function openRenameDialog(doc: DocRecord, a: AttachmentRecord | null): void {
@@ -134,7 +134,7 @@ function openRenameDialog(doc: DocRecord, a: AttachmentRecord | null): void {
   const ex = h.getExtra(doc);
   const ext = a ? a.ext : doc.doc_kind.startsWith('epub') ? 'epub' : 'pdf';
   let title = a ? a.title : '';
-  let fileName = a ? a.file_name : primaryFileNameOf(doc, ex);
+  let fileName = a ? a.browserPrimaryName || a.file_name : primaryFileNameOf(doc, ex);
   let error = '';
   const linked = a?.kind === 'linked';
   openStudioModal({
@@ -215,8 +215,8 @@ async function setPrimary(doc: DocRecord, a: AttachmentRecord): Promise<void> {
     const r = await h.promotePdf(doc, a, name);
     if (!r.ok) return h.toast(`Could not make it the primary file: ${r.error}`);
   }
-  const ex = h.getExtra(doc);
-  ex.primaryFileName = a.file_name || undefined;
+  const ex = h.getExtra(h.docs().find((row) => row.id === doc.id) ?? doc);
+  ex.primaryFileName = a.browserPrimaryName || a.file_name || undefined;
   h.saveExtras();
   h.toast(`"${a.title}" is now the primary file; the previous one is kept as an attachment.`);
   await afterChange();
@@ -268,7 +268,8 @@ export function mountAttachmentsSection(el: HTMLElement, doc: DocRecord): void {
           : ''}
         ${live.map((v) => {
           const a = v.attachment;
-          return html`<li class="att-row ${v.exists ? '' : 'is-missing'}"><div class="att-head"><span class="att-title" title="${a.file_name}">${a.title}</span></div>
+          return html`<li class="att-row ${v.exists ? '' : 'is-missing'}"><div class="att-head"><span class="att-title" title="${a.browserPrimaryName || a.file_name}">${a.title}</span></div>
+            ${a.browserPrimaryName && a.browserPrimaryName !== a.file_name && html`<span class="att-meta">${a.browserPrimaryName}</span>`}
             <span class="att-meta">${kindLabel(a)}${a.size_bytes ? ` · ${formatBytes(a.size_bytes)}` : ''}${a.file_name && a.file_name !== a.title ? ` · ${a.file_name}` : ''}${a.kind === 'snapshot' && a.highlights.length ? ` · ${a.highlights.length} highlight${a.highlights.length === 1 ? '' : 's'}` : ''}</span>
             ${v.exists ? '' : html`<span class="att-warn" role="alert">${a.kind === 'linked' ? `File not found${v.path ? ` at ${v.path}` : ' (set the linked attachment base directory in Settings → Files and attachments)'}. Use Locate… to find it.` : 'The file is not on this computer yet (it may still be syncing).'}</span>`}
             ${rowActions(v)}</li>`;

@@ -5,6 +5,7 @@ import { invokeDesktopOrThrow, invokeDesktopReporting, isTauriRuntime } from './
 import { recordResearchActivityPulse } from './home_library_reader_pro';
 import { shell } from './app_shell';
 import { openResearchStudio } from './main_research';
+import { activePdfId } from './pdf_file_details';
 import type { DockTab } from './qiqqa_dock_layout';
 import { openAnnotationReportOptionsModal, openSpeedReadModal } from './qiqqa_incite_sniffer_config';
 import { createDefaultPdfReaderTabState, renderQiqqaReaderView } from './qiqqa_reader';
@@ -60,7 +61,7 @@ export function renderQiqqaReaderTab(container: HTMLElement, tab: DockTab) {
     onCreateFlashcard: (d, front, back) => void shell.createFlashcardFromExcerpt(d, front, back),
     onResearchStudio: (d, selection) => openResearchStudio(selection ? 'evidence' : 'papers', {
       initialDocId: d.id,
-      initialSource: selection ? { ...selection, docId: d.id, kind: 'Direct quote' } : undefined,
+      initialSource: selection ? { ...selection, docId: d.id, kind: 'Direct quote', pdfId: activePdfId(d) } : undefined,
     }),
     onClipToNote: async (d, passage, loc) => {
       if (!await shell.appendQuickCaptureToVaultLazy(`> [!evidence] Excerpt from [[@${d.citekey}]] (${loc})\n> "${passage}"`, 'fleeting_note')) return false;
