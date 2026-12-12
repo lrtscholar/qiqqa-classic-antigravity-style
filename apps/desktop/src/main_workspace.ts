@@ -38,7 +38,7 @@ import {
   renderQiqqaReaderTab,
   renderQiqqaStartTab,
 } from './main_qiqqa_tabs';
-import { loadSavedWordDoc, loadSavedWorkbook, manualViewState, saveWordDocToStorage, saveWorkbookToStorage, setToast, state } from './app_state';
+import { changeWordDoc, loadSavedWordDoc, loadSavedWorkbook, manualViewState, saveWordDocToStorage, saveWorkbookToStorage, setToast, state } from './app_state';
 import { renderInkView } from './main_ink_view';
 import { renderBrainstormTabView } from './main_notes_views';
 import { buildNamedLayoutMenuEntries, buildPaletteActions } from './main_palette';
@@ -607,17 +607,11 @@ function renderPaneByDockTab(container: HTMLElement, tab: DockTab) {
         container,
         {
           docs: state.docs,
+          libraryId: state.activeLibraryId,
           onOpenDoc: (docId, page) => openDocInReader(docId, page),
-          onExportToMainWord: (blocks) => {
-            for (const b of blocks) {
-              if (b.heading) {
-                state.wordDoc.blocks.push({ kind: 'heading', level: 2, text: b.heading });
-              }
-              if (b.body) {
-                state.wordDoc.blocks.push({ kind: 'paragraph', text: b.body });
-              }
-            }
-            saveWordDocToStorage(state.wordDoc);
+          onExportToMainWord: async (blocks) => {
+            const saved = await changeWordDoc((doc) => doc.blocks.push(...blocks));
+            if (saved === null) return setToast('Word document not saved. Check storage and unsaved edits, then retry.');
             recordResearchActivityPulse(2);
             openToolMdiTab('word', 'Word (.docx)', 'word', 'top-right');
             setToast('Exported Academic Writer Pro manuscript blocks into Main Word (.docx).');

@@ -213,7 +213,7 @@ if (isPortalWindowMode()) {
     getDocs: () => state.docs,
     getLibraryId: () => state.activeLibraryId,
     getExtra: (d) => getDocExtra(d),
-    rewriteInMemoryCitekey: (from, to) => rewriteCitekeyInMemory(from, to),
+    rewriteInMemoryCitekey: rewriteCitekeyInMemory,
     onNewSrsCards: (cards) => {
       state.srsCards = [...cards, ...state.srsCards];
     },
@@ -221,7 +221,7 @@ if (isPortalWindowMode()) {
       const visible = Object.values(state.dockLayout.activeTabByGroup)
         .map((id) => state.dockLayout.tabs.find((t) => t.id === id)?.kind)
         .filter(Boolean);
-      if (visible.some((k) => k === 'knowledge_suite' || k === 'shelf3d' || k === 'office_stats' || k === 'matrix' || k === 'srs')) {
+      if (visible.some((k) => k === 'knowledge_suite' || k === 'shelf3d' || k === 'office_stats' || k === 'word' || k === 'matrix' || k === 'srs')) {
         renderWorkspace();
       }
     },

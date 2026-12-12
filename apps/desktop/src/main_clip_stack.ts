@@ -7,7 +7,9 @@ import { clipLocator, clipTableText } from './clip_stack_capture';
 import { flashProvenanceRect } from './research_bus';
 import { parseProvenanceUrl } from './research_bus_core';
 import { changeWordDoc, setToast, state } from './app_state';
-import type { DocRecord, WordBlockDto } from './bridge';
+import type { DocRecord } from './bridge';
+import { officeClipText } from './office_clip_text';
+import { officeInsertion } from './office_citations';
 import {
   clipsToRows,
   collectionClips,
@@ -24,6 +26,7 @@ import {
   type ClipContentType,
   type ClipInput,
   type FolioClipDetail,
+  type PasteFormatId,
 } from './clip_stack_core';
 import type { ClipStackCtx, ClipTarget } from './clip_stack_list';
 import { openClipPicker } from './clip_stack_picker';
@@ -85,16 +88,32 @@ function rememberField(el: HTMLElement) {
   setLastField({ el, label: fieldLabel(el), range: null });
 }
 
-function insertIntoField(text: string): boolean {
+function insertIntoField(text: string, clips: Clip[], format: PasteFormatId): boolean | 'refused' {
   const f = lastField;
   if (!f || !f.el.isConnected) return false;
   const el = f.el;
   if (el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement) {
+    const memo = el.matches('#not-peek-md, #not-peek-title');
+    const note = el.matches('#obs-md-textarea, #obs-note-title, [data-nbody], [data-ntitle]');
+    if ((memo || note) && /@[\p{L}\p{N}_:.-]|\[\[|folio:\/\/doc\//iu.test(text) && !clips.every(ownsClipSource)) {
+      setToast(`Cannot verify this source. Use Clipboard Stack → ${memo ? 'Notion row' : 'Obsidian note'} to keep the passage without linking it to a local paper.`);
+      return 'refused';
+    }
+    const office = el.matches('#aos-w-body-ta, [data-wblock], [data-wtbl-block]');
+    if (office && el instanceof HTMLInputElement && /[\r\n]/.test(text)) {
+      setToast('This field accepts one line. Use Clipboard Stack → Word to keep all lines.');
+      return 'refused';
+    }
     const start = el.selectionStart ?? el.value.length;
     const end = el.selectionEnd ?? start;
     el.focus();
     el.setRangeText(text, start, end, 'end');
-    el.dispatchEvent(new Event('input', { bubbles: true }));
+    const input = new Event('input', { bubbles: true });
+    if (office) {
+      const { passages } = officeClipText(clips, text, format, state.docs, state.activeLibraryId);
+      officeInsertion.set(input, { start, end, passages });
+    }
+    el.dispatchEvent(input);
     return true;
   }
   el.focus();
@@ -375,28 +394,6 @@ function onPasteEvent(e: ClipboardEvent): void {
 // Paste targets
 // ---------------------------------------------------------------------------------------------
 
-function markdownToWordBlocks(md: string, format: string): WordBlockDto[] {
-  if (format === 'tsv' || format === 'mdtable') {
-    const rows =
-      format === 'tsv'
-        ? md.split('\n').map((l) => l.split('\t'))
-        : md
-            .split('\n')
-            .filter((l) => l.startsWith('|') && !/^\|\s*-/.test(l))
-            .map((l) => l.replace(/^\||\|$/g, '').split(/(?<!\\)\|/).map((c) => c.trim().replace(/\\\|/g, '|')));
-    return [{ kind: 'table', rows }];
-  }
-  const blocks: WordBlockDto[] = [];
-  for (const para of md.split(/\n{2,}/)) {
-    const lines = para.split('\n');
-    if (lines.every((l) => l.startsWith('- '))) for (const l of lines) blocks.push({ kind: 'bullet', text: l.slice(2) });
-    else if (lines.every((l) => l.startsWith('>'))) blocks.push({ kind: 'quote', text: lines.map((l) => l.replace(/^>\s?/, '')).join('\n') });
-    else if (/^References$/.test(para.trim())) blocks.push({ kind: 'heading', level: 3, text: 'References' });
-    else blocks.push({ kind: 'paragraph', text: para });
-  }
-  return blocks;
-}
-
 function ownsClipSource(clip: Clip): boolean {
   if (!clip.sourceDocId || !clip.sourceLibraryId || clip.sourceLibraryId !== state.activeLibraryId) return false;
   const docs = state.docs.filter((doc) => doc.id === clip.sourceDocId);
@@ -479,9 +476,10 @@ const TARGETS: ClipTarget[] = [
     id: 'writer',
     label: '✍ Writer Pro',
     title: 'Append to the end of the Academic Writer Pro manuscript',
-    run: async (clips, formatted) => {
+    run: async (clips, formatted, format) => {
+      const { passages } = officeClipText(clips, formatted, format, state.docs, state.activeLibraryId);
       // A failed lazy load uses the same retry path as a refused save.
-      const res = await withSuite('office', (o) => o.appendToWriterProManuscript(state.docs, formatted))
+      const res = await withSuite('office', (o) => o.appendToWriterProManuscript(state.docs, formatted, passages))
         .catch(() => null);
       if (!res) return setToast('Writer Pro not saved. Your clips remain in the stack. Check storage and unsaved edits, then retry.');
       shell.openOfficeStatsLabNow('writer', 'top-right');
@@ -493,7 +491,7 @@ const TARGETS: ClipTarget[] = [
     label: '📄 Word (.docx)',
     title: 'Append to the Word (.docx) document as quotes, bullets or a table',
     run: async (clips, formatted, format) => {
-      const blocks = markdownToWordBlocks(formatted, format);
+      const { blocks } = officeClipText(clips, formatted, format, state.docs, state.activeLibraryId);
       const saved = await changeWordDoc((doc) => doc.blocks.push(...blocks));
       if (saved === null) return setToast('Word document not saved. Your clips remain in the stack. Check storage and unsaved edits, then retry.');
       shell.openToolMdiTab('word', undefined, 'word', 'top-right');

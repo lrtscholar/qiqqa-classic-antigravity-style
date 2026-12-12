@@ -5,6 +5,7 @@ import { uid } from './office_util';
 import { asRecord } from './local_store';
 import { OfficeFile } from './office_file';
 import { OFFICE_WRITERS } from './office_store_lock';
+import { checkedPassages, shiftPassages } from './office_citations';
 
 export const STORAGE_KEY = OFFICE_WRITERS.lab.key;
 // ============================================================================
@@ -675,10 +676,11 @@ export const officeLabFile = new OfficeFile<OfficeStatsPersistedState>({
     };
   },
   encodeChange: (raw, next) => {
-    // Clipboard changes just two fields. No implicit template migrations or
+    // Clipboard changes only the body, its origins and the active tab. No implicit template migrations or
     // regenerated Calc cells, slides and review data during an append.
     const original = JSON.parse(raw);
     original.writer.bodyMarkdown = next.writer.bodyMarkdown;
+    original.writer.passages = next.writer.passages;
     original.activeSubSuite = next.activeSubSuite;
     return JSON.stringify(original);
   },
@@ -689,10 +691,14 @@ export const officeLabFile = new OfficeFile<OfficeStatsPersistedState>({
       if (!same(base[field], saved[field]) && !same(draft[field], saved[field])) return null;
       saved = { ...saved, [field]: draft[field] };
     }
+    const sameWriterField = (a: typeof draft.writer, b: typeof draft.writer, field: keyof typeof draft.writer) =>
+      same(a[field], b[field]) && (field !== 'bodyMarkdown' || same(a.passages, b.passages));
     for (const field of Object.keys(draft.writer) as (keyof typeof draft.writer)[]) {
-      if (same(base.writer[field], draft.writer[field])) continue;
-      if (!same(base.writer[field], saved.writer[field])) {
-        if (same(draft.writer[field], saved.writer[field])) continue;
+      // Ranges always travel with the text whose offsets they describe.
+      if (field === 'passages') continue;
+      if (sameWriterField(base.writer, draft.writer, field)) continue;
+      if (!sameWriterField(base.writer, saved.writer, field)) {
+        if (sameWriterField(draft.writer, saved.writer, field)) continue;
         if (field !== 'bodyMarkdown') return null;
         const before = base.writer.bodyMarkdown;
         if (!before || !saved.writer.bodyMarkdown.startsWith(before)) return null;
@@ -700,8 +706,18 @@ export const officeLabFile = new OfficeFile<OfficeStatsPersistedState>({
         // An edit to the end of the same sentence is a conflict. A peer's
         // independent appended paragraphs stay at the end on every keystroke.
         if (!appended || joinManuscript(before, appended) !== saved.writer.bodyMarkdown) return null;
-        saved.writer.bodyMarkdown = joinManuscript(draft.writer.bodyMarkdown, appended);
+        const spans = checkedPassages(saved.writer.bodyMarkdown, saved.writer.passages);
+        const original = checkedPassages(before, base.writer.passages);
+        if (!same(spans.slice(0, original.length), original) || spans.slice(original.length).some((s) => s.start < before.length)) return null;
+        const joined = joinManuscript(draft.writer.bodyMarkdown, appended);
+        const merged = [
+          ...checkedPassages(draft.writer.bodyMarkdown, draft.writer.passages),
+          ...shiftPassages(spans.slice(original.length), joined.length - saved.writer.bodyMarkdown.length),
+        ];
+        saved.writer.passages = merged.length ? merged : undefined;
+        saved.writer.bodyMarkdown = joined;
       } else {
+        if (field === 'bodyMarkdown') saved.writer.passages = draft.writer.passages;
         saved.writer = { ...saved.writer, [field]: draft.writer[field] };
       }
     }

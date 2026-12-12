@@ -2,6 +2,7 @@
 
 import { saveWordDocToStorage, setToast, state } from './app_state';
 import { isTauriRuntime } from './bridge';
+import { wordCitationPlan } from './office_word_citations';
 import { chordLabel } from './ui_customization';
 import { shell } from './app_shell';
 import { persistCanvasToVault } from './main_notes_views';
@@ -23,7 +24,11 @@ export function renderQiqqaInCiteTab(container: HTMLElement) {
     libraries: state.libraries,
     docs: state.docs,
     cslStyle: state.cslStyle,
-    manuscriptContextText: `${wordPlainText}\n${state.manuscriptBody}`,
+    manuscriptContextText: state.manuscriptBody,
+    wordContext: {
+      text: wordPlainText,
+      keys: new Set(wordCitationPlan(state.wordDoc, state.docs, state.activeLibraryId).keys),
+    },
     rustBibLines: state.rustCslBibLines,
     marginNotes: state.marginNotes,
     getExtra: shell.getDocExtra,
@@ -65,7 +70,7 @@ export function renderQiqqaInCiteTab(container: HTMLElement) {
       let replacedCount = 0;
       const citedDocIndices = new Set<number>();
       for (const blk of state.wordDoc.blocks) {
-        if ('text' in blk) {
+        if ('text' in blk && blk.kind !== 'quote' && !blk.passages) {
           blk.text = blk.text.replace(/\{@?([a-zA-Z0-9_:-]+)\}/g, (full, key) => {
             const docIdx = state.docs.findIndex(
               (d) => d.citekey.toLowerCase() === String(key).toLowerCase()

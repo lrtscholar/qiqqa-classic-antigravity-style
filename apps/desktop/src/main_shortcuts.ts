@@ -23,27 +23,17 @@ import {
   saveCurrentLayoutNow,
 } from './main_suite_openers';
 import { quickCopyNow } from './main_cite';
+import { renameWordSources } from './office_word_citations';
+import { renameOfficeText, type OfficeRename } from './office_citations';
 
-export async function rewriteCitekeyInMemory(from: string, to: string): Promise<number | null> {
+export async function rewriteCitekeyInMemory(rename: OfficeRename): Promise<number | null> {
   const libraryId = state.activeLibraryId;
-  const re = new RegExp(`@${from.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![A-Za-z0-9_:-])`, 'g');
-  let count = 0;
-  const swap = (t: string) =>
-    t.replace(re, () => {
-      count += 1;
-      return `@${to}`;
-    });
-  const saved = await changeWordDoc((doc) => {
-    if (state.activeLibraryId !== libraryId) return null;
-    for (const b of doc.blocks) {
-      if (b.kind === 'table') b.rows = b.rows.map((r) => r.map(swap));
-      else b.text = swap(b.text);
-    }
-    return count;
-  });
+  const saved = await changeWordDoc((doc) =>
+    state.activeLibraryId === libraryId ? renameWordSources(doc, libraryId, rename) : null);
   if (saved === null || state.activeLibraryId !== libraryId) return null;
-  state.manuscriptBody = swap(state.manuscriptBody);
-  return count;
+  const manuscript = renameOfficeText(state.manuscriptBody, { libraryId }, rename);
+  state.manuscriptBody = manuscript.text;
+  return saved + manuscript.count;
 }
 
 function runShortcutAction(action: ShortcutActionId, isTyping: boolean): boolean {

@@ -326,12 +326,13 @@ export interface SpreadsheetWorkbookDto {
   sheets: SpreadsheetSheetDto[];
 }
 
-export type WordBlockDto =
+export type WordBlockDto = (
   | { kind: 'heading'; level: number; text: string }
   | { kind: 'paragraph'; text: string; bold?: boolean; italic?: boolean }
   | { kind: 'bullet'; text: string }
   | { kind: 'quote'; text: string }
-  | { kind: 'table'; rows: string[][] };
+  | { kind: 'table'; rows: string[][]; sourceCells?: Record<string, import('./office_citations').OfficePassage[]> }
+) & { passages?: import('./office_citations').OfficePassage[] };
 
 export interface WordDocumentModelDto {
   title: string;

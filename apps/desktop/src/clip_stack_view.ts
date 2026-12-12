@@ -520,9 +520,13 @@ function wire(
   $('cs-to-system')?.addEventListener('click', () => {
     void ctx.copy(formatted, `Copied ${plural} to the system clipboard. Paste with Ctrl+V in Word, Notepad, email or a browser.`);
   });
+  // A blur can rerender the source editor (and this pane) before click fires.
+  $('cs-to-cursor')?.addEventListener('mousedown', (ev) => ev.preventDefault());
   $('cs-to-cursor')?.addEventListener('click', () => {
     const where = ctx.cursorLabel();
-    if (ctx.insertAtCursor(formatted)) ctx.onToast(`Inserted ${plural} at the caret in ${where ?? 'the text field'}.`);
+    const inserted = ctx.insertAtCursor(formatted, toPaste, s.format);
+    if (inserted === 'refused') return;
+    if (inserted) ctx.onToast(`Inserted ${plural} at the caret in ${where ?? 'the text field'}.`);
     else ctx.onToast('Could not insert: the text field is gone. Click into it again, then retry.');
   });
   for (const btn of root.querySelectorAll<HTMLButtonElement>('[data-target]')) {

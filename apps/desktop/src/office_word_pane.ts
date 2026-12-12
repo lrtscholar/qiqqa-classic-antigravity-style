@@ -12,6 +12,8 @@ import {
 import { escapeHtml } from './html_util';
 import { mountOfficeRecovery } from './office_file';
 import { OFFICE_WRITERS } from './office_store_lock';
+import { editWordBlock, editWordCell, wordCitationPlan } from './office_word_citations';
+import { officeInsertion } from './office_citations';
 
 export interface WordPaneContext {
   libraryId: string;
@@ -64,7 +66,7 @@ export function insertTextIntoWordModelAtCursor(
     const padBefore = before.length > 0 && !/\s$/.test(before) ? ' ' : '';
     const padAfter = after.length > 0 && !/^[\s.,;:!?)\]]/.test(after) ? ' ' : '';
     const inserted = `${padBefore}${snippet}${padAfter}`;
-    target.rows[lastWordCursorState.tableRow][lastWordCursorState.tableCol] = `${before}${inserted}${after}`;
+    editWordCell(target, lastWordCursorState.tableRow, lastWordCursorState.tableCol, `${before}${inserted}${after}`);
     const newCaret = before.length + inserted.length;
     lastWordCursorState.selectionStart = newCaret;
     lastWordCursorState.selectionEnd = newCaret;
@@ -85,7 +87,7 @@ export function insertTextIntoWordModelAtCursor(
     const padBefore = before.length > 0 && !/\s$/.test(before) ? ' ' : '';
     const padAfter = after.length > 0 && !/^[\s.,;:!?)\]]/.test(after) ? ' ' : '';
     const inserted = `${padBefore}${snippet}${padAfter}`;
-    target.text = `${before}${inserted}${after}`;
+    editWordBlock(target, `${before}${inserted}${after}`);
     const newCaret = before.length + inserted.length;
     lastWordCursorState.selectionStart = newCaret;
     lastWordCursorState.selectionEnd = newCaret;
@@ -237,9 +239,11 @@ export function mountWordEditorPane(host: HTMLElement, ctx: WordPaneContext) {
     });
 
     host.querySelector('[data-wact="csl-preview"]')?.addEventListener('click', async () => {
-      const keys = extractCitekeysFromWord(ctx.docModel);
+      const { keys } = wordCitationPlan(ctx.docModel, ctx.docs, ctx.libraryId);
       if (keys.length === 0) {
-        ctx.onToast('Add at least one [@citekey] in the Word document first');
+        cslPreviewLines = [];
+        render();
+        ctx.onToast('No linked citations. Use the citation picker to cite a paper from this library.');
         return;
       }
       let desktopFailure = '';
@@ -302,16 +306,35 @@ export function mountWordEditorPane(host: HTMLElement, ctx: WordPaneContext) {
         extensions: ['docx'],
       });
       if (!outPath) return;
+      const plan = wordCitationPlan(ctx.docModel, ctx.docs, ctx.libraryId);
+      let document = plan.document();
+      const formatCsl = formatCslOnSave && !plan.protectedText;
+      let formatted = formatCsl;
+      if (formatCslOnSave && plan.protectedText && plan.keys.length) {
+        // Request only verified keys, then format their exact spans on a
+        // detached copy. The native writer receives no origins to reinterpret.
+        const res = await desktopStep<[string[], string[]]>('render_library_csl_preview', {
+          libraryId: ctx.libraryId, citekeys: plan.keys, numeric: numericStyle,
+        }, 'format the Word citations', ctx.onToast);
+        if (!res.ok) return;
+        const [labels, references] = res.value;
+        if (labels.length !== plan.keys.length || labels.some((label) => !label.trim()) || !references.length) {
+          ctx.onToast('Some linked citations could not be verified. Check the library or turn off Format Citations to save the original text.');
+          return;
+        }
+        document = plan.document(labels, references);
+        formatted = true;
+      }
       const bytes = await desktopStep<number>('export_word_docx_file', {
         libraryId: ctx.libraryId,
-        document: ctx.docModel,
-        formatCsl: formatCslOnSave,
+        document,
+        formatCsl,
         numeric: numericStyle,
         outputPath: outPath,
       }, 'save the Word file', ctx.onToast);
       if (bytes.ok) {
         ctx.onToast(
-          `Saved ${outPath} (${(bytes.value / 1024).toFixed(1)} KB${formatCslOnSave ? ' · CSL formatted' : ''})`
+          `Saved ${outPath} (${(bytes.value / 1024).toFixed(1)} KB${formatted ? ' · CSL formatted' : ''})`
         );
       }
     });
@@ -333,11 +356,11 @@ export function mountWordEditorPane(host: HTMLElement, ctx: WordPaneContext) {
       el.addEventListener('blur', syncCaret);
       el.addEventListener('keyup', syncCaret);
       el.addEventListener('select', syncCaret);
-      el.addEventListener('input', () => {
+      el.addEventListener('input', (event) => {
         syncCaret();
         const blk = ctx.docModel.blocks[idx];
         if (blk && blk.kind !== 'table') {
-          blk.text = el.value;
+          editWordBlock(blk, el.value, officeInsertion.get(event));
           ctx.onChange(ctx.docModel);
         }
       });
@@ -362,11 +385,11 @@ export function mountWordEditorPane(host: HTMLElement, ctx: WordPaneContext) {
       el.addEventListener('blur', syncTblCaret);
       el.addEventListener('keyup', syncTblCaret);
       el.addEventListener('select', syncTblCaret);
-      el.addEventListener('input', () => {
+      el.addEventListener('input', (event) => {
         syncTblCaret();
         const blk = ctx.docModel.blocks[bIdx];
         if (blk && blk.kind === 'table' && blk.rows[rIdx]) {
-          blk.rows[rIdx][cIdx] = el.value;
+          editWordCell(blk, rIdx, cIdx, el.value, officeInsertion.get(event));
           ctx.onChange(ctx.docModel);
         }
       });
@@ -448,21 +471,7 @@ export function mountWordEditorPane(host: HTMLElement, ctx: WordPaneContext) {
   render();
 }
 
-function extractCitekeysFromWord(doc: WordDocumentModelDto): string[] {
-  const keys = new Set<string>();
-  const scan = (txt: string) => {
-    const matches = txt.matchAll(/(?:^|[\[\(;\s])@([a-zA-Z0-9_:-]+)/g);
-    for (const m of matches) keys.add(m[1]);
-  };
-  for (const b of doc.blocks) {
-    if (b.kind === 'table') {
-      b.rows.forEach((r) => r.forEach(scan));
-    } else {
-      scan(b.text);
-    }
-  }
-  return Array.from(keys);
-}
+
 
 function renderWordBlock(b: WordBlockDto, idx: number, isActive: boolean, totalBlocks = 1): string {
   const activeCls = isActive ? ' active' : '';

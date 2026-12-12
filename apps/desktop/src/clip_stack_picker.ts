@@ -47,9 +47,12 @@ export function openClipPicker(ctx: ClipStackCtx, opts: { onOpenPane: () => void
     const text = formatClips(clips, s.format, s.separator);
     const plural = `${clips.length} clip${clips.length === 1 ? '' : 's'}`;
     close();
-    // Copy first so the text is on the system clipboard even when no field is waiting for it.
+    // Check the receiving field while it is still the intended one. A
+    // refused insertion keeps the clip in the stack without copying it.
+    const inserted = cursorAtOpen && ctx.insertAtCursor(text, clips, s.format);
+    if (inserted === 'refused') return;
     void ctx.copy(text, cursorAtOpen ? '' : `Copied ${plural} to the clipboard. Paste with Ctrl+V.`).then((copied) => {
-      if (cursorAtOpen && ctx.insertAtCursor(text)) {
+      if (inserted) {
         ctx.onToast(`Pasted ${plural} into ${cursorAtOpen}${copied ? ' (also on the clipboard)' : ''}.`);
       } else if (cursorAtOpen && copied) {
         ctx.onToast(`Copied ${plural} to the clipboard. Paste with Ctrl+V.`);

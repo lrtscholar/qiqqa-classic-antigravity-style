@@ -29,6 +29,7 @@ export interface QiqqaInCiteCtx {
   docs: DocRecord[];
   cslStyle: 'apa' | 'ieee' | 'chicago' | 'nature';
   manuscriptContextText: string;
+  wordContext: { text: string; keys: ReadonlySet<string> };
   rustBibLines: string[];
   marginNotes: Record<string, string[]>;
   getExtra: (d: DocRecord) => DocExtraUserMeta;
@@ -57,7 +58,7 @@ export function renderQiqqaInCiteView(container: HTMLElement, ctx: QiqqaInCiteCt
   const targetDocs = (() => {
     const q = st.searchQuery.trim().toLowerCase();
     return ctx.docs.filter((d) => {
-      if (st.usedCitationsOnly && !ctx.manuscriptContextText.includes(d.citekey)) {
+      if (st.usedCitationsOnly && !ctx.wordContext.keys.has(d.citekey) && !ctx.manuscriptContextText.includes(d.citekey)) {
         return false;
       }
       if (!q) return true;
@@ -96,7 +97,7 @@ export function renderQiqqaInCiteView(container: HTMLElement, ctx: QiqqaInCiteCt
   // Context-scored recommendations from active Word/Typst manuscript text
   const ctxTerms = Array.from(
     new Set(
-      ctx.manuscriptContextText
+      `${ctx.wordContext.text}\n${ctx.manuscriptContextText}`
         .toLowerCase()
         .replace(/[^a-z0-9\s]/g, ' ')
         .split(/\s+/)

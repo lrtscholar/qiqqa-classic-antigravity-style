@@ -24,6 +24,7 @@ import {
 } from './research_bus_core';
 import { renameClipSources } from './clip_stack_store';
 import { OFFICE_WRITERS, withOfficeLock, writeOfficeRaw } from './office_store_lock';
+import { renameOfficeText, type OfficeRename } from './office_citations';
 import { KNOWLEDGE_KEY } from './knowledge_store_lock';
 import { getLoadedSuite, withSuite } from './suite_loader';
 import { escapeHtml, openStudioModal } from './ui_modal';
@@ -107,7 +108,7 @@ export interface ResearchBusCtx {
     highlights?: { id: string; page: number; text: string; semanticLabel: string; color: string; comment: string; rects?: { left: number; top: number; width: number; height: number }[] }[];
   };
   /** Rewrites citekeys inside the shell's in-memory documents (Quick Word, manuscript, notes). */
-  rewriteInMemoryCitekey: (from: string, to: string) => number | Promise<number | null>;
+  rewriteInMemoryCitekey: (rename: OfficeRename) => number | Promise<number | null>;
   onNewSrsCards: (cards: SrsCardItem[]) => void;
   /** Re-renders visible suite panes so Notion/Dataview/Galaxy/Writer reflect the change. */
   onRefreshVisibleSuites: () => void;
@@ -228,9 +229,23 @@ async function propagate(events: ResearchEvent[], previous: ResearchSnapshot, ne
           if (!isCurrent()) return 0;
           const value = readLocal(lab.key);
           if (!value) return 0;
-          const { changed, total } = rewriteCitekeyAcrossPayloads({ [lab.key]: value }, ev.from, ev.to);
+          let payload;
+          try { payload = JSON.parse(value); } catch { return null; }
+          const writer = payload?.writer;
+          if (typeof writer?.bodyMarkdown !== 'string') return null;
+          const next = renameOfficeText(writer.bodyMarkdown, { libraryId, passages: writer.passages }, ev);
+          if (next.count) {
+            writer.bodyMarkdown = next.text;
+            writer.passages = next.passages;
+          }
+          // Only slides still use the legacy text rewrite. Never run it
+          // against the Writer's metadata, comments, Calc or review history.
+          const slides = payload.slides
+            ? rewriteCitekeyAcrossPayloads({ slides: JSON.stringify(payload.slides) }, ev.from, ev.to) : null;
+          if (slides?.total) payload.slides = JSON.parse(slides.changed.slides);
+          const total = next.count + (slides?.total ?? 0);
           if (!total) return 0;
-          return writeOfficeRaw(lab, changed[lab.key]) ? total : null;
+          return readLocal(lab.key) === value && writeOfficeRaw(lab, JSON.stringify(payload)) ? total : null;
         }, null);
         if (!isCurrent()) return;
         if (updated === null) incomplete = true;
@@ -245,7 +260,7 @@ async function propagate(events: ResearchEvent[], previous: ResearchSnapshot, ne
           if (!saveLocal(key, value, `the renamed citekey @${ev.to}`)) incomplete = true;
           else targets.push('Writing');
         }
-        const memory = await ctx.rewriteInMemoryCitekey(ev.from, ev.to);
+        const memory = await ctx.rewriteInMemoryCitekey(ev);
         if (!isCurrent()) return;
         if (memory === null) incomplete = true;
         else if (memory) targets.push('Manuscripts');
