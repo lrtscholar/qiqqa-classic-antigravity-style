@@ -2,7 +2,7 @@ import type { WordBlockDto } from './bridge';
 import type { WriterState } from './office_types';
 import { bindingIndex } from './writing_bindings';
 import { commandArguments, writingCitationGroups, writingLines, writingQuotes } from './writing_citations';
-import { compactCaptures, sliceCaptures, verifiedCaptures, type CitationBinding, type GeneratedReference, type TextRange } from './writing_ranges';
+import { compactCaptures, overlaps, sliceCaptures, verifiedCaptures, type CitationBinding, type GeneratedReference, type TextRange } from './writing_ranges';
 
 /** A line break becomes a block boundary. Preserve a quoted example even
  * if someone later moves the block containing its opening quotation mark.
@@ -39,6 +39,18 @@ function wordOrigins(text: string, captured: TextRange[], index: Map<number, Cit
       ...(refs.length === 1 && b.docId && { source: { docId: b.docId, libraryId: b.libraryId, page: b.page, pdfId: b.pdfId } }),
     });
   }
+  // Preserve a previously linked citation while a surrounding quotation
+  // keeps it inactive. A never-linked example stays entirely unbound.
+  if (index.size) for (const quote of writingQuotes(text, captured)) {
+    for (const match of quote.text.matchAll(/@([A-Za-z0-9_:-]+)/g)) {
+      const start = quote.start + match.index!;
+      const b = index.get(offset + start);
+      if (b?.text !== match[0] || overlaps(captured, start, start + b.text.length)) continue;
+      formatted.push({ start, text: b.text, keys: [match[1]], markerOnly: true, docIds: [b.docId ?? ''],
+        ...(b.docId && { source: { docId: b.docId, libraryId: b.libraryId, page: b.page, pdfId: b.pdfId } }) });
+    }
+  }
+  formatted.sort((a, b) => a.start - b.start);
   return { ...(captured.length && { captured }), ...(formatted.length && { formatted }) };
 }
 

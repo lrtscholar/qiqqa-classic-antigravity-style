@@ -232,6 +232,43 @@ for (const target of ['direct', 'project', 'picker']) test('a bulleted clip expo
     expect(pageErrors).toEqual([]);
   });
 
+test('temporarily quoting a linked project citation keeps its paper through Writer and a later Quick Word revision',
+  async ({ page, pageErrors }) => {
+    await start(page);
+    await runPaletteAction(page, 'Research Studio · Project draft');
+    const editor = page.getByLabel('Project draft');
+    const prior = 'Before. ' + marker + ' (p. 7)';
+    await editor.fill(prior);
+    await page.locator('[data-rw-preview]').click();
+    await expect(page.locator('.rs-writing-preview [data-rw-open]')).toHaveCount(1);
+    await page.locator('[data-rw-edit]').click();
+    const quoted = '“' + prior + '”';
+    await editor.fill(quoted);
+    await page.locator('[data-rw-preview]').click();
+    await expect(page.locator('.rs-writing-preview [data-rw-open]')).toHaveCount(0);
+    await rename(page, true);
+    await runPaletteAction(page, 'Research Studio · Project draft');
+    await expect(editor).toHaveValue(quoted);
+    await sendToWriter(page);
+    await expect(page.locator('#aos-w-body-ta')).toHaveValue(quoted);
+    await page.locator('#aos-w-push-word').click();
+    await expect(page.locator('[data-ww-count]').first()).toContainText('0 sources');
+    const paragraph = page.locator('[data-wblock]').last();
+    await expect(paragraph).toHaveValue(quoted);
+    await paragraph.fill('Revised. ' + marker + ' (p. 8) next.');
+    await expect(page.locator('[data-ww-warnings]')).toContainText('1 to check');
+    await page.locator('[data-ww-warnings]').click();
+    await page.locator('[data-ww-review]').first().click();
+    await expect(page.locator('#ww-review')).toContainText('Stochastic Shortest Path');
+    await expect(page.locator('#ww-review')).toContainText('Machine Learning Framework');
+    await expect(page.locator('[data-ww-locator]')).toHaveValue('8');
+    await page.locator('[data-ww-choice=original]').click();
+    const output = await download(page);
+    expect(output).toContain('Stochastic Shortest Path');
+    expect(output).not.toContain('Machine Learning Framework');
+    expect(pageErrors).toEqual([]);
+  });
+
 for (const project of [false, true]) test('a quoted example across a line break remains literal in ' +
   (project ? 'Project Writing, Writer and Quick Word' : 'Quick Word'), async ({ page, pageErrors }) => {
   await start(page);
@@ -258,7 +295,7 @@ for (const project of [false, true]) test('a quoted example across a line break 
   const xml = await download(page);
   expect(xml).toContain(marker + ' in the text.” Then cite [1].');
   expect(xml).toContain('How to Take Smart Notes');
-  expect(xml).not.toMatch(/Changed2025|Stochastic Shortest Path|ASReview/i);
+  expect(xml).not.toMatch(/Changed2025|Stochastic Shortest Path|Machine Learning Framework/i);
   expect(pageErrors).toEqual([]);
 });
 

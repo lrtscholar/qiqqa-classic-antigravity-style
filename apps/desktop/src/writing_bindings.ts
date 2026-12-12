@@ -5,7 +5,7 @@ import { buildCitationKeyLookup } from './citation_keys';
 import type { WriterState } from './office_types';
 import { activePdfId } from './pdf_file_details';
 import { isChapterSource } from './source_metadata';
-import { citationLocator, writingCitations } from './writing_citations';
+import { citationLocator, writingCitations, writingQuotes } from './writing_citations';
 import { moveBindings, overlaps, verifiedCaptures, type CitationBinding, type Replacement, type TextRange } from './writing_ranges';
 
 export function citationScope(docs: DocRecord[], libraryId: string) {
@@ -93,10 +93,31 @@ export function bindCitations(
   return out.length ? out : undefined;
 }
 
+/** Preserve an existing pin while the author quotes that passage. Never
+ * establish a new one inside the quotation. The renderer, source list and
+ * notes still see only the active citations from writingCitations. */
+export function bindDraftCitations(
+  text: string, spans: TextRange[] | undefined, bindings: CitationBinding[] | undefined, scope: Scope, fresh = false,
+) {
+  const active = bindCitations(text, spans, bindings, scope, fresh);
+  if (!Array.isArray(bindings) || !bindings.length || bindings === active) return active;
+  const quotes = writingQuotes(text, spans);
+  if (!quotes.length) return active;
+  const captured = verifiedCaptures(text, spans);
+  const byStart = bindingIndex(active);
+  for (const pin of bindings) {
+    if (!Number.isSafeInteger(pin?.start) || pin.start < 0 || typeof pin.text !== 'string' ||
+        !/^@[A-Za-z0-9_:-]+$/.test(pin.text) || !text.startsWith(pin.text, pin.start) || byStart.has(pin.start)) continue;
+    const end = pin.start + pin.text.length;
+    if (overlaps(quotes, pin.start, end) && !overlaps(captured, pin.start, end)) byStart.set(pin.start, pin);
+  }
+  return byStart.size ? [...byStart.values()].sort((a, b) => a.start - b.start) : undefined;
+}
+
 export function bindWriter(w: WriterState, scope: Scope, fresh = false) {
-  w.bindings = bindCitations(w.bodyMarkdown, w.captured, w.bindings, scope, fresh);
-  w.abstractBindings = bindCitations(w.abstractText, w.abstractCaptured, w.abstractBindings, scope, fresh);
-  w.baselineBindings = bindCitations(w.baselineSnapshot, w.baselineCaptured, w.baselineBindings, scope);
+  w.bindings = bindDraftCitations(w.bodyMarkdown, w.captured, w.bindings, scope, fresh);
+  w.abstractBindings = bindDraftCitations(w.abstractText, w.abstractCaptured, w.abstractBindings, scope, fresh);
+  w.baselineBindings = bindDraftCitations(w.baselineSnapshot, w.baselineCaptured, w.baselineBindings, scope);
 }
 
 /** The renderer and all export paths consume the same protected view.

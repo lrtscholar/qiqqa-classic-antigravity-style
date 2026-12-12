@@ -727,6 +727,32 @@ export function editBindings(
   transfer ??= transferAt(event, before, after);
   const edit = transfer?.edit ?? inputReplacement(before, after, event, ranges);
   const kept = moveBindings(before, after, bindings, edit && [edit]);
+  // A whole-sentence revision in Writer or Project Writing can leave a
+  // marker intact inside the replacement. Reuse its paper and PDF. A
+  // transfer, by contrast, always supplies its own independent origins.
+  if (!transfer && Array.isArray(bindings) && bindings.length > (kept?.length ?? 0) && after.includes('@')) {
+    const changes = edit ? [edit] : textEdit(before, after);
+    const affected = bindings.filter((b) => typeof b?.text === 'string' && b.text.startsWith('@') && before.startsWith(b.text, b.start) &&
+      changes.some((e) => e.start < b.start + b.text.length && e.end > b.start));
+    if (affected.length) {
+      const moved = survivingWordTokens(before, after);
+      const byStart = new Map(kept?.map((b) => [b.start, b]));
+      const ambiguous = new Map<string, string>();
+      for (const prior of affected) {
+        const found = moved.get(prior.start);
+        if (!found) ambiguous.set(prior.text.toLowerCase(), prior.libraryId);
+        else if (found.text.startsWith('@') && !byStart.has(found.start)) {
+          byStart.set(found.start, { ...prior, start: found.start, text: found.text });
+        }
+      }
+      if (ambiguous.size) for (const { start, text } of wordSpellings(after)) {
+        const libraryId = ambiguous.get(text.toLowerCase());
+        if (libraryId && !byStart.has(start) && changes.some((e) => e.start < start + text.length &&
+            e.start + e.replacement.length > start)) byStart.set(start, { start, text, libraryId, docId: null });
+      }
+      return byStart.size ? [...byStart.values()].sort((a, b) => a.start - b.start) : undefined;
+    }
+  }
   if (!transfer?.bindings?.length) return kept;
   const added = transfer.bindings.map((b) => ({ ...b, start: transfer.edit.start + b.start }))
     .filter((b) => b.start >= 0 && after.startsWith(b.text, b.start));

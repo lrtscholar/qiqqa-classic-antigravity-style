@@ -9,16 +9,16 @@ import { buildWriterLatex, renderRichScholarlyMarkdown } from '../../src/office_
 import { readZip } from '../../src/ooxml_zip.ts';
 import { renameWordBatch, rewriteCitationBatch } from '../../src/research_bus_core.ts';
 import { renderWritingPreview } from '../../src/research_writing.ts';
-import { writingCatalog } from '../../src/research_writing_core.ts';
+import { analyzeDraft, writingCatalog } from '../../src/research_writing_core.ts';
 import { buildQuickWordFile } from '../../src/word_browser.ts';
 import { pinWordReferences, wordCitationPlan } from '../../src/word_citation_plan.ts';
 import { reformatWordReferences } from '../../src/word_citations.ts';
 import { importedWordDraft } from '../../src/word_import.ts';
 import { reviewedWord } from '../../src/word_review.ts';
 import { clipWordBlocks, wordPasteReferences, writerToWord } from '../../src/word_transfer.ts';
-import { bindCitations } from '../../src/writing_bindings.ts';
+import { bindCitations, bindDraftCitations, bindWriter, checkedWriter } from '../../src/writing_bindings.ts';
 import { writingCitations } from '../../src/writing_citations.ts';
-import { registerWordPaste, setWordText } from '../../src/writing_ranges.ts';
+import { editBindings, registerWordPaste, replaceWriterBody, setWordText } from '../../src/writing_ranges.ts';
 
 const first = { ...SEED_DOCUMENTS.find((d) => d.id === 'doc-fsrs')!, browserStoredPdf: true, browserPdfId: 'file-a' };
 const second = SEED_DOCUMENTS.find((d) => d.id === 'doc-epub-book')!;
@@ -42,6 +42,41 @@ function generated() {
   pinWordReferences(doc, docs);
   return reviewedWord(doc, wordCitationPlan(doc, docs).spans[0], docs, 'original', true, cluster(''))!;
 }
+
+test('a Writer or Project revision retains an earlier source through temporary quotes and transfer', async () => {
+  const prior = 'Before. ' + marker + ' (p. 7)';
+  const initial = bindCitations(prior, undefined, undefined, catalog, true);
+  const updated = writingCatalog(reassigned, 'default');
+  const after = 'After. ' + marker + ' (p. 8) revised.';
+  for (const text of ['“' + prior + '”', 'Example “Before.\n' + marker + ' (p. 7)”']) {
+    const hidden = bindDraftCitations(text, undefined, editBindings(prior, text, initial), catalog, true);
+    assert.deepEqual(hidden?.map((b) => [b.docId, b.pdfId]), [[first.id, 'file-a']]);
+    assert.equal(writingCitations(text).length, 0);
+    assert.equal(rewriteCitationBatch(text, rename, [], undefined, hidden, 'default').text, text);
+    assert.equal(bindCitations(text, undefined, hidden, updated), undefined);
+    const writer = { ...createDefaultState(docs).writer, bodyMarkdown: text, bindings: hidden, title: '',
+      abstractText: '', authors: '', affiliation: '', marginComments: [], trackedChanges: [] };
+    bindWriter(writer, updated, true);
+    assert.equal(checkedWriter(writer, reassigned, 'default').issues, 0);
+    const copy = { title: '', blocks: writerToWord(writer) };
+    assert.equal(wordCitationPlan(copy, reassigned).cited.length, 0);
+    const block = copy.blocks[0];
+    if (block.kind === 'paragraph' && copy.blocks.length === 1) {
+      setWordText(block, after);
+      pinWordReferences(copy, reassigned);
+      assert.deepEqual(wordCitationPlan(copy, reassigned).issues, [key]);
+    }
+    replaceWriterBody(writer, after);
+    bindWriter(writer, updated, true);
+    assert.deepEqual(writer.bindings?.map((b) => [b.docId, b.pdfId, b.page]), [[first.id, 'file-a', 8]]);
+    assert.equal(analyzeDraft(after, updated, undefined, writer.bindings).issues.length, 1);
+    const checked = checkedWriter(writer, reassigned, 'default');
+    assert.equal(checked.issues, 1);
+    assert.equal(wordCitationPlan({ title: '', blocks: writerToWord(checked.writer) }, reassigned).cited.length, 0);
+    const output = await xml(buildWriterDocx(checked.writer, reassigned).bytes);
+    assert.ok(output.includes('@' + key) && !output.includes('Machine Learning Framework'));
+  }
+});
 
 test('a whole paragraph edit preserves the old identity and demands review of its altered locator', async () => {
   for (const revised of ['Revised. [1, page 8] ' + marker + ' next.', 'Revised. [1, page 8] ' + marker,

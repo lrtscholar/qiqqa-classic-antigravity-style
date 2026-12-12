@@ -7,7 +7,7 @@ import { html, setHtml, type SafeHtml } from './html_util';
 import { icon } from './icons';
 import { isSampleDoc } from './sample_library';
 import { writingInlineParts, writingQuotes } from './writing_citations';
-import { bindingIndex, bindCitations, matchesBinding } from './writing_bindings';
+import { bindingIndex, bindCitations, bindDraftCitations, matchesBinding } from './writing_bindings';
 import { editBindings, type CitationBinding, editCaptures, portableMarkdown, sliceCaptures, transferAt, verifiedCaptures, type TextRange } from './writing_ranges';
 import { insertWritingText, watchWritingHistory } from './writing_history';
 import {
@@ -330,7 +330,7 @@ export function mountResearchWriting(host: HTMLElement, opts: ResearchWritingOpt
   editor.value = opts.draft;
   let prior = editor.value;
   let captured = opts.captured && verifiedCaptures(prior, opts.captured);
-  let bindings = bindCitations(prior, captured, opts.bindings, catalog);
+  let bindings = bindDraftCitations(prior, captured, opts.bindings, catalog);
   // Keep only the latest full undo across remounts. Within a live editor
   // the history cursor decides if that command is still active, even if it
   // replaced one clip with the same text and identical source metadata.
@@ -477,7 +477,7 @@ export function mountResearchWriting(host: HTMLElement, opts: ResearchWritingOpt
       const beforeCaptured = captured, beforeBindings = bindings;
       bindings = editBindings(prior, editor.value, bindings, event, transfer, captured);
       captured = editCaptures(prior, editor.value, captured, event, transfer);
-      bindings = bindCitations(editor.value, captured, bindings, catalog, true);
+      bindings = bindDraftCitations(editor.value, captured, bindings, catalog, true);
       if (transfer && selection) {
         latest = {
           id: Symbol(), before: prior, beforeCaptured, beforeBindings, label, ...selection,
@@ -632,7 +632,7 @@ export function mountResearchWriting(host: HTMLElement, opts: ResearchWritingOpt
     }
   });
   get('note').addEventListener('click', () => {
-    const note = draftForNotes(editor.value, catalog, opts.libraryId, captured, bindings);
+    const note = draftForNotes(editor.value, catalog, opts.libraryId, captured, bindCitations(editor.value, captured, bindings, catalog));
     opts.onNote(note.text, note.captures, note.bindings);
   });
   get('copy').addEventListener('click', () => {
