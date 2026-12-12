@@ -17,7 +17,11 @@ import {
   clearPendingEvidence, discardSupersededEvidence, evidenceTarget, getPendingEvidence, setPendingEvidence,
 } from '../../src/reader_evidence.ts';
 import { buildResearchSnapshot, diffResearchSnapshots } from '../../src/research_bus_core.ts';
+import { DEFAULT_BRIEF_EXPORT, projectMarkdown, reviewProject } from '../../src/research_brief_core.ts';
+import { evidenceNote, evidenceRows } from '../../src/research_evidence.ts';
 import { annotationSources, savedMatrixCells } from '../../src/research_papers_core.ts';
+import { createResearchProject, type Evidence } from '../../src/research_project.ts';
+import { evidenceMarkdown, writingCatalog } from '../../src/research_writing_core.ts';
 import { MemoryKeyValueStore } from '../../src/studio_vault_core.ts';
 
 const previous = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
@@ -320,4 +324,30 @@ test('measured page limits belong to a single file and persisted printed locator
   assert.equal(pdfPageWarning(doc, printed), undefined, 'the previous file is unavailable, not a printed page in the replacement');
   recordPdfPages(doc, 20);
   assert.equal(pdfSourceAvailable(doc, { page: 19, pdfId: pdfB }), true);
+});
+
+test('Evidence, Writing and brief exports retain a checked printed page as text through reload', () => {
+  const doc = { ...paper(), citekey: 'Study2020' };
+  const project = createResearchProject('Evidence review');
+  const note: Evidence = {
+    id: 'observation', docId: doc.id, title: doc.title, text: 'A printed reference.', claim: 'Findings',
+    kind: 'Reading note', page: 19, pdfId: pdfA, pdfPageCount: 1, checked: true,
+    stance: 'supports', interpretation: '', createdAt: '2026-01-01',
+  };
+  project.evidence = [note];
+  const byId = new Map([[doc.id, doc]]);
+  const exportBrief = () => projectMarkdown(reviewProject(project, [doc]),
+    { ...DEFAULT_BRIEF_EXPORT, evidence: 'checked', links: true }, library).markdown;
+  const noteText = () => evidenceNote(project, project.evidence, byId, library);
+  const draft = () => evidenceMarkdown(note, writingCatalog([doc]));
+  assert.equal(measuredPdfPages(doc), undefined);
+  for (const output of [exportBrief(), noteText(), draft(), evidenceRows(project.evidence, byId)[1][4]]) {
+    assert.match(output, /printed locator/i);
+    assert.match(output, /p\. 19/);
+    assert.doesNotMatch(output, /page=19|\[@Study2020\]|unavailable/i);
+  }
+  note.page = 1;
+  assert.match(exportBrief(), /page=1\b/);
+  assert.match(noteText(), /page=1\b/);
+  assert.match(draft(), /\[@Study2020\] \(p\. 1\)/);
 });
