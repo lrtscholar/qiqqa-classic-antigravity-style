@@ -23,6 +23,14 @@ The [first integration review](judge-looseleaf-workspace-integration.md) found f
 
 All 1,545 frontend unit tests passed. Nine Chromium checks across Mateo, Samira and Arthur passed for a delayed Notes graph, failed-index fallback and an underlined passage sent to Matrix and a literature note. The final four-way test listing includes 7,140 unique cases across ten personas. See the PR checks for execution results.
 
+## Ask and Notes follow-up
+
+A full-width Notes graph in the Windows preview walkthrough showed an unnecessary suggestion for an existing citation and a clipped Link button. A separate check found that Library’s Ask drawer could miss an abstract when the full-text index failed during startup. [Initial review](judge-looseleaf-ask-links-r1.md), [follow-up review](judge-looseleaf-ask-links-r2.md) and [final verification](judge-looseleaf-ask-links-r3.md) cover the repairs through `14b415b`.
+
+- Ask tracks the library and submitted question while the full catalog loads. It rescans abstracts only for a fallback answer. An indexed answer retains its page location. Typing invalidates an earlier request immediately, before the list refreshes.
+- The Notes inspector wraps long text beside the Link button. Generated links use an exact note ID when a title is ambiguous or contains Markdown syntax. Link skips protected source text, existing citations, TeX groups, block references and math. Existing notes remain unchanged.
+- Across four personas, 32 targeted browser checks passed for editing, late results, indexed page links and note navigation. A further 16 checks passed on the final markup fixes, including literal prices, underlining in Reader and the Link action. The follow-up build passed 1,548 unit tests, TypeScript, the production build and license checks for all 55 shipped npm packages. The four-way CI listing covered 7,180 distinct cases across ten personas.
+
 ## Preview boundaries
 
-Use a test library in a single preview window. If the index fails during catalog loading, press Library’s Ask button again when the catalog finishes to include new abstracts. Earlier ambiguous Markdown snapshots stay untouched. Verify their source before citing. Publisher keeps the draft in memory for this session. Save a copy before closing. Citations inserted with its picker have an associated paper ID. Manually typed keys resolve against the current library. The native print dialog, a live institutional proxy and third-party word processors still need hands-on verification.
+Use a test library in a single preview window. Earlier ambiguous Markdown snapshots stay untouched. Verify their source before citing. Publisher keeps the draft in memory for this session. Save a copy before closing. Citations inserted with its picker have an associated paper ID. Manually typed keys resolve against the current library. The native print dialog, a live institutional proxy and third-party word processors still need hands-on verification.
