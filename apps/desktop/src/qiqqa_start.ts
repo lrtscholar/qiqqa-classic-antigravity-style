@@ -132,7 +132,7 @@ export function renderQiqqaStartPage(container: HTMLElement, ctx: StartPageCtx) 
   const smartQueue = computeSmartReadingQueue(ctx.docs, activeTodoCitekeys).slice(0, 6);
 
   container.innerHTML = `
-    <div style="display:flex;flex-direction:column;width:100%;height:100%;min-height:0;overflow:hidden;">
+    <div class="q-home-page">
       <!-- StartPageControl.xaml: Top AugmentedToolBarTray + v1.0.0 Indispensable Research Suites -->
       <div class="aug-toolbar-tray">
         <div class="aug-toolbar-left">
@@ -254,7 +254,7 @@ export function renderQiqqaStartPage(container: HTMLElement, ctx: StartPageCtx) 
       </div>
 
       <!-- Adaptive Reshapable / Movable Stage Root -->
-      <div id="sp-adaptive-stage" style="flex:1;min-height:0;"></div>
+      <div id="sp-adaptive-stage"></div>
     </div>
   `;
 

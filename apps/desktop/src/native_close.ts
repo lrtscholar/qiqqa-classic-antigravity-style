@@ -25,6 +25,9 @@ function requestClose(event: { preventDefault: () => void }): void {
     }
     if (!selected) return;
     event.preventDefault();
+    // A modal HTML dialog makes every shell form and recovery control inert.
+    // Leave other editors open and honor the existing form/draft priority.
+    document.querySelector<HTMLDialogElement>('dialog.ff-room[open]')?.close();
     if (selected.priority !== 'form' && document.querySelector('.qiqqa-modal-backdrop')) {
       reportLocalStoreProblem('Close the open dialog to review unsaved work before exiting.');
       return;

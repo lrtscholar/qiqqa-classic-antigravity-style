@@ -52,6 +52,10 @@ function soundHtml(): SafeHtml {
     <div class="ff-save-error" data-ff-volume-error role="status" hidden>
       Volume is set in this window only.
       <button type="button" data-ff-volume-retry>Retry saving volume</button>
+    </div>
+    <div class="ff-save-error" data-ff-sound-error role="status" hidden>
+      Sound choice is set in this window only.
+      <button type="button" data-ff-sound-retry>Retry saving sound</button>
     </div>`;
 }
 
@@ -121,15 +125,30 @@ let retryCompletion = false;
 let dayAtPaint = '';
 let localVolume: number | undefined;
 let volumeUnsaved = false;
+let localSound: FocusTrack | undefined;
+let soundUnsaved = false;
 let soundRequest = 0;
 const refitStatus = new WeakMap<HTMLElement, () => void>();
 
 const roomUpdates = new WeakMap<HTMLElement, (prefs: FocusSessions, current: FocusRun) => void>();
+// Native draft review dismisses the room. Preserve only its edited settings
+// in this window, without leaking unsubmitted values into the active clock.
+const roomEdits = new Map<string, { version: string; value: string; checked: boolean }>();
+let inputVersion = 0;
 
-function report(message: string): void {
-  const area = document.querySelector<HTMLElement>('dialog.ff-room[open] [data-ff-message]');
-  if (area) area.textContent = message;
-  else toast(message);
+const roomStatus = () => document.querySelector<HTMLElement>('dialog.ff-room[open] [data-ff-message]');
+
+function report(message: string, source = ''): void {
+  const area = roomStatus();
+  if (!area) return toast(message);
+  area.dataset.source = source;
+  area.textContent = message;
+}
+
+/** A successful retry can only retire its own notice. */
+function clearNotice(source: string): void {
+  const area = roomStatus();
+  if (area?.dataset.source === source) area.textContent = '';
 }
 
 function silence(): void {
@@ -179,7 +198,8 @@ function paintPanel(panel: HTMLElement): void {
     if (!option) track.add(choice);
     choice.textContent = `My music · ${focusPlaylist.index + 1} of ${focusPlaylist.tracks.length}`;
   } else option?.remove();
-  track.value = file ? 'local_file' : settings.sound;
+  track.value = file ? 'local_file' : localSound ?? settings.sound;
+  panel.querySelector<HTMLElement>('[data-ff-sound-error]')!.hidden = !soundUnsaved || !!file;
   const volume = panel.querySelector<HTMLInputElement>('[data-ff-vol]')!;
   volume.value = String(Math.round((localVolume ?? settings.volume) * 100));
   volume.setAttribute('aria-valuetext', `${volume.value}%`);
@@ -289,7 +309,7 @@ function refresh(): void {
     refreshActivityCharts();
   }
   const { mode } = getFocusSoundscapeState();
-  if (mode !== 'off' && mode !== 'local_file' && mode !== settings.sound) silence();
+  if (mode !== 'off' && mode !== 'local_file' && mode !== (localSound ?? settings.sound)) silence();
   setFocusSoundscapeVolume(localVolume ?? settings.volume);
   dayAtPaint = localYmd();
   document.querySelectorAll<HTMLElement>('[data-ff-root]').forEach(paintPanel);
@@ -301,8 +321,20 @@ function refresh(): void {
   schedule();
 }
 
-async function locked(action: () => void): Promise<void> {
-  await withFocusTimerWrite(action);
+type SaveSubject = 'timer' | 'duration' | 'settings' | 'sound choice' | 'volume';
+
+async function locked(subject: SaveSubject, action: () => boolean | undefined, onFailure?: () => void): Promise<void> {
+  // Acquiring the lock does not guarantee that the local write succeeded.
+  // An outdated action that no longer applies makes no write at all.
+  let saved: boolean | undefined;
+  const accepted = await withFocusTimerWrite(() => { saved = action(); });
+  if (!accepted || saved === false) {
+    onFailure?.();
+    // The shell already displays the storage error outside the modal.
+    if (roomStatus()) report(`Could not save the ${subject}. ${accepted
+      ? 'Check local storage access and free space, then try again.'
+      : 'Check storage access and finish edits in other windows, then try again.'}`, subject);
+  } else if (saved) clearNotice(subject);
   refresh();
 }
 
@@ -328,6 +360,7 @@ async function settle(): Promise<void> {
     }
   });
   if (!accepted && sameFocusRun(expired, run)) retryCompletion = true;
+  if (retryCompletion && roomStatus()) report('Timer finished. Check local storage access and free space, then retry saving.', 'timer');
   savingCompletion = false;
   refresh();
 }
@@ -338,28 +371,29 @@ function changeTimer(action: 'toggle' | 'reset' | 'break' | 'focus', duration?: 
     return;
   }
   const expected = run;
-  void locked(() => {
+  void locked(duration ? 'duration' : 'timer', () => {
     const actual = loadFocusRun();
     if (!sameFocusRun(actual, expected)) return;
     const now = Date.now();
     if (actual.session?.endsAt && actual.session.endsAt <= now) return;
     const st = loadFocusSessions(loadHomeHubState, settings);
-    if (action === 'toggle') saveFocusRun(startOrPause(actual, st, now));
-    else if (action === 'reset') saveFocusRun(idleTimer(actual.phase));
-    else if (!actual.session) {
-      if (duration) {
-        const key = action === 'focus' ? 'focusMinutes' : 'breakMinutes';
-        if (!saveFocusPreferences({ [key]: duration })) return;
-      }
-      if (action !== actual.phase) saveFocusRun(idleTimer(action));
+    if (action === 'toggle') return saveFocusRun(startOrPause(actual, st, now));
+    if (action === 'reset') return saveFocusRun(idleTimer(actual.phase));
+    if (actual.session) return;
+    if (duration) {
+      const key = action === 'focus' ? 'focusMinutes' : 'breakMinutes';
+      return saveFocusPreferences({ [key]: duration });
     }
+    if (action !== actual.phase) return saveFocusRun(idleTimer(action));
   });
 }
 
-function changePreferences(values: Partial<FocusPreferences>, onSaved?: () => void): void {
-  void locked(() => {
-    if (saveFocusPreferences(values)) onSaved?.();
-  });
+function changePreferences(subject: SaveSubject, values: Partial<FocusPreferences>, onSaved: () => void, onFailure?: () => void): void {
+  void locked(subject, () => {
+    if (!saveFocusPreferences(values)) return false;
+    onSaved();
+    return true;
+  }, onFailure);
 }
 
 let volumeChange = 0;
@@ -369,11 +403,24 @@ function persistVolume(value: number): void {
   localVolume = value;
   volumeUnsaved = true;
   setFocusSoundscapeVolume(value);
-  changePreferences({ volume: value }, () => {
+  changePreferences('volume', { volume: value }, () => {
     if (change !== volumeChange || localVolume !== value) return;
     localVolume = undefined;
     volumeUnsaved = false;
   });
+}
+
+let soundChange = 0;
+function persistSound(value: FocusTrack): void {
+  const change = ++soundChange;
+  localSound = value;
+  soundUnsaved = false;
+  changePreferences('sound choice', { sound: value }, () => {
+    if (change === soundChange) localSound = undefined;
+  }, () => {
+    if (change === soundChange) soundUnsaved = true;
+  });
+  refresh();
 }
 
 function init(onToast: Toast): void {
@@ -404,7 +451,8 @@ async function playSound(choice: PlaybackChoice): Promise<void> {
     if (request !== soundRequest) return;
     if (failed) report(choice === 'local_file'
       ? 'This file could not play. Choose a supported audio file and try again.'
-      : 'Sound could not start. Check audio access and try again.');
+      : 'Sound could not start. Check audio access and try again.', 'playback');
+    else clearNotice('playback');
     refresh();
   };
   const started = setFocusSoundscape(choice, transition);
@@ -418,7 +466,8 @@ async function launchRoom(trigger: HTMLButtonElement, onToast: Toast): Promise<v
   trigger.setAttribute('aria-busy', 'true');
   try {
     const { openFocusRoom } = await import('./focus_room');
-    if (!trigger.isConnected || document.querySelector('dialog.ff-room[open]')) return;
+    // A pending desktop close can open a review while this chunk loads.
+    if (!trigger.isConnected || document.querySelector('.qiqqa-modal-backdrop, dialog[open]')) return;
     openFocusRoom({
       trigger, controlsHtml, settings: settingsHtml(), sound: soundHtml(), report,
       silence, playLocal: () => void playSound('local_file'), refresh,
@@ -449,9 +498,22 @@ function bindPanel(panel: HTMLElement, onToast: Toast): void {
   });
   bindGoal(panel);
   const form = panel.querySelector<HTMLFormElement>('[data-ff-settings]')!;
-  let inputVersion = 0;
+  const inRoom = roomUpdates.has(panel);
+  if (inRoom && roomEdits.size) {
+    for (const input of form.querySelectorAll('input')) {
+      const draft = roomEdits.get(input.name);
+      if (!draft) continue;
+      input.dataset.dirty = draft.version;
+      input.value = draft.value;
+      input.checked = draft.checked;
+    }
+    form.closest('details')!.open = true;
+  }
   form.addEventListener('input', (event) => {
-    if (event.target instanceof HTMLInputElement) event.target.dataset.dirty = String(++inputVersion);
+    const input = event.target;
+    if (!(input instanceof HTMLInputElement)) return;
+    const version = input.dataset.dirty = String(++inputVersion);
+    if (inRoom) roomEdits.set(input.name, { version, value: input.value, checked: input.checked });
   });
   form.addEventListener('submit', (event) => {
     event.preventDefault();
@@ -465,11 +527,14 @@ function bindPanel(panel: HTMLElement, onToast: Toast): void {
       if (key === 'stopAtEnd') edits.stopAtEnd = input.checked;
       else if (key === 'focusMinutes' || key === 'breakMinutes' || key === 'dailyTarget') edits[key] = input.valueAsNumber;
     }
-    changePreferences(edits, () => {
+    changePreferences('settings', edits, () => {
       // Waiting on a different window can outlast the next keystroke.
       // Clear only submitted versions and leave newer settings visible.
+      const visible = inRoom ? document.querySelector<HTMLFormElement>('dialog.ff-room[open] [data-ff-settings]') : form;
       for (const { input, version } of dirty) {
-        if (input.dataset.dirty === version) delete input.dataset.dirty;
+        if (inRoom && roomEdits.get(input.name)?.version === version) roomEdits.delete(input.name);
+        const current = visible?.elements.namedItem(input.name);
+        if (current instanceof HTMLInputElement && current.dataset.dirty === version) delete current.dataset.dirty;
       }
       if (!form.isConnected || form.querySelector('input[data-dirty]')) return;
       const details = form.closest('details')!;
@@ -486,7 +551,11 @@ function bindPanel(panel: HTMLElement, onToast: Toast): void {
     silence();
     focusPlaylist.selected = track.value === 'local_file' && !!focusPlaylist.current;
     if (focusPlaylist.selected) refresh();
-    else changePreferences({ sound: track.value as FocusTrack });
+    else persistSound(track.value as FocusTrack);
+  });
+  panel.querySelector('[data-ff-sound-retry]')!.addEventListener('click', () => {
+    if (localSound !== undefined) persistSound(localSound);
+    track.focus();
   });
   panel.querySelector('[data-ff-play]')!.addEventListener('click', () => {
     if (getFocusSoundscapeState().mode !== 'off') {

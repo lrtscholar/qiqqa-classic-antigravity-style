@@ -3,6 +3,20 @@ import { test } from 'node:test';
 import { initialFocusSessions } from '../../src/focus_clock';
 import { describeMinutes, focusWindow } from '../../src/focus_insights';
 import { FocusPlaylist, isAudioCandidate, musicTime } from '../../src/focus_playlist';
+import { openTasks } from '../../src/focus_room';
+import type { ResearchTodoItem } from '../../src/qiqqa_start_hub_state';
+
+test('Home goal candidates have unambiguous IDs, readable labels and an explicit open state', () => {
+  const task = (id: string, text: string, done = false): ResearchTodoItem => ({
+    id, text, done, priority: 'medium', milestone: '', dueDate: '', linkedCitekeys: [], createdAt: '',
+  });
+  const valid = task('one', 'Review methods');
+  const other = task('two', valid.text);
+  const source = [valid, task('finished', 'Already done', true), task('blank', '  '), task('', 'No ID'),
+    task('ambiguous', 'First'), task('ambiguous', 'Second', true), task('twice', 'A'), task('twice', 'B'), other];
+  assert.deepEqual(openTasks(source), [valid, other]);
+  assert.equal(source.length, 9);
+});
 
 test('the seven-day chart counts completed local sessions through today and excludes undated activity', () => {
   const state = initialFocusSessions();
