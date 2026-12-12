@@ -9,7 +9,7 @@
 
 import { asRecord } from './local_store';
 import type { WordDocumentModelDto } from './bridge';
-import { officeLibraryKey } from './studio_vault_core';
+import { matrixLibraryKey, officeLibraryKey } from './studio_vault_core';
 import { WRITER_KEY, writingInlineParts, writingLines } from './writing_citations';
 
 export interface ProvenanceRect {
@@ -21,6 +21,7 @@ export interface ProvenanceRect {
 
 export interface Provenance {
   docId: string;
+  libraryId?: string;
   citekey: string;
   page: number;
   rect?: ProvenanceRect;
@@ -183,19 +184,26 @@ export function diffResearchSnapshots(prev: ResearchSnapshot, next: ResearchSnap
 export function provenanceUrl(p: Provenance): string {
   const q = new URLSearchParams();
   q.set('page', String(Math.max(1, Math.round(p.page || 1))));
+  if (p.libraryId) q.set('library', p.libraryId);
   if (p.rect) q.set('rect', [p.rect.x, p.rect.y, p.rect.w, p.rect.h].join(','));
   if (p.annotationId) q.set('ann', p.annotationId);
-  return `folio://doc/${encodeURIComponent(p.docId)}?${q.toString()}`;
+  const id = encodeURIComponent(p.docId).replaceAll('(', '%28').replaceAll(')', '%29');
+  return `folio://doc/${id}?${q.toString()}`;
 }
 
-export function parseProvenanceUrl(url: string): Provenance | null {
-  const m = /^folio:\/\/doc\/([^?#]+)(?:\?([^#]*))?/.exec(url.trim());
+export function parseProvenanceUrl(url: string, noteLibraryId?: string): Provenance | null {
+  const m = /^folio:\/\/doc\/([^?#\s]+)(?:\?([^#\s]*))?(?:#\S*)?$/.exec(url.trim());
   if (!m) return null;
   const q = new URLSearchParams(m[2] ?? '');
+  let docId: string;
+  try { docId = decodeURIComponent(m[1]); } catch { return null; }
+  const origins = q.getAll('library');
+  if (origins.length > 1 || origins.some((id) => !id.trim())) return null;
+  const libraryId = origins[0] ?? noteLibraryId;
   const page = Number(q.get('page') || '1');
   const rectParts = (q.get('rect') || '').split(',').map(Number);
   return {
-    docId: decodeURIComponent(m[1]),
+    docId, ...(libraryId ? { libraryId } : {}),
     citekey: '',
     page: Number.isFinite(page) && page >= 1 ? Math.round(page) : 1,
     rect: rectParts.length === 4 && rectParts.every(Number.isFinite) ? { x: rectParts[0], y: rectParts[1], w: rectParts[2], h: rectParts[3] } : undefined,
@@ -261,10 +269,7 @@ export function renameWordCitations(document: WordDocumentModelDto, from: string
 const NOTES = 'folio_knowledge_suites_v1';
 
 export function citationStores(libraryId: string) {
-  // The browser catalog suffix is used only for named browser libraries.
-  // Native UUIDs share the base matrix. The cell itself must prove ownership.
-  const browser = /^(?:lib|bundle|intranet)-[a-z0-9-]{1,45}$/.test(libraryId);
-  const matrix = 'folio_synthesis_matrix_v7' + (browser ? ':' + libraryId : '');
+  const matrix = matrixLibraryKey(libraryId);
   return { office: officeLibraryKey(libraryId), notes: NOTES, matrix };
 }
 
@@ -332,7 +337,7 @@ export function renameSuiteCitations(
         }
       }
     }
-  } else if (storageKey === stores.matrix) {
+  } else if (storageKey === stores.matrix && (record.libraryId === undefined || record.libraryId === libraryId)) {
     for (const row of Object.values(asRecord(record.cells) ?? {})) {
       for (const value of Object.values(asRecord(row) ?? {})) {
         const cell = asRecord(value);

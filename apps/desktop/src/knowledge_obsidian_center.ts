@@ -229,15 +229,16 @@ export function renderObsidianCenterHtml({
     </div>`;
   } else if (activeNote) {
     // Split / Editor / Preview Workspace
+    const noteDocs = activeNote.citationLibraryId && activeNote.citationLibraryId !== ctx.libraryId ? [] : ctx.docs;
     const matchedDoc =
       (activeNote.frontmatter.docId
-        ? ctx.docs.find((d) => d.id === activeNote.frontmatter.docId)
+        ? noteDocs.find((d) => d.id === activeNote.frontmatter.docId)
         : undefined) ??
       (activeNote.frontmatter.citekey
-        ? findDocByCitekeyOrId(ctx.docs, activeNote.frontmatter.citekey)
+        ? findDocByCitekeyOrId(noteDocs, activeNote.frontmatter.citekey)
         : undefined);
 
-    const previewHtml = renderObsidianMarkdownToHtml(activeNote.body, obs.notes, ctx.docs, 0);
+    const previewHtml = renderObsidianMarkdownToHtml(activeNote.body, obs.notes, noteDocs, 0, activeNote.citationLibraryId);
     const editorValue = obs.showRawYaml
       ? serializeNoteToMarkdownWithYaml(activeNote)
       : activeNote.body;

@@ -158,7 +158,7 @@ test('appending preserves both original manuscripts and supplies only the absent
   }
 });
 
-test('Writer saves the exact previous ending, incoming indentation and hard break, even on reload', (t) => {
+test('Writer saves the exact previous ending, incoming indentation and hard break, even on reload', async (t) => {
   const values = new Map<string, string>();
   const previous = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
   Object.defineProperty(globalThis, 'localStorage', {
@@ -177,8 +177,8 @@ test('Writer saves the exact previous ending, incoming indentation and hard brea
   const before = 'Prior text  \n\n\n';
   const draft = '    indented code\n\nNew text  ';
   state.writer.bodyMarkdown = before;
-  assert.equal(saveState(state), true);
-  appendToWriterProManuscript(docs, draft, 'default');
+  assert.equal(await saveState(state), true);
+  await appendToWriterProManuscript(docs, draft, 'default');
   const saved = loadState(docs, 'default');
   assert.equal(saved.activeSubSuite, 'writer');
   assert.equal(saved.writer.bodyMarkdown, before + draft);

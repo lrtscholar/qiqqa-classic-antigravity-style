@@ -3,7 +3,9 @@
 import type { DocRecord, WordDocumentModelDto } from './bridge';
 import { asRecord, preserveUnreadable, readLocal, reportLocalStoreProblem, saveLocalJson } from './local_store';
 import { createDefaultWordDocument } from './office_models';
+import { newId } from './new_id';
 import { LEGACY_WORD_KEY, wordLibraryKey } from './studio_vault_core';
+import { writingWrite } from './writing_store_lock';
 
 type WordFile = {
   doc: WordDocumentModelDto;
@@ -43,17 +45,33 @@ export function wordFiles() {
     return next;
   }
 
-  function save(libraryId: string, doc: WordDocumentModelDto, resolved?: boolean): boolean {
+  function save(
+    libraryId: string, doc: WordDocumentModelDto, isCurrent: () => boolean = () => true, resolved?: boolean,
+  ): Promise<boolean> {
     const key = wordLibraryKey(libraryId);
     const file = files.get(libraryId);
-    if (!file || file.invalid || file.raw !== readLocal(key)) {
+    if (!file || file.invalid) {
       reportLocalStoreProblem('The saved Quick Word file changed or cannot be read. Copy your edits before reopening it.');
-      return false;
+      return Promise.resolve(false);
     }
-    const data = { ...doc, libraryId, resolvedLegacy: resolved ?? file.resolved };
-    if (!saveLocalJson(key, data, 'the Word document')) return false;
-    files.set(libraryId, { doc, raw: JSON.stringify(data), resolved: data.resolvedLegacy });
-    return true;
+    // Live keystrokes already update file.doc. An incoming transfer or citekey
+    // edit is a separate copy and must also match the in-memory version.
+    const replacement = file.doc !== doc || resolved !== undefined;
+    const original = replacement ? JSON.stringify(file.doc) : undefined;
+    const snapshot = structuredClone(doc);
+    return writingWrite(key, 'your Quick Word document', () => {
+      if (file.raw !== readLocal(key) || !isCurrent() ||
+          (replacement && original !== JSON.stringify(file.doc))) {
+        reportLocalStoreProblem('The saved Quick Word file changed. Copy your edits before reopening it.');
+        return false;
+      }
+      const data = { ...snapshot, libraryId, resolvedLegacy: resolved ?? file.resolved, revision: newId('word') };
+      if (!saveLocalJson(key, data, 'the Word document')) return false;
+      file.raw = JSON.stringify(data);
+      file.resolved = data.resolvedLegacy;
+      if (replacement) file.doc = snapshot;
+      return true;
+    }, false);
   }
 
   function previous(libraryId: string, docs: DocRecord[]) {
@@ -67,19 +85,19 @@ export function wordFiles() {
       return null;
     }
     const append = file.raw !== null;
+    const expected = file.raw;
     return {
       title: older.doc.title,
       excerpt: older.doc.blocks.find((block) => block.kind === 'paragraph')?.text.slice(0, 450) ?? '',
       append,
-      choose(copy: boolean): boolean {
-        if (files.get(libraryId) !== file || raw !== readLocal(LEGACY_WORD_KEY)) return false;
+      choose(copy: boolean, isCurrent: () => boolean = () => true): Promise<boolean> {
         // A citation may already have arrived from InCite or another pane.
         // Keep it, even if the user has not opened the full editor yet.
         const doc = !copy ? file.doc : !append ? older.doc : {
           ...file.doc,
           blocks: [...file.doc.blocks, { kind: 'heading' as const, level: 1, text: older.doc.title }, ...older.doc.blocks],
         };
-        return save(libraryId, doc, true);
+        return save(libraryId, doc, () => isCurrent() && file.raw === expected && raw === readLocal(LEGACY_WORD_KEY), true);
       },
     };
   }

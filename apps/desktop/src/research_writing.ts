@@ -14,6 +14,7 @@ import {
 } from './research_writing_core';
 
 export interface ResearchWritingOptions {
+  libraryId: string;
   projectId: string;
   title: string;
   question: string;
@@ -602,7 +603,7 @@ export function mountResearchWriting(host: HTMLElement, opts: ResearchWritingOpt
       get('review').focus();
     }
   });
-  get('note').addEventListener('click', () => opts.onNote(markdownForNotes(editor.value, catalog)));
+  get('note').addEventListener('click', () => opts.onNote(markdownForNotes(editor.value, catalog, opts.libraryId)));
   get('copy').addEventListener('click', () => {
     void copyTextReporting(editor.value, 'Copied the draft as Markdown.', opts.onToast);
   });

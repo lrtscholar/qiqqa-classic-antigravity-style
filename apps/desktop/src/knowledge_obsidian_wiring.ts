@@ -610,8 +610,9 @@ export function wireObsidianLiveEditor({
       previewContainer.innerHTML = renderObsidianMarkdownToHtml(
         draft.body,
         obs.notes,
-        ctx.docs,
-        0
+        activeNote.citationLibraryId && activeNote.citationLibraryId !== ctx.libraryId ? [] : ctx.docs,
+        0,
+        activeNote.citationLibraryId
       );
       wirePreviewCheckboxes();
     }
