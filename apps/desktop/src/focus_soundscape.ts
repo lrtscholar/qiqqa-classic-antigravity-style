@@ -1,6 +1,7 @@
 // Sound is always started by the listener. The selected track and gain may be remembered,
 // but opening a window or restoring a timer never creates an AudioContext.
 import { MUSIC_SAMPLE_RATE, renderFocusMusic } from './focus_music';
+import { focusPlaylist } from './focus_playlist';
 
 export const FOCUS_SOUNDS = [
   { id: 'quiet_keys', label: 'Quiet keys' },
@@ -11,13 +12,16 @@ export const FOCUS_SOUNDS = [
 ] as const;
 
 export type FocusTrack = typeof FOCUS_SOUNDS[number]['id'];
-export type FocusSoundscapeId = 'off' | FocusTrack;
+export type PlaybackChoice = FocusTrack | 'local_file';
+export type FocusSoundscapeId = 'off' | PlaybackChoice;
 
 interface ActiveAudioNodes {
   ctx: AudioContext;
   gain: GainNode;
-  mode: FocusTrack;
+  mode: PlaybackChoice;
   sources: AudioScheduledSourceNode[];
+  media?: ReturnType<typeof focusPlaylist.connect>;
+  meter?: { analyser: AnalyserNode; bins: Uint8Array<ArrayBuffer> };
 }
 
 let soundscapeVolume = 0.28;
@@ -32,6 +36,7 @@ export function stopFocusSoundscape(): void {
   audioNodes = null;
   if (!active) return;
   active.gain.disconnect();
+  active.media?.release();
   for (const source of active.sources) {
     try {
       source.stop();
@@ -70,6 +75,7 @@ function noise(ctx: AudioContext, brown: boolean): AudioBuffer {
 }
 
 function play({ ctx, gain, sources, mode }: ActiveAudioNodes): void {
+  if (mode === 'local_file') return;
   if (mode === 'gamma_40hz') {
     const merger = ctx.createChannelMerger(2);
     merger.connect(gain);
@@ -101,7 +107,46 @@ function play({ ctx, gain, sources, mode }: ActiveAudioNodes): void {
   source.start();
 }
 
-export async function setFocusSoundscape(mode: FocusSoundscapeId): Promise<boolean> {
+/** The analyser taps the output after volume control. A hidden or reduced
+ * motion view does not start a meter and an unsupported meter never mutes audio. */
+export function focusSpectrum(): Uint8Array | undefined {
+  const active = audioNodes;
+  if (!active || !active.ctx.createAnalyser || active.ctx.state !== 'running') return;
+  try {
+    if (!active.meter) {
+      const analyser = active.ctx.createAnalyser();
+      analyser.fftSize = 1024;
+      analyser.smoothingTimeConstant = 0.74;
+      analyser.minDecibels = -98;
+      analyser.maxDecibels = -30;
+      active.gain.connect(analyser);
+      active.meter = { analyser, bins: new Uint8Array(analyser.frequencyBinCount) };
+    }
+    const { analyser, bins } = active.meter;
+    if (soundscapeVolume === 0) bins.fill(0);
+    else analyser.getByteFrequencyData(bins);
+    return bins;
+  } catch {
+    return;
+  }
+}
+
+export function detachFocusSpectrum(): void {
+  const active = audioNodes;
+  if (!active?.meter) return;
+  try {
+    active.gain.disconnect(active.meter.analyser);
+    active.meter = undefined;
+  } catch {
+    // Older WebViews may only support disconnecting the whole graph on stop.
+  }
+}
+
+type PlaybackUpdate = (failure: boolean) => void;
+
+/** An ended event can only continue its own still-active queue. A manual
+ * pause or timer expiry disconnects the graph and invalidates those events. */
+export async function setFocusSoundscape(mode: FocusSoundscapeId, onChange?: PlaybackUpdate): Promise<boolean> {
   if (audioNodes?.mode === mode) return true;
   stopFocusSoundscape();
   if (mode === 'off') return true;
@@ -113,11 +158,29 @@ export async function setFocusSoundscape(mode: FocusSoundscapeId): Promise<boole
   try {
     ctx = new AudioCtx();
     const gain = ctx.createGain();
-    audioNodes = { ctx, gain, mode, sources: [] };
+    const active: ActiveAudioNodes = { ctx, gain, mode, sources: [] };
+    audioNodes = active;
     gain.gain.value = soundscapeVolume * 0.35;
     gain.connect(ctx.destination);
-    play(audioNodes);
-    if (ctx.state === 'suspended') await ctx.resume();
+    if (mode === 'local_file') {
+      const ended = () => {
+        if (audioNodes !== active) return;
+        stopFocusSoundscape();
+        if (!focusPlaylist.move(1)) { onChange?.(false); return; }
+        void setFocusSoundscape('local_file', onChange).then((ok) => {
+          if (ok || !audioNodes) onChange?.(!ok && focusPlaylist.selected);
+        });
+        onChange?.(false);
+      };
+      const failed = () => {
+        if (audioNodes !== active) return;
+        stopFocusSoundscape();
+        onChange?.(true);
+      };
+      active.media = focusPlaylist.connect(ctx, gain, ended, failed);
+    } else play(active);
+    // Call both gesture-gated APIs before the first await, including on WebKit.
+    await Promise.all([active.media?.start(), ctx.state === 'suspended' ? ctx.resume() : undefined]);
     if (audioNodes?.ctx !== ctx) return false; // A newer explicit choice wins.
     if (ctx.state === 'running') return true;
     stopFocusSoundscape();

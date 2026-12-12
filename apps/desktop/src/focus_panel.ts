@@ -8,12 +8,13 @@ import {
 } from './focus_clock';
 import {
   FOCUS_SOUNDS, getFocusSoundscapeState, setFocusSoundscape, setFocusSoundscapeVolume,
-  stopFocusSoundscape, type FocusTrack,
+  stopFocusSoundscape, type FocusTrack, type PlaybackChoice,
 } from './focus_soundscape';
 import {
   FOCUS_GOAL_KEY, FOCUS_PROD_KEY, loadFocusProductivityState, render365DayContributionHeatmapHtml,
 } from './focus_productivity';
 import { bindGoal, goalHtml, updateGoal } from './focus_goal';
+import { focusPlaylist } from './focus_playlist';
 export { setFocusGoal } from './focus_goal';
 import { html, setHtml, type SafeHtml } from './html_util';
 import { icon } from './icons';
@@ -24,28 +25,8 @@ import { loadHomeHubState } from './qiqqa_start_hub_state';
 type Toast = (message: string) => void;
 const PRESETS = { focus: [10, 25, 50], break: [5, 10, 15] } as const;
 
-function controlsHtml(): SafeHtml {
+function settingsHtml(): SafeHtml {
   return html`
-    <div class="ff-topline">
-      <div role="group" aria-label="Timer phase" class="ff-phases">
-        <button type="button" data-ff-phase="focus">Focus</button>
-        <button type="button" data-ff-phase="break">Break</button>
-      </div>
-      <span class="ff-end" data-ff-end></span>
-    </div>
-    <div class="ff-time-row">
-      <span role="timer" class="ff-clock" data-ff-clock></span>
-      <div class="ff-actions">
-        <button type="button" class="ff-action" data-ff-toggle>Start</button>
-        <button type="button" aria-label="Reset timer" data-ff-reset>Reset</button>
-      </div>
-    </div>
-    <div class="ff-schedule">
-      <div role="group" class="ff-presets" aria-label="Focus duration">
-        ${PRESETS.focus.map((minutes) => html`
-          <button type="button" data-pomo-min="${minutes}" title="Focus for ${minutes} minutes">${minutes}m</button>
-        `)}
-      </div>
       <details class="ff-settings">
         <summary>Settings</summary>
         <form data-ff-settings>
@@ -56,9 +37,11 @@ function controlsHtml(): SafeHtml {
           <label class="ff-stop-at-end"><input name="stopAtEnd" type="checkbox" />Stop sound when the timer finishes</label>
           <button type="submit" class="ff-action">Save settings</button>
         </form>
-      </details>
-    </div>
-    <p class="ff-save-error" data-ff-retry role="status" hidden>Timer finished. Check access to your local data and free space, then retry.</p>
+      </details>`;
+}
+
+function soundHtml(): SafeHtml {
+  return html`
     <div class="ff-sound">
       <select aria-label="Background sound" data-ff-track>
         ${FOCUS_SOUNDS.map((track) => html`<option value="${track.id}">${track.label}</option>`)}
@@ -70,6 +53,35 @@ function controlsHtml(): SafeHtml {
       Volume is set in this window only.
       <button type="button" data-ff-volume-retry>Retry saving volume</button>
     </div>`;
+}
+
+function controlsHtml(dial?: SafeHtml): SafeHtml {
+  return html`
+    <div class="ff-topline">
+      <div role="group" aria-label="Timer phase" class="ff-phases">
+        <button type="button" data-ff-phase="focus">Focus</button>
+        <button type="button" data-ff-phase="break">Break</button>
+      </div>
+      <span class="ff-end" data-ff-end></span>
+      ${!dial && html`<button type="button" class="ff-open-room" data-ff-room aria-haspopup="dialog">${icon('fullscreen', 15)} Focus room</button>`}
+    </div>
+    <div class="ff-time-row">
+      ${dial ?? html`<span role="timer" class="ff-clock" data-ff-clock></span>`}
+      <div class="ff-actions">
+        <button type="button" class="ff-action" data-ff-toggle>Start</button>
+        <button type="button" aria-label="Reset timer" data-ff-reset>Reset</button>
+      </div>
+    </div>
+    <div class="ff-schedule">
+      <div role="group" class="ff-presets" aria-label="Focus duration">
+        ${PRESETS.focus.map((minutes) => html`
+          <button type="button" data-pomo-min="${minutes}" title="Focus for ${minutes} minutes">${minutes}m</button>
+        `)}
+      </div>
+      ${!dial && settingsHtml()}
+    </div>
+    <p class="ff-save-error" data-ff-retry role="status" hidden>Timer finished. Check access to your local data and free space, then retry.</p>
+    ${!dial && soundHtml()}`;
 }
 
 function weekHtml(settings: FocusSessions): SafeHtml {
@@ -112,6 +124,14 @@ let volumeUnsaved = false;
 let soundRequest = 0;
 const refitStatus = new WeakMap<HTMLElement, () => void>();
 
+const roomUpdates = new WeakMap<HTMLElement, (prefs: FocusSessions, current: FocusRun) => void>();
+
+function report(message: string): void {
+  const area = document.querySelector<HTMLElement>('dialog.ff-room[open] [data-ff-message]');
+  if (area) area.textContent = message;
+  else toast(message);
+}
+
 function silence(): void {
   soundRequest++;
   stopFocusSoundscape();
@@ -149,10 +169,17 @@ function paintPanel(panel: HTMLElement): void {
   panel.querySelector<HTMLElement>('[data-ff-retry]')!.hidden = !retryCompletion;
   panel.querySelector<HTMLButtonElement>('[data-ff-reset]')!.disabled = !active || retryCompletion;
   const play = panel.querySelector<HTMLElement>('[data-ff-play]')!;
-  play.textContent = playing ? 'Stop' : 'Play';
-  play.setAttribute('aria-label', playing ? 'Stop background sound' : 'Play background sound');
+  const file = focusPlaylist.selected && focusPlaylist.current;
+  play.textContent = playing ? file ? 'Pause' : 'Stop' : file && focusPlaylist.position ? 'Resume' : 'Play';
+  play.setAttribute('aria-label', file ? `${play.textContent} local music` : playing ? 'Stop background sound' : 'Play background sound');
   const track = panel.querySelector<HTMLSelectElement>('[data-ff-track]')!;
-  track.value = settings.sound;
+  const option = track.querySelector<HTMLOptionElement>('option[value="local_file"]');
+  if (focusPlaylist.current) {
+    const choice = option ?? new Option('My music', 'local_file');
+    if (!option) track.add(choice);
+    choice.textContent = `My music · ${focusPlaylist.index + 1} of ${focusPlaylist.tracks.length}`;
+  } else option?.remove();
+  track.value = file ? 'local_file' : settings.sound;
   const volume = panel.querySelector<HTMLInputElement>('[data-ff-vol]')!;
   volume.value = String(Math.round((localVolume ?? settings.volume) * 100));
   volume.setAttribute('aria-valuetext', `${volume.value}%`);
@@ -164,11 +191,19 @@ function paintPanel(panel: HTMLElement): void {
   }
   const stop = form.querySelector<HTMLInputElement>('[name=stopAtEnd]')!;
   if (!stop.dataset.dirty) stop.checked = settings.stopAtEnd;
-  setHtml(panel.querySelector<HTMLElement>('[data-ff-stats]')!, weekHtml(settings));
+  const updateRoom = roomUpdates.get(panel);
+  if (updateRoom) updateRoom(settings, run);
+  else setHtml(panel.querySelector<HTMLElement>('[data-ff-stats]')!, weekHtml(settings));
 }
 
 function paintTime(now: number): void {
-  const text = formatPomoClock(Math.ceil(millisecondsLeft(run, settings, now) / 1000));
+  const left = millisecondsLeft(run, settings, now);
+  const text = formatPomoClock(Math.ceil(left / 1000));
+  const ring = document.querySelector('[data-ff-ring]');
+  if (ring) {
+    const total = (run.session?.minutes ?? (run.phase === 'focus' ? settings.focusMinutes : settings.breakMinutes)) * 60000;
+    ring.setAttribute('stroke-dashoffset', String(100 - Math.min(100, 100 * left / total)));
+  }
   for (const el of document.querySelectorAll<HTMLElement>('[data-ff-clock]')) {
     if (el.textContent !== text) el.textContent = text;
   }
@@ -254,7 +289,7 @@ function refresh(): void {
     refreshActivityCharts();
   }
   const { mode } = getFocusSoundscapeState();
-  if (mode !== 'off' && mode !== settings.sound) silence();
+  if (mode !== 'off' && mode !== 'local_file' && mode !== settings.sound) silence();
   setFocusSoundscapeVolume(localVolume ?? settings.volume);
   dayAtPaint = localYmd();
   document.querySelectorAll<HTMLElement>('[data-ff-root]').forEach(paintPanel);
@@ -287,7 +322,7 @@ async function settle(): Promise<void> {
     const result = finishIfDue(actual, Date.now(), loadHomeHubState);
     retryCompletion = result.status === 'unsaved';
     if (result.status === 'completed') {
-      toast(result.phase === 'focus'
+      report(result.phase === 'focus'
         ? `Completed ${result.minutes} minute${result.minutes === 1 ? '' : 's'} of focus. Start a break when ready.`
         : 'Break complete. Ready to focus again.');
     }
@@ -363,9 +398,47 @@ function init(onToast: Toast): void {
   });
 }
 
+async function playSound(choice: PlaybackChoice): Promise<void> {
+  const request = ++soundRequest;
+  const transition = (failed: boolean) => {
+    if (request !== soundRequest) return;
+    if (failed) report(choice === 'local_file'
+      ? 'This file could not play. Choose a supported audio file and try again.'
+      : 'Sound could not start. Check audio access and try again.');
+    refresh();
+  };
+  const started = setFocusSoundscape(choice, transition);
+  // Expose Pause or Stop immediately, including while a media decoder starts.
+  refresh();
+  transition(!await started);
+}
+
+async function launchRoom(trigger: HTMLButtonElement, onToast: Toast): Promise<void> {
+  if (trigger.getAttribute('aria-busy') === 'true') return;
+  trigger.setAttribute('aria-busy', 'true');
+  try {
+    const { openFocusRoom } = await import('./focus_room');
+    if (!trigger.isConnected || document.querySelector('dialog.ff-room[open]')) return;
+    openFocusRoom({
+      trigger, controlsHtml, settings: settingsHtml(), sound: soundHtml(), report,
+      silence, playLocal: () => void playSound('local_file'), refresh,
+      bind: (dialog, repaint) => {
+        roomUpdates.set(dialog, repaint);
+        bindPanel(dialog, onToast);
+      },
+    });
+  } catch {
+    onToast('Focus room could not open. Your regular timer is still available.');
+  } finally {
+    trigger.removeAttribute('aria-busy');
+  }
+}
+
 function bindPanel(panel: HTMLElement, onToast: Toast): void {
   init(onToast);
   panel.dataset.ffRoot = '';
+  const trigger = panel.querySelector<HTMLButtonElement>('[data-ff-room]');
+  trigger?.addEventListener('click', () => void launchRoom(trigger, onToast));
   panel.querySelector('[data-ff-toggle]')!.addEventListener('click', () => changeTimer('toggle'));
   panel.querySelector('[data-ff-reset]')!.addEventListener('click', () => changeTimer('reset'));
   panel.querySelectorAll<HTMLButtonElement>('[data-ff-phase]').forEach((button) => {
@@ -411,15 +484,15 @@ function bindPanel(panel: HTMLElement, onToast: Toast): void {
   const volume = panel.querySelector<HTMLInputElement>('[data-ff-vol]')!;
   track.addEventListener('change', () => {
     silence();
-    changePreferences({ sound: track.value as FocusTrack });
+    focusPlaylist.selected = track.value === 'local_file' && !!focusPlaylist.current;
+    if (focusPlaylist.selected) refresh();
+    else changePreferences({ sound: track.value as FocusTrack });
   });
-  panel.querySelector('[data-ff-play]')!.addEventListener('click', async () => {
-    const request = ++soundRequest;
-    const selected = getFocusSoundscapeState().mode !== 'off' ? 'off' : track.value as FocusTrack;
-    const started = await setFocusSoundscape(selected);
-    if (request !== soundRequest) return;
-    if (!started) onToast('Sound could not start. Check audio access and try again.');
-    refresh();
+  panel.querySelector('[data-ff-play]')!.addEventListener('click', () => {
+    if (getFocusSoundscapeState().mode !== 'off') {
+      silence();
+      refresh();
+    } else void playSound(track.value as PlaybackChoice);
   });
   volume.addEventListener('input', () => {
     localVolume = Number(volume.value) / 100;
