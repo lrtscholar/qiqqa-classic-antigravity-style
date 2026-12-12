@@ -23,7 +23,7 @@ export function reformatWordReferences(
   type Edit = { start: number; end: number; replacement: string; reference: GeneratedReference };
   const edits = new Map<number, Edit[]>();
   for (const site of plan.spans) {
-    if (site.source === 'author' || generatedNumbersOnly && site.source !== 'generated') continue;
+    if (site.kind === 'author' || generatedNumbersOnly && site.kind !== 'generated') continue;
     const papers = site.docIds.map((id) => byId.get(id)!);
     const numbers = site.docIds.map((id) => plan.order.get(id)!);
     const keys = papers.map((doc) => doc.citekey);

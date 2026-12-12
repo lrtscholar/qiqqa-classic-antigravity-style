@@ -3,6 +3,7 @@
 // just shrinks it, and Reject puts deleted text back where it was.
 import type { TrackedChangeItem } from './office_types';
 import { anchorChange, changeRange, markUnplaced, rebaseTrackedChanges } from './writing_changes';
+import { compactCaptures, moveCaptures, replaceWriterBody, sliceCaptures, verifiedCaptures, type Replacement, type TextRange } from './writing_ranges';
 
 const CONTEXT = 40;
 
@@ -41,9 +42,14 @@ export function recordLiveEdit(
   next: string,
   author: string,
   now: string,
-  newId: () => string
+  newId: () => string,
+  captured?: TextRange[],
+  precise?: Replacement,
 ): number {
-  const span = diffSpan(prev, next);
+  if (prev === next) return 0;
+  const span = precise
+    ? { at: precise.start, removed: prev.slice(precise.start, precise.end), added: precise.replacement }
+    : diffSpan(prev, next);
   if (!span) return 0;
   let { at, removed, added } = span;
   for (const c of livePending(changes)) {
@@ -54,7 +60,7 @@ export function recordLiveEdit(
   const live = livePending(changes);
   // A pure insertion or deletion next to identical characters ("a" + "a") could sit at several
   // places; prefer the one that continues the author's current run, as a caret would.
-  if ((added === '') !== (removed === '')) {
+  if (!precise && (added === '') !== (removed === '')) {
     let t = added || removed;
     let a = at;
     const own = live.filter((c) => c.author === author);
@@ -101,9 +107,23 @@ export function recordLiveEdit(
       else if (o > at) c.offset = at;
     }
     if (outside.length > 0) {
+      const spans = sliceCaptures(verifiedCaptures(prev, captured), at, at + R);
+      const shrink: Replacement[] = [];
+      for (let i = 0; spans.length && i < R; i++) {
+        if (!covered[i]) continue;
+        const start = i;
+        while (i + 1 < R && covered[i + 1]) i++;
+        shrink.push({ start, end: i + 1, replacement: '' });
+      }
+      const deleted = moveCaptures(removed, outside, spans, shrink) ?? [];
       const run = backRun ?? fwdRun;
       if (run) {
+        const previous = verifiedCaptures(run.text, run.removedCaptures);
+        const shifted = (spans: TextRange[], by: number) => spans.map((r) => ({ ...r, start: r.start + by }));
+        if (deleted.length || previous.length) run.removedCaptures = run === backRun
+          ? [...deleted, ...shifted(previous, outside.length)] : [...previous, ...shifted(deleted, run.text.length)];
         run.text = run === backRun ? outside + run.text : run.text + outside;
+        if (run.removedCaptures) run.removedCaptures = compactCaptures(run.text, run.removedCaptures);
         run.beforeContext = lineBefore(next, at);
         run.afterContext = lineAfter(next, at);
       } else {
@@ -111,6 +131,7 @@ export function recordLiveEdit(
           id: newId(),
           kind: 'delete',
           text: outside,
+          ...(deleted.length && { removedCaptures: deleted }),
           beforeContext: lineBefore(next, at),
           afterContext: lineAfter(next, at),
           author,
@@ -196,4 +217,20 @@ export function resolveLiveChange(changes: TrackedChangeItem[], tc: TrackedChang
   const next = body.slice(0, range.start) + replacement + body.slice(range.end);
   rebaseTrackedChanges(changes, body, next, [{ ...range, replacement }]);
   return next;
+}
+
+/** A rejection restores exactly the provenance removed at the same position.
+ * Use that position even if the manuscript contains the same text elsewhere. */
+export function resolveWriterChange(
+  writer: { bodyMarkdown: string; captured?: TextRange[]; trackedChanges: TrackedChangeItem[] },
+  tc: TrackedChangeItem, decision: 'accept' | 'reject',
+) {
+  const range = changeRange(tc, writer.bodyMarkdown);
+  const next = resolveLiveChange(writer.trackedChanges, tc, decision, writer.bodyMarkdown);
+  if (!range || next === writer.bodyMarkdown) return;
+  const restore = tc.live && tc.kind === 'delete' && decision === 'reject';
+  replaceWriterBody(writer, next, undefined, {
+    edit: { ...range, replacement: restore ? tc.text : '' },
+    captured: restore ? verifiedCaptures(tc.text, tc.removedCaptures) : [],
+  });
 }

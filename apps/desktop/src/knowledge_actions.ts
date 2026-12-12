@@ -183,7 +183,14 @@ export function clozeifySentence(sentence: string): string {
 export function autoGenerateAnkiDeckFromDocHighlights(
   doc: DocRecord,
   highlights: { page: number; text: string; semanticLabel?: string; comment?: string }[]
-): SrsCardItem[] {
+): Promise<SrsCardItem[] | null> {
+  return withKnowledgeWrite(() => generateCards(doc, highlights), null);
+}
+
+function generateCards(
+  doc: DocRecord,
+  highlights: { page: number; text: string; semanticLabel?: string; comment?: string }[]
+): SrsCardItem[] | null {
   const state = loadSuiteState();
   const citekey = doc.citekey || doc.id.slice(0, 10);
   const now = Date.now();
@@ -323,7 +330,7 @@ export function autoGenerateAnkiDeckFromDocHighlights(
     }
   }
 
-  saveSuiteState(state);
+  if (!saveSuiteState(state)) return null;
   const mountedCtx = getActiveMountCtx();
   if (mountedCtx) {
     mountedCtx.onMutateSrsCards?.([...state.anki.cards]);
@@ -607,7 +614,7 @@ export function showNotionDatabase(id: string): void {
   const state = loadSuiteState();
   if (!state.notion.databases.some((d) => d.id === id) || state.notion.activeDbId === id) return;
   state.notion.activeDbId = id;
-  saveSuiteState(state);
+  if (!saveSuiteState(state)) return;
   refreshActiveMountIfConnected();
 }
 

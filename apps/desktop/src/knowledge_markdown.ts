@@ -7,6 +7,7 @@ import { html, rawHtml } from './html_util';
 import { executeDataviewQueryHtml } from './knowledge_dataview';
 import { findNoteByTarget } from './knowledge_md_frontmatter';
 import { inNoteLibrary, notePaperIndex, type NoteScope } from './note_sources';
+import { capturedNoteMarkdown } from './literature_source';
 import { BLOCK_REF_RE, findBlock, stripBlockAnchor } from './knowledge_block_refs';
 
 // ============================================================================
@@ -155,6 +156,13 @@ export function renderObsidianMarkdownToHtml(
 ): string {
   const scope: NoteScope = { ...source, note: source.note ?? { citationLibraryId: noteLibraryId },
     index: source.index ?? notePaperIndex(docs, source.libraryId) };
+  if (scope.note?.captured?.length) {
+    markdown = capturedNoteMarkdown(markdown, scope.note.captured);
+    // A nested callout receives a substring of this already escaped body.
+    // Its offsets no longer refer to the full note. Transclusions supply
+    // their own note and therefore use that note's original ranges.
+    scope.note = { ...scope.note, captured: undefined };
+  }
   const inline = (text: string) => renderInlineAcademicMarkdown(text, vaultNotes, docs, 0, noteLibraryId, scope);
   const blockStash: string[] = [];
   const stashBlock = (html: string): string => {

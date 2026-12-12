@@ -225,6 +225,8 @@ export function planUnifiedRestore(raw: unknown, isolated = false): LibraryResto
   if (!create) for (const doc of state.docs) if (isSampleDoc(doc.id)) ids.add(doc.id);
   const scope = { native, libraryId: id, isolated, ids, fallback: archive.extras };
   return {
+    scope,
+    afterCommit: native ? undefined : () => announceRestoredCatalog(id),
     summary: isolated
       ? `Recover ${ids.size} references and their portable annotations in a new library, “${record.title}”. Current suites and libraries stay unchanged.`
       : `${create ? 'Recreate' : 'Restore'} “${archive.title}” and replace the studio suites. Existing paper records and PDF files stay in place.`,
@@ -233,14 +235,14 @@ export function planUnifiedRestore(raw: unknown, isolated = false): LibraryResto
       if (native) {
         // Native paper IDs belong to the desktop database. Restore annotations
         // only for validated live rows, never insert a browser record into it.
-        write(scope);
+        write();
         return;
       }
       let registered = false;
       try {
         await restoreStoredReferences(id, archive.docs, check, () => {
           check();
-          write(scope);
+          write();
           if (!create) return;
           registered = changeBrowserDirectory((dir) => {
             if (dir.libraries.some((lib) => lib.id === id)) return false;
@@ -256,7 +258,6 @@ export function planUnifiedRestore(raw: unknown, isolated = false): LibraryResto
         });
         throw error;
       }
-      announceRestoredCatalog(id);
       if (create) return browserCatalogUrl(window.location.href, id);
     },
   };

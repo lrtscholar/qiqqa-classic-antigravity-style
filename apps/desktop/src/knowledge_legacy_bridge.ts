@@ -16,8 +16,10 @@ import type {
   VaultNote,
 } from './knowledge_types';
 import { literaturePrefix } from './literature_source';
+import { moveCaptures } from './writing_ranges';
 import { DEFAULT_ANKI_DECK, uid } from './knowledge_util';
 import { reportLocalStoreProblem } from './local_store';
+import { mergeDisplayedEdit } from './knowledge_changes';
 
 export const BRAINSTORM_CANVAS_ID = 'canvas-brainstorm';
 export const BRAINSTORM_CANVAS_TITLE = 'Brainstorm';
@@ -83,7 +85,7 @@ export function adoptLegacyNotes(notes: NoteRecord[]): number {
     added++;
   }
   markImported(st, keys);
-  if (keys.length) saveSuiteState(st);
+  if (keys.length && !saveSuiteState(st)) throw new Error('Could not adopt notes from the desktop store.');
   if (added) refreshActiveMountIfConnected();
   return added;
 }
@@ -177,7 +179,7 @@ export function adoptLegacyCards(inputs: (LegacyCardInput | SrsCardItem)[]): num
   const rawIds = new Set(inputs.map((r) => ('card' in r ? r.rawDeckId : undefined)).filter(Boolean));
   st.anki.decks = st.anki.decks.filter((d) => used.has(d) || !rawIds.has(d) || d === DEFAULT_ANKI_DECK);
   markImported(st, keys);
-  if (keys.length) saveSuiteState(st);
+  if (keys.length && !saveSuiteState(st)) throw new Error('Could not adopt cards from the desktop store.');
   if (added || filled) notifyCards(st);
   return added;
 }
@@ -216,7 +218,7 @@ export function studioCards(): SrsCardItem[] {
 
 /** A project export always creates a new note. Never append to an unrelated
  * active note or leave a failed write in the shared knowledge cache. */
-export function createResearchNote(title: string, markdown: string, libraryId?: string, source?: 'draft'): boolean {
+export function createResearchNote(title: string, markdown: string, libraryId?: string, source?: 'draft', captured?: import('./writing_ranges').TextRange[]): boolean {
   const st = loadSuiteState();
   const before = st.obsidian;
   const previous = st.activeSubSuite;
@@ -224,6 +226,7 @@ export function createResearchNote(title: string, markdown: string, libraryId?: 
   if (libraryId) {
     note.citationLibraryId = libraryId;
     note.citationSource = source ?? 'snapshot';
+    if (captured?.length) note.captured = captured;
   }
   st.obsidian = { ...before, notes: [note, ...before.notes], activeNoteId: note.id };
   st.activeSubSuite = 'obsidian';
@@ -265,26 +268,36 @@ export function vaultNoteRecords(): NoteRecord[] {
     ...(n.frontmatter.citekey && { source_citekey: n.frontmatter.citekey }),
     ...(n.citationLibraryId && { source_library_id: n.citationLibraryId }),
     ...(n.citationSource && { source_kind: n.citationSource }),
-      ...(n.literatureSource && { generated_prefix: literaturePrefix(n.literatureSource) }),
-      ...(n.capturedPapers && { captured_papers: n.capturedPapers }),
+    ...(n.literatureSource && { generated_prefix: literaturePrefix(n.literatureSource) }),
+    ...(n.capturedPapers && { captured_papers: n.capturedPapers }),
+    ...(n.captured && { captured: n.captured }),
   }));
 }
 
-/** Saves a note from the split-workspace pane into the vault (creates it when the id is new). */
-export function saveVaultNoteRecord(rec: { id: string; title: string; markdown: string }): NoteRecord {
+/** A pane can remain mounted while other windows edit or remove the same note.
+ * Compare both original strings so equal-length edits cannot go undetected. */
+export function saveVaultNoteRecord(rec: {
+  id: string; title: string; markdown: string; base?: { title: string; markdown: string };
+}): NoteRecord {
   const st = loadSuiteState();
   let note = rec.id ? st.obsidian.notes.find((n) => n.id === rec.id) : undefined;
   if (!note) {
+    if (rec.id && rec.base) throw new Error('This note was removed. Save your draft as a copy to keep it.');
     note = newVaultNote(rec.title, rec.markdown);
     st.obsidian.notes.unshift(note);
   } else {
-    note.title = rec.title;
-    note.body = rec.markdown;
+    const desired = { title: rec.title, markdown: rec.markdown };
+    const merged = rec.base ? mergeDisplayedEdit(rec.base, desired, { title: note.title, markdown: note.body }) : desired;
+    if (!merged) throw new Error('This note changed in another window. Review your draft or save a copy.');
+    note.title = merged.title;
+    if (note.captured) note.captured = moveCaptures(note.body, merged.markdown, note.captured);
+    note.body = merged.markdown;
     note.updatedAt = new Date().toISOString();
   }
-  saveSuiteState(st);
-  refreshActiveMountIfConnected();
-  return { id: note.id, title: note.title, markdown_cache: note.body };
+  if (!saveSuiteState(st)) throw new Error('Could not save this note.');
+  refreshActiveMountUnlessEditing();
+  const savedId = note.id;
+  return vaultNoteRecords().find((n) => n.id === savedId)!;
 }
 
 // --- Brainstorm board <-> vault canvas -------------------------------------------------------
@@ -348,8 +361,20 @@ export function loadBrainstormBoard(): { nodes: CanvasBoardNode[]; edges: Canvas
 }
 
 /** Saves the Brainstorm tab's board into the vault canvas of the same name. */
-export function saveBrainstormBoard(nodes: CanvasBoardNode[], edges: CanvasBoardEdge[]): void {
+export function saveBrainstormBoard(
+  nodes: CanvasBoardNode[], edges: CanvasBoardEdge[], base?: ReturnType<typeof loadBrainstormBoard>,
+): void {
   const st = loadSuiteState();
+  const edit = base ? mergeDisplayedEdit(base, { nodes, edges }, loadBrainstormBoard()) : { nodes, edges };
+  if (!edit) throw new Error('The same Brainstorm card changed in another window. Export your version before reloading.');
+  updateBrainstormBoard(st, edit.nodes, edit.edges);
+  if (!saveSuiteState(st)) throw new Error('Could not save the Brainstorm board.');
+  refreshActiveMountUnlessEditing();
+}
+
+function updateBrainstormBoard(
+  st: PersistedKnowledgeSuitesState, nodes: CanvasBoardNode[], edges: CanvasBoardEdge[],
+): JsonCanvasBoard {
   let board = brainstormBoard(st);
   if (!board) {
     board = { id: BRAINSTORM_CANVAS_ID, title: BRAINSTORM_CANVAS_TITLE, nodes: [], edges: [] };
@@ -359,8 +384,7 @@ export function saveBrainstormBoard(nodes: CanvasBoardNode[], edges: CanvasBoard
   const prevEdges = new Map(board.edges.map((e) => [e.id, e]));
   board.nodes = nodes.map((n) => toCanvasNode(n, prevNodes.get(n.id)));
   board.edges = edges.map((e) => ({ ...(prevEdges.get(e.id) ?? {}), id: e.id, fromNode: e.fromNode, toNode: e.toNode, ...(e.label ? { label: e.label } : {}) }));
-  saveSuiteState(st);
-  refreshActiveMountIfConnected();
+  return board;
 }
 
 /** Adopts the board an older release kept in the desktop store, unless the vault already has one. */
@@ -371,15 +395,10 @@ export function adoptLegacyBrainstorm(nativeId: string, nodes: CanvasBoardNode[]
   if (!nativeId || done.has(key)) return false;
   markImported(st, [key]);
   const has = brainstormBoard(st);
-  if (has && has.nodes.length > 0) {
-    saveSuiteState(st);
-    return false;
-  }
-  saveSuiteState(st);
-  if (!nodes.length) return false;
-  saveBrainstormBoard(nodes, edges);
-  const board = brainstormBoard(loadSuiteState());
-  if (board) board.nativeId = nativeId;
-  saveSuiteState(loadSuiteState());
-  return true;
+  const adopted = !has?.nodes.length && nodes.length > 0;
+  if (adopted) updateBrainstormBoard(st, nodes, edges).nativeId = nativeId;
+  // Commit the board and its imported marker atomically.
+  if (!saveSuiteState(st)) throw new Error('Could not adopt the Brainstorm board.');
+  if (adopted) refreshActiveMountIfConnected();
+  return adopted;
 }

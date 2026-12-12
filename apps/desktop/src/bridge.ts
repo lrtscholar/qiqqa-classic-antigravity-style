@@ -31,6 +31,10 @@ export interface DocRecord extends CitationKeyRecord {
   localPdfBytes?: Uint8Array;
   /** Browser build: this record's PDF is kept in the browser's own storage (see browser_library_store.ts). */
   browserStoredPdf?: boolean;
+  /** Changes in the same transaction as the browser's primary PDF, even for equal-length files. */
+  browserPdfRevision?: string;
+  /** Original local file name, retained when the primary is moved to attachments. */
+  browserPdfName?: string;
   epubChapters?: EpubChapterPayload[];
   /** Locator for a reference-only record imported without its original book. */
   referenceUnit?: 'chapter';
@@ -197,6 +201,7 @@ export interface NoteRecord {
   source_citekey?: string;
   source_kind?: 'draft' | 'snapshot' | 'literature';
   captured_papers?: CapturedPaper[];
+  captured?: import('./writing_ranges').TextRange[];
   generated_prefix?: string;
 }
 

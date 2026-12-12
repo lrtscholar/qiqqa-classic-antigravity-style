@@ -41,6 +41,13 @@ export function anchorChange(tc: TrackedChangeItem, body: string, at: number) {
       (end > at && body.slice(at, end) !== tc.text)) return markUnplaced(tc);
   tc.offset = at;
   if (!tc.live) return;
+  if (tc.kind === 'delete') {
+    // A whole paragraph can leave two blank lines, or just a trailing
+    // newline. Include the neighbors instead of discarding both anchors.
+    tc.beforeContext = body.slice(Math.max(0, at - 40), at);
+    tc.afterContext = body.slice(end, end + 40);
+    return;
+  }
   const lineStart = at === 0 ? 0 : body.lastIndexOf('\n', at - 1) + 1;
   const lineEnd = body.indexOf('\n', end);
   tc.beforeContext = body.slice(Math.max(lineStart, at - 40), at);

@@ -11,7 +11,7 @@ export interface WordCitationSpan extends TextRange {
   keepLabel?: string;
 }
 interface Site extends TextRange {
-  source: 'author' | 'generated' | 'placeholder';
+  kind: 'author' | 'generated' | 'placeholder';
   keys: string[];
   docIds?: string[];
   keepLabel?: string;
@@ -20,7 +20,7 @@ export interface WordCitationPlan {
   cited: DocRecord[];
   issues: string[];
   unresolved: (TextRange & { block: number; name: string })[];
-  spans: (WordCitationSpan & { source: Site['source'] })[];
+  spans: (WordCitationSpan & { kind: Site['kind'] })[];
   order: Map<string, number>;
 }
 
@@ -37,14 +37,14 @@ function candidates(block: WordBlockDto, placeholders: boolean) {
     for (const part of writingInlineParts(raw, start)) {
       if (part.citations) {
         if (part.citations.every((c) => c.supported)) {
-          hits.push({ source: 'author', start: part.start, text: body.slice(part.start, part.end),
+          hits.push({ kind: 'author', start: part.start, text: body.slice(part.start, part.end),
             keys: part.citations.map((c) => c.key) });
         }
       } else if (part.kind === 'text') {
         if (!placeholders) continue;
         for (const match of part.text.matchAll(/(?<![\\{])\{(@?)([A-Za-z0-9_:-]+)\}(?!\})/g)) {
           if (!match[1] && /^\d+$/.test(match[2])) continue;
-          hits.push({ source: 'placeholder', start: part.start + match.index!, text: match[0], keys: [match[2]] });
+          hits.push({ kind: 'placeholder', start: part.start + match.index!, text: match[0], keys: [match[2]] });
         }
       } else {
         frozen.push({ start: part.start, text: body.slice(part.start, part.end) });
@@ -60,7 +60,7 @@ function candidates(block: WordBlockDto, placeholders: boolean) {
     if (ref.text !== tokens && !ref.text.endsWith(' ' + tokens)) continue;
     if (!overlaps(frozen, ref.start, ref.start + ref.text.length)) {
       const label = ref.text.slice(0, -tokens.length).trimEnd();
-      generated.push({ source: 'generated', start: ref.start, text: ref.text, keys: ref.keys, docIds: ref.docIds,
+      generated.push({ kind: 'generated', start: ref.start, text: ref.text, keys: ref.keys, docIds: ref.docIds,
         ...(ref.keepLabel && label && { keepLabel: label }) });
     }
     // Never treat the markers in an old generated cluster as a second, new

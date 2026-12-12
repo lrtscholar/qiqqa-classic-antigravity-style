@@ -18,6 +18,7 @@ import { renderObsidianEmptyVault } from './knowledge_obsidian_empty';
 import { html, rawHtml, setHtml } from './html_util';
 import { notesReferencingBlocksOf } from './knowledge_block_refs';
 import { inNoteLibrary, notePaperIndex, wikiTargets } from './note_sources';
+import { literalMask } from './writing_ranges';
 
 /** Canvas or graph with no notes in the vault yet. */
 function renderNoteFreeBoard(
@@ -145,7 +146,7 @@ export function renderObsidianSubSuite(
     if (!backlinks.includes(n)) backlinks.push(n);
   }
 
-  const uniqueOutgoing = Array.from(new Set(wikiTargets(activeNote.body)));
+  const uniqueOutgoing = Array.from(new Set(wikiTargets(literalMask(activeNote.body, activeNote.captured))));
   const unlinkedHits = computeUnlinkedMentions(activeNote, obs.notes, ctx.docs, ctx.libraryId);
 
   const pinnedNotes = filteredNotes.filter((n) => n.pinned);
@@ -310,10 +311,10 @@ export function renderObsidianSubSuite(
                       const page = /#p=?(\d+)/i.exec(target)?.[1];
                       const reason = inNoteLibrary(activeNote, ctx.libraryId) ? 'Unresolved source' : 'Another library';
                       return doc
-                        ? html`<div class="is-9bb10f9"><span>📄 ${target}</span><button class="fks-btn fks-btn-xs"
+                        ? html`<div class="is-9bb10f9"><span>📄 ${target.startsWith('@folio://doc/') ? '@' + doc.citekey : target}</span><button class="fks-btn fks-btn-xs"
                             data-fks-open-doc="${doc.id}" data-fks-owner="${activeNote.citationLibraryId ?? ''}"
                             data-fks-doc-page="${page ?? ''}">↗ PDF</button></div>`
-                        : html`<div class="is-d85a8c0">📄 ${target} · ${reason}</div>`;
+                        : html`<div class="is-d85a8c0">📄 ${target.startsWith('@folio://doc/') ? 'Clipped paper' : target} · ${reason}</div>`;
                     }
                     const dst = findNoteByTarget(obs.notes, target);
                     return dst

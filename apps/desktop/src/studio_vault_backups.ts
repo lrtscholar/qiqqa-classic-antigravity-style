@@ -4,9 +4,9 @@
 import { desktopStep, isTauriRuntime } from './bridge';
 import { html, setHtml } from './html_util';
 import {
-  applyBundleToStore,
+  commitSuiteRestore,
   collectSuiteEntries,
-  restoreSuiteEntries,
+  isSyncableSuiteKey,
   SUITE_REGISTRY,
   type KeyValueStore,
   type StudioSuitesBundle,
@@ -61,22 +61,15 @@ export async function restoreSuiteBackup(
   const entries = read.value?.entries ?? {};
   const keys = Object.keys(entries);
   if (keys.length === 0) return { ok: false, message: 'That backup holds no suites.' };
+  if (keys.some((key) => !isSyncableSuiteKey(key) || typeof entries[key] !== 'string')) {
+    return { ok: false, message: 'That backup contains an invalid suite.' };
+  }
   const before = collectSuiteEntries(deps.store);
-  const applied = applyBundleToStore(deps.store, { entries }, 'merge');
-  if (applied.error) {
-    return {
-      ok: false,
-      message: `Restore stopped: ${applied.error}. ${applied.rollbackIncomplete ? 'Some suites could not be put back; export a backup now.' : 'Your current suites are unchanged.'}`,
-    };
-  }
-  if (!(await deps.flush(keys))) {
-    const back = restoreSuiteEntries(deps.store, before);
-    return {
-      ok: false,
-      message: `Restore undone: the desktop vault did not save it. ${back ? 'Your current suites are unchanged.' : 'Some suites could not be put back; export a backup now.'}`,
-    };
-  }
-  return { ok: true, count: keys.length };
+  const result = await commitSuiteRestore(deps.store, before, { ...before, ...entries }, async (write) => {
+    write();
+    if (!await deps.flush(keys)) throw new Error('The desktop vault did not save it.');
+  });
+  return result.ok ? { ok: true, count: keys.length } : result;
 }
 
 /** The question shown before a restore: which suites, from when, and what happens to the current ones. */

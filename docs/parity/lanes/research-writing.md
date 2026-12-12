@@ -125,3 +125,23 @@ The Discourse ledger also sends typed blocks to Quick Word. Nested quotations, c
 - Node 22.24.0 passed TypeScript, the production build and all 55 shipped package license checks. Vite reported 467.70 kB for the shell core without circular chunks. Vite also warned that the shell services bundle reached 504.16 kB.
 - The targeted Writing, Office, citation, Notes, Clipboard Stack and guardrail unit tests passed, including `tests/unit/research_writing_origins.test.ts`. The first group ran 267 tests. The additional Research Studio, desktop call and inline style checks ran 20. There were no skips.
 - `e2e/writing_provenance.spec.ts` passed 21 production Chrome checks with one worker across `mateo-novice`, `samira-night-stylus` and `arthur-low-vision`. Tests used disposable profiles and the app’s Reader event contract. Native checks, full CI and the next independent review remain with integration.
+
+## Round 6 repairs
+
+The independent review verified all seven round 5 reproductions. The pre-repair A–F scores were 8.4, 8.9, 9.6, 7.6, 9.1 and 9.2. The changes below address findings 1–4, 7 and 8 on `e167916`. The integration branch owns the separate native formatting and reference numbering findings 5 and 6. Scoring the integrated result requires another independent review.
+
+| Finding | Change and regression coverage |
+| --- | --- |
+| 1. A copied attribution opened a different article after key reuse | `literature_source.ts`, `knowledge_clip_targets.ts` and `note_sources.ts` bind generated wiki targets to the original encoded library and document IDs. The key stays visible as an alias. New and existing literature notes retain the source through a header refresh. Search excludes literal examples. Tests reassign the old key, remove the original, switch libraries and check the preview and outgoing links. |
+| 2. Project drafts lost source boundaries | `research_writing.ts`, `research_project.ts` and `research_renames.ts` keep editable Markdown and the source positions together in a single revision. Preview, diagnostics, Brief, navigation, browser undo, draft recovery, Notes and Writer consume those positions. The picker checks library ownership. Chrome covers editing a passage, undoing its removal, reloading, sending both copies and renaming the example key. |
+| 3. Rejecting a deletion made source text editable as a citation | `office_writer_track.ts` saves relative source ranges with each removal and restores only those spans at the verified position. Repeated Backspace and Delete combine correctly. The tests cover both ends of a selection, ordinary prose adjacent to the passage and repeated text. |
+| 4. Source symbols became Markdown | `writing_citations.ts` masks literal characters before block classification and separates the copied spans before inline parsing. The actual characters stay in the source. Unit tests inspect the unzipped DOCX text, check preview, FODT, LaTeX, Typst and Quick Word, and distinguish genuine formatting from leading measurement signs, asterisks, code fences, dollar signs and example keys. |
+| 7. The clipboard picker lost abstract and body edits | `office_writer.ts`, `clip_stack_picker.ts` and `writing_versions.ts` save the abstract on input, keep the body mounted while picking and preserve the capture metadata with the correct text during recovery. Chrome switches modes and transfers both fields to Quick Word before an inspector rename. |
+| 8. Reject could not locate a final paragraph | `writing_changes.ts` anchors live deletions to adjacent text across line breaks. The browser checks remove the paragraph with and without its preceding separator. An uncertain location still leaves the change pending. |
+
+### Round 6 verification
+
+- TypeScript and all 316 targeted unit tests passed on Node 22.24.0 without skips. All 55 shipped packages passed the license check. The 14 new unit cases are in `tests/unit/research_writing_boundaries.test.ts`.
+- The production build reported 483.63 kB for the shell core and 496.98 kB for shell services with no circular chunks. Both pure modules `writing_changes` and `note_sources` moved to the shell core.
+- The 54 production Chrome cases in `e2e/writing_provenance.spec.ts` and `e2e/research_writing.spec.ts` used one worker across Mateo, Samira and Arthur. The first run caught a regression when a select-all edit included unchanged section headings. The editor now isolates the changed characters inside the selected range. All 54 passed on the rerun.
+- After the final search and Notes adjustments, nine targeted Chrome cases on the same three profiles passed. The tests used disposable local data and the Reader event fixture. The complete ten-persona suite, native shells and the independent score are pending integration.

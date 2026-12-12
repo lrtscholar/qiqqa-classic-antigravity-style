@@ -2,6 +2,8 @@
 
 import { withHomeKnowledgeWrite } from './knowledge_store_lock';
 import { newId } from './new_id';
+import { localYmd } from './date_local';
+import { recordTaskActivity, type TaskActivityCredit } from './focus_productivity';
 import { RESEARCH_FIELDS, type PoolRankFilter, type ResearchFieldId } from './journal_alerts';
 import { isLocalStoreLocked, preserveUnreadable, readLocal, reportLocalStoreProblem, saveLocalJson } from './local_store';
 import { migrateCardOrder, normalizeSpan, type HomeCardSpan } from './home_card_layout';
@@ -108,6 +110,8 @@ export interface ResearchTodoItem {
 
 export interface HomeHubPersistedState {
   homeRevision?: string;
+  /** Issued with each successful task transition, even when activity storage is full. */
+  taskActivity?: { series: string; issued: number; pending: TaskActivityCredit[] };
   cardOrder: HomeHubCardId[];
   hiddenCards: HomeHubCardId[];
   cardSpans: Record<HomeHubCardId, HomeCardSpan>;
@@ -152,7 +156,7 @@ function normalizeSpans(saved: unknown): Record<HomeHubCardId, HomeCardSpan> {
   return out;
 }
 
-const HOME_HUB_STORAGE_KEY = 'folio_home_hub_v10';
+export const HOME_HUB_STORAGE_KEY = 'folio_home_hub_v10';
 
 /** Ids and opening words of the three sample to-dos that builds before v1.1.0 saved as if they were the user's. */
 const SEEDED_TODOS: Record<string, string> = {
@@ -203,6 +207,13 @@ function readHome(): HomeHubPersistedState {
     if (!raw) return isLocalStoreLocked(source) ? { ...def, focusHistoryUnavailable: true } : def;
     const parsed = JSON.parse(raw) as Partial<HomeHubPersistedState>;
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('not a Start page state');
+    const activity = parsed.taskActivity;
+    if (activity !== undefined && (!activity || !/^tasks-[a-f0-9-]+$/.test(activity.series)
+      || !Number.isSafeInteger(activity.issued) || activity.issued < 0 || !Array.isArray(activity.pending)
+      || activity.pending.some((credit) => !credit || credit.series !== activity.series
+        || !Number.isSafeInteger(credit.index) || credit.index < 1 || credit.index > activity.issued
+        || !['added', 'completed', 'capture'].includes(credit.kind) || typeof credit.taskId !== 'string'
+        || !/^\d{4}-\d{2}-\d{2}$/.test(credit.day)))) throw new Error('Invalid task activity');
     const order = migrateCardOrder(parsed.cardOrder, DEFAULT_CARD_ORDER);
     const validField =
       parsed.homeJournalField === 'ALL_FIELDS' ||
@@ -324,17 +335,83 @@ export async function persistHomeAction(view: HomeHubPersistedState): Promise<bo
   return true;
 }
 
-type ToggleResult = 'changed' | 'unchanged' | 'conflict' | 'failed';
+export const TASK_ACTIVITY_RETRY = 'Task saved. Retry its activity update in Quick Capture (Alt+N).';
+const creditId = (credit: TaskActivityCredit) => `${credit.series}-${credit.index}`;
+
+/** Call while holding the Home lock. A task and the dated point(s) it
+ * earned either both enter Home or neither does. */
+export function stageTaskActivity(
+  home: HomeHubPersistedState, taskId: string, kind: TaskActivityCredit['kind'],
+): TaskActivityCredit {
+  const book = home.taskActivity ??= { series: newId('tasks'), issued: 0, pending: [] };
+  if (!Number.isSafeInteger(book.issued + 1)) throw new Error('Too many pending task activity entries.');
+  const credit = { series: book.series, index: ++book.issued, taskId, kind, day: localYmd() };
+  book.pending.push(credit);
+  return credit;
+}
+
+export function pendingTaskActivity() {
+  const home = readHome();
+  return (home.taskActivity?.pending ?? []).map((credit) => ({
+    id: creditId(credit), day: credit.day, action: credit.kind,
+    text: home.todos.find((t) => t.id === credit.taskId)?.text ?? 'Removed task',
+  }));
+}
+
+/** Never nest the two independent storage locks. A missing acknowledgement
+ * leaves a retryable receipt on Home, even if the task itself is later removed. */
+export async function finishTaskActivity(credit: TaskActivityCredit): Promise<boolean> {
+  if (!await recordTaskActivity(credit)) return false;
+  return withHomeKnowledgeWrite(() => {
+    const home = loadHomeHubState();
+    if (home.focusHistoryUnavailable) return false;
+    const book = home.taskActivity;
+    if (!book || book.series !== credit.series) return false;
+    const index = book.pending.findIndex((item) => item.index === credit.index);
+    if (index < 0) return true; // The other window already acknowledged this receipt.
+    if (!equal(book.pending[index], credit)) return false;
+    book.pending.splice(index, 1);
+    return saveHomeHubState(home);
+  }, false);
+}
+
+export async function retryTaskActivity(id: string): Promise<boolean> {
+  const credit = await withHomeKnowledgeWrite(() => {
+    const home = readHome();
+    if (home.focusHistoryUnavailable) return null;
+    return home.taskActivity?.pending.find((item) => creditId(item) === id);
+  }, null);
+  if (!credit) return credit === undefined;
+  return finishTaskActivity(credit);
+}
+
+export async function addHomeTask(task: ResearchTodoItem): Promise<'saved' | 'activity-failed' | 'failed'> {
+  const added = structuredClone(task);
+  const credit = await withHomeKnowledgeWrite(() => {
+    const home = loadHomeHubState();
+    if (home.focusHistoryUnavailable || home.todos.some((row) => row.id === added.id)) return null;
+    home.todos.unshift(added);
+    const pending = stageTaskActivity(home, added.id, 'added');
+    return saveHomeHubState(home) ? pending : null;
+  }, null);
+  if (!credit) return 'failed';
+  return await finishTaskActivity(credit) ? 'saved' : 'activity-failed';
+}
+
+type ToggleResult = 'changed' | 'activity-failed' | 'unchanged' | 'conflict' | 'failed';
 
 /** Only the window that actually changes an open task to done earns credit. */
-export function setHomeTaskDone(shown: ResearchTodoItem, done: boolean): Promise<ToggleResult> {
+export async function setHomeTaskDone(shown: ResearchTodoItem, done: boolean): Promise<ToggleResult> {
   const expected = structuredClone(shown);
-  return withHomeKnowledgeWrite<ToggleResult>(() => {
+  const result = await withHomeKnowledgeWrite<ToggleResult | TaskActivityCredit>(() => {
     const home = loadHomeHubState();
     const current = home.todos.find((t) => t.id === expected.id);
     if (!current || current.text !== expected.text) return 'conflict';
     if (current.done === done) return 'unchanged';
     current.done = done;
-    return saveHomeHubState(home) ? 'changed' : 'failed';
+    const credit = done ? stageTaskActivity(home, current.id, 'completed') : undefined;
+    return saveHomeHubState(home) ? credit ?? 'changed' : 'failed';
   }, 'failed');
+  if (typeof result === 'string') return result;
+  return await finishTaskActivity(result) ? 'changed' : 'activity-failed';
 }

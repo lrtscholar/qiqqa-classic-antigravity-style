@@ -75,6 +75,21 @@ test('notifications preserve unchanged records and cached PDF bytes while adopti
   assert.equal(changedFile.docs[1].localPdfBytes, undefined);
 });
 
+test('primary revisions invalidate cached bytes even with an equal length or unresolved metadata edit', () => {
+  const paperA = paper('original', { browserStoredPdf: true, localPdfBytes: new Uint8Array([1, 2]), browserPdfRevision: 'one' });
+  const updated = { ...toStoredDoc(paperA, true), browserPdfRevision: 'two', browserPdfName: 'new.pdf' };
+  const baseline = saved(paperA);
+  const merged = mergeBrowserUpdate([paperA], [updated], baseline, new Set(), true);
+  assert.equal(merged.docs[0].localPdfBytes, undefined);
+  assert.equal(merged.docs[0].browserPdfRevision, 'two');
+  assert.equal(hasStoredChanges(merged.docs, merged.baseline), false);
+  const edited = mergeBrowserUpdate([{ ...paperA, title: 'Pending' }], [updated], baseline, new Set(), true);
+  assert.equal(edited.docs[0].title, 'Pending');
+  assert.equal(edited.docs[0].localPdfBytes, undefined);
+  assert.equal(edited.baseline.get(paperA.id), baseline.get(paperA.id));
+  assert.equal(hasStoredChanges(edited.docs, edited.baseline), true);
+});
+
 test('a conflicting local edit keeps its original write precondition while other rows refresh', () => {
   const base = paper('a');
   const local = paper('a', { title: 'Unsaved local draft' });

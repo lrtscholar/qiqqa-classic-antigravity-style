@@ -1,6 +1,13 @@
 // Browser selections and Markdown offsets use UTF-16. A stored offset alone
 // never proves that we can restyle an author's text.
-export interface TextRange { start: number; text: string }
+export interface TextRange {
+  start: number;
+  text: string;
+  /** Optional immutable origin. Never use a mutable citekey as a paper ID. */
+  source?: { libraryId: string; docId: string; page?: number };
+  /** True only for source material already escaped for storage in Notes. */
+  markdownEscaped?: boolean;
+}
 export interface GeneratedReference extends TextRange {
   keys: string[];
   docIds?: string[];
@@ -15,7 +22,8 @@ export interface Replacement { start: number; end: number; replacement: string }
 
 // The Clipboard Stack's picker inserts into a live text field. Pass the same
 // source ranges as the explicit destination buttons through that input event.
-const transfers = new WeakMap<Event, { edit: Replacement; captured: TextRange[] }>();
+export interface SourceTransfer { edit: Replacement; captured: TextRange[] }
+const transfers = new WeakMap<Event, SourceTransfer>();
 export function clipInputEvent(edit: Replacement, captured: TextRange[]) {
   const event = new Event('input', { bubbles: true });
   transfers.set(event, { edit, captured });
@@ -30,14 +38,87 @@ function transferAt(event: Event | undefined, prior: string, next: string) {
   return transfer;
 }
 
-function includeTransfer(previous: TextRange[] | undefined, transfer: ReturnType<typeof transferAt>, next: string) {
-  if (!transfer) return previous;
+type Field = HTMLTextAreaElement | HTMLInputElement;
+const selections = new WeakMap<EventTarget, { start: number; end: number; prior: string }>();
+const history = new WeakMap<EventTarget, Array<{ text: string; ranges: TextRange[] }>>();
+
+/** A diff alone cannot tell which occurrence of a repeated passage was
+ * selected. Keep the actual location for this field's next input event. */
+export function watchWritingInput(field: Field) {
+  field.addEventListener('beforeinput', () => {
+    selections.set(field, { start: field.selectionStart ?? 0, end: field.selectionEnd ?? 0, prior: field.value });
+  });
+}
+
+export function inputReplacement(prior: string, next: string, event?: Event): Replacement | undefined {
+  const transfer = transferAt(event, prior, next);
+  if (transfer) return transfer.edit;
+  const field = event?.target;
+  const selected = field && selections.get(field);
+  if (!selected || selected.prior !== prior) return;
+  let { start, end } = selected;
+  const diff = next.length - prior.length;
+  if (start === end && diff < 0) {
+    if ((event as InputEvent).inputType?.endsWith('Backward')) start += diff;
+    else end -= diff;
+  }
+  if (start < 0 || end > prior.length || start > end + diff ||
+      !next.startsWith(prior.slice(0, start)) || !next.endsWith(prior.slice(end))) return;
+  // Select-all replacement, dictation and IME input can include unchanged
+  // text on both sides. Restrict the edit to the changed part *within* the
+  // original selection so an unrelated tracked heading stays independent.
+  while (start < end && start < end + diff && prior[start] === next[start]) start++;
+  while (end > start && end + diff > start && prior[end - 1] === next[end + diff - 1]) end--;
+  return { start, end, replacement: next.slice(start, end + diff) };
+}
+
+/** Quotes survive ordinary typing, a paste, a tracked restoration, and
+ * browser undo. Keep only recent versions belonging to this live field. */
+export function editCaptures(
+  prior: string, next: string, ranges?: TextRange[], event?: Event, supplied?: SourceTransfer,
+): TextRange[] | undefined {
+  const transfer = supplied ?? transferAt(event, prior, next);
+  const edit = transfer?.edit ?? inputReplacement(prior, next, event);
+  const field = event?.target;
+  const versions = field ? history.get(field) ?? [] : [];
+  const undo = /^history(?:Undo|Redo)$/.test((event as InputEvent | undefined)?.inputType ?? '');
+  const restored = undo && versions.find((version) => version.text === next);
+  if (field) {
+    selections.delete(field);
+    if ((ranges?.length || versions.length || transfer) && prior !== next) {
+      versions.unshift({ text: prior, ranges: verifiedCaptures(prior, ranges) });
+      versions.splice(Math.max(2, Math.min(80, Math.floor(2_000_000 / Math.max(1, prior.length)))));
+      history.set(field, versions);
+    }
+  }
+  if (restored) return restored.ranges.length ? restored.ranges : undefined;
+  if (transfer) {
+    // A replacement has its own source. Never transfer the attribution of
+    // a selected passage onto a different clip or its generated cite tag.
+    const previous = verifiedCaptures(prior, ranges);
+    const { start, end, replacement } = transfer.edit;
+    const retained = [...sliceCaptures(previous, 0, start),
+      ...sliceCaptures(previous, end, prior.length).map((entry) => ({ ...entry, start: start + replacement.length + entry.start }))];
+    return includeTransfer(retained, transfer, next);
+  }
+  if (ranges) return moveCaptures(prior, next, ranges, edit && [edit]);
+}
+
+function includeTransfer(previous: TextRange[], transfer: SourceTransfer, next: string) {
   const added = verifiedCaptures(transfer.edit.replacement, transfer.captured)
-    .map((entry) => ({ start: transfer.edit.start + entry.start, text: entry.text }));
+    .map((entry) => ({ ...entry, start: transfer.edit.start + entry.start }));
+  return compactCaptures(next, [...previous, ...added].sort((a, b) => a.start - b.start));
+}
+
+/** Consecutive Backspace/Delete runs can remove one character at a time. */
+export function compactCaptures(next: string, items: TextRange[]) {
   const merged: TextRange[] = [];
-  for (const entry of [...(previous ?? []), ...added].sort((a, b) => a.start - b.start)) {
+  for (const entry of items) {
     const last = merged[merged.length - 1];
-    if (last && last.start + last.text.length >= entry.start) {
+    const sameSource = last?.markdownEscaped === entry.markdownEscaped && last?.source?.libraryId === entry.source?.libraryId &&
+      last?.source?.docId === entry.source?.docId && last?.source?.page === entry.source?.page;
+    if (last && (last.start + last.text.length > entry.start || last.start + last.text.length === entry.start && sameSource)) {
+      if (!sameSource) delete last.source;
       last.text = next.slice(last.start, Math.max(last.start + last.text.length, entry.start + entry.text.length));
     } else merged.push({ ...entry });
   }
@@ -89,7 +170,7 @@ export function sliceCaptures(entries: readonly TextRange[], start: number, end:
   for (const item of entries) {
     const left = Math.max(item.start, start);
     const right = Math.min(item.start + item.text.length, end);
-    if (right > left) spans.push({ start: left - start, text: item.text.slice(left - item.start, right - item.start) });
+    if (right > left) spans.push({ ...item, start: left - start, text: item.text.slice(left - item.start, right - item.start) });
   }
   return spans;
 }
@@ -115,9 +196,10 @@ export function moveCaptures(
       shift += diff;
     }
     const previous = output[output.length - 1];
-    if (previous && previous.start + previous.text.length >= start) {
+    if (previous && previous.start + previous.text.length > start) {
+      if (previous.source !== span.source) delete previous.source;
       previous.text = next.slice(previous.start, Math.max(previous.start + previous.text.length, stop));
-    } else if (stop > start) output.push({ start, text: next.slice(start, stop) });
+    } else if (stop > start) output.push({ ...span, start, text: next.slice(start, stop) });
   }
   return output.length ? output : undefined;
 }
@@ -129,6 +211,23 @@ export function literalMask(body: string, entries?: TextRange[]) {
     from = entry.start + entry.text.length;
   }
   return out + body.slice(from);
+}
+
+/** Exporters receive authored Markdown and copied source text separately. */
+export function exportPassages(
+  body: string, ranges: TextRange[] | undefined, prose: (text: string) => string, literal: (text: string) => string,
+) {
+  let out = '', from = 0;
+  for (const span of verifiedCaptures(body, ranges)) {
+    out += prose(body.slice(from, span.start)) + literal(span.text);
+    from = span.start + span.text.length;
+  }
+  return out + prose(body.slice(from));
+}
+
+export function portableMarkdown(body: string, ranges?: TextRange[]) {
+  return exportPassages(body, ranges, (text) => text, (text) =>
+    text.replace(/[\\`*_[\]<>$~#@^|]/g, (c) => '\\' + c).replace(/(^|\n)([ \t]*)([-+])(?=[ \t])/g, '$1$2\\$3'));
 }
 
 /** Extra protection for older user-entered quotes with no recorded ranges.
@@ -145,7 +244,8 @@ export function setWordText(
   const prior = block.text;
   const transfer = transferAt(event, prior, next);
   if (transfer) edits = [transfer.edit];
-  if (block.captured || transfer) block.captured = includeTransfer(moveCaptures(prior, next, block.captured, edits), transfer, next);
+  if (event) block.captured = editCaptures(prior, next, block.captured, event);
+  else if (block.captured) block.captured = moveCaptures(prior, next, block.captured, edits);
   if (block.formatted) {
     const moved: GeneratedReference[] = [];
     if (Array.isArray(block.formatted)) for (const ref of block.formatted) {
@@ -170,13 +270,9 @@ export function setWordText(
 }
 
 export function replaceWriterBody(
-  writer: { bodyMarkdown: string; captured?: TextRange[] }, next: string, event?: Event,
+  writer: { bodyMarkdown: string; captured?: TextRange[] }, next: string, event?: Event, transfer?: SourceTransfer,
 ) {
-  const transfer = transferAt(event, writer.bodyMarkdown, next);
-  if (writer.captured || transfer) {
-    const moved = moveCaptures(writer.bodyMarkdown, next, writer.captured, transfer && [transfer.edit]);
-    writer.captured = includeTransfer(moved, transfer, next);
-  }
+  writer.captured = editCaptures(writer.bodyMarkdown, next, writer.captured, event, transfer);
   writer.bodyMarkdown = next;
 }
 

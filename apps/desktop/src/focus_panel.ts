@@ -220,17 +220,21 @@ function refreshActivityCharts(): void {
     setHtml(host, renderWeeklyActivityHtml(activity));
   });
   document.querySelectorAll<HTMLElement>('[data-ff-heat]').forEach((host) => {
-    const oldScroll = host.querySelector<HTMLElement>('[data-heat-scroll]');
-    const left = oldScroll?.scrollLeft;
     const wasOpen = host.querySelector<HTMLDetailsElement>('details')?.open;
     const focused = document.activeElement;
-    const target = focused && host.contains(focused)
-      ? focused.closest('summary') ? 'summary' : '[data-heat-scroll]'
-      : null;
+    const regions = ['[data-heat-scroll]', 'summary', '.q-heat-days-scroll'].map((selector) => {
+      const el = host.querySelector<HTMLElement>(selector);
+      return { selector, left: el?.scrollLeft, top: el?.scrollTop, active: !!el && el.contains(focused) };
+    });
     setHtml(host, render365DayContributionHeatmapHtml(activity));
     if (wasOpen) host.querySelector('details')!.open = true;
-    if (left != null) host.querySelector<HTMLElement>('[data-heat-scroll]')!.scrollLeft = left;
-    if (target) host.querySelector<HTMLElement>(target)?.focus({ preventScroll: true });
+    for (const { selector, left, top, active } of regions) {
+      const region = host.querySelector<HTMLElement>(selector);
+      if (!region) continue;
+      if (left != null) region.scrollLeft = left;
+      if (top != null) region.scrollTop = top;
+      if (active) region.focus({ preventScroll: true });
+    }
   });
 }
 

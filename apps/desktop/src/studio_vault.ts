@@ -6,9 +6,9 @@ import { localYmd } from './date_local';
 import { desktopStep, invokeDesktopOrThrow, isTauriRuntime, pickNativeSavePath, triggerBrowserDownload, type DocRecord } from './bridge';
 import { shareBundle } from './bundle_archive';
 import {
-  applyBundleToStore,
   buildStudioBundle,
-  restoreSuiteEntries,
+  commitSuiteRestore,
+  sameSuiteEntries,
   collectSuiteEntries,
   isSyncableSuiteKey,
   libraryRestoreEntries,
@@ -210,7 +210,9 @@ function formatBytes(n: number): string {
 
 export interface LibraryRestorePlan {
   summary: string;
-  commit: (write: (scope: BackupScope) => void) => Promise<string | undefined>;
+  scope: BackupScope;
+  commit: (write: () => void) => Promise<string | undefined>;
+  afterCommit?: () => void;
 }
 
 export interface UnifiedLibrarySource {
@@ -269,8 +271,7 @@ export async function exportUnifiedStudioBackup(ctx: UnifiedBackupCtx): Promise<
         throw new Error('The library changed during export. Try making the backup again.');
       }
       const latest = privateBackupEntries(collectSuiteEntries(localStorage));
-      if (Object.keys(entries).length !== Object.keys(latest).length
-        || Object.keys(entries).some((key) => entries[key] !== latest[key])) {
+      if (!sameSuiteEntries(entries, latest)) {
         throw new Error('Saved work changed during export. Try making the backup again.');
       }
       triggerBrowserDownload(filename, bytes, 'application/json');
@@ -472,29 +473,21 @@ export async function restoreUnifiedBackup(
   bundle: StudioSuitesBundle,
   plan?: LibraryRestorePlan,
 ): Promise<{ ok: true; url?: string } | { ok: false; message: string }> {
-  let before: Record<string, string> | undefined;
-  const write = (scope?: BackupScope) => {
-    const snapshot = collectSuiteEntries(localStorage);
-    const entries = scope ? libraryRestoreEntries(snapshot, bundle.entries, scope) : bundle.entries;
-    const applied = applyBundleToStore(localStorage, { entries }, 'replace');
-    if (applied.error) {
-      if (applied.rollbackIncomplete) before = snapshot;
-      throw new Error(applied.error);
-    }
-    before = snapshot;
-  };
   try {
-    let url: string | undefined;
-    if (plan) url = await plan.commit(write);
-    else write();
-    if (isTauriRuntime() && !await flushSuitesToNativeVault({ forcePrune: true, backUpOverwritten: true })) {
-      throw new Error(getVaultSyncStatus().lastError ?? 'The desktop vault did not save it.');
-    }
-    return { ok: true, url };
+    const before = collectSuiteEntries(localStorage);
+    const entries = plan ? libraryRestoreEntries(before, bundle.entries, plan.scope) : bundle.entries;
+    const outcome = await commitSuiteRestore(localStorage, before, entries, async (write) => {
+      const destination = plan ? await plan.commit(write) : write();
+      if (isTauriRuntime() && !await flushSuitesToNativeVault({ forcePrune: true, backUpOverwritten: true })) {
+        throw new Error(getVaultSyncStatus().lastError ?? 'The desktop vault did not save it.');
+      }
+      return destination || undefined;
+    });
+    if (!outcome.ok) return outcome;
+    plan?.afterCommit?.();
+    return { ok: true, url: outcome.value };
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
-    const undone = !before || restoreSuiteEntries(localStorage, before);
-    const result = undone ? 'Current suites are unchanged.' : 'Some suites could not be put back. Export a backup now and restart the app.';
-    return { ok: false, message: `Restore stopped. ${reason} ${result}` };
+    return { ok: false, message: `Restore stopped. ${reason}` };
   }
 }

@@ -82,8 +82,8 @@ function apiData(): LocalApiData {
     addNote: async (d, markdown) => {
       // Saved (and linked to the record by docId and citekey) before the tool is told it was.
       const note = apiNoteFor(d, markdown, newId('note'), new Date().toISOString());
-      const r = await withSuite('knowledge', (k) => {
-        const res = k.upsertVaultNotes([note]);
+      const r = await withSuite('knowledge', async (k) => {
+        const res = await k.upsertVaultNotes([note]);
         state.notesList = k.vaultNoteRecords();
         return res;
       });

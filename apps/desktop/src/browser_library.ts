@@ -31,6 +31,7 @@ import { bindReadingNotes } from './qiqqa_doc_metadata_panel';
 import { html, setHtml } from './html_util';
 import { openStudioModal } from './ui_modal';
 import { copyTextReporting } from './copy_text';
+import { loadAttachmentIndex, setAttachmentPrimaryInBrowser, type AttachmentRecord, type OpResult } from './attachments_core';
 
 const SEED_IDS = new Set(SEED_DOCUMENTS.map((d) => d.id));
 const CHECK_EVERY_MS = 5000;
@@ -195,8 +196,9 @@ export async function startBrowserLibrary(afterCatalogSave?: () => void): Promis
     shell.renderApp();
   });
   // Another tab saved. Read its committed rows and keep this tab's own edits pending.
-  channel?.addEventListener('message', (ev: MessageEvent<{ deleted?: string[]; restored?: boolean }>) => {
+  channel?.addEventListener('message', (ev: MessageEvent<{ deleted?: string[]; restored?: boolean; primary?: boolean }>) => {
     if (ev.data?.restored) refreshExtras();
+    if (ev.data?.primary) void loadAttachmentIndex(browserCatalogId).then(() => redrawBrowserCatalog());
     void refreshFromOtherTab(Array.isArray(ev.data?.deleted) ? ev.data.deleted : []);
   });
 }
@@ -484,6 +486,51 @@ export function saveBrowserLibraryIfChanged(): void {
 
 export type BrowserSaveResult = { saved: true } | { saved: false; reason: string };
 
+/** Serialize with this tab's catalog queue and publish only a confirmed swap.
+ * The store also checks the committed version and bytes against other tabs. */
+export async function promoteBrowserPdf(doc: DocRecord, source: AttachmentRecord, previousName: string): Promise<OpResult<true>> {
+  if (saving) return saving.then(() => promoteBrowserPdf(doc, source, previousName));
+  const expected = baseline.get(doc.id);
+  const validate = () => {
+    if (!restored || source.library_id !== browserCatalogId || state.activeLibraryId !== browserCatalogId
+      || !state.docs.includes(doc) || !expected || expected !== storedVersion(doc) || lastSaveError
+      || (doc.localPdfBytes?.length && !doc.browserStoredPdf)) {
+      throw new Error('The paper changed or was not saved. Reopen it before replacing the file.');
+    }
+  };
+  const promote = async (): Promise<OpResult<true>> => {
+    validate();
+    const saved = await setAttachmentPrimaryInBrowser({ ...doc }, source, previousName, validate);
+    baseline.set(doc.id, storedVersion(saved));
+    // A local metadata edit while the transaction finished is still a draft.
+    const current = state.docs.find((row) => row.id === doc.id);
+    if (current && (current.browserStoredPdf || !current.localPdfBytes)) {
+      current.doc_kind = saved.doc_kind;
+      current.browserPdfName = saved.browserPdfName;
+      current.browserStoredPdf = true;
+      current.content_blake3 = saved.content_blake3;
+      current.localPdfBytes = saved.localPdfBytes;
+      current.page_or_spine_cnt = saved.page_or_spine_cnt;
+      current.ocr_status = saved.ocr_status;
+      current.browserPdfRevision = saved.browserPdfRevision;
+    }
+    channel?.postMessage({ deleted: [], primary: true });
+    await loadAttachmentIndex(browserCatalogId);
+    return { ok: true, value: true };
+  };
+  catalogWriting = true;
+  protectDetails();
+  const run = promote().catch((error): OpResult<true> => ({
+    ok: false, error: error instanceof Error ? error.message : String(error),
+  })).finally(() => {
+    saving = null;
+    catalogWriting = false;
+    protectDetails();
+  });
+  saving = run.then(() => undefined);
+  return run;
+}
+
 /** Switch only after the current catalog has been saved. An outstanding browser
  * write retains the old database handle throughout the navigation. */
 export async function openBrowserCatalog(id: string): Promise<void> {
@@ -623,7 +670,10 @@ export function saveBrowserLibraryNow(): Promise<BrowserSaveResult> {
         if (pdfs.has(doc.id)) {
           doc.browserStoredPdf = true;
           const currentDoc = live.get(doc.id);
-          if (currentDoc && currentDoc.localPdfBytes === doc.localPdfBytes) currentDoc.browserStoredPdf = true;
+          if (currentDoc && currentDoc.localPdfBytes === doc.localPdfBytes) {
+            currentDoc.browserStoredPdf = true;
+            currentDoc.browserPdfRevision = doc.browserPdfRevision;
+          }
         }
         baseline.set(doc.id, storedVersion(doc));
       }

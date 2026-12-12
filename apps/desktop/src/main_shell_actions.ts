@@ -350,6 +350,9 @@ export function openDocInReader(docId: string, page?: number, targetLocation?: D
   }
   const doc = state.docs.find((d) => d.id === docId);
   if (doc) {
+    // Explicitly reopening a saved file re-reads its bytes. A suspended tab
+    // can miss the message announcing a replacement by another window.
+    if (doc.browserStoredPdf && !isTauriRuntime()) delete doc.localPdfBytes;
     getDocExtra(doc).dateLastRead = localYmd();
     saveDocExtrasToStorage();
   }

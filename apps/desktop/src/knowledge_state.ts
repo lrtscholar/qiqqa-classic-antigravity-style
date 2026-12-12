@@ -1,5 +1,6 @@
 // Loading and saving the knowledge suites' state in localStorage, with recovery of unreadable data.
 import { createDefaultState } from './knowledge_seed';
+import { applyKnowledgeChanges } from './knowledge_changes';
 import { purgeUntouchedSamples } from './knowledge_sample_purge';
 import { KNOWLEDGE_KEY, knowledgeRevision, withHomeKnowledgeWrite } from './knowledge_store_lock';
 import { isLocalStoreLocked, preserveUnreadable, readLocal, reportLocalStoreProblem, saveLocal } from './local_store';
@@ -15,9 +16,17 @@ let transaction: { saved: boolean; editor?: PersistedKnowledgeSuitesState } | un
 // without changing the revision, and a failed mutable view must not leak later.
 const snapshots = new WeakMap<PersistedKnowledgeSuitesState, string | null>();
 const rejected = new WeakSet<PersistedKnowledgeSuitesState>();
+// These are the displayed JSON fields, not a claim about what is on disk.
+// Consecutive input events can be staged before the previous save completes.
+const displayed = new WeakMap<PersistedKnowledgeSuitesState, string>();
+const lastChange = new WeakMap<PersistedKnowledgeSuitesState, object>();
+let pendingChanges = 0;
 
 export function loadSuiteState(): PersistedKnowledgeSuitesState {
-  return cachedSuiteState ??= readSuiteState() ?? createDefaultState();
+  if (cachedSuiteState) return cachedSuiteState;
+  const view = readSuiteState() ?? createDefaultState();
+  if (!transaction && snapshots.has(view)) displayed.set(view, JSON.stringify(view));
+  return cachedSuiteState = view;
 }
 
 function readSuiteState(): PersistedKnowledgeSuitesState | null {
@@ -105,7 +114,47 @@ export function withKnowledgeWrite<T>(job: () => T, failure: T): Promise<T> {
   }, failure);
 }
 
-/** Saves the suites' state; false (and the user is told) when the write failed. */
+/** UI handlers mutate their own view. Capture that change before yielding, then
+ * apply it to a fresh snapshot in the same transaction used by external inserts.
+ * Never let a detached or rejected view become the next writer's starting point. */
+export async function persistSuiteView(view: PersistedKnowledgeSuitesState): Promise<boolean> {
+  const before = displayed.get(view) ?? snapshots.get(view);
+  if (cachedSuiteState === view) cachedSuiteState = null;
+  if (!before || rejected.has(view)) {
+    reportLocalStoreProblem('The knowledge suite could not be read safely. Reopen the view before editing.');
+    return false;
+  }
+  let after: string;
+  try {
+    after = JSON.stringify(view);
+  } catch (error) {
+    reportLocalStoreProblem(`Could not prepare the knowledge edit. ${String(error)}`);
+    return false;
+  }
+  const change = {};
+  lastChange.set(view, change);
+  displayed.set(view, after);
+  pendingChanges++;
+  try {
+    const saved = await withKnowledgeWrite(() => {
+      const current = loadSuiteState();
+      if (!applyKnowledgeChanges(JSON.parse(before), JSON.parse(after), current)) {
+        reportLocalStoreProblem('Another window changed the same knowledge item. Your change was not saved. Review the latest version and retry.');
+        return false;
+      }
+      return saveSuiteState(current);
+    }, false);
+    // An older input must not replace a newer draft or steal its selection.
+    if (lastChange.get(view) !== change) return false;
+    if (!saved) refreshActiveMountUnlessEditing();
+    return saved;
+  } finally {
+    pendingChanges--;
+  }
+}
+
+/** Synchronous commit for a caller already inside withKnowledgeWrite. Headless
+ * model tests have no competing browser contexts. */
 export function saveSuiteState(
   state: PersistedKnowledgeSuitesState,
   { publishAfterSave = false } = {},
@@ -117,6 +166,10 @@ export function saveSuiteState(
     }
     return false;
   };
+  if (!transaction && (typeof window !== 'undefined' || typeof indexedDB !== 'undefined')) {
+    reportLocalStoreProblem('The knowledge suite needs exclusive access. Reopen this view and retry the change.');
+    return refuse();
+  }
   const raw = readLocal(STORAGE_KEY, undefined, 'the knowledge suite');
   if (isLocalStoreLocked(STORAGE_KEY)) return refuse();
   // A staged Zotero update copies the live object. Its base is still that
@@ -159,6 +212,7 @@ export function saveSuiteState(
   }
   if (transaction) transaction.saved = true;
   snapshots.set(state, saved);
+  displayed.delete(state);
   cachedSuiteState = publishToBoardEditor(transaction?.editor, state);
   return true;
 }
@@ -192,7 +246,7 @@ export function failedNoteEdits(): Readonly<NoteEdit>[] {
 }
 
 function editableValue(note: VaultNote, yaml: boolean): string {
-  return yaml ? JSON.stringify([note.body, note.title, note.frontmatter]) : note.body;
+  return JSON.stringify(yaml ? [note.body, note.captured, note.title, note.frontmatter] : [note.body, note.captured]);
 }
 
 /** A remount must inherit the in-flight text and its original comparison base.
@@ -254,6 +308,7 @@ async function commitNoteEdit(edit: NoteEdit, asCopy: boolean): Promise<boolean>
     } else {
       if (!target || editableValue(target, yaml) !== base) return 'conflict';
       target.body = draft.body;
+      target.captured = draft.captured;
       target.updatedAt = draft.updatedAt;
       if (yaml) {
         target.title = draft.title;
@@ -276,6 +331,7 @@ async function commitNoteEdit(edit: NoteEdit, asCopy: boolean): Promise<boolean>
         Object.assign(view, latest, { obsidian: vault });
         if (latest.knowledgeReceipt === undefined) delete view.knowledgeReceipt;
         snapshots.set(view, snapshots.get(latest)!);
+        displayed.delete(view);
       }
     }
     return 'saved';
@@ -414,7 +470,7 @@ export async function commitFieldEdit(edit: FieldEdit, choice: FieldChoice = 're
 // write its older copy back over that change.
 if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
   window.addEventListener('beforeunload', (ev) => {
-    if (edits.size === 0 && fieldEdits.size === 0) return;
+    if (edits.size === 0 && fieldEdits.size === 0 && !pendingChanges) return;
     ev.preventDefault();
     ev.returnValue = true;
   });
@@ -501,6 +557,7 @@ function publishToBoardEditor(
   if (!next.notion.pendingHomeRows) delete live.pendingHomeRows;
   if (next.knowledgeReceipt === undefined) delete editor.knowledgeReceipt;
   snapshots.set(editor, snapshots.get(next)!);
+  displayed.delete(editor);
   return Object.assign(editor, next, { notion: live });
 }
 

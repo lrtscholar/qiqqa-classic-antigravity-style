@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { textRevision } from '../../src/auto_export_core.ts';
+import { stableHash } from '../../src/import_merge_core.ts';
 import {
   applyBundleToStore,
   buildStudioBundle,
@@ -8,7 +10,9 @@ import {
   libraryRestoreEntries,
   privateBackupEntries,
   MemoryKeyValueStore,
+  restoredRevisions,
   restoreSuiteEntries,
+  sameSuiteEntries,
   summarizeSuiteEntries,
   validateStudioBundle,
 } from '../../src/studio_vault_core.ts';
@@ -16,6 +20,60 @@ import {
 const extraKey = 'folio_qiqqa_doc_extra_v5';
 const ownedKey = extraKey + ':lib-test';
 const target = { libraryId: 'lib-test', native: false, ids: new Set(['match', 'new']), fallback: { new: { comments: 'legacy text' } }, isolated: false };
+
+test('restore uses each changed writer’s exact scope, including combined Home and Knowledge revisions', () => {
+  const before = {
+    [extraKey]: 'existing default', [ownedKey]: 'old notes',
+    folio_home_hub_v10: '{"homeRevision":"h1"}',
+    folio_knowledge_suites_v1: '{"knowledgeRevision":"k2","knowledgeReceipt":"k1"}',
+    folio_focus_productivity_v10: 'old progress', folio_focus_goal_v1: 'old goal',
+    folio_research_projects_v1: '{"revision":"previous"}',
+    folio_office_stats_lab_v1: '{"writer":"legacy private text"}',
+    'folio_synthesis_matrix_v7:lib-test': '{"revision":"m1"}',
+  };
+  const after = {
+    [extraKey]: before[extraKey], [ownedKey]: 'restored notes',
+    [ownedKey + '__unreadable_1234']: 'recovery copy',
+    folio_home_hub_v10: before.folio_home_hub_v10,
+    folio_knowledge_suites_v1: '{"knowledgeRevision":"k3"}',
+    folio_focus_goal_v1: 'new goal', folio_focus_scratchpad_v1: 'private scratchpad',
+    folio_research_projects_v1: '{"revision":"next"}',
+    folio_office_stats_lab_v1: '{"revision":"office"}',
+    'folio_word_doc_v8:lib-test': '{"revision":"word"}',
+    folio_unprotected_suite: 'no lock',
+  };
+  const changes = restoredRevisions(before, after);
+  const records = Object.fromEntries(changes.map(({ name, ...revision }) => [name, revision]));
+  assert.deepEqual(records, {
+    'folio-document-details:lib-test': { before: stableHash('old notes'), after: stableHash('restored notes') },
+    'folio-home-knowledge-writes': { before: '["h1","k1"]', after: '["h1","k3"]', hash: true },
+    'folio-focus-activity': { before: textRevision('old progress'), after: undefined },
+    'folio-focus-sprintIntention': { before: textRevision('old goal'), after: textRevision('new goal') },
+    'folio-focus-quickScratchpad': { before: undefined, after: textRevision('private scratchpad') },
+    'folio-research-projects': { before: 'previous', after: 'next', hash: true },
+    'folio-writing-folio_office_stats_lab_v1': { before: 'legacy-' + stableHash(before.folio_office_stats_lab_v1), after: 'office', hash: true },
+    'folio-writing-folio_word_doc_v8:lib-test': { before: undefined, after: 'word', hash: true },
+    'folio-writing-folio_synthesis_matrix_v7:lib-test': { before: 'm1', after: undefined, hash: true },
+  });
+  assert.equal(changes.length, Object.keys(records).length);
+  assert.deepEqual(restoredRevisions(before, before), []);
+  assert.deepEqual(restoredRevisions({ [extraKey]: '{}' }, {}), [
+    { name: 'folio-document-details', before: stableHash('{}'), after: stableHash(null) },
+  ]);
+});
+
+test('a delayed rollback restores its own writes and leaves later additions, deletions and edits alone', () => {
+  const store = new MemoryKeyValueStore();
+  const before = { folio_changed: 'old', folio_deleted: 'old', folio_removed: 'old', folio_keep: 'old' };
+  const applied = { folio_changed: 'restored', folio_deleted: 'restored', folio_added: 'restored', folio_keep: 'restored' };
+  const current = { folio_added: 'restored', folio_changed: 'later edit', folio_new: 'later addition', folio_keep: 'restored' };
+  for (const [k, value] of Object.entries(current)) store.setItem(k, value);
+  assert.equal(sameSuiteEntries(applied, current), false);
+  assert.equal(restoreSuiteEntries(store, before, applied), true);
+  assert.equal(sameSuiteEntries(collectSuiteEntries(store), {
+    folio_changed: 'later edit', folio_new: 'later addition', folio_removed: 'old', folio_keep: 'old',
+  }), true);
+});
 
 test('a private snapshot retains full annotations without transferring PDF credentials', () => {
   const marks = { comments: 'review', customBibFields: [{ key: 'number', value: '3' }], ocrPages: { 1: { text: 'OCR' } } };

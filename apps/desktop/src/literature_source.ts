@@ -1,7 +1,8 @@
 // Generated text is recorded separately from the author's Markdown. No editable
 // heading or occurrence of a citation token can grant permission to overwrite it.
 import type { VaultNote } from './knowledge_types';
-import { verifiedCaptures, type TextRange } from './writing_ranges';
+import { moveCaptures, verifiedCaptures, type TextRange } from './writing_ranges';
+import { noteSourceUrl } from './reader_clip_events';
 
 // Titles and passages can contain example links. Only the source links
 // generated independently by Folio should navigate from a captured text.
@@ -9,14 +10,27 @@ export function literatureText(text: string): string {
   return text.replace(/\\|\[\[|\(\(|\[(?=[^\]\n]*\]\(folio:\/\/doc\/)/g, (token) => '\\' + token);
 }
 
-export function capturedNoteMarkdown(markdown: string, captured?: TextRange[]) {
+/** A wiki alias displays the key the author copied. Its target remains the
+ * original library and document, even after another paper takes that key. */
+export function attribution(docId: string, libraryId: string, key: string) {
+  return `[[@${noteSourceUrl(docId, undefined, libraryId)}|@${key}]]`;
+}
+
+export function capturedNoteMarkdown(markdown: string, captured?: TextRange[],
+  paper?: { docId: string; libraryId: string; citekey: string }, emitted?: TextRange[]) {
   if (!captured) return literatureText(markdown);
+  const generated = (text: string) => paper && text === `[[@${paper.citekey}]]`
+    ? attribution(paper.docId, paper.libraryId, paper.citekey) : text;
   let result = '', cursor = 0;
   for (const span of verifiedCaptures(markdown, captured)) {
-    result += markdown.slice(cursor, span.start) + literatureText(span.text);
+    const literal = span.markdownEscaped ? span.text : literatureText(span.text).replace(/[\x60*~$<>=#^]/g, (c) => '\\' + c)
+      .replace(/(^|\n)([ \t]*)([-+])(?=[ \t])/g, '$1$2\\$3');
+    result += generated(markdown.slice(cursor, span.start));
+    emitted?.push({ ...span, start: result.length, text: literal, markdownEscaped: true });
+    result += literal;
     cursor = span.start + span.text.length;
   }
-  return result + markdown.slice(cursor);
+  return result + generated(markdown.slice(cursor));
 }
 
 export interface LiteratureSource {
@@ -45,8 +59,11 @@ export function refreshLiteratureSource(note: VaultNote, source: LiteratureSourc
     return false;
   }
   // Preserve spacing, even an empty personal section, and any appended clips.
-  const personal = note.body.slice(literaturePrefix(prior).length);
-  note.body = literaturePrefix(source) + personal;
+  const end = literaturePrefix(prior).length;
+  const replacement = literaturePrefix(source);
+  const body = replacement + note.body.slice(end);
+  if (note.captured) note.captured = moveCaptures(note.body, body, note.captured, [{ start: 0, end, replacement }]);
+  note.body = body;
   if (note.title === prior.title) note.title = source.title;
   const fields = note.frontmatter;
   if (fields.citekey === prior.citekey) fields.citekey = source.citekey;

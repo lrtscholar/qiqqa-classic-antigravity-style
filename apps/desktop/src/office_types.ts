@@ -85,6 +85,8 @@ export interface TrackedChangeItem {
   unplaced?: boolean;
   /** A deliberate headings-only insert is independent of the comparison snapshot. */
   sectionHeadings?: boolean;
+  /** Offsets refer to the stored deletion, before it was removed. */
+  removedCaptures?: import('./writing_ranges').TextRange[];
 }
 
 export interface MarginCommentReply {
@@ -127,6 +129,7 @@ export interface WriterState {
   authors: string;
   affiliation: string;
   abstractText: string;
+  abstractCaptured?: import('./writing_ranges').TextRange[];
   keywords: string;
   targetWords: number;
   bodyMarkdown: string;

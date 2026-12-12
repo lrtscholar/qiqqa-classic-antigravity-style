@@ -35,6 +35,7 @@ export interface ReaderSidePanelState {
 }
 
 export interface PdfReaderTabState {
+  browserPdfRevision?: string;
   page: number;
   visitedHistory: number[];
   visitedCursor: number;

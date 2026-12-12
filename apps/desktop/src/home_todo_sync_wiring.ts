@@ -69,7 +69,7 @@ export interface TodoBoardApi {
   readNotionDatabase: (id: string) => ResearchDatabase | null;
   writeNotionDatabase: (db: ResearchDatabase) => boolean;
   deleteNotionDatabase: (id: string) => boolean;
-  showNotionDatabase: (id: string) => void;
+  showNotionDatabase: (id: string) => void | Promise<void>;
 }
 
 let loadBoard: () => Promise<TodoBoardApi> = () => loadSuite('knowledge');
@@ -233,7 +233,7 @@ export function stopTodoSync(): Promise<boolean> {
 /** Opens the board in the Notion suite. */
 export async function showTodoBoard(open: () => void): Promise<void> {
   const board = await loadBoard();
-  board.showNotionDatabase(RESEARCH_TODOS_DB_ID);
+  await board.showNotionDatabase(RESEARCH_TODOS_DB_ID);
   open();
 }
 

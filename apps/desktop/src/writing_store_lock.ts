@@ -1,20 +1,8 @@
 // Office and Matrix use different files for each library. Every writer to one
 // file, including background citation edits, must use the same receipt and lock.
-import { localRevisionWrite } from './local_revision_lock';
+import { localRevisionWrite, recordRevision } from './local_revision_lock';
 import { editSavedLocalRecord, readLocal } from './local_store';
 import { newId } from './new_id';
-
-function currentRevision(key: string): string | undefined {
-  const raw = readLocal(key);
-  if (!raw) return;
-  try {
-    const revision = JSON.parse(raw)?.revision;
-    return typeof revision === 'string' ? revision : undefined;
-  } catch {
-    // Each loader handles corrupt records and preserves the original.
-    return;
-  }
-}
 
 const pending = new Map<string, Promise<unknown>>();
 
@@ -37,7 +25,7 @@ export function writingWrite<T>(key: string, subject: string, edit: () => T, fai
     try { return Promise.resolve(edit()); } catch { return Promise.resolve(failure); }
   }
   const acquire = () => localRevisionWrite({
-    name: 'folio-writing-' + key, subject, currentRevision: () => currentRevision(key),
+    name: 'folio-writing-' + key, subject, currentRevision: () => recordRevision(readLocal(key)),
   }, edit, failure);
   const result = (pending.get(key) ?? Promise.resolve()).then(acquire);
   if (!pending.size && typeof window !== 'undefined') window.addEventListener('beforeunload', protectPending);

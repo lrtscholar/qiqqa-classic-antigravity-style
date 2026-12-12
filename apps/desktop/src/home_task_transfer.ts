@@ -3,7 +3,6 @@ import { captureHomeTask, keepTaskOnHome } from './focus_tasks';
 import { reviewTaskSync, type TaskSyncReview } from './home_todo_sync_wiring';
 import { html, setHtml } from './html_util';
 import type { ResearchTodoItem } from './qiqqa_start_hub_state';
-import { rememberTaskCredit } from './quick_capture';
 import { loadSuite } from './suite_loader';
 import { openStudioModal } from './ui_modal';
 
@@ -66,7 +65,6 @@ async function retry(task: ResearchTodoItem): Promise<string> {
     case 'confirmation-failed': return 'The board saved. Retry to confirm the same task on Home.';
     case 'board-changed': return 'The original row changed or was removed. Keep Home only to leave the board as it is.';
     case 'activity-failed':
-      rememberTaskCredit(task.text, result.day);
       return 'Task saved. Retry the missing activity point in Quick Capture (Alt+N).';
     case 'home-only': return 'This task is already Home only.';
     case 'home-changed': return 'This task changed. Review it before retrying.';

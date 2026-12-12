@@ -252,3 +252,33 @@ test('Research Studio note and flashcard writes leave the shared cache unchanged
   assert.equal(addCardsToStudio([card('research-failed')]), 1);
   assert.equal(addCardsToStudio([card('research-failed')]), 0);
 });
+
+test('split note compares the full title and body independently, including equal-length edits and deletion', () => {
+  const note = saveVaultNoteRecord({ id: '', title: 'Title A', markdown: 'Value X' });
+  const base = { title: note.title, markdown: note.markdown_cache };
+  saveVaultNoteRecord({ id: note.id, title: 'Title B', markdown: 'Value X', base });
+  const merged = saveVaultNoteRecord({ id: note.id, title: 'Title A', markdown: 'Value Y', base });
+  assert.equal(merged.title, 'Title B');
+  assert.equal(merged.markdown_cache, 'Value Y');
+  assert.throws(() => saveVaultNoteRecord({ id: note.id, title: 'Title A', markdown: 'Value Z', base }), /changed/);
+  assert.deepEqual(vaultNoteRecords(), [merged]);
+  const st = loadSuiteState();
+  st.obsidian.notes = [];
+  assert.equal(saveSuiteState(st), true);
+  assert.throws(() => saveVaultNoteRecord({ id: note.id, title: 'Title A', markdown: 'Value Z', base }), /removed/);
+  assert.deepEqual(vaultNoteRecords(), []);
+});
+
+test('Brainstorm projects only changed nodes onto a fresh board and refuses incompatible moves', () => {
+  const node = { id: 'first', type: 'text' as const, x: 12, y: 24, width: 100, height: 60, text: 'Cause', kindTag: 'IDEA' };
+  saveBrainstormBoard([node], []);
+  const first = loadBrainstormBoard();
+  const second = { ...node, id: 'second', text: 'Effect' };
+  saveBrainstormBoard([...first.nodes, second], [], first);
+  saveBrainstormBoard([{ ...first.nodes[0], x: 34 }], [], first);
+  const after = loadBrainstormBoard();
+  assert.deepEqual(after.nodes.map((n) => n.id), ['first', 'second']);
+  assert.equal(after.nodes[0].x, 34);
+  assert.throws(() => saveBrainstormBoard([{ ...first.nodes[0], x: 56 }], [], first), /changed/);
+  assert.deepEqual(loadBrainstormBoard(), after);
+});

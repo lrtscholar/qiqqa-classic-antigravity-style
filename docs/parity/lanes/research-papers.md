@@ -2,7 +2,7 @@
 
 The Papers view uses the active library supplied by Research Studio. It adds no network requests,
 models or background polling. The host handles project writes, the evidence editor,
-Reader, Focus and the full synthesis matrix. Six review rounds requested fixes. Independent re-review is pending.
+Reader, Focus and the full synthesis matrix. Seven review rounds requested fixes. Independent re-review is pending.
 
 | Workflow | Implementation | Checks |
 | --- | --- | --- |
@@ -205,3 +205,53 @@ guardrail checks. Vite repeated the existing mixed import warning for `main_libr
 All 22 production Chrome cases passed serially on port 45722, covering the unified library
 tests and the existing vault round trip in Mateo and Arthur. Native behavior used the simulated
 Tauri bridge. This lane did not run the installed desktop binary or the full suite.
+
+## Round 7 primary PDF replacement
+
+This lane merged `488e9f6` before addressing findings 1 and 2.
+
+- Replacing a browser PDF reads the original from IndexedDB, including after an ordinary reload
+  or a backup restore. The attachment store first commits a separate copy with its file name,
+  ownership and bytes. The catalog then checks the paper version and original bytes before
+  replacing them. The final removal compares both attachments. A failed operation rolls back
+  only matching copies. An interrupted exchange can leave extra copies rather than deleting
+  an unverified file.
+- The catalog writes a new revision with each PDF. The initiating window updates its baseline
+  after a successful exchange. Peer windows refresh the attachment list and drop superseded
+  PDF buffers. The Reader distinguishes different byte buffers under one paper ID, resets
+  file-specific search results and reads the saved PDF again on explicit reopen.
+- `e2e/browser_primary.spec.ts` compares two equal-length PDFs byte for byte, checks their
+  distinct selectable text in a warm Reader and through Papers, and injects read, preservation,
+  primary-write and cleanup failures. It also exercises a missing original, a concurrent rename,
+  two competing promotions, absent notifications and operation without Web Locks.
+
+On Node 22.24.0, TypeScript, the Vite production build and 228 targeted checks passed.
+Vite reported the existing mixed import of `main_library_actions.ts`. All 16 targeted Chrome
+cases passed serially on port 45722 across Mateo and Arthur, including PDF import, trash cleanup
+and collection restore. One Arthur test initially opened the command palette before the library
+loaded. It passed after waiting for the loaded record. No installed executable or full suite ran.
+
+## Round 7 saving after a restore
+
+This lane merged `f8ad7ef` before addressing finding 3.
+
+- A unified restore and a user-selected desktop suite recovery now identify all affected
+  writers before changing data. This includes scoped document notes, Focus activity and text,
+  Home and Knowledge, research projects, Writer, Word and Matrix. Existing lock names stay
+  intact. A busy Web Lock or stale receipt stops the restore.
+- The restore opens those writers’ exclusive IndexedDB transactions in one order. It stages
+  the destination receipts under a shared random operation ID, checks the saved snapshot,
+  applies and reads back the changes, then releases the writers before notifying other tabs.
+  Receipts distinguish deleted stores from old files without revisions. Imported revision
+  strings are hashed. A closed tab drops its uncommitted transactions automatically.
+- A failed write rolls back only values still matching what the restore wrote. Tests cover
+  quota denial, a refused receipt, a busy lock, old cache reads, a closed restoring tab,
+  store deletion and a simulated desktop save failure with a later edit in another window.
+  The already open peer saves two consecutive edits to Alpha, retains Beta, exports again
+  and verifies its edits after reload, including with notifications and Web Locks disabled.
+
+Node 22.24.0 passed TypeScript, the Vite production build and 309 targeted unit and guardrail
+checks. Vite reported the existing mixed import and large chunk warnings. All 36 targeted
+Chrome checks passed serially on port 45722 across Mateo and Arthur. After sharing the same
+restore path with desktop suite recovery, both additional Chrome cases passed through
+the simulated Tauri bridge. This lane did not run an installed executable or the full suite.

@@ -9,6 +9,10 @@
 
 import { readableDocExtra } from './doc_extra_store';
 import { asRecord } from './local_store';
+import { stableHash } from './import_merge_core';
+import { homeKnowledgeRevision, KNOWLEDGE_KEY } from './knowledge_store_lock';
+import { recordRevision, withRestoreRevisions, type RestoreRevision } from './local_revision_lock';
+import { textRevision } from './auto_export_core';
 
 export const STUDIO_BUNDLE_FORMAT = 'folio-studio-suites';
 export const STUDIO_BUNDLE_VERSION = 1;
@@ -183,6 +187,95 @@ const scopedKeys = [DETAILS_KEY, 'folio_library_collections_v1', 'folio_smart_co
 const ownedKey = (key: string, base: string) => key === base || key.startsWith(base + ':');
 type Entries = Record<string, string>;
 
+/** Match the same ownership and revision rules as ordinary writers. A removed
+ * file also needs a receipt or an older window could recreate it on the next edit. */
+export function restoredRevisions(before: Entries, after: Entries): RestoreRevision[] {
+  const changes: RestoreRevision[] = [];
+  const home = 'folio_home_hub_v10';
+  if (before[home] !== after[home] || before[KNOWLEDGE_KEY] !== after[KNOWLEDGE_KEY]) {
+    const read = (entries: Entries) => homeKnowledgeRevision(entries[home] ?? null, entries[KNOWLEDGE_KEY] ?? null);
+    changes.push({ name: 'folio-home-knowledge-writes', before: read(before), after: read(after), hash: true });
+  }
+  const focus = new Map([
+    ['folio_focus_productivity_v10', 'folio-focus-activity'],
+    ['folio_focus_goal_v1', 'folio-focus-sprintIntention'],
+    ['folio_focus_scratchpad_v1', 'folio-focus-quickScratchpad'],
+  ]);
+  for (const key of new Set([...Object.keys(before), ...Object.keys(after)])) {
+    if (before[key] === after[key] || !isSyncableSuiteKey(key) || key.includes('__unreadable_')) continue;
+    const previous = before[key] ?? null;
+    const next = after[key] ?? null;
+    const textLock = focus.get(key);
+    if (textLock) {
+      changes.push({ name: textLock, before: textRevision(previous), after: textRevision(next) });
+    } else if (ownedKey(key, DETAILS_KEY)) {
+      changes.push({
+        name: 'folio-document-details' + key.slice(DETAILS_KEY.length),
+        before: stableHash(previous), after: stableHash(next),
+      });
+    } else if (key === 'folio_research_projects_v1' || [LEGACY_OFFICE_KEY, LEGACY_WORD_KEY, BASE_MATRIX_KEY].some((base) => ownedKey(key, base))) {
+      const name = key === 'folio_research_projects_v1' ? 'folio-research-projects' : 'folio-writing-' + key;
+      changes.push({ name, before: recordRevision(previous), after: recordRevision(next), hash: true });
+    }
+  }
+  return changes;
+}
+
+export function sameSuiteEntries(left: Entries, right: Entries): boolean {
+  return Object.keys(left).length === Object.keys(right).length && Object.keys(left).every((key) => left[key] === right[key]);
+}
+
+/** Both a full backup and a desktop suite recovery must participate in the
+ * existing writers. The caller chooses the point in its catalog transaction
+ * at which to apply the snapshot, then confirms any required desktop save. */
+export async function commitSuiteRestore<T>(
+  store: KeyValueStore, before: Entries, entries: Entries, commit: (write: () => void) => Promise<T>,
+): Promise<{ ok: true; value: T } | { ok: false; message: string }> {
+  let rollback: (() => boolean) | undefined;
+  let undone = true;
+  let written = false;
+  try {
+    // A dry-run store has no other windows and must never publish real receipts.
+    const revisions = store instanceof MemoryKeyValueStore ? [] : restoredRevisions(before, entries);
+    const value = await withRestoreRevisions(revisions, async (check) => {
+      const write = () => {
+        check();
+        if (!sameSuiteEntries(before, collectSuiteEntries(store))) {
+          throw new Error('Saved work changed while preparing the restore. Review the latest work and try again.');
+        }
+        const applied = applyBundleToStore(store, { entries }, 'replace');
+        if (applied.error) {
+          undone = !applied.rollbackIncomplete;
+          throw new Error(applied.error);
+        }
+        written = true;
+        rollback = () => restoreSuiteEntries(store, before, entries);
+        if (!sameSuiteEntries(entries, collectSuiteEntries(store))) {
+          throw new Error('The browser could not verify the restored values.');
+        }
+      };
+      try {
+        const result = await commit(write);
+        check();
+        if (!rollback) throw new Error('The restore stopped before saving any suites.');
+        return result;
+      } catch (error) {
+        // Undo while writers are still excluded, before aborting the staged receipts.
+        if (rollback) undone = rollback();
+        rollback = undefined;
+        throw error;
+      }
+    });
+    return { ok: true, value };
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    if (rollback) undone = rollback();
+    const status = written && undone ? 'Restore undone.' : 'Restore stopped.';
+    const result = undone ? 'Current suites are unchanged.' : 'Some suites could not be put back. Export a backup now and restart the app.';
+    return { ok: false, message: `${status} ${reason} ${result}` };
+  }
+}
+
 function backupDetails(text?: string): Record<string, Record<string, unknown>> {
   const rows = text === undefined ? {} : asRecord(JSON.parse(text));
   if (!rows || !Object.values(rows).every(readableDocExtra)) throw new Error('Unreadable document details. Check the backup and try again.');
@@ -321,6 +414,7 @@ export function applyBundleToStore(
   mode: 'merge' | 'replace'
 ): ApplyBundleResult {
   const before = collectSuiteEntries(store);
+  const applied = { ...before };
   let written = 0;
   let removed = 0;
   try {
@@ -328,6 +422,7 @@ export function applyBundleToStore(
       for (const k of Object.keys(before)) {
         if (!(k in bundle.entries)) {
           store.removeItem(k);
+          delete applied[k];
           removed++;
         }
       }
@@ -336,25 +431,27 @@ export function applyBundleToStore(
       if (!isSyncableSuiteKey(k)) continue;
       if (store.getItem(k) !== v) {
         store.setItem(k, v);
+        applied[k] = v;
         written++;
       }
     }
     return { written, removed };
   } catch (err) {
     const error = err instanceof Error && err.name === 'QuotaExceededError' ? 'the storage area is full' : String((err as Error)?.message ?? err);
-    return { written: 0, removed: 0, error, rollbackIncomplete: !restoreSuiteEntries(store, before) };
+    return { written: 0, removed: 0, error, rollbackIncomplete: !restoreSuiteEntries(store, before, applied) };
   }
 }
 
 /**
- * Puts the syncable entries of `store` back to exactly `snapshot` (removing keys added since).
- * Returns false if any write or remove failed.
+ * Restore only values this operation wrote if an expected state is supplied.
+ * A later edit from another window always wins over a delayed rollback.
  */
-export function restoreSuiteEntries(store: KeyValueStore, snapshot: Record<string, string>): boolean {
+export function restoreSuiteEntries(store: KeyValueStore, snapshot: Entries, applied?: Entries): boolean {
   let ok = true;
-  for (const k of Object.keys(collectSuiteEntries(store))) {
+  for (const k of Object.keys(applied ?? collectSuiteEntries(store))) {
     if (k in snapshot) continue;
     try {
+      if (applied && store.getItem(k) !== applied[k]) continue;
       store.removeItem(k);
     } catch {
       ok = false;
@@ -363,7 +460,9 @@ export function restoreSuiteEntries(store: KeyValueStore, snapshot: Record<strin
   for (const [k, v] of Object.entries(snapshot)) {
     if (!isSyncableSuiteKey(k)) continue;
     try {
-      if (store.getItem(k) !== v) store.setItem(k, v);
+      const current = store.getItem(k);
+      if (applied && current !== (applied[k] ?? null)) continue;
+      if (current !== v) store.setItem(k, v);
     } catch {
       ok = false;
     }
