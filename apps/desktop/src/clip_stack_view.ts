@@ -32,7 +32,7 @@ import {
 } from './clip_stack_core';
 import { captureChoices, changeClipCapture } from './clip_stack_settings';
 import { TYPE_BADGE, renderClipList, type ClipStackCtx } from './clip_stack_list';
-import { stackOutput } from './clip_stack_output';
+import { prepareQueue, stackOutput } from './clip_stack_output';
 import { canUndoClipStack, commitClipStack, discardUnsavedClip, getClipStack, latestClipStack,
   retryUnsavedClip, subscribeClipStack, undoClipStack, unsavedClips } from './clip_stack_store';
 import { html, setHtml } from './html_util';
@@ -168,7 +168,9 @@ export function renderClipStackPane(container: HTMLElement, ctx: ClipStackCtx): 
         </div>`)}
         ${s.queue && head
           ? html`<div class="cs-queue" role="status">
-              <span><b>Paste queue</b> · clip ${s.queue.index + 1} of ${s.queue.ids.length} is on the clipboard. Pasting inside Folio moves to the next one; for other apps press Next after each paste.</span>
+              <span><b>Paste queue</b> · clip ${s.queue.index + 1} of ${s.queue.ids.length}. ${s.queue.receipt?.confirmed
+                ? 'Pasting the queued copy in Folio advances it. For other apps press Next after each paste.'
+                : 'Copy not confirmed. Restart the queue to copy again or use Next to advance manually.'}</span>
               <button class="aug-small-btn" id="cs-q-prev" ${s.queue.index === 0 ? 'disabled' : ''}>◀ Previous</button>
               <button class="aug-small-btn primary" id="cs-q-next">${s.queue.index + 1 >= s.queue.ids.length ? 'Finish' : 'Next ▶'}</button>
               <button class="aug-small-btn" id="cs-q-stop">Stop</button>
@@ -544,18 +546,18 @@ function wire(
     });
   }
   $('cs-queue')?.addEventListener('click', () => {
-    const next = startQueue(getClipStack(), toPaste.map((c) => c.id));
+    const next = prepareQueue(startQueue(getClipStack(), toPaste.map((c) => c.id)));
     commitClipStack(next);
     void copyQueueHead(ctx, next);
   });
   $('cs-q-next')?.addEventListener('click', () => {
-    const next = stepQueue(getClipStack(), 1);
+    const next = prepareQueue(stepQueue(getClipStack(), 1));
     commitClipStack(next);
     if (next.queue) void copyQueueHead(ctx, next);
     else ctx.onToast('Paste queue finished.');
   });
   $('cs-q-prev')?.addEventListener('click', () => {
-    const next = stepQueue(getClipStack(), -1);
+    const next = prepareQueue(stepQueue(getClipStack(), -1));
     commitClipStack(next);
     void copyQueueHead(ctx, next);
   });

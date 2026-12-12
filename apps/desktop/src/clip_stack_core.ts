@@ -6,6 +6,7 @@
 
 import { clipLocator, clipTextKey, compatibleCapture, imageOrNull, keepClipOriginals, storedClipImage } from './clip_stack_capture';
 export { imageOrNull, MAX_IMAGE_CHARS } from './clip_stack_capture';
+import { parseQueueReceipt, type QueueReceipt } from './clip_stack_capture';
 import { formatInTextAuthors, formatReferenceAuthors, parseAuthors, toSentenceCase } from './citation_format';
 import { protectExcept, type TextRange } from './writing_ranges';
 import { validPdfId } from './pdf_file_details';
@@ -124,7 +125,7 @@ export interface ClipStackState {
   separator: string;
   format: PasteFormatId;
   /** FIFO paste queue: clip ids in paste order and the index of the clip on the clipboard now. */
-  queue: { ids: string[]; index: number } | null;
+  queue: { ids: string[]; index: number; receipt?: QueueReceipt } | null;
 }
 
 export const MAX_CLIPS = 500;
@@ -195,10 +196,12 @@ export function parseClipStackState(v: unknown): ClipStackState | null {
   }
   const ids = new Set(clips.map((c) => c.id));
   let queue: ClipStackState['queue'] = null;
-  const q = o.queue as { ids?: unknown; index?: unknown } | null | undefined;
+  const q = o.queue as { ids?: unknown; index?: unknown; receipt?: unknown } | null | undefined;
   if (q && Array.isArray(q.ids) && typeof q.index === 'number') {
     const qIds = q.ids.filter((x): x is string => typeof x === 'string' && ids.has(x));
-    if (qIds.length > 0 && q.index >= 0 && q.index < qIds.length) queue = { ids: qIds, index: q.index };
+    if (Number.isInteger(q.index) && q.index >= 0 && q.index < qIds.length) {
+      queue = { ids: qIds, index: q.index, ...parseQueueReceipt(q.receipt, FORMAT_IDS) };
+    }
   }
   return {
     version: 1,
@@ -322,7 +325,7 @@ function pruneQueue(state: ClipStackState): ClipStackState {
   const qIds = state.queue.ids.filter((x) => ids.has(x));
   if (qIds.length === 0) return { ...state, queue: null };
   const idx = qIds.indexOf(current);
-  return { ...state, queue: { ids: qIds, index: idx >= 0 ? idx : Math.min(state.queue.index, qIds.length - 1) } };
+  return { ...state, queue: { ...state.queue, ids: qIds, index: idx >= 0 ? idx : Math.min(state.queue.index, qIds.length - 1) } };
 }
 
 export function removeClips(state: ClipStackState, ids: Iterable<string>): ClipStackState {
@@ -981,7 +984,7 @@ export function stepQueue(state: ClipStackState, delta: 1 | -1 = 1): ClipStackSt
   const index = state.queue.index + delta;
   if (index < 0) return state;
   if (index >= state.queue.ids.length) return { ...state, queue: null };
-  return { ...state, queue: { ...state.queue, index } };
+  return { ...state, queue: { ids: state.queue.ids, index } };
 }
 
 export function queueCurrent(state: ClipStackState): Clip | null {
