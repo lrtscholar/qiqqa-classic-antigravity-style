@@ -10,15 +10,19 @@ const labels = {
   goal: 'Focus sprint goal', scratchpad: 'Quick research scratchpad',
   toolbar: 'Knowledge Quick Capture',
 } as const;
-type DraftKey = keyof typeof labels | `split-${string}` | 'brainstorm';
+type DraftKey = keyof typeof labels | `split-${string}` | 'brainstorm'
+  | `home-${'park' | 'todo'}-${number}` | `card-${number}` | `step-${number}`;
 function draftLabel(key: DraftKey): string {
+  if (key.startsWith('home-')) return key.startsWith('home-park-') ? 'Unsaved parked thought' : 'Unsaved research task';
+  if (key.startsWith('card-')) return 'Flashcard draft';
+  if (key.startsWith('step-')) return 'Checklist step';
   if (key === 'brainstorm') return 'Brainstorm board';
   if (key.startsWith('split-')) return 'Split Studio note';
   return labels[key as keyof typeof labels];
 }
 interface Draft {
   text: string;
-  /** A Home insertion already in progress cannot safely be cancelled. */
+  /** A submitted save already in progress cannot safely be cancelled. */
   saving?: boolean;
   discard: () => void;
 }
@@ -37,7 +41,7 @@ function reviewBeforeClose() {
     reportLocalStoreProblem('Close the open dialog to review unsaved text before exiting.');
     return;
   }
-  const homeOnly = [...drafts.keys()].every((key) => key === 'todo' || key === 'park');
+  const homeOnly = [...drafts.keys()].every((key) => key === 'todo' || key === 'park' || key.startsWith('home-'));
   openStudioModal({
     id: 'home-unsaved-inputs', title: homeOnly ? 'Unsaved text on Home' : 'Unsaved drafts', width: '500px',
     render: (body, dialog) => {

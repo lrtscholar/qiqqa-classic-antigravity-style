@@ -16,6 +16,7 @@ const outcomes = {
   unavailable: 'Check the Research To-Dos board and row title before resuming sync.',
   stale: 'Home or the board changed. Review the latest values before resuming.',
   failed: 'Could not resume sync. Check storage and retry.',
+  limited: 'Task stays on Home. Make room in the full board column before resuming sync.',
   diverged: 'Home could not save the change. Check the new Research To-Dos row before retrying.',
   ok: 'This task now syncs with Research To-Dos.',
 };
@@ -57,11 +58,14 @@ function showDecision(shown: TaskSyncReview, ctx: Actions): void {
 }
 
 async function retry(task: ResearchTodoItem): Promise<string> {
+  let reason = '';
   const result = await captureHomeTask(task.text, async (current) =>
-    (await loadSuite('knowledge')).appendQuickCaptureToVault(current.text, 'kanban_task', current), task.id);
+    (await loadSuite('knowledge')).appendQuickCaptureToVault(current.text, 'kanban_task', current, undefined,
+      (message) => { reason = message; }), task.id);
   switch (result.status) {
     case 'saved': return 'Task confirmed on Home and the board.';
-    case 'board-failed': return 'Board copy failed. Check storage and retry or keep the task on Home only.';
+    case 'board-missing': return 'The selected board is unavailable. Keep this task on Home or review the board.';
+    case 'board-failed': return reason || 'Board copy failed. Check storage and retry or keep the task on Home only.';
     case 'confirmation-failed': return 'The board saved. Retry to confirm the same task on Home.';
     case 'board-changed': return 'The original row changed or was removed. Keep Home only to leave the board as it is.';
     case 'activity-failed':

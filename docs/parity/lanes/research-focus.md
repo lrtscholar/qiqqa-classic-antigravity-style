@@ -1,6 +1,6 @@
 # Research focus sessions
 
-Implemented on `codex/research-focus`. The sixth independent review rechecked all eight previous findings successfully, then found a blocker and two major issues. These fixes include the Home input changes from `5816564` and await independent review.
+Implemented on `codex/research-focus`. The ninth review identified ten findings, including three blockers. Codex implemented the changes below on top of `82bbc52`. Independent rescoring is pending.
 
 | Area | Behavior | Desktop files |
 | --- | --- | --- |
@@ -63,6 +63,18 @@ The shell imports `styles/focus_panel.css` and mounts `mountFocusStatus`. Dashbo
 - `native_close.ts` makes one desktop close decision for Studio forms, the research draft, Writer, Matrix, reading notes, Knowledge, Home and Focus. An untouched Studio form leaves other editors' protections in force. The test bridge now dispatches to every registered close callback.
 - Knowledge Quick Capture shows the target board and keeps it through retries and view changes. A removed target requires another explicit selection. In-flight and failed versions remain protected across navigation and close requests. If the user types during a failed save, both captures remain available to swap, copy, save or discard.
 
+## Ninth review fixes
+
+All ten findings from `judge-research-focus-r9.md` are implemented. The next independent review will determine the scores.
+
+- Knowledge Backup reads the freshly saved record under the shared writer. `knowledge_snapshot.ts` validates the complete version 1 structure, including note metadata, rows, steps and card metadata. `knowledge_backup.ts` compares saved and incoming counts. It requires another review if either saved record changes, including older records without revisions. Before replacement, Folio verifies a device-local recovery copy. “Before last restore” can restore that copy, and the next review offers to download it before rotation. A denied copy stops the replacement.
+- With sync off, restoring a removed task needs only Home. `home_todo_sync_wiring.ts` reads the latest Home record inside the shared writer before stopping sync. It retains the original board row, custom columns, memo and checklist with the Home projection until both writes succeed. Later Home changes apply to the shared fields. If a different board row occupies the same ID, sync pauses and offers to restore a separate task.
+- `knowledge_insert_drafts.ts` protects each submitted card or checklist step through a slow or rejected write. Both close guards retain the exact version and its destination. Retry or discard it separately from newer edits. The checklist uses the board and row IDs. The card editor keeps the deck, source, page, tags, answer options, cloze hints and image masks. A bidirectional pair is one save. `home_quick_drafts.ts` keeps failed task and parked thought submissions independently with their original options.
+- `focus_panel.ts` stops this window’s audio at the observed deadline when Stop sound is enabled, even if the timer writer stalls. A rejected completion shows Retry save in the panel and status bar. A retry checks that the same run is still active before crediting it.
+- `knowledge_actions.ts` and `knowledge_db_wip.ts` recheck column limits under the writer for both capture routes. A blocked Knowledge draft can be retried, and a pending Alt+N task can finish the original copy or stay on Home. Pressing Enter shows a confirmed task or step immediately and keeps an empty input focused.
+- `quick_capture.ts` and `focus_board.ts` retain the chosen board through a peer switching boards and through reload. The action and confirmation name the destination. A removed board requires another choice. A device-local entry holds the board ID and a fingerprint of the saved text. If that preference cannot save, the dialog keeps the choice in memory and offers a retry. Reopening a pending transfer immediately offers “Keep Home only”.
+- `knowledge_db_templates.ts` builds Custom DB with a schema and zero rows. Table and drawer ratings use labeled radio groups with keyboard navigation, visible focus and targets of at least 24 CSS pixels.
+
 ## Verification
 
 Node 22 typecheck, the Vite build, the npm license gate and 382 targeted unit and guardrail checks passed. Storage tests cover competing edits, interrupted saves, both legacy Home sources, failed destination writes, a lost Home confirmation after a board save and concurrent note revisions.
@@ -81,4 +93,12 @@ Round eight passed Node 22 typecheck, Vite build, the npm license check for 55 s
 
 After enabling independent saves of retained captures, I rebuilt and reran 15 overlapping Arthur checks. All passed, including the eight new regressions, the native reading-note and Home close paths, a slow Studio save, concurrent Writer edits and Matrix conflicts. The toolbar test now confirms both drafts become separate notes.
 
-Protected edits and timer writes require local IndexedDB access. Web Locks also serialize access where available. Completed sessions carry an ID to prevent repeat credit. Unconfirmed drafts and the missed note activity queue remain in this window. Resolve or copy them before choosing to reload. Task credits persist through reload. Browser clocks simulated sleep and the native close tests used a simulated Tauri bridge. Physical audio devices and native WebViews still need desktop testing.
+Round nine passed the Node 22 app typecheck, Vite production build, permissive license check for 55 shipped packages and all 1,255 frontend tests with `--test-concurrency=1`. The largest JavaScript bundle measured 496,613 bytes. The largest changed TypeScript file has 940 lines. New unit cases cover malformed and stale backups, quota and interleaving failures, restore collisions, pending custom fields, full columns, board choices and empty templates. The new local keys are excluded from Vault sync. No dependencies were added and no test thresholds were relaxed. Removing inline star styles reduced the required `knowledge_notion.ts` baseline from two to one.
+
+Offline Chrome passed all 180 targeted cases in one serial run across Mateo and Arthur, including 34 new checks. These covered a stale focused Markdown editor, a restore invalidated by another window, denied writes to both stores, a queued Stop sync, a custom property, real browser reload prompts, simulated desktop closes, keyboard ratings and the audio graph at a rejected deadline. The run used the production preview on port 45753. The full browser suite was outside this lane.
+
+After making “Keep Home only” immediately available on reopening a pending transfer, the rebuilt app passed 32 targeted Chrome checks across the same two profiles. Those checks overlap the 180 above. The two additional cases verify that keeping the original Home task after reload leaves the board empty. Together the runs covered 18 new scenarios in both profiles.
+
+One concurrent unit run measured 1.090 ms for the Journal Pool keystroke after sync. The final isolated run passed all 1,255 tests and measured 0.317 ms against the same 1 ms limit. The new cases are in `knowledge_backup.test.ts`, `home_todo_sync_wiring.test.ts`, `focus_destinations.test.ts`, `knowledge_relations.test.ts` and `e2e/focus_safety.spec.ts`. The app typecheck covers `src`. Running a separate standalone TypeScript check on the Playwright spec also needs Node declarations for `Buffer` and `process` used by the specs and shared fixtures. This checkout does not include those declarations.
+
+Protected edits and timer writes require local IndexedDB access. Web Locks also serialize access where available. Completed sessions carry an ID to prevent repeat credit. Unconfirmed drafts and the missed note activity queue remain in this window. Resolve or copy them before choosing to reload. Task credits persist through reload. The pre-restore Knowledge copy is one local slot. Recovery requires enough space for that copy and the replacement. Browser clocks simulated sleep and the native close tests used a simulated Tauri bridge. Physical audio devices and native WebViews still need desktop testing.

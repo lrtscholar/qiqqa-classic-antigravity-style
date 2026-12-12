@@ -6,6 +6,7 @@ import { keepTaskOnHome } from '../../src/focus_tasks.ts';
 import {
   resolveTodoConflict,
   restoreRemovedTodo,
+  restoreSeparateTask,
   reviewTaskSync,
   runTodoSync,
   setTodoBoardLoaderForTests,
@@ -304,6 +305,7 @@ test('restore while sync is off brings the item back on Home only and creates no
   off.todoSync.enabled = false;
   saveHomeHubState(off);
   board.dbs.clear();
+  setTodoBoardLoaderForTests(async () => { throw new Error('Local restore cannot require the board.'); });
   assert.equal(await restoreRemovedTodo('td-a'), 'ok');
   assert.equal(await restoreRemovedTodo('td-a'), 'missing');
   assert.deepEqual(loadHomeHubState().todos.map((t) => t.text), ['Drop me']);
@@ -312,6 +314,81 @@ test('restore while sync is off brings the item back on Home only and creates no
 
 test('the board Home creates is the Kanban it expects', () => {
   assert.equal(buildResearchTodosDatabase().id, RESEARCH_TODOS_DB_ID);
+});
+
+async function pendingRestore() {
+  addHomeTodo(todo('pending', 'Confirm sample frame'));
+  await runTodoSync({ enable: true });
+  const original = board.dbs.get(RESEARCH_TODOS_DB_ID)!;
+  const row = original.rows[0];
+  original.properties.push({ id: 'quality', type: 'tags', name: 'Quality' });
+  row.cells.quality = ['verified', 'replicate'];
+  row.notesMd = 'Retain my full memo';
+  row.checklist = [{ id: 'step', text: 'Check the date', done: true }];
+  const remove = loadHomeHubState();
+  remove.todos = [];
+  assert.equal(saveHomeHubState(remove), true);
+  await runTodoSync();
+  const paused = loadHomeHubState();
+  assert.deepEqual(paused.todoSync.tombstones[0].row, row);
+  paused.todoSync.enabled = false;
+  assert.equal(saveHomeHubState(paused), true);
+  assert.equal(await restoreRemovedTodo(row.id), 'ok');
+  assert.deepEqual(board.rows(), []);
+  assert.equal(loadHomeHubState().todoSync.tombstones[0].pendingRestore, true);
+  return row;
+}
+
+test('restore with sync off retains custom columns, memo, steps and later Home changes until both writes succeed', async () => {
+  const row = await pendingRestore();
+  const restored = loadHomeHubState();
+  restored.todos[0].done = true;
+  assert.equal(saveHomeHubState(restored), true);
+  board.failWrites = true;
+  await runTodoSync({ enable: true });
+  assert.deepEqual(loadHomeHubState().todoSync.tombstones[0].row, row);
+  board.failWrites = false;
+  store.failKeys.add(HOME_KEY);
+  await runTodoSync({ enable: true });
+  assert.deepEqual(board.rows(), []);
+  assert.deepEqual(loadHomeHubState().todoSync.tombstones[0].row, row);
+  store.failKeys.clear();
+  board.dbs.clear();
+  await runTodoSync({ enable: true });
+  await runTodoSync();
+  const db = board.dbs.get(RESEARCH_TODOS_DB_ID)!;
+  assert.deepEqual(db.rows, [{ ...row, cells: { ...row.cells, status: 'Done' } }]);
+  assert.equal(db.properties.find((p) => p.id === 'quality')?.name, 'Quality');
+  assert.deepEqual(loadHomeHubState().todoSync.tombstones, []);
+});
+
+test('another board row at the same id cannot overwrite a pending restore or be replaced by it', async () => {
+  const row = await pendingRestore();
+  const changed = { ...row, notesMd: 'Independent row' };
+  board.dbs.get(RESEARCH_TODOS_DB_ID)!.rows.push(changed);
+  await runTodoSync({ enable: true });
+  const paused = loadHomeHubState();
+  assert.equal(paused.todoSync.enabled, false);
+  assert.equal(paused.todoSync.tombstones[0].restoreConflict, true);
+  assert.deepEqual(board.dbs.get(RESEARCH_TODOS_DB_ID)!.rows, [changed]);
+  assert.equal(await restoreSeparateTask(row.id), true);
+  await runTodoSync({ enable: true });
+  const rows = board.dbs.get(RESEARCH_TODOS_DB_ID)!.rows;
+  assert.equal(rows.length, 2);
+  assert.deepEqual(rows[0], changed);
+  assert.notEqual(rows[1].id, row.id);
+  assert.deepEqual({ ...rows[1], id: row.id }, row);
+});
+
+test('deleting the Home projection again leaves the removed board row recoverable', async () => {
+  const row = await pendingRestore();
+  const home = loadHomeHubState();
+  home.todos = [];
+  assert.equal(saveHomeHubState(home), true);
+  assert.deepEqual(loadHomeHubState().todoSync.tombstones[0].row, row);
+  assert.equal(await restoreRemovedTodo(row.id), 'ok');
+  await runTodoSync({ enable: true });
+  assert.deepEqual(board.dbs.get(RESEARCH_TODOS_DB_ID)!.rows, [row]);
 });
 
 test('if Home cannot be saved and the board cannot be put back either, sync reports it and still removes nothing', async () => {
@@ -333,4 +410,21 @@ test('if Home cannot be saved and the board cannot be put back either, sync repo
   await runTodoSync();
   assert.deepEqual(loadHomeHubState().todos.map((t) => t.text).sort(), ['New', 'Task']);
   assert.deepEqual(board.rows().sort(), ['New', 'Task']);
+});
+
+test('a full column leaves the complete restore on Home until the original board has room', async () => {
+  const row = await pendingRestore();
+  const db = board.dbs.get(RESEARCH_TODOS_DB_ID)!;
+  const column = String(row.cells.status);
+  db.rows.push({ ...row, id: 'other', notesMd: 'Separate memo' });
+  db.wipLimits = { status: { [column]: 1 } };
+  await runTodoSync({ enable: true });
+  const pending = loadHomeHubState();
+  assert.equal(pending.todoSync.enabled, false);
+  assert.deepEqual(pending.todoSync.tombstones[0].row, row);
+  assert.deepEqual(db.rows.map((r) => r.id), ['other']);
+  db.wipLimits.status[column] = 2;
+  await runTodoSync({ enable: true });
+  assert.deepEqual(board.dbs.get(RESEARCH_TODOS_DB_ID)!.rows.find((r) => r.id === row.id), row);
+  assert.equal(loadHomeHubState().todoSync.tombstones.length, 0);
 });

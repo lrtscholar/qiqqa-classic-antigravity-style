@@ -1,7 +1,7 @@
 // Home and the Notion-style board use separate stores. Keep a retry marker on
 // the Home task until both destinations have acknowledged this exact task id.
 import { withHomeKnowledgeWrite } from './knowledge_store_lock';
-import { inspectBoardTask, readCaptureBoard } from './focus_board';
+import { inspectBoardTask, readCaptureBoard, STARTER_BOARD } from './focus_board';
 import { stableHash } from './import_merge_core';
 import { localYmd } from './date_local';
 import { isStillParked, unparkDistraction, type ParkedDistraction, type TaskActivityCredit } from './focus_productivity';
@@ -34,9 +34,10 @@ export async function captureHomeTask(
   saveBoard: (task: ResearchTodoItem) => Promise<boolean>,
   retryId?: string,
   confirmationOnly = false,
+  displayedBoardId?: string,
 ): Promise<CaptureTaskResult> {
   const prepared = await withHomeKnowledgeWrite<Prepared | CaptureTaskResult>(
-    () => prepareTask(text.trim(), retryId, confirmationOnly), { status: 'home-failed' },
+    () => prepareTask(text.trim(), retryId, confirmationOnly, displayedBoardId), { status: 'home-failed' },
   );
   if ('status' in prepared) return prepared;
   const { task, copy } = prepared;
@@ -58,7 +59,7 @@ export async function captureHomeTask(
   return { status: 'saved' };
 }
 
-function prepareTask(line: string, retryId: string | undefined, confirmationOnly: boolean): Prepared | CaptureTaskResult {
+function prepareTask(line: string, retryId: string | undefined, confirmationOnly: boolean, displayedBoardId?: string): Prepared | CaptureTaskResult {
   const hub = loadHomeHubState();
   if (!line || hub.focusHistoryUnavailable) return { status: 'home-failed' };
   let task: ResearchTodoItem | undefined = retryId
@@ -72,7 +73,10 @@ function prepareTask(line: string, retryId: string | undefined, confirmationOnly
       : { status: 'home-failed' };
   }
   if (!task) {
-    const target = board?.databases.find((d) => d.id === board.activeDbId) ?? board?.databases[0];
+    const target = displayedBoardId !== undefined
+      ? (board?.databases ?? [STARTER_BOARD]).find((d) => d.id === displayedBoardId)
+      : board?.databases.find((d) => d.id === board.activeDbId) ?? board?.databases[0];
+    if (displayedBoardId !== undefined && !target) return { status: 'board-missing' };
     task = {
       id: newId('td'), text: line, done: false, priority: 'medium',
       milestone: 'Quick Capture', dueDate: '', createdAt: localYmd(),
@@ -84,6 +88,9 @@ function prepareTask(line: string, retryId: string | undefined, confirmationOnly
     };
     hub.todos.unshift(task);
     if (!saveHomeHubState(hub)) return { status: 'home-failed' };
+  }
+  if (displayedBoardId && task.quickCaptureBoardId && task.quickCaptureBoardId !== displayedBoardId) {
+    return { status: 'board-changed', taskId: task.id };
   }
   const receipt = board?.pendingHomeRows?.[task.id];
   if (receipt && task.quickCaptureBoardPending && receipt.taskHash !== stableHash(task)) return { status: 'home-changed' };

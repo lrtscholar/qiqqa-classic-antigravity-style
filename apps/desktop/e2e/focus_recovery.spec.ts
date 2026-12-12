@@ -779,6 +779,7 @@ test('R8 a removed toolbar destination requires an explicit choice after a backu
   await (await file).setFiles({
     name: 'changed-boards.json', mimeType: 'application/json', buffer: Buffer.from(replacement.text),
   });
+  await other.getByRole('button', { name: 'Replace saved Knowledge' }).click();
   const boards = () => page.evaluate(() => {
     const state = JSON.parse(localStorage.getItem('folio_knowledge_suites_v1')!);
     return {

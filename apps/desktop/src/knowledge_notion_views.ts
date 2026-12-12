@@ -400,6 +400,7 @@ export function renderNotionPeekDrawerHtml({
           <div class="is-18c18b3">
             <input class="is-97445a8 fks-input" id="not-peek-new-chk" aria-label="New action step" placeholder="Add action step…" />
             <button class="fks-btn fks-btn-xs fks-btn-primary" id="not-peek-add-chk">+ Step</button>
+            <button class="fks-btn fks-btn-xs" id="not-peek-discard-chk" aria-label="Discard checklist draft">Discard</button>
           </div>
         </div>
       </div>

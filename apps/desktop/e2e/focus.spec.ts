@@ -239,7 +239,7 @@ test('Quick Capture retries only the failed task point, never either destination
   }
   await allowWrites(page);
   await page.locator('#qcm-insert-cite').selectOption({ index: 1 });
-  await expect(send).toHaveText('Add to Home and board');
+  await expect(send).toHaveText('Add to Home and Publication & R&R Pipeline');
   await retry.click();
   await expect(page.locator('#qcm-result')).toHaveText('Activity recorded for the saved task.');
   expect(await saved()).toEqual([1, 1, 1]);

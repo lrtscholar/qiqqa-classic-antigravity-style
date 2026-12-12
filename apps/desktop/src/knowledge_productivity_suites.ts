@@ -9,6 +9,7 @@
 
 import { captureKnowledgeItem, getKnowledgeSuiteSummaryMetrics } from './knowledge_actions';
 import { protectDraft } from './focus_draft_guard';
+import { bindAdditionRecovery } from './knowledge_insert_drafts';
 import { upsertVaultNotes as upsertNotes, showNotionDatabase as selectDatabase } from './knowledge_actions';
 import * as legacy from './knowledge_legacy_bridge';
 import { sendPaperBriefToNotion as sendBrief } from './knowledge_brief_notion';
@@ -17,14 +18,13 @@ import { renderAnkiSubSuite } from './knowledge_anki';
 import { renderNotionSubSuite } from './knowledge_notion';
 import { renderObsidianSubSuite } from './knowledge_obsidian';
 import {
-  STORAGE_KEY,
   canCombineField,
   commitFieldEdit,
   failedFieldEdits,
   failedNoteEdits,
-  invalidateKnowledgeSuiteCache,
   loadSuiteState,
   refreshActiveMountUnlessEditing,
+  refreshAfterEntry,
   retryNoteEdit,
   persistSuiteView,
   setActiveMount,
@@ -33,11 +33,10 @@ import {
   withKnowledgeWrite,
 } from './knowledge_state';
 import { html, setHtml } from './html_util';
-import { withHomeKnowledgeWrite } from './knowledge_store_lock';
-import { newId } from './new_id';
+import { bindKnowledgeBackup } from './knowledge_backup';
 import { ensureKnowledgeSuiteStyles } from './knowledge_styles';
 import type { KnowledgeSubSuite, KnowledgeSuiteCtx, PersistedKnowledgeSuitesState } from './knowledge_types';
-import { escapeHtml, todayIsoDate, triggerTextDownload } from './knowledge_util';
+import { escapeHtml } from './knowledge_util';
 import { KNOWLEDGE_SUITE_FEATURE_CATALOG } from './suite_catalogs';
 
 // FSRS-6 scheduling lives in fsrs6_core.ts (pure, unit-tested) and is shared with the main flashcard view.
@@ -63,7 +62,6 @@ export {
   vaultNoteRecords,
 } from './knowledge_legacy_bridge';
 export { addClipClozeCards, appendClipsToNotionRow, appendClipsToVault, listNotionRowTargets } from './knowledge_clip_targets';
-import { saveLocalJson } from './local_store';
 export type { KnowledgeSubSuite, KnowledgeSuiteCtx, DocHighlightSnippet } from './knowledge_types';
 
 /** These callers already use rejection to report an unsuccessful write. Keep
@@ -180,6 +178,7 @@ interface QuickDraft {
   kind: QuickKind;
   board?: QuickBoard;
   failed?: boolean;
+  reason?: string;
 }
 let quickDraft: QuickDraft = { text: '', kind: 'fleeting_note' };
 let submitting: QuickDraft | undefined;
@@ -243,7 +242,7 @@ function bindQuickCapture(
       </label>`}
       ${missing ? html`<span role="status">${board.name} is unavailable. Choose another board to save.</span>`
         : submitting ? html`<span role="status">Saving capture…</span>`
-          : quickDraft.failed && html`<span role="status">Capture not saved. Retry or copy your text.</span>`}
+          : quickDraft.failed && html`<span role="status">Capture not saved. ${quickDraft.reason || 'Retry or copy your text.'}</span>`}
       ${quickDraft.text && !submitting && html`<button class="fks-btn" data-quick-discard>Discard draft</button>`}
     </section>
     ${retained.map((item) => html`<section data-earlier-capture>
@@ -305,13 +304,14 @@ function bindQuickCapture(
     submitting = submitted;
     updateQuickCapture();
     try {
-      const saved = await captureKnowledgeItem(text, kind, undefined, board?.id);
+      let reason = '';
+      const saved = await captureKnowledgeItem(text, kind, undefined, board?.id, (message) => { reason = message; });
       if (!saved) {
-        if (quickDraft === submitted || !quickDraft.text) quickDraft = { ...submitted, failed: true };
-        else retained.unshift({ ...submitted, failed: true });
-        ctx.onToast(kind === 'kanban_task'
+        if (quickDraft === submitted || !quickDraft.text) quickDraft = { ...submitted, failed: true, reason };
+        else retained.unshift({ ...submitted, failed: true, reason });
+        ctx.onToast(reason || (kind === 'kanban_task'
           ? 'Task not saved. Check the selected board and retry.'
-          : 'Quick Capture could not save. Your text is still here.');
+          : 'Quick Capture could not save. Your text is still here.'));
         return;
       }
       if (quickDraft === submitted) quickDraft = { text: '', kind };
@@ -322,6 +322,7 @@ function bindQuickCapture(
       submitting = undefined;
       updateQuickCapture();
     }
+    if (document.activeElement === input && !input.value) refreshAfterEntry(input);
   };
   submit.addEventListener('click', capture);
   input.addEventListener('keydown', (ev) => {
@@ -443,11 +444,13 @@ export function renderKnowledgeProductivitySuiteTab(
           <button class="fks-btn fks-btn-xs" id="fks-open-catalog" title="Inspect All Implemented Suite Features">✨ Feature guide</button>
           <button class="fks-btn fks-btn-xs" id="fks-backup-export" title="Export Complete Vault + DBs + FSRS Snapshot">⬇ Backup</button>
           <button class="fks-btn fks-btn-xs" id="fks-backup-restore" title="Restore Complete Vault + DBs + FSRS Snapshot">⬆ Restore</button>
+          <button class="fks-btn fks-btn-xs" id="fks-backup-recover" hidden>Before last restore</button>
         </div>
       </header>
       <aside id="fks-quick-recovery" hidden></aside>
       <aside id="fks-note-recovery" hidden></aside>
       <aside id="fks-field-recovery" hidden></aside>
+      <aside id="fks-addition-recovery" aria-live="polite" hidden></aside>
 
       <!-- Active Sub-Suite Body -->
       <div class="fks-body" id="fks-subsuite-host"></div>
@@ -470,46 +473,11 @@ export function renderKnowledgeProductivitySuiteTab(
   bindQuickCapture(container, ctx, state.notion);
   bindNoteRecovery(container, ctx);
   bindFieldRecovery(container);
+  bindAdditionRecovery(container);
 
   container.querySelector('#fks-open-catalog')?.addEventListener('click', openFeatureCatalogModal);
 
-  container.querySelector('#fks-backup-export')?.addEventListener('click', () => {
-    triggerTextDownload(
-      `folio-knowledge-suites-backup-${todayIsoDate()}.json`,
-      JSON.stringify(state, null, 2),
-      'application/json'
-    );
-    ctx.onToast('Exported complete Knowledge Suites JSON backup.');
-  });
-
-  container.querySelector('#fks-backup-restore')?.addEventListener('click', () => {
-    const inp = document.createElement('input');
-    inp.type = 'file';
-    inp.accept = '.json';
-    inp.addEventListener('change', async () => {
-      const file = inp.files?.[0];
-      if (!file) return;
-      try {
-        const parsed = JSON.parse(await file.text()) as Partial<PersistedKnowledgeSuitesState>;
-        if (parsed.obsidian && parsed.notion && parsed.anki) {
-          const saved = await withHomeKnowledgeWrite(() => saveLocalJson(STORAGE_KEY, {
-            ...state, ...parsed, version: 1, knowledgeRevision: newId('knowledge'), knowledgeReceipt: undefined,
-          }, 'the restored Knowledge Suites snapshot'), false);
-          if (!saved) return;
-          invalidateKnowledgeSuiteCache();
-          const restored = loadSuiteState();
-          ctx.onMutateSrsCards?.([...restored.anki.cards]);
-          ctx.onToast('Restored complete Knowledge Suites snapshot.');
-          rerender();
-        } else {
-          ctx.onToast('Invalid Knowledge Suites backup JSON.');
-        }
-      } catch {
-        ctx.onToast('Failed to parse backup JSON.');
-      }
-    });
-    inp.click();
-  });
+  bindKnowledgeBackup(container, ctx, rerender);
 
   // Mount Active Sub-Suite
   const subHost = container.querySelector<HTMLElement>('#fks-subsuite-host');

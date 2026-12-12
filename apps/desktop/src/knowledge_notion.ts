@@ -112,12 +112,15 @@ export function renderNotionSubSuite(
     }
     if (prop.type === 'rating') {
       const stars = Math.max(0, Math.min(5, Number(val) || 0));
-      return `<div class="is-86abdab">${[1, 2, 3, 4, 5]
-        .map(
-          (n) =>
-            `<span data-db-star="${rid}::${pid}::${n}" style="cursor:pointer;font-size:14px;color:${n <= stars ? 'var(--q-star)' : 'var(--q-muted)'};">★</span>`
-        )
-        .join('')}</div>`;
+      // Peek and the table can show the same row at once. Keep their native
+      // radio groups independent so arrow keys never jump between the two.
+      const name = uid('rating');
+      return html`<div class="fks-rating" role="radiogroup" data-rating-row="${row.id}" data-rating-prop="${prop.id}"
+        aria-label="${prop.name} for ${String(row.cells.title || 'Untitled row')}">
+        ${[1, 2, 3, 4, 5].map((n) => html`<input type="radio" name="${name}" value="${n}"
+          aria-label="${n} ${n === 1 ? 'star' : 'stars'}" data-db-star="${row.id}::${prop.id}::${n}"
+          ${n === stars && html`checked`} />`)}
+      </div>`.toString();
     }
     if (prop.type === 'paper_relation') {
       const docId = String(val ?? '');

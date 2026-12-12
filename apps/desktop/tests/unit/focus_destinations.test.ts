@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
 import { beforeEach, test } from 'node:test';
 import { captureHomeTask } from '../../src/focus_tasks';
+import { saveScratchBoard, scratchBoardId, SCRATCH_BOARD_KEY } from '../../src/focus_board';
+import { isSyncableSuiteKey } from '../../src/studio_vault_core';
 import { loadFocusProductivityState } from '../../src/focus_productivity';
 import { buildResearchTodosDatabase, rowFields, todoFields } from '../../src/home_todo_sync';
-import { appendQuickCaptureToVault } from '../../src/knowledge_actions';
+import { appendQuickCaptureToVault, captureKnowledgeItem } from '../../src/knowledge_actions';
+import { setWipLimit } from '../../src/knowledge_db_wip';
 import { invalidateKnowledgeSuiteCache, loadSuiteState, saveSuiteState, STORAGE_KEY } from '../../src/knowledge_state';
 import { resetLocalStoreForTests } from '../../src/local_store';
 import {
@@ -34,6 +37,20 @@ beforeEach(() => {
       },
     },
   });
+});
+
+test('the local scratchpad board belongs only to the matching saved text', () => {
+  assert.equal(scratchBoardId(line), undefined);
+  assert.equal(saveScratchBoard(line, 'db-publications'), true);
+  assert.equal(isSyncableSuiteKey(SCRATCH_BOARD_KEY), false);
+  assert.ok(!data.get(SCRATCH_BOARD_KEY)!.includes(line));
+  assert.equal(scratchBoardId(line), 'db-publications');
+  assert.equal(scratchBoardId(line + ' changed'), undefined);
+  denied = SCRATCH_BOARD_KEY;
+  assert.equal(saveScratchBoard(line, 'db-experiments'), false);
+  assert.equal(scratchBoardId(line), 'db-publications');
+  data.set(SCRATCH_BOARD_KEY, '{bad');
+  assert.equal(scratchBoardId(line), '');
 });
 
 for (const kind of ['fleeting_note', 'kanban_task', 'anki_card'] as const) {
@@ -269,6 +286,59 @@ test('a failed board copy keeps its original database across selection changes a
   assert.equal(second.rows.length, 1);
   assert.deepEqual(Object.keys(state.notion.pendingHomeRows!), [second.rows[0].id]);
   assert.equal(points(), 2);
+});
+
+test('a selected board survives another window changing the active view before first submit', async () => {
+  const state = loadSuiteState();
+  const [target, other] = state.notion.databases;
+  state.notion.activeDbId = other.id;
+  assert.equal(saveSuiteState(state), true);
+  assert.equal((await captureHomeTask(line, board, undefined, false, target.id)).status, 'saved');
+  assert.deepEqual(target.rows.map((row) => row.cells.title), [line]);
+  assert.equal(other.rows.length, 0);
+  assert.equal((await captureHomeTask('Removed target', board, undefined, false, 'gone')).status, 'board-missing');
+  assert.equal(loadHomeHubState().todos.length, 1);
+});
+
+test('toolbar and Alt+N enforce the latest column limit with one saved Home task and a retryable destination', async () => {
+  const state = loadSuiteState();
+  const [target, other] = state.notion.databases;
+  state.notion.activeDbId = other.id;
+  setWipLimit(target, 'status', 'Idea', 1);
+  assert.equal(saveSuiteState(state), true);
+  assert.equal(await captureKnowledgeItem('First', 'kanban_task', undefined, target.id), true);
+  let reason = '';
+  const toolbar = () => captureKnowledgeItem('Second', 'kanban_task', undefined, target.id, (msg) => { reason = msg; });
+  assert.equal(await toolbar(), false);
+  assert.match(reason, /Idea.+limit of 1/);
+  const blocked = await captureHomeTask(line, board, undefined, false, target.id);
+  if (blocked.status !== 'board-failed') return assert.fail(blocked.status);
+  assert.equal(loadHomeHubState().todos.length, 1);
+  assert.equal(loadHomeHubState().todos[0].quickCaptureBoardPending, true);
+  assert.equal(rows().length, 1);
+  assert.equal(points(), 0);
+  const latest = loadSuiteState();
+  setWipLimit(latest.notion.databases[0], 'status', 'Idea', 3);
+  assert.equal(saveSuiteState(latest), true);
+  assert.equal((await captureHomeTask(line, board, blocked.taskId, false, target.id)).status, 'saved');
+  assert.equal(await toolbar(), true);
+  assert.deepEqual(loadSuiteState().notion.databases[0].rows.map((row) => row.cells.title), ['Second', line, 'First']);
+  assert.equal(loadSuiteState().notion.databases[1].rows.length, 0);
+  assert.equal(loadHomeHubState().todos.length, 1);
+  assert.equal(points(), 1);
+});
+
+test('the Research To-Dos mirror checks its own status limit before accepting a capture', async () => {
+  const state = loadSuiteState();
+  const tasks = buildResearchTodosDatabase();
+  state.notion.databases.push(tasks);
+  setWipLimit(tasks, 'status', 'To Do', 1);
+  assert.equal(saveSuiteState(state), true);
+  const send = (text: string) => captureHomeTask(text, board, undefined, false, tasks.id);
+  assert.equal((await send('First')).status, 'saved');
+  assert.equal((await send(line)).status, 'board-failed');
+  assert.equal(rows().length, 1);
+  assert.equal(points(), 1);
 });
 
 test('a failed first capture still uses the opening database after another tab initializes and switches boards', async () => {

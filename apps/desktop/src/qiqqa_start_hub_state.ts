@@ -310,6 +310,10 @@ export function saveHomeHubState(st: HomeHubPersistedState): boolean {
     reportLocalStoreProblem('Another window changed this part of Home. Your edit was not saved. Reopen Home to review the latest version.');
     return false;
   }
+  // Deleting the Home projection again must leave its full row recoverable.
+  for (const copy of merged.todoSync.tombstones) {
+    if (copy.pendingRestore && !merged.todos.some((task) => task.id === copy.id)) delete copy.pendingRestore;
+  }
   merged.homeRevision = newId('home');
   if (!saveLocalJson(HOME_HUB_STORAGE_KEY, merged, 'the Start page settings')) return false;
   Object.assign(st, merged);
