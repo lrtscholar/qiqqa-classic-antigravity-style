@@ -74,10 +74,10 @@ function toolbarHtml(o: ZoteroFrameOpts): SafeHtml {
   return html`
     <div class="zl-toolbar" role="toolbar" aria-label="Library toolbar">
       <button type="button" class="zl-tb" id="zl-new-item" aria-haspopup="menu" title="New item: a reference, PDFs or an import">${icon('plus', 15)}<span>New item ▾</span></button>
-      <button type="button" class="zl-tb" id="zl-add-id" title="Add item by identifier (DOI, ISBN, PubMed ID, arXiv ID)" aria-label="Add item by identifier"><span aria-hidden="true">🪄</span></button>
-      <button type="button" class="zl-tb" id="zl-new-note" aria-haspopup="menu" title="New note"><span aria-hidden="true">🗒</span><span>New note ▾</span></button>
+      <button type="button" class="zl-tb" id="zl-add-id" title="Add item by identifier (DOI, ISBN, PubMed ID, arXiv ID)" aria-label="Add item by identifier">${icon('wizard', 15)}</button>
+      <button type="button" class="zl-tb" id="zl-new-note" aria-haspopup="menu" title="New note">${icon('notes', 15)}<span>New note ▾</span></button>
       <button type="button" class="zl-tb" id="zl-attach" ${canAttach ? '' : 'disabled'}
-        title="${canAttach ? 'Attach a PDF or EPUB to the selected item' : 'Select an item without a file to attach a PDF or EPUB'}"><span aria-hidden="true">📎</span><span>Add attachment</span></button>
+        title="${canAttach ? 'Attach a PDF or EPUB to the selected item' : 'Select an item without a file to attach a PDF or EPUB'}">${icon('paperclip', 15)}<span>Add attachment</span></button>
       <button type="button" class="zl-tb" id="zl-sync" title="Sync the library">${icon('sync', 15)}<span>Sync</span></button>
       <button type="button" class="zl-tb" id="zl-folio-tools" aria-haspopup="menu" title="Every other Folio library tool">${icon('sparkles', 15)}<span>Folio tools ▾</span></button>
       <span class="zl-spacer"></span>
@@ -128,8 +128,8 @@ function tagSelectorHtml(o: ZoteroFrameOpts): SafeHtml {
     </section>`;
 }
 
-function childIcon(kind: string): string {
-  return kind === 'attachment' ? '📄' : kind === 'note' ? '🗒' : '🖍';
+function childIcon(kind: string): SafeHtml {
+  return icon(kind === 'attachment' ? 'paperclip' : kind === 'note' ? 'notes' : 'highlighter', 14);
 }
 
 function itemsHtml(o: ZoteroFrameOpts, notes: Map<string, LinkedNote[]>, rows: ZoteroFrameOpts['rows']): SafeHtml {
@@ -138,11 +138,11 @@ function itemsHtml(o: ZoteroFrameOpts, notes: Map<string, LinkedNote[]>, rows: Z
   const expanded = new Set(prefs.expanded);
   const selIdx = rows.findIndex((r) => r.doc.id === o.sel?.id);
   const win = tableWindow(rows.length, selIdx, f.tableWindow?.total === rows.length ? f.tableWindow.start : null);
-  const cols: { id: QiqqaSortField; label: string; short?: string }[] = [
+  const cols: { id: QiqqaSortField; label: string; short?: SafeHtml }[] = [
     { id: 'title', label: 'Title' },
     { id: 'author', label: 'Creator' },
     { id: 'date', label: 'Date' },
-    { id: 'attachment', label: 'Attachment', short: '📎' },
+    { id: 'attachment', label: 'Attachment', short: icon('paperclip', 14) },
   ];
   const th = (c: (typeof cols)[number]) => {
     const active = f.sortField === c.id || (c.id === 'date' && f.sortField === 'year');
@@ -168,19 +168,21 @@ function itemsHtml(o: ZoteroFrameOpts, notes: Map<string, LinkedNote[]>, rows: Z
       </td>
       <td role="gridcell" class="zl-td"><span title="${d.authors_display}">${creatorSummary(d, ex)}</span></td>
       <td role="gridcell" class="zl-td">${dateSummary(d, ex)}</td>
-      <td role="gridcell" class="zl-td zl-td-att">${d.doc_kind === 'vanilla' ? '' : html`<span role="img" aria-label="${d.doc_kind.startsWith('epub') ? 'EPUB' : 'PDF'} attached">${d.doc_kind.startsWith('epub') ? '📖' : '📄'}</span>`}</td>
+      <td role="gridcell" class="zl-td zl-td-att">${d.doc_kind === 'vanilla' ? '' : html`<span role="img" aria-label="${d.doc_kind.startsWith('epub') ? 'EPUB' : 'PDF'} attached">${icon(d.doc_kind.startsWith('epub') ? 'epub' : 'pdf', 15)}</span>`}</td>
     </tr>`);
     if (open) {
       const { rows: kidsRows, moreAnnotations } = childRowsOf(d, ex, dn);
       for (const k of kidsRows) {
         body.push(html`<tr role="row" class="zl-child zl-l${k.level}" aria-level="${k.level}">
           <td role="gridcell" class="zl-td zl-td-title" colspan="4">
-            <span class="zl-indent" aria-hidden="true"></span>${k.level === 3 ? html`<span class="zl-indent" aria-hidden="true"></span>` : ''}
-            <button type="button" class="zl-child-btn" data-zl-child="${k.kind}" data-zl-doc="${d.id}" data-zl-id="${k.id}" data-zl-page="${String(k.page ?? '')}"
-              title="${k.kind === 'note' ? 'Open this note' : k.kind === 'attachment' ? 'Open the file in the reader' : `Open page ${k.page ?? ''} in the reader`}">
-              <span aria-hidden="true">${childIcon(k.kind)}</span>${k.color ? html`<span class="zl-ann-swatch" data-zl-color="${k.color}" aria-hidden="true"></span>` : ''}
-              <span class="zl-child-label">${k.label.slice(0, 160)}</span>${k.page ? html`<span class="zl-muted"> p. ${k.page}</span>` : ''}
-            </button>
+            <div class="zl-child-content">
+              <span class="zl-indent" aria-hidden="true"></span>${k.level === 3 ? html`<span class="zl-indent" aria-hidden="true"></span>` : ''}
+              <button type="button" class="zl-child-btn" data-zl-child="${k.kind}" data-zl-doc="${d.id}" data-zl-id="${k.id}" data-zl-page="${String(k.page ?? '')}"
+                title="${k.kind === 'note' ? 'Open this note' : k.kind === 'attachment' ? 'Open the file in the reader' : `Open page ${k.page ?? ''} in the reader`}">
+                <span aria-hidden="true">${childIcon(k.kind)}</span>${k.color ? html`<span class="zl-ann-swatch" data-zl-color="${k.color}" aria-hidden="true"></span>` : ''}
+                <span class="zl-child-label" title="${k.label}">${k.label.slice(0, 160)}</span>${k.page ? html`<span class="zl-muted"> p. ${k.page}</span>` : ''}
+              </button>
+            </div>
           </td></tr>`);
       }
       if (moreAnnotations) body.push(html`<tr role="row" class="zl-child zl-l3" aria-level="3"><td role="gridcell" class="zl-td" colspan="4"><span class="zl-muted zl-more">${moreAnnotations} more annotations: open the reader's sidebar to see them all.</span></td></tr>`);
@@ -231,6 +233,7 @@ export function renderZoteroLibraryFrame(container: HTMLElement, o: ZoteroFrameO
     </div>`);
   if (trash) o.mountTrash(container.querySelector<HTMLElement>('#zl-trash-host')!);
   const rowH = TABLE_ROW_HEIGHT[loadLibraryViewPrefs().density];
+  container.querySelector<HTMLElement>('.zl-table')?.style.setProperty('--q-lib-row-h', `${rowH}px`);
   container.querySelectorAll<HTMLElement>('[data-zl-spacer]').forEach((el) => el.style.setProperty('height', `${Number(el.dataset.zlSpacer) * rowH}px`));
   container.querySelectorAll<HTMLElement>('[data-zl-color]').forEach((el) => el.style.setProperty('background', el.dataset.zlColor!));
 
@@ -504,7 +507,7 @@ export function mountZoteroItemPane(container: HTMLElement, doc: DocRecord | nul
   setHtml(host, html`
     <div class="zl-pane">
       <nav class="zl-pane-nav" aria-label="Item pane sections">
-        ${ITEM_PANE_SECTIONS.map((s) => html`<button type="button" class="zl-nav-btn" data-zl-nav="${s.id}" aria-label="${s.label}" title="${s.label}"><span aria-hidden="true">${s.icon}</span></button>`)}
+        ${ITEM_PANE_SECTIONS.map((s) => html`<button type="button" class="zl-nav-btn" data-zl-nav="${s.id}" aria-label="${s.label}" title="${s.label}">${icon(s.icon, 16)}</button>`)}
       </nav>
       <div class="zl-pane-body" id="zl-pane-body">
         <h2 class="zl-pane-title">${doc.title}</h2>

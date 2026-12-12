@@ -1,4 +1,5 @@
 import { audit, boot, expect, expectAccessible, runPaletteAction, test } from './fixtures';
+import { checkColumnAlignment } from './library_table_checks';
 
 const BIB = `@article{weick2005,
   title = {Organizing and the Process of {Sensemaking}},
@@ -38,6 +39,7 @@ test('Zotero-familiar layout: three panes, item pane, tag selector and switching
   const row = grid.locator('tr.q-cat-item', { hasText: 'Sensemaking' });
   await row.click();
   await expect(row).toHaveAttribute('aria-selected', 'true');
+  await checkColumnAlignment(grid);
 
   // Right: item pane with collapsible sections.
   const pane = page.getByRole('complementary', { name: 'Item pane' });

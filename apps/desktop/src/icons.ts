@@ -81,6 +81,10 @@ export type IconName =
   | 'discourse'
   | 'lint'
   | 'ruler'
+  | 'paperclip'
+  | 'warning'
+  | 'info'
+  | 'related'
   | 'shuffle';
 
 const PATHS: Record<IconName, string> = {
@@ -196,6 +200,10 @@ const PATHS: Record<IconName, string> = {
     '<path d="M21 15a2 2 0 0 1-2 2H8l-5 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><path d="M8 9h8M8 13h5"/>',
   lint: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M9 12l2 2 4-4"/>',
   ruler: '<rect x="2" y="8" width="20" height="8" rx="1.5"/><path d="M6 8v3M10 8v5M14 8v3M18 8v5"/>',
+  paperclip: '<path d="m20 11-8.5 8.5a5.5 5.5 0 0 1-7.8-7.8l8.8-8.8a3.8 3.8 0 0 1 5.4 5.4l-8.8 8.8a2 2 0 0 1-2.8-2.8L14 6.6"/>',
+  warning: '<path d="M10.5 4a1.7 1.7 0 0 1 3 0l8.2 14.5a1.7 1.7 0 0 1-1.5 2.5H3.8a1.7 1.7 0 0 1-1.5-2.5Z"/><path d="M12 9v4m0 4h.01"/>',
+  info: '<circle cx="12" cy="12" r="9.5"/><path d="M12 7h.01M10.5 11H12v6m-1.5 0h3"/>',
+  related: '<path d="m8.5 10.5-4 4a3.6 3.6 0 0 0 5.1 5.1l4-4m-3.2-7.2 4-4a3.6 3.6 0 0 1 5.1 5.1l-4 4M9 15l6-6"/>',
   shuffle:
     '<path d="M16 3h5v5M4 20L21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/>',
 };

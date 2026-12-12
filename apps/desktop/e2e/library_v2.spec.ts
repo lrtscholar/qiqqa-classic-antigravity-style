@@ -1,4 +1,5 @@
 import { audit, boot, expect, expectAccessible, runPaletteAction, test } from './fixtures';
+import { checkColumnAlignment } from './library_table_checks';
 import type { Page } from '@playwright/test';
 import { writeFileSync } from 'node:fs';
 
@@ -75,6 +76,7 @@ test('table view: columns, density, header sort and accessible markup', async ({
   await expect(table).toBeVisible();
   await expect(table.locator('th[data-lib-col="doi"]')).toBeVisible();
   await expect(table).toHaveClass(/q-density-compact/);
+  await checkColumnAlignment(table);
   await table.locator('[data-lib-sort="year"]').click();
   const yearTh = page.locator('th[data-lib-col="year"]');
   const first = await yearTh.getAttribute('aria-sort');
