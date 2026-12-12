@@ -48,7 +48,7 @@ export async function select(page: Page, ...texts: string[]) {
 type ApiReply = { status: number; body: { notes: { id: string; markdown: string }[] } };
 export async function installLocalNotesRequest(page: Page) {
   await page.addInitScript(() => {
-    const host = window as Window & { __TAURI_INTERNALS__?: unknown; requestTestNotes?: () => Promise<unknown> };
+    const host = window as { __TAURI_INTERNALS__?: unknown; requestTestNotes?: () => Promise<unknown> };
     let send: ((event: unknown) => void) | undefined;
     let reply: (result: unknown) => void;
     const wire = {
@@ -81,7 +81,7 @@ export async function installLocalNotesRequest(page: Page) {
 
 export async function linkedNotes(page: Page) {
   const result = await page.evaluate(() =>
-    (window as Window & { requestTestNotes: () => Promise<ApiReply> }).requestTestNotes());
+    (window as Window & { requestTestNotes?: () => Promise<ApiReply> }).requestTestNotes!());
   expect(result.status).toBe(200);
   return result.body.notes;
 }

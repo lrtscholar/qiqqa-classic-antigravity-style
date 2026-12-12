@@ -58,6 +58,7 @@ async function start(page: Page) {
 async function copySelection(page: Page, clip: string) {
   await select(page, clip);
   await page.locator('#cs-to-system').press('Enter');
+  await expect.poll(() => fakeClipboard(page)).toContain(clip);
   await expect(page.locator('#status-toast')).toContainText('Copied 1 clip');
   const copied = await fakeClipboard(page);
   expect(copied).toContain(clip);
@@ -246,9 +247,15 @@ test('Stack output refuses a manual write before permission on silent and thrown
   const prior = await copySelection(sender, foreign);
   await sender.evaluate(() => {
     const set = Storage.prototype.setItem;
+    const write = navigator.clipboard.writeText;
+    navigator.clipboard.writeText = async (text) => {
+      document.body.dataset.permissionRequested = 'yes';
+      await write(text);
+    };
     Storage.prototype.setItem = function (key, value) {
       if (key.startsWith('folio_clip_output/')) {
         const mode = document.body.dataset.refusal;
+        if (mode) document.body.dataset.attempted = mode;
         if (mode === 'silent') return;
         if (mode === 'quota' || (mode === 'confirm' && JSON.parse(value).status === 'confirmed')) {
           throw new DOMException('Full', 'QuotaExceededError');
@@ -261,7 +268,9 @@ test('Stack output refuses a manual write before permission on silent and thrown
   for (const mode of ['quota', 'silent', 'confirm']) {
     await sender.evaluate((mode) => { document.body.dataset.refusal = mode; }, mode);
     await sender.locator('#cs-to-system').click();
+    await expect(sender.locator('body')).toHaveAttribute('data-attempted', mode);
     await expect(sender.locator('#status-toast')).toContainText(mode === 'confirm' ? 'could not confirm' : 'clipboard is unchanged');
+    expect(await sender.locator('body').getAttribute('data-permission-requested')).toBe(mode === 'confirm' ? 'yes' : null);
     const copied = await fakeClipboard(sender);
     if (mode === 'confirm') expect(copied).toContain(local);
     else expect(copied).toBe(prior);
@@ -270,5 +279,67 @@ test('Stack output refuses a manual write before permission on silent and thrown
   await sender.evaluate(() => { delete document.body.dataset.refusal; });
   await copySelection(sender, foreign);
   await verifyPrivate(page);
+  expect(pageErrors).toEqual([]);
+});
+
+test('Stack output serializes a manual peer without Web Locks and keeps verified Writer attribution', async ({ page, pageErrors }) => {
+  await boot(page);
+  await runPaletteAction(page, 'Writer Pro');
+  const writer = page.locator('#aos-w-body-ta');
+  await writer.fill('Research draft. ');
+  const sender = await peerOf(page, pageErrors);
+  await prepareTransfer(sender, 'bulleted');
+  await start(sender);
+  const peer = await page.context().newPage();
+  peer.on('pageerror', (error) => pageErrors.push(error.message));
+  await peer.addInitScript(() => {
+    Object.defineProperty(navigator, 'locks', { value: undefined });
+    window.addEventListener('storage', (event) => event.stopImmediatePropagation(), true);
+  });
+  await boot(peer);
+  await select(peer, foreign);
+  await sender.evaluate(() => {
+    const write = navigator.clipboard.writeText;
+    navigator.clipboard.writeText = async (text) => {
+      document.body.dataset.permission = 'waiting';
+      await new Promise<void>((resolve) => window.addEventListener('release-copy', () => resolve(), { once: true }));
+      await write(text);
+    };
+  });
+  try {
+    await sender.locator('#cs-q-next').click();
+    await expect(sender.locator('body')).toHaveAttribute('data-permission', 'waiting');
+    await peer.evaluate(() => {
+      const open = indexedDB.open.bind(indexedDB);
+      indexedDB.open = (name, version) => {
+        if (name === 'folio-stack-output') document.body.dataset.waiting = 'yes';
+        return open(name, version);
+      };
+    });
+    await peer.locator('#cs-to-system').click();
+    await expect(peer.locator('body')).toHaveAttribute('data-waiting', 'yes');
+    expect(await fakeClipboard(peer)).toBe('');
+  } finally {
+    await sender.evaluate(() => window.dispatchEvent(new Event('release-copy')));
+  }
+  await expect(peer.locator('#status-toast')).toContainText('Copied 1 clip');
+  expect(await fakeClipboard(sender)).toContain(local);
+  const first = await fakeClipboard(peer);
+  expect(first).toContain(foreign);
+  await expect.poll(async () => (await stack(page)).queue?.receipt?.confirmed).toBe(false);
+  for (const count of [0, 1]) {
+    const text = count ? await copySelection(peer, local) : first;
+    await page.evaluate((text) => navigator.clipboard.writeText(text), text);
+    await writer.press('Control+End');
+    await pasteHead(page, '#aos-w-body-ta');
+    await writer.blur();
+    await expect.poll(() => page.evaluate(() => {
+      const saved = JSON.parse(localStorage.getItem('folio_office_stats_lab_v1')!).writer;
+      return [saved.passages?.length, saved.passages?.filter((p: { tag?: unknown }) => p.tag).length];
+    })).toEqual([count + 1, count]);
+    await expect(page.locator('.aos-root')).toContainText(count + ' cited');
+    expect((await stack(page)).queue?.index).toBe(1);
+  }
+  await expect(writer).toHaveValue(/Foreign Smith excerpt[\s\S]*Local Ye excerpt/);
   expect(pageErrors).toEqual([]);
 });
