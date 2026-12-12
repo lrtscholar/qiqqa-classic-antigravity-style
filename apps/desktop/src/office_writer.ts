@@ -682,11 +682,16 @@ export function renderWriterSubSuite(
       w.targetWords
     );
   }
-  bodyTa?.addEventListener('blur', () => rerenderAll());
+  bodyTa?.addEventListener('blur', (event) => {
+    // Keep the recovery button mounted until its click or keypress runs.
+    if (event.relatedTarget instanceof Element && event.relatedTarget.closest('[data-office-recovery]')) return;
+    rerenderAll();
+  });
 
-  stage.querySelector<HTMLInputElement>('#aos-w-title')?.addEventListener('change', (e) => { w.title = (e.target as HTMLInputElement).value; saveState(state); });
-  stage.querySelector<HTMLInputElement>('#aos-w-authors')?.addEventListener('change', (e) => { w.authors = (e.target as HTMLInputElement).value; saveState(state); });
-  stage.querySelector<HTMLInputElement>('#aos-w-affil')?.addEventListener('change', (e) => { w.affiliation = (e.target as HTMLInputElement).value; saveState(state); });
+  // Opening Clipboard can remount the editor before a focused field blurs.
+  stage.querySelector<HTMLInputElement>('#aos-w-title')?.addEventListener('input', (e) => { w.title = (e.target as HTMLInputElement).value; saveState(state); });
+  stage.querySelector<HTMLInputElement>('#aos-w-authors')?.addEventListener('input', (e) => { w.authors = (e.target as HTMLInputElement).value; saveState(state); });
+  stage.querySelector<HTMLInputElement>('#aos-w-affil')?.addEventListener('input', (e) => { w.affiliation = (e.target as HTMLInputElement).value; saveState(state); });
   // Scrolling lists show a whole number of rows, never a row cut in half.
   stage.querySelectorAll<HTMLElement>('[data-snap-rows]').forEach((list) => {
     const rows = Array.from(list.children) as HTMLElement[];
@@ -704,7 +709,7 @@ export function renderWriterSubSuite(
     // Grow the abstract box to whole lines of its text (up to 10), so no line is ever cut in half.
     fitTextareaToLines(absTa, 2, 10);
     absTa.addEventListener('input', () => fitTextareaToLines(absTa, 2, 10));
-    absTa.addEventListener('change', () => { w.abstractText = absTa.value; saveState(state); });
+    absTa.addEventListener('input', () => { w.abstractText = absTa.value; saveState(state); });
   }
   stage.querySelector<HTMLInputElement>('#aos-w-target')?.addEventListener('change', (e) => {
     w.targetWords = Math.max(250, Number((e.target as HTMLInputElement).value) || 8000);

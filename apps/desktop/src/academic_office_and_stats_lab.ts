@@ -27,6 +27,8 @@ import { escapeHtml } from './office_util';
 import { renderWriterSubSuite } from './office_writer';
 import type { AcademicOfficeStatsCtx, OfficeStatsSubSuite } from './office_types';
 import { OFFICE_STATS_FEATURE_CATALOG } from './suite_catalogs';
+import { mountOfficeRecovery } from './office_file';
+import { OFFICE_WRITERS } from './office_store_lock';
 
 // The tools live in office_*.ts; these re-exports keep the public API (and the unit tests) stable.
 export { OFFICE_STATS_FEATURE_CATALOG };
@@ -36,6 +38,8 @@ export { computeOlsRegression, spreadsheetTTest } from './office_math';
 export { checkGrim, computeCohensKappa, runPoolCore } from './office_meta';
 export { buildPrisma2020Svg, prismaTotals } from './office_prisma_svg';
 export { appendToWriterProManuscript } from './office_clip_target';
+export { buildReferenceDocx } from './office_docx';
+export { buildEvidenceXlsx } from './office_xlsx';
 export { createDefaultCalcCells, getWriterProSnapshot, markSampleSvg } from './office_state';
 export type { AcademicOfficeStatsCtx, OfficeStatsSubSuite } from './office_types';
 
@@ -51,7 +55,7 @@ export function renderAcademicOfficeAndStatsLabTab(
   ensureOfficeStatsStyles();
   const state = loadState(ctx.docs);
   setCurrentSampleContent(state.sampleContent);
-  if (initialSubSuite) {
+  if (initialSubSuite && state.activeSubSuite !== initialSubSuite) {
     state.activeSubSuite = initialSubSuite;
     saveState(state);
   }
@@ -132,6 +136,7 @@ export function renderAcademicOfficeAndStatsLabTab(
       </div>
     `;
 
+    mountOfficeRecovery(container.querySelector<HTMLElement>('.aos-root')!, OFFICE_WRITERS.lab, renderShell);
     container.querySelectorAll<HTMLButtonElement>('[data-suite]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const next = btn.dataset.suite as OfficeStatsSubSuite;

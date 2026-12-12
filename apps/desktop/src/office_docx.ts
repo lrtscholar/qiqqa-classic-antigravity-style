@@ -176,8 +176,19 @@ export interface DocxBuildResult {
   unplaced: number;
 }
 
+type DocumentFields = Pick<WriterState, 'title' | 'subtitle' | 'authors' | 'affiliation' | 'abstractText' | 'keywords'
+  | 'bodyMarkdown' | 'citationStyle' | 'marginComments' | 'trackedChanges'>;
+
+/** The Library export never needs to replace or read either open manuscript. */
+export function buildReferenceDocx(entries: string[], sample: boolean): Uint8Array {
+  return buildWriterDocx({
+    title: sample ? 'Sample library' : 'Research library', subtitle: '', authors: '', affiliation: '',
+    abstractText: '', keywords: '', bodyMarkdown: '', citationStyle: 'apa7', marginComments: [], trackedChanges: [],
+  }, [], '', { citations: new Map(), entries }).bytes;
+}
+
 /** Builds a Word .docx of the manuscript with its open comments and pending tracked changes. */
-export function buildWriterDocx(w: WriterState, docs: DocRecord[], sampleNote = '', csl?: DocxCslOutput): DocxBuildResult {
+export function buildWriterDocx(w: DocumentFields, docs: DocRecord[], sampleNote = '', csl?: DocxCslOutput): DocxBuildResult {
   const { entries, order } = writerReferenceOrder(w.bodyMarkdown, docs);
   const style = w.citationStyle;
   const seg = (line: string) => inlineSegments(line, style, docs, order, csl);

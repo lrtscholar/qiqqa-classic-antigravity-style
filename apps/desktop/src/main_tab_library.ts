@@ -1,12 +1,16 @@
 // Classic Qiqqa Library tab: wires the library screen to import, edit, tag, export and sync actions.
 
-import { getSelectedDoc, saveWordDocToStorage, saveWorkbookToStorage, setToast, state } from './app_state';
+import { getSelectedDoc, setToast, state } from './app_state';
 import { openBibliographyForDocs, openManuscriptScanNow } from './main_cite';
 import { shell } from './app_shell';
 import { handleImportBibRis, openIdentifierLookupNow } from './main_actions';
 import { applyMergeNow, deleteDocsNow, exportRenamedFilesNow, removeDocTags } from './main_library_actions';
 import { refreshReviewTabFromRust } from './main_study_views';
-import { createDefaultSpreadsheet, createDefaultWordDocument } from './office_panes';
+import { triggerBrowserDownload } from './bridge';
+import { withSuite } from './suite_loader';
+import { isSampleDoc } from './sample_library';
+import { loadCitePrefs, loadCslLibrary } from './csl_style_store';
+import { renderCitations } from './csl_render';
 import { openAutoTagBlackWhiteListModal } from './qiqqa_discovery_modules';
 import { openAnnotationReportOptionsModal } from './qiqqa_incite_sniffer_config';
 import { renderQiqqaLibraryScreen } from './qiqqa_library';
@@ -36,6 +40,36 @@ function retainSearchDocument(docId: string): void {
   if (state.docs.some((d) => d.id === docId)) return;
   const doc = fullTextResultFor(state.searchQuery, state.activeLibraryId)?.documents?.get(docId);
   if (doc) state.docs.push(doc);
+}
+
+/** An export must never replace the user's working Word document or workbook. */
+async function exportLibraryOffice(format: 'docx' | 'xlsx') {
+  if (state.nativeCatalogLoad === 'loading' || state.nativeCatalogLoad === 'error') {
+    return setToast('Finish loading the library before exporting all references.');
+  }
+  const personal = state.docs.filter((doc) => !isSampleDoc(doc.id));
+  const docs = personal.length ? personal : state.docs;
+  if (!docs.length) return setToast('There are no library records to export.');
+  const sample = !personal.length;
+  const items = format === 'docx' ? docs.map((doc) => ({ doc, extra: shell.getDocExtra(doc, null) })) : [];
+  const file = (sample ? 'sample-' : '') + (format === 'docx' ? 'references.docx' : 'evidence-matrix.xlsx');
+  try {
+    const data = await withSuite('office', async (office) => {
+      if (format === 'xlsx') return office.buildEvidenceXlsx(docs, sample);
+      const prefs = loadCitePrefs();
+      const { styles, locales } = await loadCslLibrary();
+      const result = await renderCitations({
+        items, styleKey: prefs.defaultStyle, locale: prefs.locale, bibliography: true,
+      }, styles, locales, prefs);
+      if (!result.entries.length || result.missingIds.length) throw new Error('Check the citation style and missing references.');
+      return office.buildReferenceDocx(result.entries.map((entry) => entry.text), sample);
+    });
+    const kind = format === 'docx' ? 'wordprocessingml.document' : 'spreadsheetml.sheet';
+    triggerBrowserDownload(file, data, `application/vnd.openxmlformats-officedocument.${kind}`);
+    setToast(`Prepared ${file} for download.`);
+  } catch (error) {
+    setToast(`Could not export ${file}. ${error instanceof Error ? error.message : 'Check your library and retry.'}`);
+  }
 }
 
 export function renderQiqqaLibraryTab(container: HTMLElement) {
@@ -138,16 +172,8 @@ export function renderQiqqaLibraryTab(container: HTMLElement) {
     },
     onExportBibtex: () => void shell.handleExportBibOrRis('bib'),
     onExportRis: () => void shell.handleExportBibOrRis('ris'),
-    onExportWordDocx: () => {
-      state.wordDoc = createDefaultWordDocument(state.docs);
-      saveWordDocToStorage(state.wordDoc);
-      shell.openToolMdiTab('word');
-    },
-    onExportCitationMatrixExcel: () => {
-      state.workbook = createDefaultSpreadsheet(state.docs);
-      saveWorkbookToStorage(state.workbook);
-      shell.openToolMdiTab('sheet');
-    },
+    onExportWordDocx: () => void exportLibraryOffice('docx'),
+    onExportCitationMatrixExcel: () => void exportLibraryOffice('xlsx'),
     onExportAnnotationsJson: () => void shell.handleGenerateAnnotationReport(),
     onExportBundleLibrary: () => shell.exportBundleLibraryNow(),
     onOpenManualTab: () => shell.openToolMdiTab('manual', 'The Qiqqa Manual', 'book'),

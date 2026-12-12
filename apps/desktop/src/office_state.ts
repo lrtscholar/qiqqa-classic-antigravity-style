@@ -2,9 +2,11 @@
 import type { DocRecord } from './bridge';
 import type { OfficeStatsPersistedState, SlideDeckPresetId, SlideItem } from './office_types';
 import { uid } from './office_util';
-import { preserveUnreadable, readLocal, saveLocalJson } from './local_store';
+import { asRecord } from './local_store';
+import { OfficeFile } from './office_file';
+import { OFFICE_WRITERS } from './office_store_lock';
 
-export const STORAGE_KEY = 'folio_office_stats_lab_v1';
+export const STORAGE_KEY = OFFICE_WRITERS.lab.key;
 // ============================================================================
 // Default Scholarly Seed Factories
 // ============================================================================
@@ -630,19 +632,29 @@ function migrateSummaryRows(cells: Record<string, string>): Record<string, strin
   return out;
 }
 
-export function loadState(docs: DocRecord[]): OfficeStatsPersistedState {
-  const fallback = createDefaultState(docs);
-  try {
-    const raw = readLocal(STORAGE_KEY);
-    if (!raw) return fallback;
-    const parsed = JSON.parse(raw) as Partial<OfficeStatsPersistedState>;
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('not a saved Office state');
+/** Keep all source whitespace. A second paragraph needs at least one blank line. */
+export function joinManuscript(body: string, addition: string): string {
+  if (!body || !addition) return body + addition;
+  const boundary = body.slice(-2) + addition.slice(0, 2);
+  const lines = boundary.includes('\n\n') ? '' : body.endsWith('\n') || addition.startsWith('\n') ? '\n' : '\n\n';
+  return body + lines + addition;
+}
+
+export const officeLabFile = new OfficeFile<OfficeStatsPersistedState>({
+  store: OFFICE_WRITERS.lab,
+  label: 'Writer Pro',
+  decode: (data, first) => {
+    const parsed = asRecord(data) as Partial<OfficeStatsPersistedState> | null;
+    if (!parsed || (parsed.version !== undefined && parsed.version !== 1)) return null;
+    if (!asRecord(parsed.writer) || typeof parsed.writer?.bodyMarkdown !== 'string') return null;
+    const fallback = first();
     // Older saves have no flag: treat them as samples if any tool still holds sample text.
     const legacySample =
       parsed.writer?.title === fallback.writer.title ||
       parsed.slides?.poster?.title === fallback.slides.poster.title ||
       sameAsSample(parsed.prismaStats?.prisma, fallback.prismaStats.prisma);
     return {
+      ...parsed,
       version: 1,
       sampleContent: typeof parsed.sampleContent === 'boolean' ? parsed.sampleContent : legacySample,
       activeSubSuite: parsed.activeSubSuite ?? fallback.activeSubSuite,
@@ -661,15 +673,49 @@ export function loadState(docs: DocRecord[]): OfficeStatsPersistedState {
         protocolFields: { ...fallback.prismaStats.protocolFields, ...(parsed.prismaStats?.protocolFields ?? {}) },
       },
     };
-  } catch {
-    preserveUnreadable(STORAGE_KEY, 'Writer, Calc, Slides and PRISMA data');
-    return fallback;
-  }
+  },
+  encodeChange: (raw, next) => {
+    // Clipboard changes just two fields. No implicit template migrations or
+    // regenerated Calc cells, slides and review data during an append.
+    const original = JSON.parse(raw);
+    original.writer.bodyMarkdown = next.writer.bodyMarkdown;
+    original.activeSubSuite = next.activeSubSuite;
+    return JSON.stringify(original);
+  },
+  merge: (base, draft, saved) => {
+    const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+    for (const field of ['activeSubSuite', 'sampleContent', 'calc', 'slides', 'prismaStats'] as const) {
+      if (same(base[field], draft[field])) continue;
+      if (!same(base[field], saved[field]) && !same(draft[field], saved[field])) return null;
+      saved = { ...saved, [field]: draft[field] };
+    }
+    for (const field of Object.keys(draft.writer) as (keyof typeof draft.writer)[]) {
+      if (same(base.writer[field], draft.writer[field])) continue;
+      if (!same(base.writer[field], saved.writer[field])) {
+        if (same(draft.writer[field], saved.writer[field])) continue;
+        if (field !== 'bodyMarkdown') return null;
+        const before = base.writer.bodyMarkdown;
+        if (!before || !saved.writer.bodyMarkdown.startsWith(before)) return null;
+        const appended = saved.writer.bodyMarkdown.slice(before.length);
+        // An edit to the end of the same sentence is a conflict. A peer's
+        // independent appended paragraphs stay at the end on every keystroke.
+        if (!appended || joinManuscript(before, appended) !== saved.writer.bodyMarkdown) return null;
+        saved.writer.bodyMarkdown = joinManuscript(draft.writer.bodyMarkdown, appended);
+      } else {
+        saved.writer = { ...saved.writer, [field]: draft.writer[field] };
+      }
+    }
+    return saved;
+  },
+});
+
+export function loadState(docs: DocRecord[]): OfficeStatsPersistedState {
+  return officeLabFile.open(() => createDefaultState(docs));
 }
 
 export function saveState(state: OfficeStatsPersistedState): void {
   setCurrentSampleContent(state.sampleContent);
-  saveLocalJson(STORAGE_KEY, state, 'the Writer, Calc, Slides and PRISMA data');
+  void officeLabFile.save(state);
 }
 
 export function isSampleContent(): boolean {

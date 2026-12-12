@@ -6,7 +6,7 @@ import { automaticClipMode } from './clip_stack_settings';
 import { clipLocator, clipTableText } from './clip_stack_capture';
 import { flashProvenanceRect } from './research_bus';
 import { parseProvenanceUrl } from './research_bus_core';
-import { saveWordDocToStorage, setToast, state } from './app_state';
+import { changeWordDoc, setToast, state } from './app_state';
 import type { DocRecord, WordBlockDto } from './bridge';
 import {
   clipsToRows,
@@ -474,20 +474,22 @@ const TARGETS: ClipTarget[] = [
     id: 'writer',
     label: '✍ Writer Pro',
     title: 'Append to the end of the Academic Writer Pro manuscript',
-    run: (clips, formatted) =>
-      import('./academic_office_and_stats_lab').then((o) => {
-        const res = o.appendToWriterProManuscript(state.docs, formatted);
-        setToast(`Appended ${plural(clips.length)} (${res.words} words) to "${res.title}" in Writer Pro.`);
-        shell.openOfficeStatsLabNow('writer', 'top-right');
-      }),
+    run: async (clips, formatted) => {
+      const res = await withSuite('office', (o) => o.appendToWriterProManuscript(state.docs, formatted))
+        .catch(() => null); // A failed lazy load uses the same retry path as a refused save.
+      if (!res) return setToast('Writer Pro not saved. Your clips remain in the stack. Check storage and unsaved edits, then retry.');
+      shell.openOfficeStatsLabNow('writer', 'top-right');
+      setToast(`Appended ${plural(clips.length)} (${res.words} words) to "${res.title}" in Writer Pro.`);
+    },
   },
   {
     id: 'word',
     label: '📄 Word (.docx)',
     title: 'Append to the Word (.docx) document as quotes, bullets or a table',
-    run: (clips, formatted, format) => {
-      state.wordDoc.blocks.push(...markdownToWordBlocks(formatted, format));
-      saveWordDocToStorage(state.wordDoc);
+    run: async (clips, formatted, format) => {
+      const blocks = markdownToWordBlocks(formatted, format);
+      const saved = await changeWordDoc((doc) => doc.blocks.push(...blocks));
+      if (saved === null) return setToast('Word document not saved. Your clips remain in the stack. Check storage and unsaved edits, then retry.');
       shell.openToolMdiTab('word', undefined, 'word', 'top-right');
       setToast(`Appended ${plural(clips.length)} to the Word (.docx) document.`);
     },
@@ -502,7 +504,7 @@ const TARGETS: ClipTarget[] = [
     id: 'calc',
     label: '▦ Sheet rows',
     title: 'Open as a new sheet: Paper, Citekey, Page, Excerpt, Note, Type, Tags',
-    run: (clips) => shell.sendMatrixToIronCalcTab(`Clips ${new Date().toISOString().slice(0, 10)}`, clipsToRows(clips)),
+    run: (clips) => shell.sendMatrixToIronCalcTab(`Clips ${new Date().toISOString().slice(0, 10)}`, clipsToRows(clips), true),
   },
   {
     id: 'anki',

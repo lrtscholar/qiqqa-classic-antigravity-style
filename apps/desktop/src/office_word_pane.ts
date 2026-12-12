@@ -10,6 +10,8 @@ import {
   type WordDocumentModelDto,
 } from './bridge';
 import { escapeHtml } from './html_util';
+import { mountOfficeRecovery } from './office_file';
+import { OFFICE_WRITERS } from './office_store_lock';
 
 export interface WordPaneContext {
   libraryId: string;
@@ -159,6 +161,7 @@ export function mountWordEditorPane(host: HTMLElement, ctx: WordPaneContext) {
       </div>
     `;
 
+    mountOfficeRecovery(host.querySelector<HTMLElement>('.office-pane-shell')!, OFFICE_WRITERS.word, render);
     const titleEl = host.querySelector<HTMLInputElement>('[data-wact="doc-title"]');
     titleEl?.addEventListener('input', () => {
       ctx.docModel.title = titleEl.value;

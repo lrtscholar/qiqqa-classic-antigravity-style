@@ -38,7 +38,7 @@ import {
   renderQiqqaReaderTab,
   renderQiqqaStartTab,
 } from './main_qiqqa_tabs';
-import { manualViewState, saveWordDocToStorage, saveWorkbookToStorage, setToast, state } from './app_state';
+import { loadSavedWordDoc, loadSavedWorkbook, manualViewState, saveWordDocToStorage, saveWorkbookToStorage, setToast, state } from './app_state';
 import { renderInkView } from './main_ink_view';
 import { renderBrainstormTabView } from './main_notes_views';
 import { buildNamedLayoutMenuEntries, buildPaletteActions } from './main_palette';
@@ -85,6 +85,8 @@ import { setPendingEvidence } from './reader_evidence';
 import { doiUrl } from './doi_url';
 
 function renderSplitStudioView(container: HTMLElement) {
+  let wordDoc = state.wordDoc = loadSavedWordDoc();
+  let workbook = state.workbook = loadSavedWorkbook();
   mountSplitWorkspace(container, {
     libraryId: state.activeLibraryId,
     theme: state.theme === 'dark' ? 'dark' : 'light',
@@ -92,17 +94,17 @@ function renderSplitStudioView(container: HTMLElement) {
     docs: state.docs,
     notes: state.notesList,
     notebooks: state.notebooks,
-    wordDoc: state.wordDoc,
-    workbook: state.workbook,
+    wordDoc,
+    workbook,
     citationNet: state.liveCitationNet,
     wsState: state.splitWorkspace,
     onWordChange: (next) => {
-      state.wordDoc = next;
-      saveWordDocToStorage(state.wordDoc);
+      void saveWordDocToStorage(next, wordDoc);
+      wordDoc = state.wordDoc = next;
     },
     onWorkbookChange: (next) => {
-      state.workbook = next;
-      saveWorkbookToStorage(state.workbook);
+      void saveWorkbookToStorage(next, workbook);
+      workbook = state.workbook = next;
     },
     onCitationNetChange: (next) => {
       state.liveCitationNet = next;
@@ -121,26 +123,28 @@ function renderSplitStudioView(container: HTMLElement) {
 }
 
 export function renderWordTabView(container: HTMLElement) {
+  let wordDoc = state.wordDoc = loadSavedWordDoc();
   mountWordEditorPane(container, {
     libraryId: state.activeLibraryId,
     docs: state.docs,
-    docModel: state.wordDoc,
+    docModel: wordDoc,
     onChange: (next) => {
-      state.wordDoc = next;
-      saveWordDocToStorage(state.wordDoc);
+      void saveWordDocToStorage(next, wordDoc);
+      wordDoc = state.wordDoc = next;
     },
     onToast: (msg) => setToast(msg),
   });
 }
 
 function renderSheetTabView(container: HTMLElement) {
+  let workbook = state.workbook = loadSavedWorkbook();
   mountSpreadsheetPane(container, {
     libraryId: state.activeLibraryId,
-    workbook: state.workbook,
+    workbook,
     getLibraryDocs: () => state.docs,
     onChange: (next) => {
-      state.workbook = next;
-      saveWorkbookToStorage(state.workbook);
+      void saveWorkbookToStorage(next, workbook);
+      workbook = state.workbook = next;
     },
     onToast: (msg) => setToast(msg),
   });

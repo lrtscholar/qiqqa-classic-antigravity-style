@@ -8,7 +8,7 @@ import {
   openToolMdiTab,
   openUniversalCommandPaletteNow,
 } from './main_shell_actions';
-import { getSelectedDoc, saveWordDocToStorage, state } from './app_state';
+import { changeWordDoc, getSelectedDoc, state } from './app_state';
 import { shell } from './app_shell';
 import { openPopupInCiteModal } from './qiqqa_incite_sniffer_config';
 import { getActiveKeymap } from './ui_customization';
@@ -24,7 +24,8 @@ import {
 } from './main_suite_openers';
 import { quickCopyNow } from './main_cite';
 
-export function rewriteCitekeyInMemory(from: string, to: string): number {
+export async function rewriteCitekeyInMemory(from: string, to: string): Promise<number | null> {
+  const libraryId = state.activeLibraryId;
   const re = new RegExp(`@${from.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![A-Za-z0-9_:-])`, 'g');
   let count = 0;
   const swap = (t: string) =>
@@ -32,13 +33,16 @@ export function rewriteCitekeyInMemory(from: string, to: string): number {
       count += 1;
       return `@${to}`;
     });
+  const saved = await changeWordDoc((doc) => {
+    if (state.activeLibraryId !== libraryId) return null;
+    for (const b of doc.blocks) {
+      if (b.kind === 'table') b.rows = b.rows.map((r) => r.map(swap));
+      else b.text = swap(b.text);
+    }
+    return count;
+  });
+  if (saved === null || state.activeLibraryId !== libraryId) return null;
   state.manuscriptBody = swap(state.manuscriptBody);
-  const before = count;
-  for (const b of state.wordDoc.blocks) {
-    if (b.kind === 'table') b.rows = b.rows.map((r) => r.map(swap));
-    else b.text = swap(b.text);
-  }
-  if (count > before) saveWordDocToStorage(state.wordDoc);
   return count;
 }
 
