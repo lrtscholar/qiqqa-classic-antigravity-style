@@ -83,6 +83,62 @@ test('Unified vault backup round-trips suite data through export and restore', a
   expect(pageErrors).toEqual([]);
 });
 
+test('suite backup confirmation starts on Cancel and ignores held Enter', async ({ page, pageErrors }) => {
+  await boot(page);
+  // Start the browser normally, then supply the desktop IPC response for this dialog.
+  await page.evaluate(() => {
+    Object.assign(window, {
+      __TAURI_INTERNALS__: {
+        invoke: async (command: string) => {
+          if (command !== 'list_suite_backups') throw new Error(`Unexpected command: ${command}`);
+          return [{
+            file_name: 'removed-1.json',
+            path: 'suite-backups/removed-1.json',
+            kind: 'removed',
+            saved_at_ms: 1,
+            keys: ['folio_word_doc_v8'],
+            error: null,
+          }];
+        },
+      },
+    });
+  });
+  await page.keyboard.press('Control+Alt+b');
+  const vault = page.getByRole('dialog', { name: /vault/i });
+  const opener = vault.getByRole('button', { name: 'Restore removed suites' });
+  const confirmation = vault.getByRole('alertdialog', { name: 'Confirm restore' });
+  const cancel = confirmation.getByRole('button', { name: 'Cancel' });
+
+  await opener.focus();
+  await page.keyboard.down('Enter');
+  await expect(cancel).toBeFocused();
+  await page.keyboard.down('Enter');
+  await page.keyboard.down('Enter');
+  await page.keyboard.up('Enter');
+  await expect(cancel).toBeFocused();
+
+  await page.keyboard.press('Tab');
+  await expect(confirmation.getByRole('button', { name: 'Restore now' })).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(cancel).toBeFocused();
+  await page.keyboard.down('Enter');
+  await expect(opener).toBeFocused();
+  await page.keyboard.down('Enter');
+  await page.keyboard.up('Enter');
+  await expect(confirmation).toHaveCount(0);
+  await expect(opener).toBeFocused();
+
+  // Escape closes the entire vault. A later visit requires a new explicit selection.
+  await opener.click();
+  await expect(cancel).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(vault).toHaveCount(0);
+  await page.keyboard.press('Control+Alt+b');
+  await expect(opener).toBeVisible();
+  await expect(confirmation).toHaveCount(0);
+  expect(pageErrors).toEqual([]);
+});
+
 test('Research Sync panel lists propagation rules', async ({ page, pageErrors }) => {
   await boot(page);
   await runPaletteAction(page, 'Research Sync');

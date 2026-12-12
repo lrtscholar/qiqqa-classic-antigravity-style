@@ -611,7 +611,7 @@ export function renderQiqqaStartPage(container: HTMLElement, ctx: StartPageCtx) 
         onClick: () => openCustomizeHomeHubModal(hub, ctx.onRerender),
       },
       { label: 'Online Scholarly Search', iconName: 'globe', onClick: ctx.onOpenWebBrowser },
-      { label: 'About Qiqqa (Folio Rust Edition v2.0.1)', iconName: 'help', onClick: ctx.onOpenAbout },
+      { label: 'About Qiqqa (Folio Rust Edition v2.1.0)', iconName: 'help', onClick: ctx.onOpenAbout },
     ]);
   });
 
