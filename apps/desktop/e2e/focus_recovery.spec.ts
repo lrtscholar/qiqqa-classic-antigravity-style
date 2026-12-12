@@ -716,11 +716,21 @@ test('R8 a late cleanup cannot erase a new break without Web Locks', async ({ pa
   await context.addInitScript(() => { Object.defineProperty(navigator, 'locks', { value: undefined }); });
   await boot(page);
   const other = await secondWindow(page, pageErrors);
-  // Simulate a background tab which wakes up while the first is clearing the
-  // expired deadline. It still sees the live storage, including a new timer.
-  await other.evaluate(() => window.addEventListener('storage', (event) => {
-    if (event.key?.startsWith('folio_focus_')) event.stopImmediatePropagation();
-  }, { capture: true }));
+  // Keep the suspended tab on its last observed run until we wake it.
+  // A deferred first Home paint can call refresh even with storage events
+  // suppressed and otherwise finish the session before the stalled writer.
+  await other.evaluate(() => {
+    const read = Storage.prototype.getItem;
+    const key = 'folio_focus_run_v1';
+    const previous = read.call(localStorage, key);
+    Storage.prototype.getItem = function (name) {
+      return this === localStorage && name === key ? previous : read.call(this, name);
+    };
+    window.addEventListener('wake-test-tab', () => { Storage.prototype.getItem = read; }, { once: true });
+    window.addEventListener('storage', (event) => {
+      if (event.key?.startsWith('folio_focus_')) event.stopImmediatePropagation();
+    }, { capture: true });
+  });
   const { stalled } = await stallTimerWrite(page, 'run');
   await page.evaluate(() => {
     localStorage.setItem('folio_focus_run_v1', JSON.stringify({
@@ -730,7 +740,10 @@ test('R8 a late cleanup cannot erase a new break without Web Locks', async ({ pa
     window.dispatchEvent(new Event('pageshow'));
   });
   await stalled;
-  await other.evaluate(() => window.dispatchEvent(new Event('pageshow')));
+  await other.evaluate(() => {
+    window.dispatchEvent(new Event('wake-test-tab'));
+    window.dispatchEvent(new Event('pageshow'));
+  });
   await expect(other.locator('[data-ff-phase=break]')).toHaveAttribute('aria-pressed', 'true');
   await other.locator('[data-ff-toggle]').click();
   await expect(other.locator('[data-ff-toggle]')).toHaveText('Pause');
