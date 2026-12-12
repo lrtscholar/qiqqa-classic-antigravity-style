@@ -154,8 +154,22 @@ export function renderDiscourseLedgerTab(
   for (const d of opts.docs) counts.set(d.id, (counts.get(d.id) ?? 0) + 1);
   const papers = opts.docs.filter((d) => counts.get(d.id) === 1);
   const intents = Object.keys(CITO_URI_BY_INTENT) as CitationIntentKind[];
+  const relationship = (intent: CitationIntentKind) => intent === 'UsesMethod' ? 'Uses method'
+    : intent === 'UsesData' ? 'Uses data' : intent;
 
-  const render = () => {
+  const render = (linkedClaimId?: string) => {
+    // Rebuilding a card must not discard another claim's unfinished quote.
+    const pending = new Map<string, string[]>();
+    const controls = (group: Element) => Array.from(group.querySelectorAll<HTMLInputElement | HTMLSelectElement>('select, input'));
+    const scrollTop = container.querySelector('.dl-claims')?.scrollTop ?? 0;
+    const previousTarget = container.querySelector<HTMLSelectElement>('#dl-harvest-target')?.value;
+    container.querySelectorAll('.dl-fields').forEach((group) => {
+      const values = controls(group);
+      const id = values[0]?.dataset.dlEvDoc;
+      if (id && id !== linkedClaimId && values.some((el, i) => i !== 1 && el.value)) {
+        pending.set(id, values.map((el) => el.value));
+      }
+    });
     const fields = (clm: DiscourseClaimItem) => html`
       <div class="dl-fields" role="group" aria-label="Link evidence">
         <label>Paper
@@ -165,7 +179,7 @@ export function renderDiscourseLedgerTab(
         </label>
         <label>Relationship
           <select data-dl-ev-intent="${clm.id}">
-            ${intents.map((intent) => html`<option value="${intent}">${intent}</option>`)}
+            ${intents.map((intent) => html`<option value="${intent}">${relationship(intent)}</option>`)}
           </select>
         </label>
         <label>Page or section
@@ -182,7 +196,7 @@ export function renderDiscourseLedgerTab(
         <div class="dl-evidence">
           <div>
             <div class="dl-group">
-              <strong class="dl-intent" data-intent="${ev.intent}">${ev.intent}</strong>
+              <strong class="dl-intent" data-intent="${ev.intent}">${relationship(ev.intent)}</strong>
               ${local ? html`<button class="q-hyperlink" data-dl-open="${ev.docId}">@${ev.citekey} (${ev.pageOrLoc})</button>`
                 : html`<span title="Open the original library or relink this evidence">@${ev.citekey} (${ev.pageOrLoc}) · Unlinked</span>`}
             </div>
@@ -221,6 +235,17 @@ export function renderDiscourseLedgerTab(
             const count = clm.evidence.length;
             const supporting = clm.evidence.filter((e) => e.intent === 'Supports').length;
             const critical = clm.evidence.filter((e) => e.intent === 'Contrasts' || e.intent === 'Critiques').length;
+            const extensions = clm.evidence.filter((e) => e.intent === 'Extends').length;
+            const methods = clm.evidence.filter((e) => e.intent === 'UsesMethod').length;
+            const data = clm.evidence.filter((e) => e.intent === 'UsesData').length;
+            const summary = [
+              count === 1 ? '1 passage' : `${count} passages`,
+              supporting && `${supporting} supporting`,
+              critical && `${critical} contrasting or critical`,
+              extensions && `${extensions} extending the claim`,
+              methods && `${methods} on methods`,
+              data && `${data} on data`,
+            ].filter(Boolean).join(' · ');
             return html`
               <article class="dl-sheet" aria-labelledby="dl-question-${i}">
                 <div class="dl-row">
@@ -230,7 +255,7 @@ export function renderDiscourseLedgerTab(
                 </div>
                 <p class="dl-claim">${clm.claimText}</p>
                 <div class="dl-count">
-                  ${count ? html`${count} ${count === 1 ? 'passage' : 'passages'} · ${supporting} supporting · ${critical} contrasting or critical` : 'No evidence linked yet'}
+                  ${count ? summary : 'No evidence linked yet'}
                 </div>
                 ${clm.evidence.map((ev) => evidence(clm, ev))}
                 ${papers.length ? fields(clm) : html`<p>Choose a library with papers to link new evidence.</p>`}
@@ -250,7 +275,18 @@ export function renderDiscourseLedgerTab(
       };
       select.addEventListener('pointerdown', populate);
       select.addEventListener('focus', populate);
+      const draft = pending.get(select.dataset.dlEvDoc!);
+      if (!draft) return;
+      if (draft[0]) populate();
+      controls(select.closest('.dl-fields')!).forEach((el, i) => { el.value = draft[i]; });
     });
+    const harvest = container.querySelector<HTMLSelectElement>('#dl-harvest-target');
+    if (harvest && claims.some((claim) => claim.id === previousTarget)) harvest.value = previousTarget!;
+    container.querySelector('.dl-claims')!.scrollTop = scrollTop;
+    if (linkedClaimId) {
+      Array.from(container.querySelectorAll<HTMLButtonElement>('[data-dl-add-ev]'))
+        .find((btn) => btn.dataset.dlAddEv === linkedClaimId)?.focus();
+    }
 
     container.querySelector('#dl-add-claim')?.addEventListener('click', () => {
       const rq = window.prompt('Research question') || '';
@@ -266,6 +302,10 @@ export function renderDiscourseLedgerTab(
       });
       saveDiscourseClaims(claims);
       render();
+      const target = container.querySelector<HTMLSelectElement>('#dl-harvest-target');
+      if (target) target.selectedIndex = 0;
+      container.querySelector('.dl-claims')!.scrollTop = 0;
+      container.querySelector<HTMLSelectElement>('[data-dl-ev-doc]')?.focus();
     });
 
     container.querySelector('#dl-harvest-hl')?.addEventListener('click', () => {
@@ -344,7 +384,7 @@ export function renderDiscourseLedgerTab(
           intent,
         });
         saveDiscourseClaims(claims);
-        render();
+        render(cid);
       })
     );
 
