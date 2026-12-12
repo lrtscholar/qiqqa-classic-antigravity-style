@@ -22,7 +22,8 @@ import {
 } from './clip_stack_core';
 import type { ClipStackCtx, ClipTarget } from './clip_stack_list';
 import { openClipPicker } from './clip_stack_picker';
-import { captureClip, commitClipStack, getClipStack } from './clip_stack_store';
+import { nativeSaveWarning } from './native_close';
+import { captureClip, commitClipStack, getClipStack, pendingClipWork, subscribeClipStack } from './clip_stack_store';
 import { copyQueueHead, renderClipStackPane } from './clip_stack_view';
 import { copyText, onTextCopied } from './copy_text';
 import { openStudioModal } from './ui_modal';
@@ -128,7 +129,7 @@ const ORIGIN_BY_KIND: Record<string, string> = {
 function docProvenance(docId: string | null | undefined): Partial<ClipInput> {
   const doc: DocRecord | undefined = docId ? state.docs.find((d) => d.id === docId) : undefined;
   if (!doc) return {};
-  return { sourceDocId: doc.id, citekey: doc.citekey, authors: doc.authors_display, year: doc.year, title: doc.title, venue: doc.venue };
+  return { sourceDocId: doc.id, sourceLibraryId: state.activeLibraryId, citekey: doc.citekey, authors: doc.authors_display, year: doc.year, title: doc.title, venue: doc.venue };
 }
 
 function looksLikeCitation(t: string): boolean {
@@ -195,8 +196,8 @@ function collectionText(): string {
   return formatClips(collectionClips(s), s.format, s.separator);
 }
 
-/** saved: on the stack and stored; unsaved: on the stack for this session only; full/empty: not added. */
-type RecordResult = 'saved' | 'unsaved' | 'full' | 'empty';
+// A queued copy has a per-tab recovery copy while the shared writer runs.
+type RecordResult = 'queued' | 'unsaved' | 'full' | 'empty';
 
 function record(input: ClipInput, via: 'copy' | 'explicit' | 'event', at = Date.now()): RecordResult {
   const res = captureClip(input, at);
@@ -205,7 +206,7 @@ function record(input: ClipInput, via: 'copy' | 'explicit' | 'event', at = Date.
     return 'full';
   }
   if (!res.clip) return 'empty';
-  if (!res.saved) {
+  if (!res.accepted) {
     // The storage problem toast would be overwritten by a success message, so say it here.
     setToast(
       res.duplicate
@@ -214,6 +215,9 @@ function record(input: ClipInput, via: 'copy' | 'explicit' | 'event', at = Date.
     );
     return 'unsaved';
   }
+  void res.saved.then((ok) => {
+    if (!ok) setToast('Clip could not be saved. Open Clipboard Stack to retry or copy the passage before closing.');
+  });
   const s = getClipStack();
   const total = s.collectionMode ? collectionClips(s).length : s.clips.length;
   const where = res.clip.citekey ? ` from @${res.clip.citekey}${res.clip.page != null ? ` p. ${res.clip.page}` : ''}` : '';
@@ -223,7 +227,7 @@ function record(input: ClipInput, via: 'copy' | 'explicit' | 'event', at = Date.
     setToast(`${res.duplicate ? 'Already in' : 'Added to'} Clipboard Stack${where} (${plural(total)}). Ctrl+Shift+V to paste.`);
   }
   if (res.evicted > 0) setToast(`Clipboard Stack is full: removed the ${plural(res.evicted, 'oldest unpinned clip')}.`);
-  return 'saved';
+  return 'queued';
 }
 
 function onCopyEvent(e: ClipboardEvent): void {
@@ -242,7 +246,7 @@ function onCopyEvent(e: ClipboardEvent): void {
   if (!text.trim()) return;
   const got = record({ ...contextAt(sel.node ?? target), text }, 'copy');
   // A refused copy keeps its normal clipboard text rather than being replaced by the collection.
-  if (got !== 'full' && getClipStack().collectionMode && e.clipboardData) {
+  if (got === 'queued' && getClipStack().collectionMode && e.clipboardData) {
     e.clipboardData.setData('text/plain', collectionText());
     e.preventDefault();
   }
@@ -255,7 +259,7 @@ function onProgrammaticCopy(text: string): void {
   const ctx = contextAt(document.activeElement);
   if (looksLikeCitation(text)) ctx.contentType = 'citation';
   const got = record({ ...ctx, text }, 'copy');
-  if (got !== 'full' && getClipStack().collectionMode) void writeInternal(collectionText());
+  if (got === 'queued' && getClipStack().collectionMode) void writeInternal(collectionText());
 }
 
 type ReaderClipDetail = { [K in keyof FolioClipDetail]?: unknown };
@@ -268,7 +272,8 @@ function onClipEvent(e: Event): void {
   if (!d || typeof d !== 'object') return;
   const type = clipTypeFromEvent(d.contentType);
   const docId = str(d.sourceDocId) ?? null;
-  const prov = docProvenance(docId);
+  const owner = str(d.sourceLibraryId);
+  const prov = owner && owner !== state.activeLibraryId ? { sourceLibraryId: owner } : docProvenance(docId);
   const page = typeof d.page === 'number' && Number.isFinite(d.page) ? d.page : null;
   let text = (type === 'equation' ? str(d.latex) : undefined) ?? str(d.text) ?? '';
   if (!text.trim() && Array.isArray(d.tableRows)) {
@@ -279,8 +284,8 @@ function onClipEvent(e: Event): void {
   }
   const pageEnd = typeof d.pageEnd === 'number' && Number.isFinite(d.pageEnd) && page != null && d.pageEnd > page ? d.pageEnd : null;
   if (!text.trim() && type === 'image') text = `Snapshot${str(d.citekey) ? ` from @${str(d.citekey)}` : ''}${page != null ? `, p. ${page}` : ''}`;
-  // Only tell a folio:clip sender the clip was taken once it is saved, so it can fall back otherwise.
-  const accepted = 'saved' === record(
+  // Leave the sender's fallback enabled if the tab cannot even stage the passage.
+  const accepted = 'queued' === record(
     {
       ...prov,
       text,
@@ -486,7 +491,10 @@ const TARGETS: ClipTarget[] = [
 function clipCtx(): ClipStackCtx {
   return {
     onToast: setToast,
-    onJump: (docId, page) => shell.openDocInReader(docId, page ?? undefined),
+    onJump: (docId, page, owner) => {
+      if (owner && owner !== state.activeLibraryId) return setToast('Open the source library to follow this clip.');
+      shell.openDocInReader(docId, page ?? undefined);
+    },
     copy: async (text, success) => {
       const ok = await writeInternal(text);
       if (ok && success) setToast(success);
@@ -498,7 +506,7 @@ function clipCtx(): ClipStackCtx {
       cursorListeners.add(cb);
       return () => cursorListeners.delete(cb);
     },
-    hasDoc: (docId) => state.docs.some((d) => d.id === docId),
+    hasDoc: (docId, owner) => (!owner || owner === state.activeLibraryId) && state.docs.some((d) => d.id === docId),
     targets: TARGETS,
   };
 }
@@ -521,6 +529,9 @@ let installed = false;
 export function installClipStackCapture(): void {
   if (installed) return;
   installed = true;
+  const protect = nativeSaveWarning('Wait for the clipboard save or review your unsaved clips in Clipboard Stack before closing.', pendingClipWork);
+  subscribeClipStack(protect);
+  protect();
   document.addEventListener('copy', onCopyEvent);
   document.addEventListener('paste', onPasteEvent);
   window.addEventListener(FOLIO_CLIP_EVENT, onClipEvent);

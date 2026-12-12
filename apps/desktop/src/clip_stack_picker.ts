@@ -5,7 +5,7 @@
 
 import { PASTE_FORMATS, filterClips, formatClips, type Clip, type PasteFormatId } from './clip_stack_core';
 import { renderClipList, type ClipStackCtx } from './clip_stack_list';
-import { commitClipStack, getClipStack, subscribeClipStack } from './clip_stack_store';
+import { commitClipStack, getClipStack, latestClipStack, subscribeClipStack } from './clip_stack_store';
 import { html, setHtml } from './html_util';
 
 const PICKER_ID = 'cs-picker';
@@ -23,6 +23,7 @@ export function openClipPicker(ctx: ClipStackCtx, opts: { onOpenPane: () => void
     closeClipPicker();
     return;
   }
+  latestClipStack();
   const previouslyFocused = document.activeElement as HTMLElement | null;
   const cursorAtOpen = ctx.cursorLabel();
   const wrap = document.createElement('div');

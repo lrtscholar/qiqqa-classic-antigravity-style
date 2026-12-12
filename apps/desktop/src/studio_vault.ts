@@ -1,3 +1,4 @@
+import { protectClipRestore } from './clip_stack_restore';
 import { localYmd } from './date_local';
 // v1.1.0 Unified Studio Vault glue: native hydration on boot, debounced autosave of every suite
 // into the desktop vault (SQLite + portable `studio-suites.json`), and the single-file
@@ -372,6 +373,12 @@ export async function restoreUnifiedBackup(
   library: unknown
 ): Promise<{ ok: true } | { ok: false; message: string }> {
   const before = collectSuiteEntries(localStorage);
+  return protectClipRestore(before, bundle.entries, () => applyUnifiedBackup(bundle, library, before));
+}
+
+async function applyUnifiedBackup(
+  bundle: StudioSuitesBundle, library: unknown, before: Record<string, string>,
+): Promise<{ ok: true } | { ok: false; message: string }> {
   const undo = (): string =>
     restoreSuiteEntries(localStorage, before)
       ? 'Your current suites are unchanged.'

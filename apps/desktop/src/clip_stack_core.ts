@@ -24,6 +24,7 @@ export interface FolioClipDetail {
   latex?: string;
   contentType?: ClipContentType | 'cite';
   sourceDocId?: string;
+  sourceLibraryId?: string;
   citekey?: string;
   authors?: string;
   year?: number;
@@ -55,6 +56,7 @@ export interface Clip {
   /** Short user note shown under the clip and in the evidence-table "Note" column. */
   note: string;
   sourceDocId: string | null;
+  sourceLibraryId?: string;
   citekey: string;
   authors: string;
   year: number | null;
@@ -167,6 +169,8 @@ export function parseClipStackState(v: unknown): ClipStackState | null {
       text: c.text,
       note: str(c.note),
       sourceDocId: typeof c.sourceDocId === 'string' ? c.sourceDocId : null,
+      ...(typeof c.sourceLibraryId === 'string' && c.sourceLibraryId
+        ? { sourceLibraryId: c.sourceLibraryId } : {}),
       citekey: str(c.citekey),
       authors: str(c.authors),
       year: numOrNull(c.year),
@@ -220,8 +224,8 @@ export function normalizeClipText(text: string, type: ClipContentType = 'text'):
     .join('\n\n');
 }
 
-function dedupeKey(text: string, docId: string | null): string {
-  return `${docId ?? ''}::${text.replace(/\s+/g, ' ').trim().toLowerCase()}`;
+function dedupeKey(source: ClipInput, text = source.text): string {
+  return JSON.stringify([source.sourceLibraryId, source.sourceDocId, text.replace(/\s+/g, ' ').trim().toLowerCase()]);
 }
 
 export interface AddClipResult {
@@ -241,8 +245,8 @@ export function addClip(state: ClipStackState, input: ClipInput, now: number, id
   if (!text) return { state, clip: null, duplicate: false, evicted: 0, full: false };
   const docId = input.sourceDocId ?? null;
   if (state.dedupe) {
-    const key = dedupeKey(text, docId);
-    const twin = state.clips.find((c) => dedupeKey(c.text, c.sourceDocId) === key);
+    const key = dedupeKey(input, text);
+    const twin = state.clips.find((c) => dedupeKey(c) === key);
     if (twin) {
       // The same copy can arrive twice (generic copy listener + the reader's own event); keep
       // whichever provenance is richer.
@@ -272,6 +276,7 @@ export function addClip(state: ClipStackState, input: ClipInput, now: number, id
     text,
     note: input.note ?? '',
     sourceDocId: docId,
+    ...(docId && input.sourceLibraryId ? { sourceLibraryId: input.sourceLibraryId } : {}),
     citekey: input.citekey ?? '',
     authors: input.authors ?? '',
     year: input.year ?? null,
@@ -405,6 +410,7 @@ function fillProvenance(into: Clip, from: Clip): Clip {
 
 function changedSince(cur: Clip, snap: Clip): boolean {
   return (
+    cur.text !== snap.text ||
     cur.pinned !== snap.pinned ||
     cur.note !== snap.note ||
     cur.tags.join('\u0000') !== snap.tags.join('\u0000') ||
@@ -429,7 +435,7 @@ export function revertClipChange(now: ClipStackState, change: ClipChange): Rever
   const createdById = new Map(change.created.map((c) => [c.id, c]));
   const editedById = new Map(change.edited.map((e) => [e.before.id, e]));
   const keysOf = (cs: Clip[], except?: string) =>
-    new Set(cs.filter((c) => c.id !== except).map((c) => dedupeKey(c.text, c.sourceDocId)));
+    new Set(cs.filter((c) => c.id !== except).map((c) => dedupeKey(c)));
   let keptEditText = 0;
   let folded = 0;
   // A merge result the user changed since (pinned, noted, tagged or captured again) is kept
@@ -451,7 +457,7 @@ export function revertClipChange(now: ClipStackState, change: ClipChange): Rever
     // Keep the current text when the edited passage was captured again since (Skip duplicates
     // merged that capture into this clip), or when the old text now lives in another clip.
     const recaptured = (c.recaptures ?? 0) > (e.after.recaptures ?? 0);
-    const oldTextElsewhere = now.dedupe && keysOf(all, c.id).has(dedupeKey(e.before.text, c.sourceDocId));
+    const oldTextElsewhere = now.dedupe && keysOf(all, c.id).has(dedupeKey(c, e.before.text));
     const keep = recaptured || Boolean(oldTextElsewhere);
     if (keep && e.before.text !== e.after.text) keptEditText++;
     return revertEdit(c, e.before, e.after, keep);
@@ -461,11 +467,12 @@ export function revertClipChange(now: ClipStackState, change: ClipChange): Rever
   const back: Clip[] = [];
   for (const c of change.removed) {
     if (present.has(c.id)) continue;
-    const key = dedupeKey(c.text, c.sourceDocId);
+    const key = dedupeKey(c);
     const twinIdx = now.dedupe
-      ? clips.findIndex((x) => !keptMergedIds.has(x.id) && dedupeKey(x.text, x.sourceDocId) === key)
+      ? clips.findIndex((x) => !keptMergedIds.has(x.id) && dedupeKey(x) === key)
       : -1;
-    if (twinIdx < 0) {
+    // Two distinct notes cannot be folded into one without losing work.
+    if (twinIdx < 0 || (c.note && clips[twinIdx].note && c.note !== clips[twinIdx].note)) {
       back.push(c);
       continue;
     }
@@ -586,7 +593,8 @@ export function mergeClips(state: ClipStackState, ids: string[], now: number, ne
   const parts = state.clips.filter((c) => set.has(c.id));
   if (parts.length < 2) return state;
   const first = parts[0];
-  const samePaper = parts.every((p) => p.sourceDocId === first.sourceDocId && p.citekey === first.citekey);
+  const samePaper = parts.every((p) => p.sourceDocId === first.sourceDocId && p.sourceLibraryId === first.sourceLibraryId &&
+    p.citekey === first.citekey);
   const spans = parts.map(pageSpan).filter((s): s is [number, number] => s !== null);
   const merged: Clip = {
     ...first,
@@ -594,6 +602,7 @@ export function mergeClips(state: ClipStackState, ids: string[], now: number, ne
     text: parts.map((p) => p.text).join(joiner),
     note: parts.map((p) => p.note).filter(Boolean).join(' · '),
     sourceDocId: samePaper ? first.sourceDocId : null,
+    sourceLibraryId: samePaper ? first.sourceLibraryId : undefined,
     citekey: samePaper ? first.citekey : '',
     authors: samePaper ? first.authors : '',
     year: samePaper ? first.year : null,
@@ -657,7 +666,7 @@ export interface PaperGroup {
 export function paperGroups(clips: Clip[]): PaperGroup[] {
   const out = new Map<string, PaperGroup>();
   for (const c of clips) {
-    const key = c.sourceDocId ?? (c.citekey ? `@${c.citekey}` : '');
+    const key = clipPaperKey(c);
     const g = out.get(key);
     if (g) g.count++;
     else out.set(key, { key, docId: c.sourceDocId, label: key ? paperLabel(c) : 'No source paper', count: 1 });
@@ -666,7 +675,7 @@ export function paperGroups(clips: Clip[]): PaperGroup[] {
 }
 
 export function clipPaperKey(c: Clip): string {
-  return c.sourceDocId ?? (c.citekey ? `@${c.citekey}` : '');
+  return c.sourceLibraryId && c.sourceDocId ? JSON.stringify([c.sourceLibraryId, c.sourceDocId]) : c.sourceDocId ?? (c.citekey ? `@${c.citekey}` : '');
 }
 
 export function allTags(clips: Clip[]): string[] {

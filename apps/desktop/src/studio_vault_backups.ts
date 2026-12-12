@@ -3,6 +3,7 @@
 
 import { desktopStep, isTauriRuntime } from './bridge';
 import { html, setHtml } from './html_util';
+import { protectClipRestore } from './clip_stack_restore';
 import {
   applyBundleToStore,
   collectSuiteEntries,
@@ -67,6 +68,13 @@ export async function restoreSuiteBackup(
   const keys = Object.keys(entries);
   if (keys.length === 0) return { ok: false, message: 'That backup holds no suites.' };
   const before = collectSuiteEntries(deps.store);
+  return protectClipRestore(before, { ...before, ...entries }, () => applySuiteBackup(deps, entries, before));
+}
+
+async function applySuiteBackup(
+  deps: RestoreSuiteBackupDeps, entries: Record<string, string>, before: Record<string, string>,
+): Promise<{ ok: true; count: number } | { ok: false; message: string }> {
+  const keys = Object.keys(entries);
   const applied = applyBundleToStore(deps.store, { entries }, 'merge');
   if (applied.error) {
     return {
