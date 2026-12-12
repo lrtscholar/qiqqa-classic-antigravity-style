@@ -68,7 +68,7 @@ export function* wordSpellings(body: string): Generator<WordSpelling> {
 
 /** A grouped citation is a presentation choice. Its unchanged tokens own
  * the source IDs even while punctuation or quoting disables the group. */
-export function wordMarkerTokens(ref: Pick<GeneratedReference, 'start' | 'text' | 'keys' | 'docIds' | 'source' | 'damaged'>): GeneratedReference[] {
+export function wordMarkerTokens(ref: Pick<GeneratedReference, 'start' | 'text' | 'keys' | 'docIds' | 'source' | 'damaged' | 'quoteApproved'>): GeneratedReference[] {
   const suffix = ref.keys.map((key) => '[@' + key + ']').join(' ');
   const offset = ref.text.endsWith(' ' + suffix) ? ref.text.length - suffix.length : 0;
   // A detached token from a bracketed group has already been parsed.
@@ -81,6 +81,7 @@ export function wordMarkerTokens(ref: Pick<GeneratedReference, 'start' | 'text' 
   if (matches.length !== ref.keys.length || !matches.every((m, i) => m.key === ref.keys[i])) return [];
   return matches.map((m, i) => ({
     start: ref.start + offset + m.start, text: m.text, markerOnly: true, keys: [ref.keys[i]],
+    ...(ref.quoteApproved && { quoteApproved: true }),
     docIds: [ref.docIds?.[i] ?? ''], ...(ref.source && ref.keys.length === 1 && { source: ref.source }),
   }));
 }

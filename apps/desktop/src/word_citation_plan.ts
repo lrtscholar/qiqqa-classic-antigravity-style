@@ -116,7 +116,7 @@ function candidates(block: WordBlockDto, placeholders: boolean, context = wordCo
     }
   }
   const generated: WordSite[] = [];
-  const pinned = new Map<string, { id: string; source?: TextRange['source'] }>();
+  const pinned = new Map<string, { id: string; source?: TextRange['source']; quoteApproved?: boolean }>();
   if (Array.isArray(block.formatted)) for (const ref of block.formatted) {
     if (!Number.isSafeInteger(ref?.start) || ref.start < 0 || typeof ref.text !== 'string' ||
         !ref.text || !body.startsWith(ref.text, ref.start) || !Array.isArray(ref.keys) || !ref.keys.length ||
@@ -138,7 +138,8 @@ function candidates(block: WordBlockDto, placeholders: boolean, context = wordCo
         const id = token.docIds![0];
         const name = token.start + token.text;
         const existing = pinned.get(name);
-        pinned.set(name, existing && existing.id !== id ? { id: '' } : { id, source: token.source });
+        pinned.set(name, existing && existing.id !== id ? { id: '' } :
+          { id, source: token.source, quoteApproved: token.quoteApproved });
       }
       continue;
     }
@@ -153,13 +154,15 @@ function candidates(block: WordBlockDto, placeholders: boolean, context = wordCo
     // citation after one of its document ids has been removed or reassigned.
     frozen.push(ref);
   }
-  for (const hit of hits) if (pinned.size) {
-    const owners = wordMarkerTokens(hit).map((token) => pinned.get(token.start + token.text));
-    hit.owners = owners.map((entry) => entry?.id);
-    if (owners.length === 1 && owners[0]?.source) hit.source = owners[0].source;
-  }
   for (const hit of hits) {
-    if (!hit.owners?.every(Boolean) && overlaps(context.uncertain, hit.start, hit.start + hit.text.length)) hit.possibleQuote = true;
+    const uncertain = overlaps(context.uncertain, hit.start, hit.start + hit.text.length);
+    if (!pinned.size && !uncertain) continue;
+    const owners = wordMarkerTokens(hit).map((token) => pinned.get(token.start + token.text));
+    if (pinned.size) hit.owners = owners.map((entry) => entry?.id);
+    if (owners.length === 1 && owners[0]?.source) hit.source = owners[0].source;
+    // A later keystroke can turn an apparent closing quote into an inch
+    // mark. An automatically saved source has never approved that reading.
+    if (uncertain && !owners.every((entry) => entry?.id && entry.quoteApproved)) hit.possibleQuote = true;
   }
   return [...generated, ...hits.filter((hit) =>
     (placeholders || hit.kind !== 'placeholder' || hit.owners?.[0] !== undefined) &&
@@ -265,13 +268,13 @@ export function wordCitationPlan(
       if (!placeholders && site.kind === 'placeholder') {
         const id = site.owners?.[0];
         const current = byKey.get(site.keys[0].toLowerCase())?.id;
-        if (id === undefined || (current ?? '') === id) continue;
+        if (!site.possibleQuote && (id === undefined || (current ?? '') === id)) continue;
       }
       const found: DocRecord[] = [];
       for (const [i, name] of site.keys.entries()) {
         const doc = byKey.get(name.toLowerCase());
         const owner = site.owners?.[i];
-        if (!doc || site.damaged || owner !== undefined && owner !== doc.id ||
+        if (!doc || site.damaged || site.possibleQuote || owner !== undefined && owner !== doc.id ||
             site.docIds && (site.docIds.length !== site.keys.length || site.docIds[i] !== doc.id)) {
           unresolved.push({ ...site, block: index, name });
           issues.add(name);
