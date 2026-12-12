@@ -568,7 +568,11 @@ const TARGETS: ClipTarget[] = [
     run: (clips) =>
       withSuite('knowledge', async (k) => {
         const res = await k.addClipClozeCards(
-          clips.map((c) => ({ text: c.text, citekey: c.citekey, page: c.page, contentType: c.contentType, docId: c.sourceDocId }))
+          clips.map((c) => ({
+            text: c.text, citekey: c.citekey, page: c.page, contentType: c.contentType,
+            docId: c.sourceLibraryId === state.activeLibraryId && state.docs.filter((d) => d.id === c.sourceDocId).length === 1
+              ? c.sourceDocId : null,
+          }))
         );
         if (res === null) return setToast('Flashcards not saved. Your clips remain in the stack. Check storage and retry.');
         setToast(res.count ? `Created ${plural(res.count, 'card')} in ${res.deck}.` : 'No cards created: the clips are empty.');

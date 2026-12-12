@@ -59,27 +59,111 @@ export function clipLocator(value: unknown, origin: Origin): string | undefined 
 
 export const MAX_IMAGE_CHARS = 400_000;
 
-/** A size cap alone would let an invalid snapshot suppress the sender's
- * fallback. Check the encoded bytes and container before accepting a copy. */
+/** Keep exactly the bytes that earlier Folio versions stored. In particular,
+ * browsers accept unpadded base64. An unrelated edit must never normalize a
+ * pinned image away. Only new captures go through the stricter checks below. */
+export function storedClipImage(value: unknown): string | null {
+  return typeof value === 'string' && value.length <= MAX_IMAGE_CHARS &&
+    /^data:image\/(png|jpeg|webp);base64,/.test(value) ? value : null;
+}
+
+const checksumTable = Uint32Array.from({ length: 256 }, (_, i) => {
+  let crc = i;
+  for (let b = 0; b < 8; b++) crc = (crc >>> 1) ^ ((crc & 1) ? 0xedb88320 : 0);
+  return crc;
+});
+
+function png(bytes: string): boolean {
+  if (!bytes.startsWith('\x89PNG\r\n\x1a\n\0\0\0\rIHDR')) return false;
+  const byte = (i: number) => bytes.charCodeAt(i);
+  const u32 = (i: number) => byte(i) * 0x1000000 + byte(i + 1) * 65536 + byte(i + 2) * 256 + byte(i + 3);
+  if (!u32(16) || !u32(20) || u32(16) > 0x7fffffff || u32(20) > 0x7fffffff) return false;
+  const depths: Record<number, number[]> = { 0: [1, 2, 4, 8, 16], 2: [8, 16], 3: [1, 2, 4, 8], 4: [8, 16], 6: [8, 16] };
+  if (!depths[byte(25)]?.includes(byte(24)) || byte(26) || byte(27) || byte(28) > 1) return false;
+  let palette = false, data = 0, zlib = '';
+  for (let i = 8; i + 12 <= bytes.length;) {
+    const len = u32(i), end = i + 8 + len;
+    if (end + 4 > bytes.length) return false;
+    let crc = 0xffffffff;
+    for (let p = i + 4; p < end; p++) crc = (crc >>> 8) ^ checksumTable[(crc ^ byte(p)) & 255];
+    if ((~crc >>> 0) !== u32(end)) return false;
+    const tag = bytes.slice(i + 4, i + 8);
+    if (tag === 'IHDR' && i !== 8) return false;
+    if (tag === 'PLTE') palette = len >= 3 && !(len % 3);
+    if (tag === 'IDAT') {
+      data += len;
+      if (zlib.length < 2) zlib += bytes.slice(i + 8, Math.min(end, i + 10));
+    }
+    if (tag === 'IEND') {
+      const cmf = zlib.charCodeAt(0), flags = zlib.charCodeAt(1);
+      return len === 0 && end + 4 === bytes.length && data > 7 && (byte(25) !== 3 || palette) &&
+        (cmf & 15) === 8 && cmf <= 120 && !(flags & 32) && (cmf * 256 + flags) % 31 === 0;
+    }
+    i = end + 4;
+  }
+  return false;
+}
+
+function jpeg(bytes: string): boolean {
+  if (!bytes.startsWith('\xff\xd8\xff') || !bytes.endsWith('\xff\xd9')) return false;
+  const byte = (i: number) => bytes.charCodeAt(i);
+  const u16 = (i: number) => byte(i) * 256 + byte(i + 1);
+  let frame = false, quantization = false;
+  for (let i = 2; i + 4 < bytes.length;) {
+    if (byte(i++) !== 255) return false;
+    while (byte(i) === 255) i++;
+    const marker = byte(i++), size = u16(i);
+    if (size < 2 || i + size >= bytes.length) return false;
+    if (marker === 0xdb) quantization = size >= 67;
+    if (marker >= 0xc0 && marker <= 0xc2) {
+      frame = !!u16(i + 3) && !!u16(i + 5) && byte(i + 7) > 0 && size === 8 + 3 * byte(i + 7);
+    }
+    if (marker === 0xda) {
+      return frame && quantization && byte(i + 2) > 0 && size === 6 + 2 * byte(i + 2) && i + size < bytes.length - 2;
+    }
+    i += size;
+  }
+  return false;
+}
+
+function webp(bytes: string): boolean {
+  const byte = (i: number) => bytes.charCodeAt(i);
+  const u32 = (i: number) => byte(i) + 256 * byte(i + 1) + 65536 * byte(i + 2) + 16777216 * byte(i + 3);
+  if (!bytes.startsWith('RIFF') || bytes.slice(8, 12) !== 'WEBP' || u32(4) + 8 !== bytes.length) return false;
+  let frame = false;
+  for (let i = 12; i < bytes.length;) {
+    const kind = bytes.slice(i, i + 4), size = u32(i + 4);
+    const start = i + 8;
+    if (!Number.isFinite(size) || start + size + size % 2 > bytes.length) return false;
+    if (kind === 'VP8 ') {
+      const dimension = (p: number) => (byte(p) + 256 * byte(p + 1)) & 0x3fff;
+      const firstPartition = (u32(start) & 0xffffff) >>> 5;
+      frame = size > 10 + firstPartition && firstPartition > 0 && !(byte(start) & 1) &&
+        bytes.slice(start + 3, start + 6) === '\x9d\x01\x2a' && !!dimension(start + 6) && !!dimension(start + 8);
+    }
+    if (kind === 'VP8L') frame = size > 5 && byte(start) === 0x2f && !(byte(start + 4) & 0xe0);
+    i = start + size + size % 2;
+  }
+  return frame;
+}
+
+/** The event must decide synchronously whether the sender needs its fallback.
+ * Check encoded bytes, headers, dimensions and frame contents before staging.
+ * The browser remains responsible for decoding the compressed pixels. */
 export function imageOrNull(value: unknown): string | null {
-  if (typeof value !== 'string' || value.length > MAX_IMAGE_CHARS) return null;
-  const match = /^data:image\/(png|jpeg|webp);base64,([A-Za-z0-9+/]+={0,2})$/.exec(value);
-  if (!match || match[2].length % 4) return null;
-  let bytes: string;
+  const url = storedClipImage(value);
+  if (!url) return null;
+  const [header, payload] = url.split(',', 2);
+  if (url.length !== header.length + payload.length + 1) return null;
+  const compact = payload.replace(/[\t\n\f\r ]/g, '');
+  if (compact.length % 4 === 1 || !/^[A-Za-z0-9+/]+={0,2}$/.test(compact)) return null;
   try {
-    bytes = atob(match[2]);
-    if (btoa(bytes) !== match[2]) return null;
+    const bytes = atob(compact);
+    if (bytes.length < 24 || btoa(bytes).replace(/=+$/, '') !== compact.replace(/=+$/, '')) return null;
+    const valid = header === 'data:image/png;base64' ? png(bytes) :
+      header === 'data:image/jpeg;base64' ? jpeg(bytes) : webp(bytes);
+    return valid ? url : null;
   } catch {
     return null;
   }
-  if (bytes.length < 24) return null;
-  if (match[1] === 'png') {
-    return bytes.startsWith('\x89PNG\r\n\x1a\n\0\0\0\rIHDR') &&
-      bytes.includes('IDAT', 33) && bytes.endsWith('\0\0\0\0IEND\xaeB\x60\x82') ? value : null;
-  }
-  if (match[1] === 'jpeg') {
-    return bytes.startsWith('\xff\xd8\xff') && bytes.includes('\xff\xda') && bytes.endsWith('\xff\xd9') ? value : null;
-  }
-  const size = bytes.charCodeAt(4) + 256 * bytes.charCodeAt(5) + 65536 * bytes.charCodeAt(6) + 16777216 * bytes.charCodeAt(7);
-  return bytes.startsWith('RIFF') && /^WEBPVP8[ XL]/.test(bytes.slice(8, 16)) && size + 8 === bytes.length ? value : null;
 }

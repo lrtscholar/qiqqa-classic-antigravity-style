@@ -4,7 +4,7 @@
 // content type). The stack keeps clips in collection order so a researcher can gather 5, 10 or 30
 // passages across papers and paste them all at once in one of the formats below.
 
-import { clipLocator, compatibleCapture, imageOrNull } from './clip_stack_capture';
+import { clipLocator, compatibleCapture, imageOrNull, storedClipImage } from './clip_stack_capture';
 export { imageOrNull, MAX_IMAGE_CHARS } from './clip_stack_capture';
 import { formatInTextAuthors, formatReferenceAuthors, parseAuthors, toSentenceCase } from './citation_format';
 import { protectExcept, type TextRange } from './writing_ranges';
@@ -184,7 +184,7 @@ export function parseClipStackState(v: unknown): ClipStackState | null {
       }),
       pageEnd: numOrNull(c.pageEnd),
       highlightColor: typeof c.highlightColor === 'string' ? c.highlightColor : null,
-      imageDataUrl: imageOrNull(c.imageDataUrl),
+      imageDataUrl: storedClipImage(c.imageDataUrl),
       contentType: TYPE_IDS.has(str(c.contentType)) ? (c.contentType as ClipContentType) : 'text',
       tags: Array.isArray(c.tags) ? c.tags.filter((t): t is string => typeof t === 'string') : [],
       pinned: c.pinned === true,

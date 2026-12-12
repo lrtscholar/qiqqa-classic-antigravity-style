@@ -127,3 +127,104 @@ test('a camera or equation that could not be saved never reports success', async
   expect((await saved(page)).clips).toEqual([]);
   expect(pageErrors).toEqual([]);
 });
+
+test('a pinned unpadded image survives reload and editing another clip without a byte change', async ({ page, pageErrors }) => {
+  await boot(page);
+  const original = await page.evaluate(async () => {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 12;
+    // Select an encoding with trailing padding on the current browser.
+    let png = '';
+    for (let width = 12; width < 48; width++) {
+      canvas.width = width;
+      png = canvas.toDataURL();
+      if (png.endsWith('=')) break;
+    }
+    if (!png.endsWith('=')) throw new Error('No padded test encoding');
+    const url = png.replace(/=+$/, '');
+    const decoded = new Image();
+    decoded.src = url;
+    await decoded.decode();
+    localStorage.setItem('folio_clip_stack_v1', JSON.stringify({
+      version: 1, clips: [{ id: 'pinned', contentType: 'image', text: 'Pinned image', imageDataUrl: url, pinned: true }],
+    }));
+    return url;
+  });
+  await page.reload();
+  await expect(page.locator('.qiqqa-statusbar')).toBeVisible();
+  expect(await page.evaluate(() => !window.dispatchEvent(new CustomEvent('folio:clip', {
+    detail: { text: 'Unrelated new passage' }, cancelable: true,
+  })))).toBe(true);
+  await expect.poll(() => pending(page)).toBe(0);
+  const state = await saved(page);
+  expect(state.clips).toHaveLength(2);
+  expect(state.clips[0]).toMatchObject({ id: 'pinned', pinned: true, imageDataUrl: original });
+  expect(pageErrors).toEqual([]);
+});
+
+test('actual PNG, JPEG and WebP crops work while corrupt headers and empty frame shells keep the fallback', async ({ page, pageErrors }) => {
+  await boot(page);
+  const outcome = await page.evaluate(async () => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 51;
+    canvas.height = 23;
+    const painter = canvas.getContext('2d')!;
+    painter.fillStyle = '#451f87';
+    painter.fillRect(5, 2, 34, 11);
+    const valid = ['png', 'jpeg', 'webp'].map((mime) => canvas.toDataURL('image/' + mime));
+    const bytes = atob(valid[0].split(',')[1]);
+    const bad = [
+      'data:image/png;base64,' + btoa(bytes.slice(0, 16) + '\0\0\0\0' + bytes.slice(20)),
+      'data:image/jpeg;base64,' + btoa('\xff\xd8\xff\xda' + '\0'.repeat(26) + '\xff\xd9'),
+      'data:image/webp;base64,' + btoa('RIFF\x18\0\0\0WEBPVP8 ' + '\0'.repeat(16)),
+    ];
+    const send = (imageDataUrl: string) => !window.dispatchEvent(new CustomEvent('folio:clip', {
+      cancelable: true, detail: { text: 'Crop', contentType: 'image', imageDataUrl },
+    }));
+    const results = [];
+    for (const url of [...bad, ...valid]) {
+      const img = new Image();
+      img.src = url;
+      const decoded = await img.decode().then(() => true, () => false);
+      results.push({ decoded, accepted: send(url) });
+    }
+    return results;
+  });
+  expect(outcome.map((v) => v.decoded)).toEqual([false, false, false, true, true, true]);
+  expect(outcome.map((v) => v.accepted)).toEqual(outcome.map((v) => v.decoded));
+  await expect.poll(() => pending(page)).toBe(0);
+  expect((await saved(page)).clips).toHaveLength(3);
+  expect(pageErrors).toEqual([]);
+});
+
+test('a matching document ID from another library cannot append to the wrong literature note', async ({ page, pageErrors }) => {
+  await boot(page);
+  const notes = () => page.evaluate(() => JSON.parse(localStorage.getItem('folio_knowledge_suites_v1') ?? '{}')
+    .obsidian?.notes as { id: string; body: string; citationLibraryId?: string;
+      capturedPapers?: { libraryId?: string; docId: string }[] }[] ?? []);
+  const send = async (text: string, sourceLibraryId: string) => {
+    const taken = await page.evaluate(({ text, sourceLibraryId }) => !window.dispatchEvent(new CustomEvent('folio:clip', {
+      cancelable: true, detail: { text, contentType: 'quote', sourceLibraryId, sourceDocId: 'doc-fsrs',
+        citekey: 'ye2022stochastic', page: 1 },
+    })), { text, sourceLibraryId });
+    expect(taken).toBe(true);
+    await expect.poll(() => pending(page)).toBe(0);
+    if (!await page.locator('.cs-pane').isVisible()) await page.keyboard.press('Control+Alt+v');
+    await expect(page.locator('.cs-pane')).toBeVisible();
+    const clear = page.locator('#cs-sel-none');
+    if (await clear.isEnabled()) await clear.click();
+    await page.locator('.cs-card').filter({ hasText: text }).locator('.cs-check').click();
+    await page.locator('[data-target="vault"]').click();
+    await expect.poll(async () => (await notes()).some((n) => n.body.includes(text))).toBe(true);
+  };
+  await send('First library passage', 'default');
+  const before = (await notes()).find((n) => n.body.includes('First library passage'))!;
+  await send('Second library passage', 'peer-B');
+  const after = await notes();
+  const foreign = after.find((n) => n.body.includes('Second library passage'))!;
+  expect(foreign.id).not.toBe(before.id);
+  expect(foreign.body).not.toContain('First library passage');
+  expect(foreign.capturedPapers).toMatchObject([{ libraryId: 'peer-B', docId: 'doc-fsrs' }]);
+  expect(after.find((n) => n.id === before.id)?.body).toBe(before.body);
+  expect(pageErrors).toEqual([]);
+});
