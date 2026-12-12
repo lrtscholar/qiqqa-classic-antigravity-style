@@ -3,9 +3,9 @@
 import type { DocRecord, NoteRecord } from './bridge';
 import type { VaultNote } from './knowledge_types';
 import { writingLines } from './writing_citations';
-import { literalMask } from './writing_ranges';
+import { literalMask, verifiedCaptures } from './writing_ranges';
 
-type Identity = Pick<VaultNote, 'citationLibraryId' | 'capturedPapers' | 'captured'> & {
+type Identity = Pick<VaultNote, 'citationLibraryId' | 'capturedPapers' | 'captured' | 'literatureSource'> & {
   id?: string; frontmatter?: { docId?: string; citekey?: string; tags?: string[] };
 };
 export interface NoteScope {
@@ -65,7 +65,10 @@ export function notePaperIndex(docs: DocRecord[], libraryId?: string) {
     }
     // The note's primary reference is stable even across a rename or when
     // the old key is now attached to a different document in this library.
-    if (fm?.docId && (target === undefined || key === keyOf(fm.citekey ?? '') || key === fm.docId.toLowerCase())) {
+    if (fm?.docId && (target === undefined || key === keyOf(fm.citekey ?? '') || key === fm.docId.toLowerCase() ||
+        // Legacy generated headers can remain intact while their proposed
+        // refresh awaits review. The recorded key still belongs to this ID.
+        (note?.citationLibraryId && note.literatureSource?.beforeKey?.endsWith('[[@') && key && key === keyOf(note.literatureSource.citekey)))) {
       return byId(fm.docId);
     }
     if (!key) return;
@@ -112,7 +115,13 @@ export function linkedNotePapers(
   }
   // A generated literature note already has an exact record. Titles and
   // copied abstracts are source material, not the author's cross-references.
-  const masked = literalMask(record.markdown_cache, record.captured);
+  const protectedText = [...verifiedCaptures(record.markdown_cache, record.captured)];
+  if (Array.isArray(record.bindings)) for (const b of record.bindings) {
+    if (!b?.text || !record.markdown_cache.startsWith(b.text, b.start)) continue;
+    if (b.docId && b.libraryId === libraryId && record.source_library_id === libraryId) add(index.byId(b.docId));
+    protectedText.push({ start: b.start, text: b.text });
+  }
+  const masked = literalMask(record.markdown_cache, protectedText.sort((a, b) => a.start - b.start));
   const body = record.source_kind === 'literature'
     ? record.generated_prefix && record.markdown_cache.startsWith(record.generated_prefix)
       ? masked.slice(record.generated_prefix.length) : ''

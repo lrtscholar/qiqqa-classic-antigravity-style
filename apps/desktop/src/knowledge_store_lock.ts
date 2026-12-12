@@ -34,11 +34,18 @@ export function homeKnowledgeRevision(
 }
 
 /** Use one transaction, never nested asynchronous locks, for cross-store board updates. */
-export async function withHomeKnowledgeWrite<T>(edit: () => T, failure: T): Promise<T> {
+export async function withHomeKnowledgeWrite<T>(edit: () => T, failure: T,
+  verify?: (commit: () => boolean) => Promise<boolean>,
+): Promise<T> {
   // Headless callers have no browser windows or IndexedDB.
-  if (typeof window === 'undefined' && typeof indexedDB === 'undefined') return edit();
+  if (typeof window === 'undefined' && typeof indexedDB === 'undefined') {
+    if (!verify) return edit();
+    let value = failure;
+    await verify(() => { value = edit(); return true; });
+    return value;
+  }
   return localRevisionWrite({
-    name: 'folio-home-knowledge-writes', subject: 'Home and the knowledge suite', currentRevision: homeKnowledgeRevision,
+    name: 'folio-home-knowledge-writes', subject: 'Home and the knowledge suite', currentRevision: homeKnowledgeRevision, verify,
   }, edit, failure);
 }
 

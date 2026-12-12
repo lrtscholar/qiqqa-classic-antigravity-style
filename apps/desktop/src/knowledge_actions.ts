@@ -102,7 +102,7 @@ function updateLiteratureNote(doc: DocRecord, highlights: LiteratureHighlight[] 
 
 > [!note] Bibliographic Provenance
 > - **Authors**: ${literatureText(doc.authors_display || 'Unknown')} (${doc.year ?? 'n.d.'})
-> - **Venue**: ${literatureText(doc.venue || 'Working Paper')} | **Citekey**: [[@`,
+> - **Venue**: ${literatureText(doc.venue || 'Working Paper')} | **Citekey**: [[@${opts.libraryId ? noteSourceUrl(doc.id, undefined, opts.libraryId) + '|@' : ''}`,
     citekey,
     afterKey: `]]${doc.doi ? ` | **DOI**: \`${doc.doi}\`` : ''}
 > - **Reading Stage**: ${doc.reading_stage} | **Rating**: ${'★'.repeat(Math.max(0, Math.min(5, doc.rating || 0)))}

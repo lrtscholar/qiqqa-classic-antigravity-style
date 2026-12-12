@@ -254,7 +254,7 @@ test('version recovery keeps abstract protection together with its text and pres
   const local = { ...w, abstractText: example, abstractCaptured: [{ start: 0, text: example, source }] };
   const snapshot = JSON.stringify({ libraryId: library, writer: local });
   const changed = changedParts('office', base, snapshot);
-  assert.deepEqual(new Set(changed), new Set(['abstractText', 'abstractCaptured']));
+  assert.deepEqual(new Set(changed), new Set(['abstractText', 'abstractCaptured', 'abstractBindings']));
   const remote = JSON.stringify({ libraryId: library, writer: { ...w, bodyMarkdown: 'Remote prose.' } });
   const proposal = writingProposal({ kind: 'office', libraryId: library, base, snapshot, changed }, remote);
   const merged = proposal?.file.writer as WriterState;

@@ -11,6 +11,9 @@ export interface LocalRevisionLock {
   currentRevision: () => string | undefined;
   /** Revalidate external references after a queued writer gets its turn. */
   preflight?: () => Promise<boolean>;
+  /** A handoff can require a catalog read transaction around the synchronous
+   * commit while the destination's revision lock is still held. */
+  verify?: (commit: () => boolean) => Promise<boolean>;
 }
 
 const STORE = 'writers';
@@ -38,7 +41,7 @@ function olderCopy(receipt: Receipt | undefined, revision: string | undefined): 
   return receipt.revision !== (receipt.hashed ? stableHash(revision ?? null) : revision ?? null);
 }
 
-function underIdbLock<T>({ name, subject, currentRevision }: LocalRevisionLock, edit: () => T): Promise<T | typeof behind> {
+function underIdbLock<T>({ name, subject, currentRevision, verify }: LocalRevisionLock, edit: () => T, failure: T): Promise<T | typeof behind> {
   return new Promise<T | typeof behind>((resolve, reject) => {
     const open = indexedDB.open(name, 1);
     let expired = false;
@@ -53,10 +56,11 @@ function underIdbLock<T>({ name, subject, currentRevision }: LocalRevisionLock, 
       try {
         if (expired) return;
         // A readwrite transaction has exclusive access to the store. No private
-        // material goes into this database. Perform the synchronous edit while
-        // its sole request is active and never replay a callback on error.
+        // material goes into this database. Keep it open through the
+        // synchronous edit and never replay a callback on error.
         const transaction = db.transaction(STORE, 'readwrite');
-        transaction.onabort = () => reject(transaction.error);
+        let active = true;
+        transaction.onabort = () => { active = false; reject(transaction.error); };
         const store = transaction.objectStore(STORE);
         const request = store.get('lock');
         request.onerror = () => reject(request.error);
@@ -70,10 +74,33 @@ function underIdbLock<T>({ name, subject, currentRevision }: LocalRevisionLock, 
               resolve(behind);
               return;
             }
-            const value = edit();
-            const revision = currentRevision();
-            if (revision !== before) store.put({ revision: revision ?? null, at: Date.now() } satisfies Receipt, 'lock');
-            transaction.oncomplete = () => resolve(value);
+            const finish = (value: T) => {
+              const revision = currentRevision();
+              if (revision !== before) store.put({ revision: revision ?? null, at: Date.now() } satisfies Receipt, 'lock');
+              transaction.oncomplete = () => { active = false; resolve(value); };
+            };
+            if (!verify) return finish(edit());
+            // IndexedDB transactions are active only in their own callbacks.
+            // Keep a key-only request queued until verification completes and
+            // stamp the receipt in that callback, even without Web Locks.
+            let value = failure, done = false, committed = false;
+            const hold = () => {
+              if (!active) return;
+              try {
+                if (done) return finish(value);
+                store.getKey('lock').onsuccess = hold;
+              } catch (error) {
+                active = false;
+                reject(error);
+              }
+            };
+            hold();
+            void Promise.resolve().then(() => verify(() => {
+              if (!active || done || committed || before !== currentRevision()) return false;
+              committed = true;
+              value = edit();
+              return true;
+            })).then(() => { done = true; }, (reason) => { done = true; reject(reason); });
           } catch (error) { reject(error); }
         };
       } catch (error) {
@@ -204,7 +231,7 @@ export async function localRevisionWrite<T>(lock: LocalRevisionLock, edit: () =>
     const acquire = async () => {
       for (let attempt = 0; attempt < 8; attempt++) {
         if (lock.preflight && !await lock.preflight()) return failure;
-        const value = await underIdbLock(lock, commit);
+        const value = await underIdbLock(lock, commit, failure);
         if (value !== behind) return value;
         await new Promise((resolve) => setTimeout(resolve, 4 * 2 ** attempt));
       }

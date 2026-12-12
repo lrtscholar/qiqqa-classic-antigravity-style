@@ -14,6 +14,7 @@ import type { PersonName } from './citation_format';
 import type { CitationStyleId, TrackedChangeItem, WriterState, WriterTemplateId } from './office_types';
 import { escapeHtml, escapeXml } from './office_util';
 import { html as safeHtml, rawHtml, type SafeHtml } from './html_util';
+import { checkedWriter } from './writing_bindings';
 import { changeRange } from './writing_changes';
 import { countWords as countWordsShared, proseWithMathLabels } from './submission_desk_core';
 import { doiUrl } from './doi_url';
@@ -633,6 +634,7 @@ export function renderSentenceSparklineSvg(counts: number[]): string {
 
 // --- Multi-Format Exporters (.fodt, .doc/.html, .tex, .typ, .md & R&R Letter) ---
 export function buildWriterFodtXml(w: WriterState, docs: DocRecord[]): string {
+  w = checkedWriter(w, docs).writer;
   const rendered = renderRichScholarlyMarkdown(w.bodyMarkdown, w.citationStyle, docs, w.trackedChanges, w.abstractText, w.captured, w.abstractCaptured);
   const paraBlocks = writingLines(w.bodyMarkdown, w.captured)
     .filter((line) => line.syntax.trim().length > 0)
@@ -692,6 +694,7 @@ export function buildWriterFodtXml(w: WriterState, docs: DocRecord[]): string {
 }
 
 export function buildWriterLatex(w: WriterState, docs: DocRecord[]): string {
+  w = checkedWriter(w, docs).writer;
   const tpl = WRITER_TEMPLATES.find((t) => t.id === w.templateId) ?? WRITER_TEMPLATES[0];
   const keys = [...new Set([...extractCitedKeysInOrder(w.abstractText, w.abstractCaptured), ...extractCitedKeysInOrder(w.bodyMarkdown, w.captured)])];
   const lookup = buildCitationKeyLookup(docs, true);
@@ -754,6 +757,7 @@ ${bibItems}
 }
 
 export function buildWriterTypst(w: WriterState, docs: DocRecord[]): string {
+  w = checkedWriter(w, docs).writer;
   const { entries } = writerReferenceOrder(w.bodyMarkdown, docs, w.abstractText, w.captured, w.abstractCaptured);
   const literal = (text: string) => text.replace(/[\\$#@*_<>[\]`~]/g, (c) => '\\' + c);
   const typBody = exportPassages(w.bodyMarkdown, w.captured, (text) => text

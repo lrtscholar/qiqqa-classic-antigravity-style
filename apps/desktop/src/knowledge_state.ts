@@ -101,7 +101,9 @@ function readSuiteState(): PersistedKnowledgeSuitesState | null {
 
 /** Reads inside the shared Home/Knowledge lock. The job must be synchronous. A failed
  * insert never replaces a live editor's cache with a partially mutated object. */
-export function withKnowledgeWrite<T>(job: () => T, failure: T): Promise<T> {
+export function withKnowledgeWrite<T>(job: () => T, failure: T,
+  verify?: (commit: () => boolean) => Promise<boolean>,
+): Promise<T> {
   return withHomeKnowledgeWrite(() => {
     const fresh = readSuiteState();
     if (!fresh) return failure;
@@ -117,7 +119,7 @@ export function withKnowledgeWrite<T>(job: () => T, failure: T): Promise<T> {
         cachedSuiteState = previous && snapshots.get(previous) === snapshots.get(fresh) ? previous : null;
       }
     }
-  }, failure);
+  }, failure, verify);
 }
 
 /** UI handlers mutate their own view. Capture that change before yielding, then
@@ -254,7 +256,7 @@ export function failedNoteEdits(): Readonly<NoteEdit>[] {
 }
 
 function editableValue(note: VaultNote, yaml: boolean): string {
-  return JSON.stringify(yaml ? [note.body, note.captured, note.title, note.frontmatter] : [note.body, note.captured]);
+  return JSON.stringify(yaml ? [note.body, note.captured, note.bindings, note.title, note.frontmatter] : [note.body, note.captured, note.bindings]);
 }
 
 /** A remount must inherit the in-flight text and its original comparison base.
@@ -318,6 +320,7 @@ async function commitNoteEdit(edit: NoteEdit, asCopy: boolean): Promise<boolean>
       if (!target || editableValue(target, yaml) !== base) return 'conflict';
       target.body = draft.body;
       target.captured = draft.captured;
+      target.bindings = draft.bindings;
       target.updatedAt = draft.updatedAt;
       if (yaml) {
         target.title = draft.title;

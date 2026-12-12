@@ -25,7 +25,7 @@ import {
   type SnapshotExtraInput,
 } from './research_bus_core';
 import { projectWrite } from './research_store_lock';
-import { renameProjectCitations, unambiguousChanges } from './research_renames';
+import { renameProjectCitations, unambiguousChanges, type KeyChange } from './research_renames';
 import { getLoadedSuite, withSuite } from './suite_loader';
 import { escapeHtml, openStudioModal } from './ui_modal';
 import { asRecord, loadLocalJson, saveLocalJson } from './local_store';
@@ -115,7 +115,7 @@ export interface ResearchBusCtx {
     highlights?: { id: string; page: number; text: string; semanticLabel: string; color: string; comment: string; rects?: { left: number; top: number; width: number; height: number }[] }[];
   };
   /** Rewrites citekeys inside the shell's in-memory documents (Quick Word, manuscript, notes). */
-  rewriteInMemoryCitekey: (from: string, to: string, libraryId: string) => number | Promise<number>;
+  rewriteInMemoryCitekey: (changes: KeyChange[], libraryId: string) => number | Promise<number>;
   onNewSrsCards: (cards: SrsCardItem[]) => void;
   /** Re-renders visible suite panes so Notion/Dataview/Galaxy/Writer reflect the change. */
   onRefreshVisibleSuites: () => void;
@@ -127,6 +127,7 @@ let ctxRef: ResearchBusCtx | null = null;
 let lastSnapshot: ResearchSnapshot | null = null;
 let baselineLibrary: string | undefined;
 let observeTimer: number | null = null;
+let propagation = Promise.resolve();
 const listeners = new Set<(events: ResearchEvent[]) => void>();
 
 export function onResearchEvents(cb: (events: ResearchEvent[]) => void): () => void {
@@ -180,12 +181,19 @@ export function observeResearchGraph() {
     const events = previous && libraryId && baselineLibrary === libraryId ? diffResearchSnapshots(previous, next) : [];
     lastSnapshot = next;
     baselineLibrary = libraryId;
-    if (previous && libraryId && events.length > 0) void propagate(events, previous, libraryId);
+    if (previous && libraryId && events.length > 0) {
+      // Serialize batches from rapid commits. Compare each with its own
+      // committed catalog even if another write finishes while waiting.
+      propagation = propagation.then(() => propagate(events, previous, next, libraryId)).catch(() => {
+        ctxRef?.onToast('Could not update every linked entry. Review your citations before exporting.');
+      });
+    }
   }, 350);
 }
 
-async function propagate(events: ResearchEvent[], previous: ResearchSnapshot, libraryId: string) {
+async function propagate(events: ResearchEvent[], previous: ResearchSnapshot, next: ResearchSnapshot, libraryId: string) {
   const ctx = ctxRef!;
+  if (ctx.getLibraryId() !== libraryId) return;
   const bus = loadBus();
   const rules = bus.rules;
   const docs = ctx.getDocs();
@@ -196,38 +204,42 @@ async function propagate(events: ResearchEvent[], previous: ResearchSnapshot, li
 
   // 1. Citekey renames first so later steps write the new key.
   const renames = events.filter((ev) => ev.type === 'doc.citekey');
-  const verified = rules.citekeyRewrite && renames.length
-    ? unambiguousChanges(Object.entries(previous).map(([id, d]) => ({ id, citekey: d.citekey })), docs, renames) : [];
-  const eligible = new Set(verified.map((ev) => ev.docId));
-  const projects = verified.length ? await projectWrite(() => renameProjectCitations(libraryId, verified), 0) : 0;
-  if (ctx.getLibraryId() !== libraryId) return;
-  if (projects) journal.push({ ts: Date.now(), summary: 'Updated draft citations', targets: [`${projects} Research Studio project(s)`] });
-  for (const ev of events) {
-    if (ev.type !== 'doc.citekey') continue;
-    const targets: string[] = [];
-    if (eligible.has(ev.docId)) {
-      const stores = citationStores(libraryId);
-      for (const key of Object.values(stores)) {
-        let count = 0;
-        const edit = (raw: Record<string, unknown>) => {
-          if (ctx.getLibraryId() !== libraryId) return false;
-          count = renameSuiteCitations(raw, key, libraryId, ev);
-          return count > 0;
-        };
-        const subject = `the renamed citekey @${ev.to}`;
-        const saved = key === stores.notes
-          ? await editKnowledgeRecord(subject, edit)
-          : await editWritingRecord(key, subject, edit);
-        if (ctx.getLibraryId() !== libraryId) return;
-        if (!saved || !count) continue;
-        if (key === stores.notes) getLoadedSuite('knowledge')?.invalidateKnowledgeSuiteCache();
-        targets.push(key === stores.notes ? 'Notes' : key === stores.office ? 'Office' : 'Synthesis Matrix');
-      }
-      if (await ctx.rewriteInMemoryCitekey(ev.from, ev.to, libraryId)) targets.push('Manuscripts');
+  const keyed = (snapshot: ResearchSnapshot) => Object.entries(snapshot).map(([id, d]) => ({ id, citekey: d.citekey }));
+  const verified = rules.citekeyRewrite && renames.length ? unambiguousChanges(keyed(previous), keyed(next), renames) : [];
+  const targets: string[] = [];
+  if (verified.length) {
+    const projects = await projectWrite(() => ctx.getLibraryId() === libraryId ? renameProjectCitations(libraryId, verified) : 0, 0);
+    if (ctx.getLibraryId() !== libraryId) return;
+    if (projects) targets.push(`${projects} Research Studio project(s)`);
+    const stores = citationStores(libraryId);
+    for (const key of Object.values(stores)) {
+      let count = 0;
+      const edit = (raw: Record<string, unknown>) => {
+        if (ctx.getLibraryId() !== libraryId) return false;
+        count = renameSuiteCitations(raw, key, libraryId, verified);
+        return count > 0;
+      };
+      const subject = 'the renamed citation keys';
+      const saved = key === stores.notes
+        ? await editKnowledgeRecord(subject, edit)
+        : await editWritingRecord(key, subject, edit);
       if (ctx.getLibraryId() !== libraryId) return;
+      if (!saved || !count) continue;
+      if (key === stores.notes) getLoadedSuite('knowledge')?.invalidateKnowledgeSuiteCache();
+      targets.push(key === stores.notes ? 'Notes' : key === stores.office ? 'Office' : 'Synthesis Matrix');
     }
-    needsSuiteRefresh = true;
-    journal.push({ ts: Date.now(), summary: `@${ev.from} → @${ev.to}`, targets: targets.length ? targets : ['Library'] });
+    if (await ctx.rewriteInMemoryCitekey(verified, libraryId)) targets.push('Manuscripts');
+    if (ctx.getLibraryId() !== libraryId) return;
+  }
+  if (renames.length) needsSuiteRefresh = true;
+  if (verified.length) {
+    const summary = verified.map((ev) => `@${ev.from} → @${ev.to}`).join(', ');
+    journal.push({ ts: Date.now(), summary, targets: targets.length ? targets : ['Library'] });
+  }
+  for (const ev of renames) {
+    if (verified.some((change) => change.docId === ev.docId)) continue;
+    const warning = rules.citekeyRewrite ? ' · Check citation ownership' : '';
+    journal.push({ ts: Date.now(), summary: `@${ev.from} → @${ev.to}${warning}`, targets: ['Library'] });
   }
 
   // 1b. Reading-stage transitions feed the writing desk's reading→writing nudge.

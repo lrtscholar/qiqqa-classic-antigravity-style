@@ -25,14 +25,15 @@ import {
 } from './main_suite_openers';
 import { quickCopyNow } from './main_cite';
 
-import { renameWordCitations, rewriteCitekeyInText } from './research_bus_core';
+import type { KeyChange } from './research_renames';
+import { renameWordBatch, rewriteCitationBatch } from './research_bus_core';
 
-export async function rewriteCitekeyInMemory(from: string, to: string, libraryId: string): Promise<number> {
+export async function rewriteCitekeyInMemory(changes: KeyChange[], libraryId: string): Promise<number> {
   if (libraryId !== state.activeLibraryId) return 0;
-  const manuscript = rewriteCitekeyInText(state.manuscriptBody, from, to);
+  const manuscript = rewriteCitationBatch(state.manuscriptBody, changes);
   if (manuscript.count) state.manuscriptBody = manuscript.text;
   const copy = structuredClone(state.wordDoc);
-  const edits = renameWordCitations(copy, from, to);
+  const edits = renameWordBatch(copy, changes);
   if (!edits || !await saveWordDocToStorage(copy)) return manuscript.count;
   return manuscript.count + edits;
 }

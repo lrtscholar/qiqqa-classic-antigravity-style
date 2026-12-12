@@ -164,7 +164,7 @@ test('literature notes keep provenance across duplicate IDs and never rewrite co
   const records = JSON.parse(local.changed[NOTES]).obsidian.notes;
   const updated = records.find((note: { id: string }) => note.id === one.noteId);
   assert.equal(updated.frontmatter.citekey, 'New');
-  assert.match(updated.body, /\[\[@New\]\]/);
+  assert.ok(updated.body.includes(`[[@folio://doc/${paper.id}?library=${first}|@New]]`));
   assert.ok(updated.body.includes(paper.abstract_text));
   assert.ok(updated.body.includes(hls[0].text));
   assert.equal(records.find((note: { id: string }) => note.id === two.noteId).frontmatter.citekey, 'Old');

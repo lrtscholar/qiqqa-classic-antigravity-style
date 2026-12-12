@@ -14,8 +14,9 @@ import type { VaultNote } from './knowledge_types';
 import type { WordDocumentModelDto } from './bridge';
 import { matrixLibraryKey, officeLibraryKey } from './studio_vault_core';
 import { WRITER_KEY, writingInlineParts, writingLines } from './writing_citations';
-import { rebaseTrackedChanges, type TextEdit } from './writing_changes';
-import { moveCaptures, overlaps, quotedText, setWordText, verifiedCaptures, type TextRange } from './writing_ranges';
+import { bindingIndex, renamedBindings } from './writing_bindings';
+import { rebaseComments, rebaseTrackedChanges, type TextEdit } from './writing_changes';
+import { type CitationBinding, moveCaptures, overlaps, quotedText, setWordText, verifiedCaptures, type TextRange } from './writing_ranges';
 import { applyMatrixCitationEdits } from './matrix_authorship';
 import type { MatrixCellData } from './matrix_store';
 
@@ -240,15 +241,38 @@ export function parseProvenanceUrl(url: string, noteLibraryId?: string): Provena
 /** Parse the author's Markdown before editing. A serialized store is never input
  * to this function. Preserve literal passages, destinations, examples and code. */
 export function rewriteCitekeyInText(text: string, from: string, to: string, edits?: TextEdit[], captures?: TextRange[]): { text: string; count: number } {
-  if (!WRITER_KEY.test(from) || !WRITER_KEY.test(to) || from === to) return { text, count: 0 };
-  const key = from.toLowerCase();
+  return rewriteCitationBatch(text, [{ from, to }], edits, captures);
+}
+
+type Change = { from: string; to: string; docId?: string };
+function validChanges(changes: readonly Change[]) {
+  return changes.filter(({ from, to }) => WRITER_KEY.test(from) && WRITER_KEY.test(to) && from !== to);
+}
+
+export function rewriteCitationBatch(
+  text: string, changes: readonly Change[], edits?: TextEdit[], captures?: TextRange[], bindings?: CitationBinding[],
+  libraryId?: string, word?: import('./writing_ranges').GeneratedReference[],
+): { text: string; count: number } {
+  const renames = new Map(validChanges(changes).map((change) => [change.from.toLowerCase(), change]));
+  const byStart = bindingIndex(bindings);
+  if (!renames.size) return { text, count: 0 };
   const protectedText = [...verifiedCaptures(text, captures), ...quotedText(text)];
   let out = '';
   let cursor = 0;
   let count = 0;
   function change(start: number, end: number) {
     if (overlaps(protectedText, start, end)) return;
-    if (text.slice(start, end) === to) return;
+    const key = text.slice(start, end);
+    const change = renames.get(key.toLowerCase());
+    if (!change || key === change.to) return;
+    const { to, docId } = change;
+    const owner = byStart.get(start - 1);
+    if (owner && (owner.docId !== docId || owner.libraryId !== libraryId || owner.text !== '@' + key)) return;
+    if (word && Array.isArray(word)) {
+      const label = word.find((b) => b?.start < end && b.start + b.text?.length > start);
+      if (label && docId && label.docIds && !label.keys?.some((k, i) =>
+        k.toLowerCase() === key.toLowerCase() && label.docIds![i] === docId)) return;
+    }
     edits?.push({ start, end, replacement: to });
     out += text.slice(cursor, start) + to;
     cursor = end;
@@ -260,7 +284,7 @@ export function rewriteCitekeyInText(text: string, from: string, to: string, edi
     for (const part of writingInlineParts(raw, start, spans)) {
       if (part.kind === 'citation') {
         for (const token of part.citations ?? []) {
-          if (token.supported && token.key.toLowerCase() === key) change(token.start + 1, token.end);
+          if (token.supported) change(token.start + 1, token.end);
         }
       } else if (part.kind === 'text' && part.text.includes('\\')) {
         // Allow explicit LaTeX citation commands in manuscripts, never an
@@ -269,9 +293,8 @@ export function rewriteCitekeyInText(text: string, from: string, to: string, edi
           // Optional arguments may contain their own braces.
           const offset = part.start + m.index! + m[0].length - m[1].length - 1;
           for (const item of m[1].matchAll(/[^,]+/g)) {
-            if (item[0].trim().toLowerCase() !== key) continue;
             const at = offset + item.index! + item[0].search(/\S/);
-            change(at, at + from.length);
+            change(at, at + item[0].trim().length);
           }
         }
       }
@@ -282,12 +305,16 @@ export function rewriteCitekeyInText(text: string, from: string, to: string, edi
 
 /** Edit only authored prose, never a Word quotation block or data table. */
 export function renameWordCitations(document: WordDocumentModelDto, from: string, to: string): number {
+  return renameWordBatch(document, [{ from, to }]);
+}
+
+export function renameWordBatch(document: WordDocumentModelDto, changes: readonly Change[]): number {
   let count = 0;
   for (const block of document.blocks) {
     if (block.kind === 'table' || block.kind === 'quote') continue;
     const edits: TextEdit[] = [];
-    const result = rewriteCitekeyInText(block.text, from, to, edits, block.captured);
-    if (result.count) setWordText(block, result.text, edits, { from, to });
+    const result = rewriteCitationBatch(block.text, changes, edits, block.captured, undefined, undefined, block.formatted);
+    if (result.count) setWordText(block, result.text, edits, changes);
     count += result.count;
   }
   return count;
@@ -306,23 +333,26 @@ export function renameSuiteCitations(
   record: Record<string, unknown>,
   storageKey: string,
   libraryId: string,
-  change: { from: string; to: string; docId?: string },
+  change: Change | readonly Change[],
 ): number {
-  const { from, to, docId } = change;
-  if (!WRITER_KEY.test(from) || !WRITER_KEY.test(to) || from === to) return 0;
+  const changes = validChanges('from' in change ? [change] : change);
+  if (!changes.length) return 0;
   const stores = citationStores(libraryId);
+  const owners = new Map(changes.map(({ from, docId }) => [from.toLowerCase(), docId]));
   let count = 0;
   function edit(text: string) {
-    const result = rewriteCitekeyInText(text, from, to);
+    const result = rewriteCitationBatch(text, changes);
     count += result.count;
     return result.text;
   }
-  function field(obj: Record<string, unknown> | null, name: string, spansField?: string) {
+  function field(obj: Record<string, unknown> | null, name: string, spansField?: string, bindingField?: string) {
     if (!obj || typeof obj[name] !== 'string') return;
     const original = obj[name];
     const spans = spansField ? obj[spansField] as TextRange[] | undefined : undefined;
     const edits: TextEdit[] = [];
-    const result = rewriteCitekeyInText(original, from, to, edits, spans);
+    const bindings = bindingField ? obj[bindingField] as CitationBinding[] | undefined : undefined;
+    const result = rewriteCitationBatch(original, changes, edits, spans, bindings, libraryId);
+    if (bindingField && edits.length) obj[bindingField] = renamedBindings(original, result.text, bindings, edits, libraryId, owners);
     if (spansField && spans) obj[spansField] = moveCaptures(original, result.text, spans, edits);
     obj[name] = result.text;
     count += result.count;
@@ -332,7 +362,16 @@ export function renameSuiteCitations(
     if (writer && typeof writer.bodyMarkdown === 'string') {
       const edits: TextEdit[] = [];
       const spans = writer.captured as TextRange[] | undefined;
-      const result = rewriteCitekeyInText(writer.bodyMarkdown, from, to, edits, spans);
+      const bindings = writer.bindings as CitationBinding[] | undefined;
+      const result = rewriteCitationBatch(writer.bodyMarkdown, changes, edits, spans, bindings, libraryId);
+      if (edits.length) writer.bindings = renamedBindings(writer.bodyMarkdown, result.text, bindings, edits, libraryId, owners);
+      if (edits.length && Array.isArray(writer.marginComments)) rebaseComments(writer.marginComments, writer.bodyMarkdown, result.text, edits, true);
+      if (Array.isArray(writer.trackedChanges)) for (const item of writer.trackedChanges) {
+        const tc = asRecord(item);
+        if (tc?.kind === 'delete' && tc.live && tc.status === 'pending' && Array.isArray(tc.removedBindings)) {
+          field(tc, 'text', 'removedCaptures', 'removedBindings');
+        }
+      }
       if (spans) writer.captured = moveCaptures(writer.bodyMarkdown, result.text, spans, edits);
       if (edits.length && Array.isArray(writer.trackedChanges)) {
         rebaseTrackedChanges(writer.trackedChanges, writer.bodyMarkdown, result.text, edits, true);
@@ -340,8 +379,8 @@ export function renameSuiteCitations(
       writer.bodyMarkdown = result.text;
       count += result.count;
     }
-    field(writer, 'abstractText', 'abstractCaptured');
-    field(writer, 'baselineSnapshot', 'baselineCaptured');
+    field(writer, 'abstractText', 'abstractCaptured', 'abstractBindings');
+    field(writer, 'baselineSnapshot', 'baselineCaptured', 'baselineBindings');
     const slides = asRecord(record.slides)?.slides;
     if (Array.isArray(slides)) for (const item of slides) {
       const slide = asRecord(item);
@@ -357,13 +396,14 @@ export function renameSuiteCitations(
     if (Array.isArray(notes)) for (const item of notes) {
       const note = asRecord(item);
       if (!note || note.citationLibraryId !== libraryId) continue;
-      if (note.citationSource === 'draft') field(note, 'body', 'captured');
+      if (note.citationSource === 'draft') field(note, 'body', 'captured', 'bindings');
       if (note.citationSource !== 'literature') continue;
       const meta = asRecord(note.frontmatter);
-      if (!meta || !docId || meta.docId !== docId || typeof meta.citekey !== 'string'
-        || meta.citekey.toLowerCase() !== from.toLowerCase()) continue;
-      if (typeof note.body !== 'string') continue;
-      renameLiteratureKey(item as VaultNote, to);
+      if (!meta || typeof meta.citekey !== 'string' || typeof note.body !== 'string') continue;
+      const current = meta.citekey.toLowerCase();
+      const rename = changes.find((c) => c.docId && c.docId === meta.docId && c.from.toLowerCase() === current);
+      if (!rename) continue;
+      renameLiteratureKey(item as VaultNote, rename.to);
       count++;
     }
   } else if (storageKey === stores.matrix && (record.libraryId === undefined || record.libraryId === libraryId)) {
@@ -372,7 +412,7 @@ export function renameSuiteCitations(
         const cell = asRecord(value);
         if (cell?.citationLibraryId !== libraryId || cell.autoExtracted !== false || cell.sourceQuote || typeof cell.value !== 'string') continue;
         const edits: TextEdit[] = [];
-        rewriteCitekeyInText(cell.value, from, to, edits);
+        rewriteCitationBatch(cell.value, changes, edits);
         count += applyMatrixCitationEdits(value as MatrixCellData, libraryId, edits);
       }
     }

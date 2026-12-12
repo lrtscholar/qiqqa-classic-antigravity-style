@@ -11,12 +11,13 @@ import { ideaEditor, mountIdeas } from './research_ideas';
 import { mountResearchPapers } from './research_papers';
 import { mountPractice } from './research_practice';
 import {
-  activeProject, addProject, createResearchProject, loadResearchLayout, patchProject, projectPapers, researchLibrary,
+  activeProject, addProject, createResearchProject, loadResearchLayout, patchProject, projectPapers, researchLibrary, savedProjectMatches,
   selectProject, type ResearchSection,
 } from './research_project';
 import { formError, paperTitle, plural, type ResearchStudioOptions, type ResearchTool, type Studio, type StudioStart } from './research_shared';
 import { projectWrite } from './research_store_lock';
 import { clearDraft, keepDraft, openDraftRecovery, pendingCount, pendingDraft } from './research_recovery';
+import { bindCitations, citationScope } from './writing_bindings';
 import { mountResearchWriting } from './research_writing';
 
 const SECTIONS: [ResearchSection, IconName, string][] = [
@@ -62,13 +63,33 @@ function mountWriter(host: HTMLElement, studio: Studio, key: string) {
     clearDraft(key);
     studio.navigate('writing');
   });
+  let saving = Promise.resolve(true);
+  async function withDraft(send: (verify: import('./research_shared').VerifyDraft) => void) {
+    const pending = saving;
+    if (!await pending || pending !== saving || pendingDraft(key) || !options.isCurrent()) {
+      options.onToast('Save the latest draft before sending it.');
+      return;
+    }
+    const expected = studio.project;
+    const ids = new Set<string>();
+    if (Array.isArray(expected.draftCaptured)) for (const span of expected.draftCaptured) {
+      if (span?.source?.libraryId === options.libraryId) ids.add(span.source.docId);
+    }
+    // Older projects may not have stored citation IDs yet.
+    for (const b of bindCitations(expected.draft, expected.draftCaptured, expected.draftBindings,
+      citationScope(options.docs, options.libraryId)) ?? []) if (b.docId) ids.add(b.docId);
+    const verify = options.sourceVerifier(new Map([...ids].map((id) => [id, studio.byId.get(id)])));
+    send((commit) => verify(() => !pendingDraft(key) && options.isCurrent() &&
+      savedProjectMatches(options.libraryId, expected) && commit()));
+  }
   mountResearchWriting(host.querySelector<HTMLElement>('[data-workspace]')!, {
     libraryId: options.libraryId, projectId: key, title: project.title, question: project.question,
     draft: saved?.patch.draft ?? project.draft, wordTarget: saved?.patch.wordTarget ?? project.wordTarget,
     captured: saved ? saved.patch.draftCaptured : project.draftCaptured,
+    bindings: saved ? saved.patch.draftBindings : project.draftBindings,
     docs: options.docs, paperIds: project.paperIds, evidence: project.evidence, savePending: !!saved,
-    onSave: async (draft, wordTarget, draftCaptured) => {
-      const patch = { draft, wordTarget, draftCaptured };
+    onSave: (draft, wordTarget, draftCaptured, draftBindings) => saving = (async () => {
+      const patch = { draft, wordTarget, draftCaptured, draftBindings };
       const base = pendingDraft(key)?.base ?? studio.project;
       const current = options.isCurrent();
       keepDraft(key, base, patch);
@@ -89,9 +110,22 @@ function mountWriter(host: HTMLElement, studio: Studio, key: string) {
         options.onRefresh();
       }
       return saved;
+    })(),
+    onWriter: (text, spans, bindings) => void withDraft((verify) => options.onWriter(text, spans, bindings, verify)),
+    onNote: (md, spans, bindings) => void withDraft((verify) =>
+      options.onNote(`${project.title} — Draft`, md, 'draft', spans, bindings, verify)),
+    onOpen: (id, page, quote, pdfId) => {
+      if (!page) return options.onOpen(id);
+      const verify = options.sourceVerifier(new Map([[id, studio.byId.get(id)]]));
+      void verify(() => {
+        if (!options.isCurrent()) return false;
+        options.onOpen(id, page, quote, pdfId);
+        return true;
+      }).then((ok) => {
+        if (!ok) options.onToast('The paper changed. Reopen Writing to check the original file before opening this page.');
+      });
     },
-    onWriter: options.onWriter, onNote: (md, spans) => options.onNote(`${project.title} — Draft`, md, 'draft', spans),
-    onOpen: options.onOpen, onEvidence: () => studio.navigate('evidence'),
+    onEvidence: () => studio.navigate('evidence'),
     onIdeas: () => studio.navigate('ideas'), onToast: options.onToast,
   });
 }

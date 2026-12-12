@@ -27,7 +27,8 @@ import { blockCandidates, ensureBlockId } from './knowledge_block_refs';
 import { copyTextReporting } from './copy_text';
 import { wireNotePropsGrid } from './knowledge_note_props';
 import { inNoteLibrary, notePaperIndex, noteProse } from './note_sources';
-import { editCaptures, watchWritingInput } from './writing_ranges';
+import { bindCitations, citationScope } from './writing_bindings';
+import { editBindings, editCaptures, watchWritingInput } from './writing_ranges';
 
 const sourceHandlers = new WeakMap<HTMLElement, AbortController>();
 
@@ -417,7 +418,10 @@ export function wireObsidianLiveEditor({
   if (pending && mdTextarea) mdTextarea.value = pending.text;
   const saveEdit = (draft: VaultNote, text: string, event?: Event) => {
     const prior = displayedNote(activeNote);
+    const bindings = editBindings(prior.body, draft.body, prior.bindings, editor.yaml ? undefined : event, undefined, prior.captured);
     draft.captured = editCaptures(prior.body, draft.body, prior.captured, editor.yaml ? undefined : event);
+    draft.bindings = draft.citationSource === 'draft' && ctx.libraryId && ctx.libraryId === draft.citationLibraryId
+      ? bindCitations(draft.body, draft.captured, bindings, citationScope(ctx.docs, ctx.libraryId), true) : bindings;
     draft.updatedAt = new Date().toISOString();
     return saveLiveNote(state, activeNote, draft, text, editor.yaml, editor);
   };

@@ -637,6 +637,7 @@ export function writerSnapshot(st: OfficeStatsPersistedState) {
   const revision = raw ? JSON.parse(raw).revision as string | undefined : undefined;
   return { revision, isSample: st.sampleContent, title: w.title, authors: w.authors, affiliation: w.affiliation,
     abstractText: w.abstractText, abstractCaptured: w.abstractCaptured, captured: w.captured,
+    bindings: w.bindings, abstractBindings: w.abstractBindings,
     keywords: w.keywords, bodyMarkdown: w.bodyMarkdown, targetWords: w.targetWords };
 }
 
@@ -787,6 +788,7 @@ export async function saveState(state: OfficeStatsPersistedState): Promise<boole
  * changes and library citation renames. No optimistic success notification. */
 export function changeOfficeState<T>(
   docs: DocRecord[], libraryId: string, edit: (state: OfficeStatsPersistedState) => T | undefined, failure: T,
+  verify?: (commit: () => boolean) => Promise<boolean>,
 ): Promise<T> {
   return writingWrite(officeLibraryKey(libraryId), 'your Office file', () => {
     if (writingDraft('office', libraryId)) {
@@ -796,7 +798,7 @@ export function changeOfficeState<T>(
     const state = loadState(docs, libraryId);
     const result = edit(state);
     return result !== undefined && commitOffice(state) ? result : failure;
-  }, failure);
+  }, failure, verify);
 }
 
 /** A legacy Office file has no reliable source library. Offer a read-only preview.

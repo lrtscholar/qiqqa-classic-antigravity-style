@@ -53,10 +53,19 @@ function candidates(block: WordBlockDto, placeholders: boolean) {
     }
   }
   const generated: Site[] = [];
+  const byStart = new Map(hits.map((hit) => [hit.start, hit]));
   if (Array.isArray(block.formatted)) for (const ref of block.formatted) {
     if (!Number.isSafeInteger(ref?.start) || ref.start < 0 || typeof ref.text !== 'string' ||
         !ref.text || !body.startsWith(ref.text, ref.start) || !Array.isArray(ref.keys) || !ref.keys.length ||
         ref.keys.some((name) => typeof name !== 'string' || !WRITER_KEY.test(name))) continue;
+    if (ref.markerOnly) {
+      // A pinned bare or grouped marker must still parse at its exact location.
+      // Quoting or escaping it suppresses formatting without discarding its id.
+      const hit = byStart.get(ref.start);
+      if (hit?.text === ref.text && hit.keys.length === ref.keys.length &&
+          hit.keys.every((name, index) => name === ref.keys[index])) hit.docIds = ref.docIds;
+      continue;
+    }
     const tokens = ref.keys.map((name) => `[@${name}]`).join(' ');
     if (ref.text !== tokens && !ref.text.endsWith(' ' + tokens)) continue;
     if (!overlaps(frozen, ref.start, ref.start + ref.text.length)) {

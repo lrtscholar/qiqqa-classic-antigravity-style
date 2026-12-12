@@ -62,6 +62,7 @@ export interface VaultNote {
   capturedPapers?: import('./bridge').CapturedPaper[];
   /** Source passages in a project draft. Offsets belong to this revision of body. */
   captured?: import('./writing_ranges').TextRange[];
+  bindings?: import('./writing_ranges').CitationBinding[];
   title: string;
   folder: string;
   pinned: boolean;

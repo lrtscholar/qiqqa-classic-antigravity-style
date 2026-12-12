@@ -24,7 +24,8 @@ async function seed(page: Page, markdown: string) {
 function writer(page: Page) {
   return page.evaluate((key) => JSON.parse(localStorage.getItem(key) ?? '{}').writer, office);
 }
-function wordBlocks(page: Page): Promise<{ kind: string; level?: number; text?: string }[]> {
+function wordBlocks(page: Page): Promise<{ kind: string; level?: number; text?: string;
+  formatted?: { markerOnly: boolean; docIds: string[]; keys: string[] }[] }[]> {
   return page.evaluate((key) => JSON.parse(localStorage.getItem(key) ?? '{}').blocks ?? [], word);
 }
 function currentNote(page: Page) {
@@ -83,6 +84,235 @@ function activeProject(page: Page) {
     return lib?.projects.find((p: { id: string }) => p.id === lib.activeId);
   });
 }
+
+
+async function writerXml(page: Page) {
+  const pending = page.waitForEvent('download');
+  await page.locator('[data-wexp=docx]').click();
+  const bytes = await (await import('node:fs/promises')).readFile(await (await pending).path());
+  const { readZip } = await import('../src/ooxml_zip');
+  const xml = new TextDecoder().decode((await readZip(bytes)).get('word/document.xml'));
+  return { bytes, xml };
+}
+
+async function reuseKey(page: Page) {
+  await page.locator('[data-cat-id="doc-asreview"]').first().click();
+  await page.locator('#dm-bib-key').fill(key);
+  await page.locator('#dm-bib-key').blur();
+  await expect(page.locator('#dm-bib-key')).toHaveValue(key);
+}
+
+test.describe('Writing identities', () => {
+  test('two consecutive inspector edits update project, Notes, Writer, Quick Word and exported bibliography', async ({ page, pageErrors }) => {
+    await seed(page, '');
+    await runPaletteAction(page, 'Research Studio · Project draft');
+    await page.locator('.rs-writing-editor').fill(authored);
+    await page.locator('[data-rw-note]').click();
+    await expect.poll(async () => (await currentNote(page))?.body).toBe(authored);
+    await runPaletteAction(page, 'Research Studio · Project draft');
+    await page.locator('[data-rw-writer]').click();
+    await page.locator('[data-append]').click();
+    await page.locator('#aos-w-push-word').click();
+    await expect.poll(async () => (await wordBlocks(page)).at(-1)?.text).toBe(authored);
+    expect((await wordBlocks(page)).at(-1)?.formatted?.[0]).toMatchObject({ markerOnly: true, docIds: ['doc-fsrs'], keys: [key] });
+    await expandKey(page);
+    await reuseKey(page);
+    const revised = 'Author [@Changed2025].';
+    await expect.poll(async () => (await activeProject(page))?.draft).toBe(revised);
+    await expect.poll(async () => (await currentNote(page))?.body).toBe(revised);
+    await expect.poll(async () => (await writer(page)).bodyMarkdown).toBe(revised);
+    await expect.poll(async () => (await wordBlocks(page)).at(-1)?.text).toBe(revised);
+    await runPaletteAction(page, 'Writer Pro');
+    const { xml } = await writerXml(page);
+    expect(xml).toContain('10.1145/3534678.3539081');
+    expect(xml).not.toContain('10.1038/s42256-020-00287-7');
+    expect(pageErrors).toEqual([]);
+  });
+
+  test('an explicit same-label source correction changes only its paper ID and can be undone', async ({ page, pageErrors }) => {
+    await page.addInitScript(({ draft, key }) => {
+      const project = {
+        id: 'review', title: 'Review', archived: false, question: '', paperIds: ['doc-fsrs'],
+        draft, wordTarget: 500, updatedAt: '', ideas: [], reviews: [], evidence: [],
+        draftBindings: [{ start: draft.indexOf('@'), text: '@' + key, libraryId: 'default', docId: 'doc-asreview' }],
+      };
+      localStorage.setItem('folio_research_projects_v1', JSON.stringify({ version: 1, libraries: [{
+        libraryId: 'default', activeId: project.id, projects: [project],
+      }] }));
+    }, { draft: authored, key });
+    await boot(page);
+    await runPaletteAction(page, 'Research Studio · Project draft');
+    await page.locator('[data-rw-issues]').click();
+    await page.locator('[data-rw-fix="0"]').click();
+    await page.locator('[data-rw-replace="doc-fsrs"]').click();
+    await expect.poll(async () => (await activeProject(page))?.draftBindings?.[0]?.docId).toBe('doc-fsrs');
+    await expect(page.locator('.rs-writing-editor')).toHaveValue(authored);
+    await expect(page.locator('[data-rw-issues]')).toBeHidden();
+    await page.locator('[data-rw-undo]').click();
+    await expect.poll(async () => (await activeProject(page))?.draftBindings?.[0]?.docId).toBe('doc-asreview');
+    await expect(page.locator('.rs-writing-editor')).toHaveValue(authored);
+    await expect(page.locator('[data-rw-issues]')).toBeVisible();
+    expect(pageErrors).toEqual([]);
+  });
+
+  test('a stale confirmation refuses the original key after another tab changes the project', async ({ page, pageErrors }) => {
+    await seed(page, 'Keep this.');
+    await runPaletteAction(page, 'Research Studio · Project draft');
+    await page.locator('.rs-writing-editor').fill(authored);
+    await page.locator('[data-rw-writer]').click();
+    await expect(page.locator('[data-append]')).toBeVisible();
+    const peer = await page.context().newPage();
+    try {
+      await boot(peer);
+      await expandKey(peer);
+      await expect.poll(async () => (await activeProject(page))?.draft).toBe('Author [@Changed2025].');
+      await reuseKey(peer);
+      await page.locator('[data-append]').click();
+      await expect(page.locator('#rs-send-to-writer [data-error]')).toContainText('project or its sources changed');
+      expect((await writer(page)).bodyMarkdown).toBe('Keep this.');
+    } finally { await peer.close(); }
+    expect(pageErrors).toEqual([]);
+  });
+
+  test('rejecting a tracked deletion after reassignment restores the original source', async ({ page, pageErrors }) => {
+    await seed(page, authored);
+    await runPaletteAction(page, 'Writer Pro');
+    const editor = page.locator('#aos-w-body-ta');
+    await editor.focus();
+    await editor.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(el.value.indexOf('['), el.value.indexOf(']') + 1));
+    await editor.press('Backspace');
+    await expect.poll(async () => (await writer(page)).trackedChanges[0].removedBindings?.[0]?.docId).toBe('doc-fsrs');
+    await expandKey(page);
+    await expect.poll(async () => (await writer(page)).trackedChanges[0].text).toBe('[@Changed2025]');
+    await reuseKey(page);
+    await runPaletteAction(page, 'Writer Pro');
+    await page.locator('[data-tc-act=reject]').click();
+    await expect(editor).toHaveValue('Author [@Changed2025].');
+    const { xml } = await writerXml(page);
+    expect(xml).toContain('10.1145/3534678.3539081');
+    expect(xml).not.toContain('10.1038/s42256-020-00287-7');
+    expect(pageErrors).toEqual([]);
+  });
+
+  test('a prefaced note keeps its header and outgoing link when a source update needs review', async ({ page, pageErrors }) => {
+    await boot(page);
+    await capture(page, 'doc-fsrs', 'A literal source.');
+    await sendClips(page, 'vault', 'obsidian');
+    const editor = page.locator('#obs-md-textarea');
+    const revised = 'My independent assessment.\n\n' + await editor.inputValue();
+    await editor.fill(revised);
+    await expect.poll(async () => (await currentNote(page)).body).toBe(revised);
+    await expandKey(page);
+    await expect.poll(async () => (await currentNote(page)).frontmatter.citekey).toBe('Changed2025');
+    await reuseKey(page);
+    await runPaletteAction(page, 'Obsidian');
+    await expect(editor).toHaveValue(revised);
+    await expect(page.locator('#obs-live-preview [data-fks-open-doc=doc-fsrs]')).toHaveCount(2);
+    await expect(page.locator('.fks-inspector [data-fks-open-doc=doc-fsrs]').first()).toBeVisible();
+    await expect(page.locator('[data-fks-open-doc=doc-asreview]')).toHaveCount(0);
+    expect(pageErrors).toEqual([]);
+  });
+
+  test('a binder move preserves the quote, the referring paper and both headings in Word', async ({ page, pageErrors }) => {
+    const methods = '# Methods\n' + authored, findings = '# Findings';
+    await seed(page, methods + '\n\n' + findings);
+    await capture(page, 'doc-asreview', measured);
+    await sendClips(page, 'writer', 'plain');
+    await page.getByRole('button', { name: 'Move “Findings” up' }).click();
+    const text = findings + '\n\n' + measured + '\n\n' + methods;
+    await expect(page.locator('#aos-w-body-ta')).toHaveValue(text);
+    await expect.poll(async () => (await writer(page)).captured?.[0]?.start).toBe(text.indexOf(measured));
+    const { xml } = await writerXml(page);
+    expect(xml).toContain('10.1145/3534678.3539081');
+    await page.locator('#aos-w-push-word').click();
+    await expect.poll(async () => (await wordBlocks(page)).filter((b) => b.kind === 'heading').map((b) => b.text))
+      .toEqual(['Analysis report', 'Findings', 'Methods']);
+    expect(pageErrors).toEqual([]);
+  });
+
+  test('replacing a selected clip removes its source and allows the new citation in Notes', async ({ page, pageErrors }) => {
+    await seed(page, '');
+    await capture(page, 'doc-asreview', measured);
+    await runPaletteAction(page, 'Research Studio · Project draft');
+    await pastePlain(page, '.rs-writing-editor');
+    const field = page.locator('.rs-writing-editor');
+    await field.press('Control+a');
+    await page.keyboard.insertText(authored);
+    await expect.poll(async () => (await activeProject(page))?.draft).toBe(authored);
+    expect((await activeProject(page)).draftCaptured?.length ?? 0).toBe(0);
+    await page.locator('[data-rw-preview]').click();
+    await expect(page.locator('.rs-writing-preview [data-rw-open=doc-fsrs]')).toHaveCount(1);
+    await page.locator('[data-rw-note]').click();
+    await expect.poll(async () => (await currentNote(page))?.body).toBe(authored);
+    expect((await currentNote(page)).captured?.length ?? 0).toBe(0);
+    expect((await currentNote(page)).bindings[0].docId).toBe('doc-fsrs');
+    expect(pageErrors).toEqual([]);
+  });
+
+  test('Writer imports literal Word measurements until an explicit selection is matched', async ({ page, pageErrors }) => {
+    await seed(page, '');
+    await capture(page, 'doc-asreview', measured);
+    await sendClips(page, 'writer', 'plain');
+    const { bytes } = await writerXml(page);
+    await page.locator('#aos-w-docx-in').setInputFiles({
+      name: 'measurements.docx', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', buffer: bytes,
+    });
+    await expect(page.locator('#aos-w-match-docx')).toBeVisible();
+    const result = await writerXml(page);
+    expect(result.xml.split('&gt; 0.5 mg/kg').length - 1).toBe(2);
+    expect(result.xml).not.toContain('10.1145/3534678.3539081');
+    await page.locator('#aos-w-body-ta').evaluate((el: HTMLTextAreaElement) => {
+      el.focus();
+      el.setSelectionRange(el.value.lastIndexOf('[@'), el.value.lastIndexOf(']') + 1);
+    });
+    await page.locator('#aos-w-match-docx').click();
+    await expect.poll(async () => (await writer(page)).bindings?.[0]?.docId).toBe('doc-fsrs');
+    expect((await writerXml(page)).xml).toContain('10.1145/3534678.3539081');
+    expect(pageErrors).toEqual([]);
+  });
+
+  test('a Word file with a different XML prefix, deleted runs and soft breaks preserves visible measurements', async ({ page, pageErrors }) => {
+    await seed(page, '');
+    await runPaletteAction(page, 'Writer Pro');
+    const { buildZip } = await import('../src/ooxml_zip');
+    const data = `<m:document xmlns:m="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><m:body>
+      <m:p><m:pPr><m:pStyle m:val="Heading2"/></m:pPr><m:r><m:t>Measurements</m:t></m:r></m:p>
+      <m:p><m:r><m:t>&#62; 0.</m:t></m:r><m:del><m:r><m:t>999</m:t></m:r></m:del>
+      <m:r><m:t>5 mg/kg</m:t><m:br /><m:t>[@${key}]</m:t></m:r></m:p>
+    </m:body></m:document>`;
+    await page.locator('#aos-w-docx-in').setInputFiles({
+      name: 'revisions.docx', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      buffer: Buffer.from(buildZip([{ name: 'word/document.xml', data }])),
+    });
+    await expect(page.locator('#aos-w-body-ta')).toHaveValue('## Measurements\n\n> 0.5 mg/kg\n[@' + key + ']');
+    const { xml } = await writerXml(page);
+    expect(xml).toContain('&gt; 0.5 mg/kg');
+    expect(xml).not.toContain('10.1145/3534678.3539081');
+    expect(pageErrors).toEqual([]);
+  });
+
+  test('the Word comment points at the second repeat after editing earlier text', async ({ page, pageErrors }) => {
+    const body = '# Methods\nrepeat\n\n# Results\nrepeat';
+    await seed(page, body);
+    await runPaletteAction(page, 'Writer Pro');
+    const editor = page.locator('#aos-w-body-ta');
+    await editor.evaluate((el: HTMLTextAreaElement) => {
+      el.focus();
+      el.setSelectionRange(el.value.lastIndexOf('repeat'), el.value.length);
+    });
+    await page.locator('#aos-w-add-comment').click();
+    await page.locator('#aos-w-mc-new').fill('Verify the second observation.');
+    await page.locator('#aos-w-mc-post').click();
+    await expect.poll(async () => (await writer(page)).marginComments[0]?.offset).toBe(body.lastIndexOf('repeat'));
+    await editor.press('Control+Home');
+    await page.keyboard.insertText('Summary\n');
+    await expect.poll(async () => (await writer(page)).marginComments[0]?.offset).toBe(body.lastIndexOf('repeat') + 8);
+    const { xml } = await writerXml(page);
+    expect(xml.indexOf('w:commentRangeStart')).toBeGreaterThan(xml.indexOf('Results'));
+    expect(xml.slice(xml.indexOf('w:commentRangeStart'), xml.indexOf('w:commentRangeEnd'))).toContain('>repeat<');
+    expect(pageErrors).toEqual([]);
+  });
+});
 
 test('a project clip stays literal through preview, undo, reload, Notes, Writer and an inspector rename', async ({ page, pageErrors }) => {
   await seed(page, '');
@@ -338,5 +568,23 @@ test('a collection stores both source identities and suppresses preview and outg
   await runPaletteAction(page, 'Obsidian');
   await expect(page.locator('#obs-live-preview')).toContainText('First source.');
   await expect(page.locator('[data-fks-open-doc]')).toHaveCount(0);
+  expect(pageErrors).toEqual([]);
+});
+
+test('re-adding a clip after replacing the quote still lets a fresh confirmation send both sources', async ({ page, pageErrors }) => {
+  await seed(page, '');
+  await capture(page, 'doc-asreview', measured);
+  await runPaletteAction(page, 'Research Studio · Project draft');
+  await pastePlain(page, '.rs-writing-editor');
+  await expect.poll(async () => (await activeProject(page))?.draftCaptured?.length).toBe(1);
+  await page.locator('.rs-writing-editor').press('Control+a');
+  await page.keyboard.insertText(authored);
+  await expect.poll(async () => (await activeProject(page))?.draft).toBe(authored);
+  await pastePlain(page, '.rs-writing-editor');
+  await expect.poll(async () => (await activeProject(page))?.draftCaptured?.length).toBe(1);
+  await page.locator('[data-rw-writer]').click();
+  await page.locator('[data-append]').click();
+  await expect.poll(async () => (await writer(page))?.captured?.[0]?.source?.docId).toBe('doc-asreview');
+  expect((await writer(page)).bindings[0].docId).toBe('doc-fsrs');
   expect(pageErrors).toEqual([]);
 });

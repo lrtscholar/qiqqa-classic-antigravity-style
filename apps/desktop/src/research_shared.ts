@@ -37,6 +37,7 @@ export function canFollowStep(studio: Studio, shown: ResearchProject, restore: s
   return false;
 }
 
+export type VerifyDraft = (commit: () => boolean) => Promise<boolean>;
 export interface ResearchStudioOptions {
   initialGuide?: boolean;
   libraryId: string;
@@ -56,8 +57,10 @@ export interface ResearchStudioOptions {
   onOpen: (docId: string, page?: number, quote?: string, pdfId?: string) => void;
   onTool: (tool: ResearchTool) => void;
   onToast: (message: string) => void;
-  onWriter: (text: string, captures?: import('./writing_ranges').TextRange[]) => void;
-  onNote: (title: string, text: string, source?: 'draft', captures?: import('./writing_ranges').TextRange[]) => void;
+  onWriter: (text: string, captures?: import('./writing_ranges').TextRange[], bindings?: import('./writing_ranges').CitationBinding[],
+    verify?: VerifyDraft) => void;
+  onNote: (title: string, text: string, source?: 'draft', captures?: import('./writing_ranges').TextRange[],
+    bindings?: import('./writing_ranges').CitationBinding[], verify?: VerifyDraft) => void;
   onCard: (doc: DocRecord, front: string, back: string, evidenceId: string) => void;
   onTable: (title: string, rows: string[][]) => void;
   onFocus: (goal: string) => Promise<boolean>;

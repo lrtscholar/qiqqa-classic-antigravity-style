@@ -14,7 +14,7 @@ export interface UnsavedWriting {
 
 type Fields = Record<string, unknown>;
 const officeTools = ['calc', 'slides', 'prismaStats'];
-const manuscript = ['bodyMarkdown', 'trackedChanges', 'marginComments', 'baselineSnapshot', 'captured', 'baselineCaptured'];
+const manuscript = ['bodyMarkdown', 'trackedChanges', 'marginComments', 'baselineSnapshot', 'captured', 'baselineCaptured', 'bindings', 'baselineBindings'];
 const labels: Record<string, string> = {
   calc: 'Calc', slides: 'Slides', prismaStats: 'PRISMA', title: 'Title', blocks: 'Text and tables',
   bodyMarkdown: 'Manuscript', trackedChanges: 'Tracked changes', marginComments: 'Margin comments',
@@ -44,9 +44,10 @@ export function changedParts(kind: WritingKind, base: string, snapshot: string, 
   for (const name of names) if (valid(name) && changed(a[name], b[name])) dirty.add(name);
   // These anchors are meaningful only inside the exact manuscript they describe.
   if (manuscript.some((name) => dirty.has(name))) for (const name of manuscript) dirty.add(name);
-  if (dirty.has('abstractText') || dirty.has('abstractCaptured')) {
+  if (dirty.has('abstractText') || dirty.has('abstractCaptured') || dirty.has('abstractBindings')) {
     dirty.add('abstractText');
     dirty.add('abstractCaptured');
+    dirty.add('abstractBindings');
   }
   return [...dirty];
 }
@@ -78,7 +79,7 @@ export function writingProposal(item: UnsavedWriting, raw: string) {
     const target = top ? current : now;
     const value = (top ? local : mine)[key];
     if (!changed(target[key], value)) continue;
-    if (value === undefined && !['docxCslStyle', 'captured', 'baselineCaptured', 'abstractCaptured'].includes(key)) continue;
+    if (value === undefined && !['docxCslStyle', 'captured', 'baselineCaptured', 'abstractCaptured', 'bindings', 'baselineBindings', 'abstractBindings'].includes(key)) continue;
     changes.push({ name: labels[key] ?? key, saved: display(target[key]), proposed: display(value) });
     target[key] = value;
   }

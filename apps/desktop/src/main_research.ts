@@ -9,7 +9,8 @@ import { html, setHtml } from './html_util';
 import { clearPendingEvidence, setPendingEvidence } from './reader_evidence';
 import { pdfSourceAvailable, UNAVAILABLE_PDF } from './pdf_file_details';
 import { loadResearchLayout, type ResearchSection, type Source } from './research_project';
-import type { ResearchTool } from './research_shared';
+import type { CitationBinding, TextRange } from './writing_ranges';
+import type { ResearchTool, VerifyDraft } from './research_shared';
 import { loadSuite } from './suite_loader';
 import { openStudioModal } from './ui_modal';
 
@@ -64,15 +65,16 @@ function problem(action: string, error: unknown) {
   setToast(`Could not ${action}. ${error instanceof Error ? error.message : String(error)}`);
 }
 
-async function sendToNotes(title: string, text: string, libraryId: string, source?: 'draft', captured?: import('./writing_ranges').TextRange[]) {
+async function sendToNotes(title: string, text: string, libraryId: string, source?: 'draft', captured?: TextRange[],
+  bindings?: CitationBinding[], verify?: VerifyDraft) {
   try {
     const k = await loadSuite('knowledge');
     if (libraryId !== state.activeLibraryId) {
       setToast('The library changed. Return to the project to create the note.');
       return;
     }
-    if (!await k.createResearchNote(title, text, libraryId, source, captured)) {
-      setToast('Could not save a new note. The original project is unchanged.');
+    if (!await k.createResearchNote(title, text, libraryId, source, captured, bindings, verify)) {
+      setToast('Could not save a new note. Reopen the project and check the latest draft and its sources.');
       return;
     }
     setToast('Saved a new note in the vault inbox.');
@@ -97,7 +99,8 @@ async function makeCard(doc: DocRecord, front: string, back: string, evidenceId:
   }
 }
 
-async function offerWriterAppend(markdown: string, libraryId: string, docs: DocRecord[], captures?: import('./writing_ranges').TextRange[]) {
+async function offerWriterAppend(markdown: string, libraryId: string, docs: DocRecord[], captures?: TextRange[],
+  bindings?: CitationBinding[], verify?: VerifyDraft) {
   try {
     const office = await loadSuite('office');
     const isCurrent = () => state.activeLibraryId === libraryId && docs === state.docs && researchCatalogStatus() === 'ready';
@@ -140,7 +143,7 @@ async function offerWriterAppend(markdown: string, libraryId: string, docs: DocR
           append.textContent = 'Appending…';
           try {
             await office.appendToWriterProManuscript(docs, markdown, libraryId, {
-              expected: snapshot, captures, isCurrent: () => body.isConnected && isCurrent(),
+              expected: snapshot, captures, bindings, verify, isCurrent: () => body.isConnected && isCurrent(),
             });
           } catch (reason) {
             error.textContent = reason instanceof Error ? reason.message : 'Could not save the Writer manuscript. Your project draft is still available.';
@@ -253,8 +256,8 @@ export function renderResearchHome(container: HTMLElement): boolean {
       onNavigate: (next) => { section = next; },
       onOpen: (id, page, quote, pdfId) => jumpToPaper(libraryId, id, page, quote, pdfId),
       onTool: openTool, onToast: setToast,
-      onWriter: (text, spans) => void offerWriterAppend(text, libraryId, docs, spans),
-      onNote: (title, text, source, spans) => void sendToNotes(title, text, libraryId, source, spans),
+      onWriter: (text, spans, bindings, verify) => void offerWriterAppend(text, libraryId, docs, spans, bindings, verify),
+      onNote: (title, text, source, spans, bindings, verify) => void sendToNotes(title, text, libraryId, source, spans, bindings, verify),
       onCard: (doc, front, back, id) => void makeCard(doc, front, back, id),
       onTable: shell.sendMatrixToIronCalcTab,
       onFocus: async (goal) => {

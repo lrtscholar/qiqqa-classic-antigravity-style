@@ -5,7 +5,8 @@ import { newId } from './new_id';
 import { editSavedLocalRecord } from './local_store';
 import { parseResearchData, PROJECTS_KEY } from './research_project';
 import { WRITER_KEY, writingCitations } from './writing_citations';
-import { literalMask, moveCaptures, type Replacement, type TextRange } from './writing_ranges';
+import { bindingIndex, renamedBindings } from './writing_bindings';
+import { literalMask, moveCaptures, type CitationBinding, type Replacement, type TextRange } from './writing_ranges';
 
 export interface KeyChange { docId: string; from: string; to: string }
 type KeyedDoc = { id: string; citekey: string };
@@ -24,16 +25,31 @@ export function unambiguousChanges(before: KeyedDoc[], after: KeyedDoc[], change
   if (!changes.length) return [];
   const previous = owners(before);
   const current = owners(after);
-  return changes.filter(({ docId, from, to }) => {
-    const oldKey = from.toLowerCase();
-    const newKey = to.toLowerCase();
-    // Reject a swap, a chain, or a key simultaneously claimed by another paper.
-    return !!from && !!to && from !== to && previous.get(oldKey) === docId && current.get(newKey) === docId
-      && (oldKey === newKey || (!current.has(oldKey) && !previous.has(newKey)));
-  });
+  // Swaps and chains are safe only when the complete handover is present.
+  // Verify each edge by document ID in both snapshots, then process all
+  // surviving replacements together against the original text.
+  const eligible = new Map(changes.filter(({ docId, from, to }) =>
+    from !== to && WRITER_KEY.test(from) && WRITER_KEY.test(to) &&
+    previous.get(from.toLowerCase()) === docId && current.get(to.toLowerCase()) === docId,
+  ).map((c) => [c.docId, c]));
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const [id, { from, to }] of eligible) {
+      const adjacent = [previous.get(to.toLowerCase()), current.get(from.toLowerCase())];
+      if (adjacent.some((other) => other === null || other !== undefined && !eligible.has(other))) {
+        eligible.delete(id);
+        changed = true;
+      }
+    }
+  }
+  return [...eligible.values()];
 }
 
-export function updateDraftKeys(source: string, replacements: Map<string, string>, captured?: TextRange[], edits?: Replacement[]): string {
+export function updateDraftKeys(source: string, replacements: Map<string, string>, captured?: TextRange[], edits?: Replacement[],
+  bindings?: CitationBinding[], owners?: Map<string, string>, libraryId?: string,
+): string {
+  const byStart = bindingIndex(bindings);
   let result = '';
   let offset = 0;
   let lineStart = -1;
@@ -42,6 +58,9 @@ export function updateDraftKeys(source: string, replacements: Map<string, string
   const prose = literalMask(source, captured);
   for (const token of writingCitations(source, captured)) {
     if (!token.supported) continue;
+    const binding = byStart.get(token.start);
+    if (binding && (binding.libraryId !== libraryId || binding.text !== '@' + token.key ||
+      binding.docId !== owners?.get(token.key.toLowerCase()))) continue;
     const replacement = replacements.get(token.key.toLowerCase());
     if (!replacement || !WRITER_KEY.test(replacement)) continue;
     if (token.start >= lineEnd) {
@@ -62,15 +81,17 @@ export function updateDraftKeys(source: string, replacements: Map<string, string
 export function renameProjectCitations(libraryId: string, verified: KeyChange[]): number {
   if (!verified.length) return 0;
   const replacements = new Map(verified.map(({ from, to }) => [from.toLowerCase(), to]));
+  const ids = new Map(verified.map(({ from, docId }) => [from.toLowerCase(), docId]));
   let count = 0;
   const ok = editSavedLocalRecord(PROJECTS_KEY, 'research project citations', (raw) => {
     const library = parseResearchData(raw)?.libraries.find((lib) => lib.libraryId === libraryId);
     if (!library) return false;
     for (const project of library.projects) {
       const edits: Replacement[] = [];
-      const updated = updateDraftKeys(project.draft, replacements, project.draftCaptured, edits);
+      const updated = updateDraftKeys(project.draft, replacements, project.draftCaptured, edits, project.draftBindings, ids, libraryId);
       if (updated !== project.draft) {
         if (project.draftCaptured) project.draftCaptured = moveCaptures(project.draft, updated, project.draftCaptured, edits);
+        project.draftBindings = renamedBindings(project.draft, updated, project.draftBindings, edits, libraryId, ids);
         project.draft = updated;
         project.updatedAt = new Date().toISOString();
         count++;

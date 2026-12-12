@@ -2,7 +2,7 @@
 // never a mutable citekey. Save a small title snapshot so removed sources stay legible.
 import { asRecord, isLocalStoreLocked, loadLocalJson, preserveUnreadable, readLocal, reportLocalStoreProblem, saveLocalJson } from './local_store';
 import { newId } from './new_id';
-import { moveCaptures } from './writing_ranges';
+import { moveBindings, moveCaptures } from './writing_ranges';
 
 export type ResearchSection = 'overview' | 'papers' | 'atlas' | 'evidence' | 'ideas' | 'writing' | 'practice' | 'brief';
 export type Stance = 'supports' | 'challenges' | 'context' | 'method';
@@ -66,6 +66,7 @@ export interface ResearchProject {
   brief?: ProjectBrief;
   draft: string;
   /** Literal passages travel with the text in the same project revision. */
+  draftBindings?: import('./writing_ranges').CitationBinding[];
   draftCaptured?: import('./writing_ranges').TextRange[];
   wordTarget: number;
   updatedAt: string;
@@ -235,6 +236,17 @@ export function verifiedProject(libraryId: string, shown: ResearchProject): Rese
   return JSON.stringify(fresh) === JSON.stringify(shown) ? fresh : null;
 }
 
+/** A different tab can choose another active project without changing
+ * this draft. Require the exact saved project version, even when inactive. */
+export function savedProjectMatches(libraryId: string, expected: ResearchProject): boolean {
+  const saved = loadProjects()?.libraries.find((l) => l.libraryId === libraryId)?.projects.find((p) => p.id === expected.id);
+  if (!saved || saved.archived) return false;
+  // Saving an empty optional field removes it from JSON. Adding the same
+  // field back can change property order without changing the project.
+  const keys = Object.keys({ ...saved, ...expected }) as (keyof ResearchProject)[];
+  return keys.every((key) => JSON.stringify(saved[key]) === JSON.stringify(expected[key]));
+}
+
 function saveLibrary(data: ResearchData, library: ResearchLibrary): boolean {
   const libraries = data.libraries.filter((l) => l.libraryId !== library.libraryId);
   libraries.push(library);
@@ -286,6 +298,9 @@ export function patchProject(libraryId: string, base: ResearchProject, patch: Pr
   const current = lib.projects.find((p) => p.id === base.id);
   if (typeof patch.draft === 'string' && !('draftCaptured' in patch) && base.draftCaptured) {
     patch = { ...patch, draftCaptured: moveCaptures(base.draft, patch.draft, base.draftCaptured) };
+  }
+  if (typeof patch.draft === 'string' && !('draftBindings' in patch) && base.draftBindings) {
+    patch = { ...patch, draftBindings: moveBindings(base.draft, patch.draft, base.draftBindings) };
   }
   if (current && 'draft' in patch && JSON.stringify(current.draftCaptured) !== JSON.stringify(base.draftCaptured) &&
       JSON.stringify(current.draftCaptured) !== JSON.stringify(patch.draftCaptured)) {

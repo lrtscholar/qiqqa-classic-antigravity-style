@@ -336,6 +336,45 @@ for (const jump of [false, true]) {
   });
 }
 
+test('Writing identities retain the Reader file through Evidence, Notes, Writer and promotion', async ({ page, pageErrors }) => {
+  await setup(page);
+  const before = await saved(page);
+  await page.locator('#att-p-open').click();
+  await expect(layer(page)).toContainText(originalText);
+  await underline(page, before.id, 1);
+  await papers(page);
+  await page.locator('[data-rp-section=annotations]').click();
+  await page.locator('.rs-papers-source').filter({ hasText: originalText }).locator('[data-rp-capture]').click();
+  await page.locator('#rs-editor form').getByRole('button', { name: 'Save evidence' }).click();
+  await expect(page.locator('#rs-editor')).toHaveCount(0);
+  await page.locator('[data-section-nav=writing]').click();
+  await page.locator('[data-rw-insert]').click();
+  await expect(page.locator('.rs-writing-editor')).toHaveValue(/\[@test\] \(p\. 1\)/);
+  await page.locator('[data-rw-preview]').click();
+  await expect(page.locator('.rs-writing-preview [data-rw-open]')).toHaveAttribute('data-rw-pdf', before.fileId);
+  await page.locator('[data-rw-note]').click();
+  await expect(page.locator('#obs-live-preview [data-folio-prov]')).toHaveAttribute('data-folio-prov', new RegExp('pdf=' + before.fileId));
+  await runPaletteAction(page, 'Research Studio · Project draft');
+  await page.locator('[data-rw-writer]').click();
+  await page.locator('#rs-send-to-writer [data-append]').click();
+  await expect(page.locator('#aos-w-body-ta')).toHaveValue(/\[@test\] \(p\. 1\)/);
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('folio_office_stats_lab_v1:default')!).writer.bindings.at(-1).pdfId))
+    .toBe(before.fileId);
+  await inspect(page);
+  await promote(page);
+  await expect(page.locator('#status-toast')).toContainText('now the primary file');
+  await page.reload();
+  await expect(page.locator('#status-toast')).toContainText('Loaded 1 reference');
+  await runPaletteAction(page, 'Research Studio · Project draft');
+  await page.locator('[data-rw-preview]').click();
+  await expect(page.locator('.rs-writing-preview')).toContainText('Original PDF unavailable');
+  await expect(page.locator('.rs-writing-preview [data-rw-open]')).toHaveCount(0);
+  await runPaletteAction(page, 'Obsidian');
+  await page.locator('#obs-live-preview [data-folio-prov]').click();
+  await expect(page.locator('#status-toast')).toContainText('different PDF');
+  expect(pageErrors).toEqual([]);
+});
+
 test('a Reader clip keeps its PDF through a swap and can become Evidence when that file returns', async ({ page, pageErrors }) => {
   await setup(page);
   const before = await saved(page);

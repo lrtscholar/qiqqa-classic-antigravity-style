@@ -99,8 +99,9 @@ export function upsertVaultNotes(...args: Parameters<typeof upsertNotes>) {
 }
 
 /** All public inserts share the same transaction as the local capture bar and Notes renames. */
-export function createResearchNote(...args: Parameters<typeof insertResearchNote>): Promise<boolean> {
-  return withKnowledgeWrite(() => insertResearchNote(...args), false);
+export function createResearchNote(...args: [...Parameters<typeof insertResearchNote>, verify?: (commit: () => boolean) => Promise<boolean>]): Promise<boolean> {
+  const [title, text, libraryId, source, captures, bindings, verify] = args;
+  return withKnowledgeWrite(() => insertResearchNote(title, text, libraryId, source, captures, bindings), false, verify);
 }
 
 export async function addCardsToStudio(...args: Parameters<typeof insertCards>): Promise<number> {
