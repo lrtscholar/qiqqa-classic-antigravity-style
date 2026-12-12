@@ -8,6 +8,9 @@
 // ============================================================================
 
 import { captureKnowledgeItem, getKnowledgeSuiteSummaryMetrics } from './knowledge_actions';
+import { upsertVaultNotes as upsertNotes, showNotionDatabase as selectDatabase } from './knowledge_actions';
+import * as legacy from './knowledge_legacy_bridge';
+import { sendPaperBriefToNotion as sendBrief } from './knowledge_brief_notion';
 import { createResearchNote as insertResearchNote, addCardsToStudio as insertCards } from './knowledge_legacy_bridge';
 import { renderAnkiSubSuite } from './knowledge_anki';
 import { renderNotionSubSuite } from './knowledge_notion';
@@ -21,7 +24,7 @@ import {
   loadSuiteState,
   refreshActiveMountUnlessEditing,
   retryNoteEdit,
-  saveSuiteState,
+  persistSuiteView,
   setActiveMount,
   watchFieldRecovery,
   watchNoteRecovery,
@@ -38,7 +41,6 @@ import { KNOWLEDGE_SUITE_FEATURE_CATALOG } from './suite_catalogs';
 // FSRS-6 scheduling lives in fsrs6_core.ts (pure, unit-tested) and is shared with the main flashcard view.
 export { fsrs6OptimalIntervalDays, fsrs6Retrievability } from './fsrs6_core';
 export { invalidateKnowledgeSuiteCache, withKnowledgeWrite } from './knowledge_state';
-export { sendPaperBriefToNotion } from './knowledge_brief_notion';
 export type { PaperBriefForNotion } from './knowledge_brief_notion';
 export {
   captureKnowledgeItem as appendQuickCaptureToVault,
@@ -48,26 +50,51 @@ export {
   hasLiteratureNoteForDoc,
   deleteNotionDatabase,
   readNotionDatabase,
-  showNotionDatabase,
   writeNotionDatabase,
-  upsertVaultNotes,
 } from './knowledge_actions';
 export {
   BRAINSTORM_CANVAS_ID,
-  adoptLegacyBrainstorm,
-  adoptLegacyCards,
-  adoptLegacyNotes,
   appendToActiveVaultNote,
   pendingLegacyCardIds,
   loadBrainstormBoard,
-  saveBrainstormBoard,
-  saveVaultNoteRecord,
   studioCards,
   vaultNoteRecords,
 } from './knowledge_legacy_bridge';
 export { addClipClozeCards, appendClipsToNotionRow, appendClipsToVault, listNotionRowTargets } from './knowledge_clip_targets';
 import { saveLocalJson } from './local_store';
 export type { KnowledgeSubSuite, KnowledgeSuiteCtx, DocHighlightSnippet } from './knowledge_types';
+
+/** These callers already use rejection to report an unsuccessful write. Keep
+ * synchronous model helpers private to a fresh, mutually exclusive operation. */
+function serialized<Args extends unknown[], R>(write: (...args: Args) => R) {
+  return async (...args: Args): Promise<R> => {
+    const result = await withKnowledgeWrite(() => {
+      try {
+        return { ok: true as const, value: write(...args) };
+      } catch (error) {
+        return { ok: false as const, error };
+      }
+    }, null);
+    if (!result) throw new Error('Could not save the knowledge change. Check local storage and retry.');
+    if (!result.ok) throw result.error;
+    return result.value;
+  };
+}
+
+export const adoptLegacyBrainstorm = serialized(legacy.adoptLegacyBrainstorm);
+export const adoptLegacyCards = serialized(legacy.adoptLegacyCards);
+export const adoptLegacyNotes = serialized(legacy.adoptLegacyNotes);
+export const saveBrainstormBoard = serialized(legacy.saveBrainstormBoard);
+export const saveVaultNoteRecord = serialized(legacy.saveVaultNoteRecord);
+export const sendPaperBriefToNotion = serialized(sendBrief);
+
+export function showNotionDatabase(id: string): Promise<void> {
+  return withKnowledgeWrite(() => selectDatabase(id), undefined);
+}
+
+export function upsertVaultNotes(...args: Parameters<typeof upsertNotes>) {
+  return withKnowledgeWrite(() => upsertNotes(...args), { added: 0, updated: 0, saved: false, conflicts: [] });
+}
 
 /** All public inserts share the same transaction as the local capture bar and Notes renames. */
 export function createResearchNote(...args: Parameters<typeof insertResearchNote>): Promise<boolean> {
@@ -264,11 +291,12 @@ export function renderKnowledgeProductivitySuiteTab(
     container.dataset.fksLastInitSuite = initialSubSuite;
     if (state.activeSubSuite !== initialSubSuite) {
       state.activeSubSuite = initialSubSuite;
-      saveSuiteState(state);
+      void persistSuiteView(state);
     }
   }
 
   const rerender = () => {
+    if (!container.isConnected || (ctx.isCurrent && !ctx.isCurrent())) return;
     renderKnowledgeProductivitySuiteTab(container, ctx);
   };
 
@@ -319,10 +347,10 @@ export function renderKnowledgeProductivitySuiteTab(
 
   // Wire Topbar Suite Tabs & Quick Capture
   container.querySelectorAll<HTMLElement>('[data-fks-suite]').forEach((tab) => {
-    tab.addEventListener('click', () => {
+    tab.addEventListener('click', async () => {
       const nextSuite = tab.dataset.fksSuite as KnowledgeSubSuite;
       state.activeSubSuite = nextSuite;
-      saveSuiteState(state);
+      if (!await persistSuiteView(state)) return;
       rerender();
     });
   });

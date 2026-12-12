@@ -5,10 +5,7 @@ import { bindTaskTransfers } from './home_task_transfer';
 import { openExternal } from './open_external';
 import { localYmd } from './date_local';
 import { newId } from './new_id';
-import {
-  loadFocusProductivityState,
-  recordResearchActivityPulse,
-} from './home_library_reader_pro';
+import { loadFocusProductivityState } from './home_library_reader_pro';
 import {
   loadJournalAlertsState,
   saveJournalAlertsState,
@@ -31,7 +28,8 @@ import {
   visibleQuotes,
   persistHomeAction,
   setHomeTaskDone,
-  persistHomeChanges,
+  addHomeTask,
+  TASK_ACTIVITY_RETRY,
 } from './qiqqa_start_hub_state';
 import { renderHomeHubCardHtml, type HubCardRenderCtx } from './qiqqa_start_hub_cards';
 import { captureParkedTask } from './focus_tasks';
@@ -432,14 +430,13 @@ export function renderHomeHubGrid(
   bindHomeDraft(host, 'todo', async ({ text, priority, milestone }) => {
     const txt = text.trim();
     const linked = Array.from(txt.matchAll(/@([a-zA-Z0-9_-]+)/g)).map((m) => m[1]);
-    const current = loadHomeHubState();
-    current.todos.unshift({
+    const result = await addHomeTask({
       id: newId('td'), text: txt, done: false, priority, milestone,
       dueDate: '', linkedCitekeys: linked, createdAt: localYmd(),
     });
-    if (!await persistHomeChanges(current)) return false;
-    if (current.todoSync.enabled) scheduleTodoSync();
-    await recordResearchActivityPulse(1);
+    if (result === 'failed') return false;
+    if (loadHomeHubState().todoSync.enabled) scheduleTodoSync();
+    if (result === 'activity-failed') ctx.onToast(TASK_ACTIVITY_RETRY);
     return true;
   }, ctx.onRerender);
   bindTaskTransfers(host, hub.todos, ctx);
@@ -457,7 +454,7 @@ export function renderHomeHubGrid(
       chk.disabled = true;
       const done = chk.checked;
       const result = await setHomeTaskDone(td, done);
-      if (result === 'changed' && done) await recordResearchActivityPulse(2);
+      if (result === 'activity-failed') ctx.onToast(TASK_ACTIVITY_RETRY);
       if (result === 'conflict') ctx.onToast('The task changed in another window. Check the latest version.');
       chk.disabled = false;
       ctx.onRerender();

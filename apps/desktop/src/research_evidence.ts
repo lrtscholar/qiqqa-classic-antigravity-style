@@ -134,17 +134,25 @@ function bindEntry(el: HTMLElement, entry: Evidence, studio: Studio): void {
 }
 
 let mappedProject: string | undefined;
+type ListStart = 'unchecked' | 'unassigned';
+let guidedList: { key: string; filter: ListStart } | undefined;
 
 export function openClaimMap(studio: Studio, claim?: string) {
+  guidedList = undefined;
   mappedProject = JSON.stringify([studio.options.libraryId, studio.project.id]);
   selectMapClaim(studio, claim);
   studio.navigate('evidence');
 }
-export function mountEvidence(host: HTMLElement, studio: Studio, initialId?: string): void {
+export function mountEvidence(host: HTMLElement, studio: Studio, initialId?: string, start?: ListStart): void {
   const { project, byId, options } = studio;
   const entries = project.evidence;
   const counts = groupEvidence(entries);
   const key = JSON.stringify([options.libraryId, project.id]);
+  if (initialId || start || guidedList?.key !== key || !entries.length) guidedList = undefined;
+  if (start && entries.length) {
+    mappedProject = undefined;
+    guidedList = { key, filter: start };
+  }
   const map = !!entries.length && !initialId && mappedProject === key;
   const sources = Array.from(new Set(entries.map((e) => e.docId)));
   const filters: [string, string, number][] = [
@@ -154,7 +162,8 @@ export function mountEvidence(host: HTMLElement, studio: Studio, initialId?: str
     ['unchecked', 'Needs checking', entries.filter((e) => !e.checked).length],
     ...(counts.has('') ? [['unassigned', 'No claim', counts.get('')!.length] as [string, string, number]] : []),
   ];
-  let filter = 'all';
+  if (!filters.some(([id]) => id === guidedList?.filter)) guidedList = undefined;
+  let filter: string = guidedList?.filter ?? 'all';
   let filtered = entries;
   let limit = 24;
   setHtml(host, html`<div class="rs-evidence">
@@ -171,7 +180,7 @@ export function mountEvidence(host: HTMLElement, studio: Studio, initialId?: str
       </div>
     </div>
     ${map ? html`<div data-claim-map></div>` : entries.length ? html`<div class="rs-filter-row" role="group" aria-label="Evidence filters">
-      ${filters.map(([value, label, count]) => html`<button class="rs-filter" data-filter="${value}" aria-pressed="${String(value === 'all')}">${label} <span>${count}</span></button>`)}
+      ${filters.map(([value, label, count]) => html`<button class="rs-filter" data-filter="${value}" aria-pressed="${String(value === filter)}">${label} <span>${count}</span></button>`)}
     </div>
     <div class="rs-evidence-tools">
       <input type="search" data-query aria-label="Search evidence" placeholder="Search claims, sources or notes">
@@ -193,6 +202,7 @@ export function mountEvidence(host: HTMLElement, studio: Studio, initialId?: str
   host.querySelector('[data-papers]')?.addEventListener('click', () => studio.navigate('papers'));
   if (!entries.length) return;
   const show = (view: string) => {
+    guidedList = undefined;
     mappedProject = view === 'map' ? key : undefined;
     mountEvidence(host, studio);
     host.querySelector<HTMLButtonElement>('[data-view][aria-pressed=true]')?.focus({ preventScroll: true });
@@ -256,6 +266,7 @@ export function mountEvidence(host: HTMLElement, studio: Studio, initialId?: str
   source.addEventListener('change', reset);
   host.querySelectorAll<HTMLButtonElement>('[data-filter]').forEach((b) => b.addEventListener('click', () => {
     filter = b.dataset.filter!;
+    guidedList = filter === 'unchecked' || filter === 'unassigned' ? { key, filter } : undefined;
     host.querySelectorAll('[data-filter]').forEach((el) => el.setAttribute('aria-pressed', String(el === b)));
     reset();
   }));

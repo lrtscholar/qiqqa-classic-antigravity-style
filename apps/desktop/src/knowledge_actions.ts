@@ -1,6 +1,7 @@
 // Programmatic knowledge-suite actions used by the rest of the app: literature notes, Anki decks from highlights, quick capture, summary metrics.
 import type { DocRecord, SrsCardItem } from './bridge';
 import { noteSourceUrl } from './reader_clip_events';
+import { literaturePrefix, literatureText, refreshLiteratureSource } from './literature_source';
 import { isChapterSource } from './source_metadata';
 import { sourceLocator } from './research_project';
 import {
@@ -40,15 +41,9 @@ export function hasLiteratureNoteForDoc(doc: DocRecord, libraryId?: string): boo
 interface LiteratureHighlight { page: number; text: string; semanticLabel?: string; comment?: string; provUrl?: string }
 interface LiteratureOptions { silent?: boolean; libraryId?: string; isCurrent?: () => boolean; existingOnly?: boolean }
 
-// An article's title or text can demonstrate link syntax. Keep it literal even
-// in a live preview. Only the links generated below should navigate anywhere.
-function literatureText(text: string): string {
-  return text.replace(/\\|\[\[|\(\(|\[(?=[^\]\n]*\]\(folio:\/\/doc\/)/g, (token) => '\\' + token);
-}
-
 export async function createOrUpdateLiteratureNoteForDoc(
   doc: DocRecord, highlights?: LiteratureHighlight[], opts: LiteratureOptions = {},
-): Promise<{ noteId: string; title: string } | null> {
+): Promise<{ noteId: string; title: string; needsReview?: boolean } | null> {
   const saved = await withKnowledgeWrite(() => {
     if (opts.isCurrent && !opts.isCurrent()) return null;
     return updateLiteratureNote(doc, highlights, opts);
@@ -100,21 +95,15 @@ function updateLiteratureNote(doc: DocRecord, highlights: LiteratureHighlight[] 
     .map((p) => `- **${literatureText(p.label)}** (${locator(p.page ?? 1)}):\n$$${p.formula!.trim()}$$`)
     .join('\n');
 
-  const personalMarker = '## Personal Synthesis & Connections';
-  let preservedPersonal = `${personalMarker}\n- Connects to [[MOC — Scholarly Synthesis & Causal Inference]]\n- [ ] Extract core atomic claim into \`20 Permanent Zettels\``;
-
-  if (existing) {
-    const idx = existing.body.indexOf(personalMarker);
-    if (idx >= 0) {
-      preservedPersonal = existing.body.slice(idx);
-    }
-  }
-
-  const syncedBody = `# ${literatureText(doc.title)}
+  const source = {
+    title: targetTitle,
+    beforeKey: `# ${literatureText(doc.title)}
 
 > [!note] Bibliographic Provenance
 > - **Authors**: ${literatureText(doc.authors_display || 'Unknown')} (${doc.year ?? 'n.d.'})
-> - **Venue**: ${literatureText(doc.venue || 'Working Paper')} | **Citekey**: [[@${citekey}]]${doc.doi ? ` | **DOI**: \`${doc.doi}\`` : ''}
+> - **Venue**: ${literatureText(doc.venue || 'Working Paper')} | **Citekey**: [[@`,
+    citekey,
+    afterKey: `]]${doc.doi ? ` | **DOI**: \`${doc.doi}\`` : ''}
 > - **Reading Stage**: ${doc.reading_stage} | **Rating**: ${'★'.repeat(Math.max(0, Math.min(5, doc.rating || 0)))}
 
 ## Abstract
@@ -123,46 +112,35 @@ ${portalFormulas ? `\n## Key Equations & Portals\n${portalFormulas}\n` : ''}
 ## Synced Highlights & Claims (${highlights?.length ?? 0})
 ${hlLines.join('\n\n')}
 
-${preservedPersonal}
-`;
-
-  const mergedTags = Array.from(
-    new Set(['literature-note', ...(doc.tags || []), ...(doc.auto_tags || [])].filter(Boolean))
-  );
+`,
+    tags: Array.from(new Set(['literature-note', ...(doc.tags || []), ...(doc.auto_tags || [])].filter(Boolean))),
+    aliases: Array.from(new Set([citekey, `@${citekey}`, doc.title])),
+  };
 
   if (existing) {
-    existing.title = targetTitle;
-    existing.folder = '10 Literature Notes';
-    existing.frontmatter = {
-      ...existing.frontmatter,
-      tags: mergedTags,
-      aliases: Array.from(new Set([citekey, `@${citekey}`, doc.title])),
-      status: 'literature',
-      citekey,
-      docId: doc.id,
-    };
-    existing.body = syncedBody;
+    const refreshed = refreshLiteratureSource(existing, source);
     existing.updatedAt = nowIso;
     if (!opts.silent) state.obsidian.activeNoteId = existing.id;
     if (!saveSuiteState(state)) return null;
-    return { noteId: existing.id, title: existing.title };
+    return { noteId: existing.id, title: existing.title, needsReview: !refreshed };
   }
 
   const created: VaultNote = {
     id: uid('litnote'),
     citationLibraryId: opts.libraryId,
     citationSource: 'literature',
+    literatureSource: source,
     title: targetTitle,
     folder: '10 Literature Notes',
     pinned: false,
     frontmatter: {
-      tags: mergedTags,
-      aliases: [citekey, `@${citekey}`, doc.title],
+      tags: [...source.tags],
+      aliases: [...source.aliases],
       status: 'literature',
       citekey,
       docId: doc.id,
     },
-    body: syncedBody,
+    body: literaturePrefix(source) + '## Personal Synthesis & Connections\n\n',
     createdAt: nowIso,
     updatedAt: nowIso,
   };
@@ -205,7 +183,14 @@ export function clozeifySentence(sentence: string): string {
 export function autoGenerateAnkiDeckFromDocHighlights(
   doc: DocRecord,
   highlights: { page: number; text: string; semanticLabel?: string; comment?: string }[]
-): SrsCardItem[] {
+): Promise<SrsCardItem[] | null> {
+  return withKnowledgeWrite(() => generateCards(doc, highlights), null);
+}
+
+function generateCards(
+  doc: DocRecord,
+  highlights: { page: number; text: string; semanticLabel?: string; comment?: string }[]
+): SrsCardItem[] | null {
   const state = loadSuiteState();
   const citekey = doc.citekey || doc.id.slice(0, 10);
   const now = Date.now();
@@ -345,7 +330,7 @@ export function autoGenerateAnkiDeckFromDocHighlights(
     }
   }
 
-  saveSuiteState(state);
+  if (!saveSuiteState(state)) return null;
   const mountedCtx = getActiveMountCtx();
   if (mountedCtx) {
     mountedCtx.onMutateSrsCards?.([...state.anki.cards]);
@@ -629,7 +614,7 @@ export function showNotionDatabase(id: string): void {
   const state = loadSuiteState();
   if (!state.notion.databases.some((d) => d.id === id) || state.notion.activeDbId === id) return;
   state.notion.activeDbId = id;
-  saveSuiteState(state);
+  if (!saveSuiteState(state)) return;
   refreshActiveMountIfConnected();
 }
 

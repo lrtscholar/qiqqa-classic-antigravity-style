@@ -113,7 +113,7 @@ function renderSplitStudioView(container: HTMLElement) {
     onCitationNetChange: (next) => {
       state.liveCitationNet = next;
     },
-    onSaveNote: (rec) => withSuite('knowledge', (k) => k.saveVaultNoteRecord(rec)),
+    onSaveNote: async (rec) => await withSuite('knowledge', (k) => k.saveVaultNoteRecord(rec)),
     onToast: (msg) => setToast(msg),
     onPersistState: () => {
       saveLocalJson('folio_split_workspace_v1', state.splitWorkspace, 'the split workspace layout');
@@ -491,24 +491,17 @@ function renderPaneByDockTab(container: HTMLElement, tab: DockTab) {
     case 'discourse':
       renderDiscourseLedgerTab(container, {
         docs: state.docs,
+        libraryId: state.activeLibraryId,
         getExtra: getDocExtra,
         onOpenDoc: (docId) => openDocInReader(docId),
-        onSendOutlineToWord: async (markdownOutline, citekeys) => {
+        onSendOutlineToWord: async ({ markdown: markdownOutline, citekeys, blocks }) => {
           const copy = structuredClone(state.wordDoc);
           copy.blocks.push({
             kind: 'heading',
             level: 2,
             text: 'Questions–Claims–Evidence (QCE) Argument Outline',
           });
-          for (const line of markdownOutline.split('\n').filter(Boolean)) {
-            if (line.startsWith('### ')) {
-              copy.blocks.push({ kind: 'heading', level: 3, text: line.slice(4) });
-            } else if (line.startsWith('- ')) {
-              copy.blocks.push({ kind: 'bullet', text: line.slice(2) });
-            } else {
-              copy.blocks.push({ kind: 'paragraph', text: line.replace(/\*\*/g, '') });
-            }
-          }
+          copy.blocks.push(...blocks);
           if (!await saveWordDocToStorage(copy)) return;
           if (citekeys.length > 0) {
             state.manuscriptBody += `\n\n${markdownOutline}`;
@@ -589,9 +582,9 @@ function renderPaneByDockTab(container: HTMLElement, tab: DockTab) {
           const credited = await recordResearchActivityPulse(2);
           setToast(`Added "${title}" to your notes.${credited ? '' : ' Activity could not be recorded.'}`);
         },
-        onSendBriefToNotion: (brief) =>
-          withSuite('knowledge', (k) => {
-            const res = k.sendPaperBriefToNotion(brief);
+        onSendBriefToNotion: async (brief) =>
+          await withSuite('knowledge', async (k) => {
+            const res = await k.sendPaperBriefToNotion(brief);
             recordResearchActivityPulse(1);
             return res.createdRow
               ? `Added @${brief.citekey} to the "Paper Briefs" database${res.createdDb ? ' (new database in the Notion suite)' : ''}.`
@@ -659,14 +652,7 @@ function renderPaneByDockTab(container: HTMLElement, tab: DockTab) {
           onExportToMainWord: async (blocks) => {
             if (libraryId !== state.activeLibraryId || state.docs !== docs) return;
             const copy = structuredClone(state.wordDoc);
-            for (const b of blocks) {
-              if (b.heading) {
-                copy.blocks.push({ kind: 'heading', level: 2, text: b.heading });
-              }
-              if (b.body) {
-                copy.blocks.push({ kind: 'paragraph', text: b.body });
-              }
-            }
+            copy.blocks.push(...blocks);
             if (!await saveWordDocToStorage(copy)) return;
             recordResearchActivityPulse(2);
             openToolMdiTab('word', 'Word (.docx)', 'word', 'top-right');

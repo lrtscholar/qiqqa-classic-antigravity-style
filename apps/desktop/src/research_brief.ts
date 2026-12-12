@@ -11,9 +11,10 @@ import { openClaimMap } from './research_evidence';
 import { field, studioForm } from './research_dialogs';
 import { mapQuestion, type ClaimRow } from './research_map_core';
 import {
-  BRIEF_FIELDS, emptyBrief, STANCES, type BriefField, type Evidence, type ProjectBrief,
+  activeProject, BRIEF_FIELDS, emptyBrief, PROJECTS_KEY, researchLibrary, STANCES, type BriefField, type Evidence, type ProjectBrief,
 } from './research_project';
 import { clipText, formError, paperButton, plural, sampleTag, wirePaperButtons, type Studio } from './research_shared';
+import { projectWrite } from './research_store_lock';
 import { writingLocation } from './research_writing_core';
 
 type Lens = 'unchecked' | 'empty' | 'single' | 'opposing' | 'unassigned' | 'missing';
@@ -25,8 +26,10 @@ interface PanelState {
 }
 let last: PanelState | undefined;
 
-function editBrief(studio: Studio, target?: BriefField) {
-  const memo = studio.project.brief ?? emptyBrief();
+function editBrief(studio: Studio, target?: BriefField, mode?: BriefMode) {
+  const current = studio.project.brief ?? emptyBrief();
+  // Previewing decision prompts must leave saved text, links and mode untouched.
+  const memo = mode ? { ...current, mode } : current;
   const prompts = BRIEF_PROMPTS[memo.mode];
   studioForm(studio, {
     title: 'Edit project brief', save: 'Save brief',
@@ -59,7 +62,7 @@ function editBrief(studio: Studio, target?: BriefField) {
     },
     afterSave: () => {
       studio.options.onToast('Saved the project brief.');
-      studio.refresh();
+      studio.refresh(target ? `[data-edit-point="${target}"]` : '[data-edit-brief]');
     },
   });
 }
@@ -227,8 +230,27 @@ function mountChecks(host: HTMLElement, studio: Studio, view: ProjectReview, sta
   return (lens: Lens) => render(lens, 0, true);
 }
 
-function mountExport(host: HTMLElement, studio: Studio, review: ProjectReview) {
-  const { project, options } = studio;
+// One listener for the window. Detached previews and their private contents
+// are collectible as soon as the user leaves this section.
+const exportChecks = new WeakMap<Element, () => void>();
+let watching = false;
+
+function watchExport(panel: Element, check: () => void) {
+  exportChecks.set(panel, check);
+  if (watching) return;
+  watching = true;
+  window.addEventListener('storage', (event) => {
+    if (event.key !== PROJECTS_KEY && event.key !== null) return;
+    document.querySelectorAll('.rs-brief-export').forEach((el) => exportChecks.get(el)?.());
+  });
+}
+
+function mountExport(host: HTMLElement, studio: Studio) {
+  const { options } = studio;
+  const latest = () => activeProject(researchLibrary(options.libraryId));
+  // An export is a new read, even when the Review pane has been open for hours.
+  const project = latest();
+  const review = reviewProject(project, options.docs);
   const withDraft = project.draft.trim() && !studio.hasPendingDraft();
   setHtml(host, html`<div class="rs-brief-export">
     <section class="rs-panel rs-brief-controls">
@@ -276,6 +298,7 @@ function mountExport(host: HTMLElement, studio: Studio, review: ProjectReview) {
         <button class="rs-button" data-note>${icon('notes', 15)} Save to Notes</button>
       </div>
       <div role="alert" data-rs-error class="rs-error" hidden></div>
+      <button type="button" class="rs-button" data-reload-brief hidden>Review latest version</button>
     </section>
   </div>`);
   const settings = { ...DEFAULT_BRIEF_EXPORT };
@@ -292,7 +315,30 @@ function mountExport(host: HTMLElement, studio: Studio, review: ProjectReview) {
   const urlField = host.querySelector<HTMLElement>('[data-show-urls]')!;
   let csl = false;
   const filename = project.title.replace(/[^\p{L}\p{N} -]/gu, '').trim().slice(0, 90).trim() || 'Project';
+  const panel = host.querySelector<HTMLElement>('.rs-brief-export')!;
+  const reload = host.querySelector<HTMLButtonElement>('[data-reload-brief]')!;
+  const snapshot = JSON.stringify(project);
+  const current = () => panel.isConnected && options.isCurrent() && project.id === studio.project.id
+    && snapshot === JSON.stringify(latest());
+  let stale = false;
+  let generation = 0;
+  const invalidate = () => {
+    if (!panel.isConnected || stale) return;
+    stale = true;
+    generation++;
+    output.value = status.textContent = privacy.textContent = '';
+    for (const control of panel.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLButtonElement>('button, select, input')) control.disabled = true;
+    reload.disabled = reload.hidden = false;
+    formError(host, 'This project changed or could not be verified. Review the latest version before exporting.');
+  };
+  reload.addEventListener('click', () => {
+    if (!options.isCurrent()) options.onRefresh();
+    else studio.refresh('[data-brief-view=review]');
+  });
+  watchExport(panel, () => { if (!current()) invalidate(); });
   const update = () => {
+    if (stale || !current()) return invalidate();
+    generation++;
     settings.evidence = depth.value as BriefExport['evidence'];
     settings.references = refs.value as BriefExport['references'];
     for (const box of host.querySelectorAll<HTMLInputElement>('[data-include]')) {
@@ -310,7 +356,7 @@ function mountExport(host: HTMLElement, studio: Studio, review: ProjectReview) {
     try {
       const result = projectMarkdown(review, settings, options.libraryId);
       if (csl) {
-        const items = referenceItems(result.refs, urls.checked);
+        const items = referenceItems(result.refs, urls.checked, options.getExtra);
         const omitted = result.refs.length - items.length;
         status.textContent = `${plural(items.length, 'reference')}${omitted ? ` · ${omitted} omitted` : ''}`;
         privacy.textContent = items.length || result.refs.length
@@ -334,29 +380,50 @@ function mountExport(host: HTMLElement, studio: Studio, review: ProjectReview) {
     csl = button.dataset.format === 'refs';
     update();
   });
-  save.addEventListener('click', () => {
-    if (!output.value) return;
+  // Recheck inside the project writer's exclusive transaction. A storage
+  // event can arrive after the click in another window. A changed selection
+  // or a detached preview must never deliver the old (or new) text by mistake.
+  let delivering = false;
+  const deliver = async (action: () => void) => {
+    if (!output.value || stale || delivering) return;
+    const version = generation;
+    delivering = true;
+    try {
+      const ok = await projectWrite(() => {
+        if (!panel.isConnected || version !== generation) return true;
+        if (!current()) return false;
+        action();
+        return true;
+      }, false);
+      if (!ok && version === generation) invalidate();
+    } finally {
+      delivering = false;
+    }
+  };
+  save.addEventListener('click', () => void deliver(() => {
     try {
       downloadBlobFile(`${filename}-brief.${csl ? 'csl.json' : 'md'}`, output.value, csl ? 'application/json' : 'text/markdown;charset=utf-8');
     } catch {
       formError(host, 'The file could not be saved. Copy the preview instead.');
     }
-  });
-  copy.addEventListener('click', () => void copyTextReporting(output.value, csl ? 'Copied the references.' : 'Copied the brief.', options.onToast));
-  note.addEventListener('click', () => {
-    if (csl || !options.isCurrent()) return;
-    options.onNote(`${project.title} — Brief`, output.value);
-  });
+  }));
+  copy.addEventListener('click', () => void deliver(() => {
+    void copyTextReporting(output.value, csl ? 'Copied the references.' : 'Copied the brief.', options.onToast);
+  }));
+  note.addEventListener('click', () => void deliver(() => {
+    if (!csl) options.onNote(`${project.title} — Brief`, output.value);
+  }));
   update();
 }
 
-export function mountBrief(host: HTMLElement, studio: Studio) {
+export function mountBrief(host: HTMLElement, studio: Studio, start?: 'export' | 'decision' | 'missing') {
   const review = reviewProject(studio.project, studio.options.docs);
   const key = JSON.stringify([studio.options.libraryId, studio.project.id]);
   const selected = review.pending.length ? 'unchecked' : review.uncovered.length ? 'empty'
     : review.unassigned.length ? 'unassigned' : review.single.length ? 'single' : review.contested.length ? 'opposing'
       : review.missing.length ? 'missing' : 'unchecked';
-  const state: PanelState = last?.key === key ? last : { key, page: 0, selected };
+  const state: PanelState = start === 'missing' ? { key, page: 0, selected: 'missing' }
+    : last?.key === key ? last : { key, page: 0, selected };
   last = state;
   setHtml(host, html`<div class="rs-brief">
     <header class="rs-heading-row"><h2>Project brief</h2>
@@ -405,8 +472,14 @@ export function mountBrief(host: HTMLElement, studio: Studio) {
   for (const button of modes) button.addEventListener('click', () => {
     if (button.getAttribute('aria-pressed') === 'true') return;
     for (const b of modes) b.setAttribute('aria-pressed', String(button === b));
-    if (button.dataset.briefView === 'export') mountExport(body, studio, review);
+    if (button.dataset.briefView === 'export') mountExport(body, studio);
     else renderReview();
   });
-  renderReview();
+  if (start === 'export') {
+    const button = host.querySelector<HTMLButtonElement>('[data-brief-view="export"]')!;
+    button.click();
+  } else {
+    renderReview();
+    if (start === 'decision') editBrief(studio, 'context', 'decision');
+  }
 }

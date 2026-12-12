@@ -8,10 +8,13 @@
 // to the exact PDF page and bounding box.
 
 import { asRecord } from './local_store';
+import { renameLiteratureKey } from './literature_source';
+import type { VaultNote } from './knowledge_types';
 import type { WordDocumentModelDto } from './bridge';
 import { matrixLibraryKey, officeLibraryKey } from './studio_vault_core';
 import { WRITER_KEY, writingInlineParts, writingLines } from './writing_citations';
 import { rebaseTrackedChanges, type TextEdit } from './writing_changes';
+import { moveCaptures, overlaps, quotedText, setWordText, verifiedCaptures, type TextRange } from './writing_ranges';
 import { applyMatrixCitationEdits } from './matrix_authorship';
 import type { MatrixCellData } from './matrix_store';
 
@@ -220,13 +223,15 @@ export function parseProvenanceUrl(url: string, noteLibraryId?: string): Provena
 
 /** Parse the author's Markdown before editing. A serialized store is never input
  * to this function. Preserve literal passages, destinations, examples and code. */
-export function rewriteCitekeyInText(text: string, from: string, to: string, edits?: TextEdit[]): { text: string; count: number } {
+export function rewriteCitekeyInText(text: string, from: string, to: string, edits?: TextEdit[], captures?: TextRange[]): { text: string; count: number } {
   if (!WRITER_KEY.test(from) || !WRITER_KEY.test(to) || from === to) return { text, count: 0 };
   const key = from.toLowerCase();
+  const protectedText = [...verifiedCaptures(text, captures), ...quotedText(text)];
   let out = '';
   let cursor = 0;
   let count = 0;
   function change(start: number, end: number) {
+    if (overlaps(protectedText, start, end)) return;
     if (text.slice(start, end) === to) return;
     edits?.push({ start, end, replacement: to });
     out += text.slice(cursor, start) + to;
@@ -263,8 +268,9 @@ export function renameWordCitations(document: WordDocumentModelDto, from: string
   let count = 0;
   for (const block of document.blocks) {
     if (block.kind === 'table' || block.kind === 'quote') continue;
-    const result = rewriteCitekeyInText(block.text, from, to);
-    block.text = result.text;
+    const edits: TextEdit[] = [];
+    const result = rewriteCitekeyInText(block.text, from, to, edits, block.captured);
+    if (result.count) setWordText(block, result.text, edits, { from, to });
     count += result.count;
   }
   return count;
@@ -301,7 +307,9 @@ export function renameSuiteCitations(
     const writer = asRecord(record.writer);
     if (writer && typeof writer.bodyMarkdown === 'string') {
       const edits: TextEdit[] = [];
-      const result = rewriteCitekeyInText(writer.bodyMarkdown, from, to, edits);
+      const spans = writer.captured as TextRange[] | undefined;
+      const result = rewriteCitekeyInText(writer.bodyMarkdown, from, to, edits, spans);
+      if (spans) writer.captured = moveCaptures(writer.bodyMarkdown, result.text, spans, edits);
       if (edits.length && Array.isArray(writer.trackedChanges)) {
         rebaseTrackedChanges(writer.trackedChanges, writer.bodyMarkdown, result.text, edits, true);
       }
@@ -309,7 +317,15 @@ export function renameSuiteCitations(
       count += result.count;
     }
     field(writer, 'abstractText');
-    field(writer, 'baselineSnapshot');
+    if (writer && typeof writer.baselineSnapshot === 'string') {
+      const prior = writer.baselineSnapshot;
+      const spans = writer.baselineCaptured as TextRange[] | undefined;
+      const edits: TextEdit[] = [];
+      const result = rewriteCitekeyInText(prior, from, to, edits, spans);
+      if (spans) writer.baselineCaptured = moveCaptures(prior, result.text, spans, edits);
+      writer.baselineSnapshot = result.text;
+      count += result.count;
+    }
     const slides = asRecord(record.slides)?.slides;
     if (Array.isArray(slides)) for (const item of slides) {
       const slide = asRecord(item);
@@ -330,24 +346,9 @@ export function renameSuiteCitations(
       const meta = asRecord(note.frontmatter);
       if (!meta || !docId || meta.docId !== docId || typeof meta.citekey !== 'string'
         || meta.citekey.toLowerCase() !== from.toLowerCase()) continue;
-      const old = meta.citekey;
-      meta.citekey = to;
+      if (typeof note.body !== 'string') continue;
+      renameLiteratureKey(item as VaultNote, to);
       count++;
-      if (Array.isArray(meta.aliases)) meta.aliases = meta.aliases.map((s) => s === old ? to : s === '@' + old ? '@' + to : s);
-      if (typeof note.title === 'string' && note.title.startsWith('LitNote — @' + old + ': ')) {
-        note.title = note.title.replace('@' + old + ': ', '@' + to + ': ');
-      }
-      if (typeof note.body === 'string') {
-        // The source title, abstract, equations and synced highlight text are
-        // copied material. Touch just our own provenance line.
-        const marker = '> [!note] Bibliographic Provenance\n';
-        const start = note.body.indexOf(marker);
-        const end = note.body.indexOf('\n\n', start);
-        if (start >= 0 && end > start) {
-          const header = note.body.slice(start, end).replace('**Citekey**: [[@' + old + ']]', '**Citekey**: [[@' + to + ']]');
-          note.body = note.body.slice(0, start) + header + note.body.slice(end);
-        }
-      }
     }
   } else if (storageKey === stores.matrix && (record.libraryId === undefined || record.libraryId === libraryId)) {
     for (const row of Object.values(asRecord(record.cells) ?? {})) {

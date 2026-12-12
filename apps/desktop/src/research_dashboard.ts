@@ -1,10 +1,9 @@
 import { localYmd } from './date_local';
-import { recordResearchActivityPulse } from './focus_productivity';
 import { mountFocusPanel } from './focus_panel';
 import { bindTodoSyncHooks, scheduleTodoSync } from './home_todo_sync_wiring';
 import { html, setHtml } from './html_util';
 import { icon, type IconName } from './icons';
-import { loadHomeHubState, setHomeTaskDone, type ResearchTodoItem } from './qiqqa_start_hub_state';
+import { loadHomeHubState, setHomeTaskDone, TASK_ACTIVITY_RETRY, type ResearchTodoItem } from './qiqqa_start_hub_state';
 import { computeSmartReadingQueue } from './reading_queue';
 import { mountLibraryChart } from './research_charts';
 import { clipText, paperButton, plural, sampleTag, wirePaperButtons, type ResearchTool, type Studio } from './research_shared';
@@ -22,9 +21,10 @@ const TOOLS: [ResearchTool, IconName, string][] = [
 
 function projectNextStep(studio: Studio): [ResearchSection, string, IconName] {
   const { project } = studio;
+  if (project.evidence.some((e) => !e.checked)) return ['evidence', 'Check evidence', 'review'];
+  if (!studio.options.docs.length) return ['papers', 'Open library', 'library'];
   if (!studio.paperDocs.length) return ['papers', 'Choose papers', 'book'];
   if (!project.evidence.length) return ['papers', 'Collect evidence', 'quote'];
-  if (project.evidence.some((e) => !e.checked)) return ['evidence', 'Check evidence', 'review'];
   if (!project.ideas.length && !project.draft.trim()) return ['ideas', 'Explore ideas', 'sparkles'];
   if (!project.draft.trim()) return ['writing', 'Start writing', 'ink'];
   return ['writing', 'Continue drafting', 'ink'];
@@ -60,7 +60,7 @@ function projectCard(studio: Studio) {
     ${project.question ? html`<p class="rs-current-question">${project.question}</p>` : html`<button class="rs-link rs-question-link" data-project-editor>
       ${icon('plus', 15)} Set a research question</button>`}
     <div class="rs-actions">
-      <button class="rs-button is-primary" data-go="${dest}">${icon(glyph, 16)} ${action}</button>
+      <button class="rs-button is-primary" data-next-step data-go="${dest}">${icon(glyph, 16)} ${action}</button>
       <button class="rs-button" data-capture-idea>${icon('sparkles', 16)} Capture idea</button>
       <button class="rs-button" data-go="brief">${icon('review', 16)} Project brief</button>
       ${started && html`<button class="rs-button is-quiet" data-go="practice">${icon('cards', 16)} Practice</button>`}
@@ -128,10 +128,8 @@ function mountTasks(host: HTMLElement, studio: Studio): void {
       const result = await setHomeTaskDone(tasks[i], done);
       if (result === 'conflict') studio.options.onToast('The task changed in another window. The list has been refreshed.');
       if (result === 'failed') studio.options.onToast('Could not save the task status.');
-      if (result === 'changed') {
-        scheduleTodoSync();
-        if (done) await recordResearchActivityPulse(2);
-      }
+      if (result === 'changed' || result === 'activity-failed') scheduleTodoSync();
+      if (result === 'activity-failed') studio.options.onToast(TASK_ACTIVITY_RETRY);
       render();
       const next = host.querySelectorAll<HTMLInputElement>('[data-task]')[i] ?? host.querySelector<HTMLButtonElement>('[data-flip]');
       next?.focus({ preventScroll: true });
@@ -190,7 +188,15 @@ export function mountDashboard(host: HTMLElement, studio: Studio): void {
   host.querySelectorAll('[data-project-editor]').forEach((button) => button.addEventListener('click', studio.editProject));
   host.querySelector('[data-capture-idea]')!.addEventListener('click', () => studio.idea());
   host.querySelectorAll<HTMLButtonElement>('[data-go]').forEach((button) =>
-    button.addEventListener('click', () => studio.navigate(button.dataset.go as ResearchSection)));
+    button.addEventListener('click', () => {
+      const dest = button.dataset.go as ResearchSection;
+      if (button.hasAttribute('data-next-step')) {
+        if (dest === 'evidence') return studio.navigate(dest, undefined, 'unchecked');
+        if (dest === 'papers' && !studio.options.docs.length) return studio.options.onTool('library');
+        if (dest === 'papers' && studio.paperDocs.length) return studio.navigate(dest, studio.paperDocs[0].id);
+      }
+      studio.navigate(dest);
+    }));
   host.querySelectorAll<HTMLButtonElement>('[data-tool]').forEach((button) =>
     button.addEventListener('click', () => studio.options.onTool(button.dataset.tool as ResearchTool)));
 }

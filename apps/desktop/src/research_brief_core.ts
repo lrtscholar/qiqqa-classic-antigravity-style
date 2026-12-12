@@ -1,6 +1,7 @@
 // The brief presents a researcher's observations and unanswered questions.
 // Counts describe recorded work. They never assign a strength or quality score.
 import type { DocRecord } from './bridge';
+import type { DocExtraUserMeta } from './qiqqa_doc_extra';
 import { portableCitation } from './bundle_archive';
 import { itemOf, type CslItem } from './csl_item';
 import { noteSourceUrl } from './reader_clip_events';
@@ -70,6 +71,7 @@ function literal(text: string): string {
     .split(/\r\n?|\n/g).map((line) => line.trim()
       .replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
       .replace(/([\\`*_{}\[\]()#!|~$^@])/g, '\\$1')
+      .replace(/={2,}/g, (run) => '\\='.repeat(run.length))
       .replace(/^([+=-])/, '\\$1').replace(/^(\d+)\./, '$1\\.')).join('  \n');
 }
 
@@ -181,11 +183,13 @@ export function projectMarkdown(view: ProjectReview, settings: BriefExport, libr
 
 /** Bibliography sidecar only. No private ids, tags, abstracts, files, catalog
  * paths, local links, sample rows, or arbitrary CSL extension objects. */
-export function referenceItems(refs: ReturnType<typeof projectMarkdown>['refs'], includeUrls = false): CslItem[] {
+export function referenceItems(
+  refs: ReturnType<typeof projectMarkdown>['refs'], includeUrls = false, getExtra?: (doc: DocRecord) => DocExtraUserMeta,
+): CslItem[] {
   const items: CslItem[] = [];
   for (const { code, doc } of refs) {
     if (!doc || isSampleDoc(doc.id)) continue;
-    const item = portableCitation(itemOf(doc));
+    const item = portableCitation(itemOf(doc, getExtra?.(doc)));
     if (!item) continue;
     delete item.abstract;
     delete item.keyword;

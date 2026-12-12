@@ -25,3 +25,16 @@ The design draws on [CEBMa’s guidelines for critically appraised topics](https
 
 - `tests/unit/research_brief.test.ts` covers the projection, stale and missing links, evidence scopes, record identity, literal Markdown, omission of private fields, validity and sample records.
 - `e2e/research_brief.spec.ts` exercises both prompt sets, creation of a Home task, claim navigation, an imported record, downloaded file contents, the Notes handoff and concurrent edits. The shared fixture checks accessibility and page errors. These are browser tests. Native save dialogs are outside their scope.
+
+## Round 1 changes
+
+- Protect dirty responses and link selections on backdrop, close and Escape. A labeled discard control dismisses edits deliberately. Restore the originating section control after a save. Layout previews remain cancelable.
+- A revised source, passage or location clears the source check. A fresh confirmation applies only to the revised entry. Conflicted link choices can load the latest project, show changed passages and keep unrelated selections.
+- Bibliographies use the same record and supplementary library fields as the library editor. An explicit book imprint takes precedence over the older extra field. Omit private fields. Render escaped scientific prose and source labels exactly once in Notes.
+- The production build, 156 targeted Node checks and 32 production Chrome cases passed. Browser coverage includes the complete two-window recovery, editing a checked note, selected export, Notes rendering and supported focus return in Mateo and Arthur. See `judge-research-brief-r1.md` for the issues that prompted this revision.
+
+## Round 2 changes
+
+- Export starts with the active saved project, even if the Review pane predates another window's edits. A relevant change clears the preview, blocks every output action, and offers the latest review. A second check under the project lock protects delayed storage events, pending preview changes and detached windows. No other project is silently substituted.
+- Repeated equality operators in passages and titles survive copying to Notes, including linked titles. An isolated equality sign in statistics remains readable in plain Markdown.
+- The production build, 173 targeted Node tests and 16 Chromium cases passed in the novice and low-vision profiles. Added cases cover withdrawal of a check before opening Export, removal during preview, and all three outputs with a suppressed storage event. See `judge-research-brief-r2.md`.

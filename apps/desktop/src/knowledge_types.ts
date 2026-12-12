@@ -57,6 +57,9 @@ export interface VaultNote {
   /** Present only when the source library is known. Never infer it from a citekey. */
   citationLibraryId?: string;
   citationSource?: 'draft' | 'snapshot' | 'literature';
+  literatureSource?: import('./literature_source').LiteratureSource;
+  proposedSource?: string;
+  capturedPapers?: import('./bridge').CapturedPaper[];
   title: string;
   folder: string;
   pinned: boolean;

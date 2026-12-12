@@ -13,6 +13,7 @@ import { loadSuite } from './suite_loader';
 import { openStudioModal } from './ui_modal';
 
 interface Request {
+  guide?: boolean;
   initialDocId?: string;
   initialSource?: Source;
   incomingPapers?: string[];
@@ -244,7 +245,7 @@ export function renderResearchHome(container: HTMLElement): boolean {
       checkSources: async (ids) => isTauriRuntime() || browserSourcesAvailable(ids),
       libraryId, libraryTitle: state.libraries.find((l) => l.id === libraryId)?.title ?? 'Current library',
       docs, getExtra: shell.getDocExtra, section,
-      initialDocId: target?.initialDocId, initialSource: target?.initialSource, incomingPapers: target?.incomingPapers,
+      initialGuide: target?.guide, initialDocId: target?.initialDocId, initialSource: target?.initialSource, incomingPapers: target?.incomingPapers,
       onClassic: classicHome,
       onNavigate: (next) => { section = next; },
       onOpen: (id, page, quote) => jumpToPaper(libraryId, id, page, quote),

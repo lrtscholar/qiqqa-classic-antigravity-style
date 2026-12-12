@@ -1,10 +1,8 @@
 // Home's task and parking inputs share the Home lists throughout this window.
 // They are short-lived drafts. They must never enter a library, backup or
 // sync stream until the user explicitly adds them.
-import { isTauriRuntime } from './bridge';
-import { html, setHtml } from './html_util';
+import { protectDraft } from './focus_draft_guard';
 import { reportLocalStoreProblem } from './local_store';
-import { openStudioModal } from './ui_modal';
 
 type Kind = 'todo' | 'park';
 interface Draft {
@@ -24,19 +22,6 @@ interface LiveInput {
 const drafts = new Map<Kind, Draft>();
 const saving = new Set<Kind>();
 const mounted = new Map<Kind, LiveInput>();
-let unlisten: (() => void) | undefined;
-let registering = false;
-
-function hasText() {
-  return !!(drafts.get('todo')?.text.trim() || drafts.get('park')?.text.trim() || saving.size);
-}
-
-function guard(e: BeforeUnloadEvent) {
-  if (!hasText()) return;
-  e.preventDefault();
-  e.returnValue = true;
-}
-
 function discard(kind: Kind) {
   drafts.delete(kind);
   const el = mounted.get(kind);
@@ -46,65 +31,10 @@ function discard(kind: Kind) {
   if (el.milestone) el.milestone.value = 'Literature Review';
 }
 
-function reviewBeforeClose() {
-  if (document.querySelector('.qiqqa-modal-backdrop')) {
-    reportLocalStoreProblem('Close the open dialog to review unsaved Home text before exiting.');
-    return;
-  }
-  openStudioModal({
-    id: 'home-unsaved-inputs', title: 'Unsaved text on Home', width: '500px',
-    render: (body, dialog) => {
-      const shown = [...drafts];
-      setHtml(body, html`<p>Return to Classic Home to save this text. If its card is hidden, show it in Customize Home.</p>
-        ${shown.map(([kind, d]) => d.text.trim() && html`<label>${kind === 'todo' ? 'Research task' : 'Parked thought'}
-          <textarea readonly rows="3">${d.text}</textarea>
-        </label>`)}
-        <p><button class="aug-small-btn primary" data-keep>Keep editing</button>
-        ${saving.size ? 'Waiting for a save. Try closing again after it finishes.'
-          : html`<button class="aug-small-btn" data-discard>Discard unsaved Home text</button>`}</p>`);
-      body.querySelector('[data-keep]')?.addEventListener('click', dialog.close);
-      body.querySelector('[data-discard]')?.addEventListener('click', () => {
-        if (saving.size || drafts.size !== shown.length || shown.some(([k, d]) => drafts.get(k) !== d)) {
-          dialog.rerender();
-          return;
-        }
-        for (const [kind] of shown) discard(kind);
-        protect();
-        dialog.close();
-      });
-    },
-  });
-}
-
-async function protectDesktop() {
-  if (unlisten || registering || !isTauriRuntime()) return;
-  registering = true;
-  try {
-    const { getCurrentWindow } = await import('@tauri-apps/api/window');
-    if (!hasText()) return;
-    const off = await getCurrentWindow().onCloseRequested((event) => {
-      if (!hasText()) return;
-      event.preventDefault();
-      reviewBeforeClose();
-    });
-    if (hasText()) unlisten = off;
-    else off();
-  } catch {
-    if (hasText()) reportLocalStoreProblem('Save your Home text before closing. Folio could not enable the desktop close warning.');
-  } finally {
-    registering = false;
-  }
-}
-
-function protect() {
-  if (hasText()) {
-    window.addEventListener('beforeunload', guard);
-    void protectDesktop();
-  } else {
-    window.removeEventListener('beforeunload', guard);
-    unlisten?.();
-    unlisten = undefined;
-  }
+function protect(kind: Kind) {
+  const text = drafts.get(kind)?.text ?? '';
+  const pending = saving.has(kind);
+  protectDraft(kind, text.trim() || pending ? { text, saving: pending, discard: () => discard(kind) } : undefined);
 }
 
 /** An input or filter change creates a new version even when the user
@@ -139,7 +69,7 @@ export function bindHomeDraft(
       text: input.value, priority: p === 'low' || p === 'high' ? p : 'medium',
       milestone: milestone?.value ?? 'Literature Review',
     });
-    protect();
+    protect(kind);
   };
   input.addEventListener('input', capture);
   priority?.addEventListener('change', capture);
@@ -149,6 +79,7 @@ export function bindHomeDraft(
     capture();
     const draft = drafts.get(kind)!;
     saving.add(kind);
+    protect(kind);
     add.disabled = true;
     let ok = false;
     try {
@@ -160,7 +91,7 @@ export function bindHomeDraft(
       saving.delete(kind);
       const current = mounted.get(kind);
       if (current) current.add.disabled = false;
-      protect();
+      protect(kind);
     }
     if (!ok) return;
     const current = mounted.get(kind);

@@ -6,7 +6,10 @@ import { buildResearchTodosDatabase, rowFields, todoFields } from '../../src/hom
 import { appendQuickCaptureToVault } from '../../src/knowledge_actions';
 import { invalidateKnowledgeSuiteCache, loadSuiteState, saveSuiteState, STORAGE_KEY } from '../../src/knowledge_state';
 import { resetLocalStoreForTests } from '../../src/local_store';
-import { loadHomeHubState, saveHomeHubState, type ResearchTodoItem } from '../../src/qiqqa_start_hub_state';
+import {
+  addHomeTask, finishTaskActivity, loadHomeHubState, pendingTaskActivity, retryTaskActivity,
+  saveHomeHubState, setHomeTaskDone, type ResearchTodoItem,
+} from '../../src/qiqqa_start_hub_state';
 
 const home = 'folio_home_hub_v10';
 const line = 'Evaluate the baseline in @methods';
@@ -117,6 +120,77 @@ test('denied credit after both task saves returns a distinct partial result with
   assert.equal(task.quickCaptureBoardPending, undefined);
   assert.deepEqual(rows().map((row) => row.id), [task.id]);
   assert.equal(points(), 0);
+  const [pending] = pendingTaskActivity();
+  assert.equal(pending.action, 'capture');
+  assert.equal(pending.day, result.day);
+  denied = '';
+  assert.equal(await retryTaskActivity(pending.id), true);
+  assert.equal(points(), 1);
+  assert.deepEqual(rows().map((row) => row.id), [task.id]);
+  assert.deepEqual(pendingTaskActivity(), []);
+});
+
+const task: ResearchTodoItem = {
+  id: 'test-task', text: line, priority: 'medium', milestone: 'Draft', done: false,
+  linkedCitekeys: ['methods'], dueDate: '', createdAt: '2026-01-08',
+};
+
+test('dated credits survive a failed task write, out-of-order retries and two attempts to finish the same entry', async () => {
+  denied = home;
+  assert.equal(await addHomeTask(task), 'failed');
+  assert.deepEqual(pendingTaskActivity(), []);
+  denied = 'folio_focus_productivity_v10';
+  assert.equal(await addHomeTask(task), 'activity-failed');
+  assert.equal(await setHomeTaskDone(task, true), 'activity-failed');
+  assert.equal(await setHomeTaskDone(task, true), 'unchanged');
+  const [first, second] = pendingTaskActivity();
+  assert.notEqual(first.id, second.id);
+  assert.equal(first.action, 'added');
+  assert.equal(second.action, 'completed');
+  assert.equal(points(), 0);
+  denied = '';
+  assert.deepEqual(await Promise.all([retryTaskActivity(second.id), retryTaskActivity(second.id)]), [true, true]);
+  assert.equal(points(), 2);
+  assert.deepEqual(pendingTaskActivity(), [first]);
+  assert.equal(await retryTaskActivity(first.id), true);
+  assert.equal(await retryTaskActivity(second.id), true);
+  assert.equal(points(), 3);
+  assert.equal(loadFocusProductivityState().dailyActivityByYmd[first.day], 3);
+  assert.deepEqual(Object.values(loadFocusProductivityState().homeCredits ?? {}), [{ through: 2, later: [] }]);
+  assert.deepEqual(pendingTaskActivity(), []);
+  assert.deepEqual(loadHomeHubState().todos, [{ ...task, done: true }]);
+});
+
+test('a lost Home acknowledgement cannot duplicate already credited points or recreate a deleted task', async () => {
+  denied = 'folio_focus_productivity_v10';
+  assert.equal(await addHomeTask(task), 'activity-failed');
+  denied = '';
+  const hub = loadHomeHubState();
+  hub.todos = [];
+  const receipt = hub.taskActivity!.pending[0];
+  receipt.day = '2025-11-17';
+  assert.equal(saveHomeHubState(hub), true);
+  const [entry] = pendingTaskActivity();
+  denied = home;
+  assert.equal(await retryTaskActivity(entry.id), false);
+  assert.equal(points(), 1);
+  assert.deepEqual(pendingTaskActivity(), [entry]);
+  denied = '';
+  assert.equal(await retryTaskActivity(entry.id), true);
+  assert.equal(await finishTaskActivity(receipt), true);
+  assert.deepEqual(loadFocusProductivityState().dailyActivityByYmd, { '2025-11-17': 1 });
+  assert.deepEqual(pendingTaskActivity(), []);
+  assert.deepEqual(loadHomeHubState().todos, []);
+});
+
+test('reopening and completing a task is a new transition, duplicate completion is not', async () => {
+  assert.equal(await addHomeTask(task), 'saved');
+  assert.equal(await setHomeTaskDone(task, true), 'changed');
+  assert.equal(await setHomeTaskDone(task, true), 'unchanged');
+  assert.equal(await setHomeTaskDone(task, false), 'changed');
+  assert.equal(await setHomeTaskDone(task, true), 'changed');
+  assert.equal(points(), 5);
+  assert.deepEqual(pendingTaskActivity(), []);
 });
 
 test('an already confirmed retry never adds a duplicate task or awards the same point twice', async () => {

@@ -300,13 +300,16 @@ export function projectPapers(paperIds: string[], ids: string[], include: boolea
   return [...next];
 }
 
-export function saveEvidencePatch(project: ResearchProject, entry: Evidence): ProjectPatch {
+export function saveEvidencePatch(project: ResearchProject, entry: Evidence, rechecked = false): ProjectPatch {
   const existing = project.evidence.find((e) => e.id === entry.id);
+  const revised = existing && (existing.docId !== entry.docId || existing.text !== entry.text ||
+    existing.page !== entry.page || (entry.page && (existing.locator ?? 'page') !== (entry.locator ?? 'page')));
+  if (revised && !rechecked && entry.checked) entry = { ...entry, checked: false };
   const evidence = existing ? project.evidence.map((e) => e.id === entry.id ? entry : e) : [entry, ...project.evidence];
   const patch: ProjectPatch = { evidence };
   if (!existing) patch.paperIds = projectPapers(project.paperIds, [entry.docId], true);
-  if (existing && (existing.text !== entry.text || existing.page !== entry.page || existing.claim !== entry.claim || existing.interpretation !== entry.interpretation
-    || existing.stance !== entry.stance || existing.docId !== entry.docId)) {
+  if (existing && (revised || existing.claim !== entry.claim || existing.interpretation !== entry.interpretation
+    || existing.stance !== entry.stance)) {
     patch.reviews = project.reviews.filter((r) => r.evidenceId !== entry.id);
   }
   return patch;

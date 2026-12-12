@@ -2,7 +2,7 @@
 
 import type { SrsCardItem } from './bridge';
 import type { FsrsRating } from './fsrs6_core';
-import { saveSuiteState } from './knowledge_state';
+import { persistSuiteView } from './knowledge_state';
 import type {
   AnkiFlagColor,
   AnkiSubView,
@@ -76,15 +76,15 @@ export function wireAnkiStudyControls({
 
   // Deck Tree & Sub-Views
   host.querySelectorAll<HTMLElement>('[data-ank-select-deck]').forEach((el) => {
-    el.addEventListener('click', () => {
+    el.addEventListener('click', async () => {
       anki.selectedDeck = el.dataset.ankSelectDeck || 'ALL';
       ankiUi.studyAnswerRevealedCardId = null;
-      saveSuiteState(state);
+      if (!await persistSuiteView(state)) return;
       rerender();
     });
   });
 
-  host.querySelector('#ank-new-subdeck')?.addEventListener('click', () => {
+  host.querySelector('#ank-new-subdeck')?.addEventListener('click', async () => {
     const path = window.prompt(
       'Enter Deck or Hierarchical Subdeck Name (use Parent::Child):',
       'Research::Causal Inference::IV'
@@ -93,30 +93,30 @@ export function wireAnkiStudyControls({
       const clean = path.trim();
       if (!anki.decks.includes(clean)) anki.decks.push(clean);
       anki.selectedDeck = clean;
-      saveSuiteState(state);
+      if (!await persistSuiteView(state)) return;
       ctx.onToast(`Created deck "${clean}"`);
       rerender();
     }
   });
 
   host.querySelectorAll<HTMLElement>('[data-ank-view]').forEach((btn) => {
-    btn.addEventListener('click', () => {
+    btn.addEventListener('click', async () => {
       anki.subView = btn.dataset.ankView as AnkiSubView;
-      saveSuiteState(state);
+      if (!await persistSuiteView(state)) return;
       rerender();
     });
   });
 
   // Desired Retention Slider
   const retSlider = host.querySelector<HTMLInputElement>('#ank-retention-slider');
-  retSlider?.addEventListener('change', () => {
+  retSlider?.addEventListener('change', async () => {
     anki.desiredRetention = Math.max(0.75, Math.min(0.97, parseInt(retSlider.value, 10) / 100));
-    saveSuiteState(state);
+    if (!await persistSuiteView(state)) return;
     rerender();
   });
 
   // Cram / Filtered Exam Mode
-  const launchCramSession = () => {
+  const launchCramSession = async () => {
     const tagSel = host.querySelector<HTMLSelectElement>('#ank-cram-tag')?.value ?? anki.cramTag;
     const leechOnly =
       host.querySelector<HTMLInputElement>('#ank-cram-leeches')?.checked ?? anki.cramLeechesOnly;
@@ -139,23 +139,23 @@ export function wireAnkiStudyControls({
     anki.cramActive = true;
     anki.subView = 'study';
     ankiUi.studyAnswerRevealedCardId = null;
-    saveSuiteState(state);
+    if (!await persistSuiteView(state)) return;
     ctx.onToast(`Started Custom Cram Session with ${matching.length} card(s).`);
     rerender();
   };
 
   host.querySelector('#ank-start-cram')?.addEventListener('click', launchCramSession);
   host.querySelector('#ank-empty-start-cram')?.addEventListener('click', launchCramSession);
-  host.querySelector('#ank-stop-cram')?.addEventListener('click', () => {
+  host.querySelector('#ank-stop-cram')?.addEventListener('click', async () => {
     anki.cramActive = false;
     anki.cramQueueIds = [];
-    saveSuiteState(state);
+    if (!await persistSuiteView(state)) return;
     rerender();
   });
 
-  host.querySelector('#ank-empty-go-create')?.addEventListener('click', () => {
+  host.querySelector('#ank-empty-go-create')?.addEventListener('click', async () => {
     anki.subView = 'create';
-    saveSuiteState(state);
+    if (!await persistSuiteView(state)) return;
     rerender();
   });
 
@@ -177,12 +177,12 @@ export function wireAnkiStudyControls({
     });
   }
 
-  host.querySelector('#ank-toggle-type')?.addEventListener('click', () => {
+  host.querySelector('#ank-toggle-type')?.addEventListener('click', async () => {
     if (!currentStudyCard) return;
     const meta = anki.cardMeta[currentStudyCard.id] ?? { tags: [], flag: 'none', suspended: false, buriedUntilDay: null, createdAtMs: Date.now() };
     meta.typeAnswer = !meta.typeAnswer;
     anki.cardMeta[currentStudyCard.id] = meta;
-    saveSuiteState(state);
+    if (!await persistSuiteView(state)) return;
     ctx.onToast(meta.typeAnswer ? 'You will type the answer to this card before it is revealed.' : 'This card reveals its answer without typing.');
     rerender();
   });
@@ -204,7 +204,7 @@ export function wireAnkiStudyControls({
 
   host.querySelector('#ank-undo-btn')?.addEventListener('click', undoLastAnkiRating);
 
-  host.querySelector('#ank-bury-btn')?.addEventListener('click', () => {
+  host.querySelector('#ank-bury-btn')?.addEventListener('click', async () => {
     if (!currentStudyCard) return;
     const meta = anki.cardMeta[currentStudyCard.id] ?? {
       tags: [],
@@ -219,12 +219,12 @@ export function wireAnkiStudyControls({
       anki.cramQueueIds = anki.cramQueueIds.filter((id) => id !== currentStudyCard.id);
     }
     ankiUi.studyAnswerRevealedCardId = null;
-    saveSuiteState(state);
+    if (!await persistSuiteView(state)) return;
     ctx.onToast('Buried card until tomorrow.');
     rerender();
   });
 
-  host.querySelector('#ank-suspend-btn')?.addEventListener('click', () => {
+  host.querySelector('#ank-suspend-btn')?.addEventListener('click', async () => {
     if (!currentStudyCard) return;
     const meta = anki.cardMeta[currentStudyCard.id] ?? {
       tags: [],
@@ -239,12 +239,12 @@ export function wireAnkiStudyControls({
       anki.cramQueueIds = anki.cramQueueIds.filter((id) => id !== currentStudyCard.id);
     }
     ankiUi.studyAnswerRevealedCardId = null;
-    saveSuiteState(state);
+    if (!await persistSuiteView(state)) return;
     ctx.onToast('Suspended card (can be unsuspended in Browser).');
     rerender();
   });
 
-  host.querySelector<HTMLSelectElement>('#ank-flag-select')?.addEventListener('change', (ev) => {
+  host.querySelector<HTMLSelectElement>('#ank-flag-select')?.addEventListener('change', async (ev) => {
     if (!currentStudyCard) return;
     const meta = anki.cardMeta[currentStudyCard.id] ?? {
       tags: [],
@@ -255,7 +255,7 @@ export function wireAnkiStudyControls({
     };
     meta.flag = (ev.target as HTMLSelectElement).value as AnkiFlagColor;
     anki.cardMeta[currentStudyCard.id] = meta;
-    saveSuiteState(state);
+    if (!await persistSuiteView(state)) return;
     rerender();
   });
 

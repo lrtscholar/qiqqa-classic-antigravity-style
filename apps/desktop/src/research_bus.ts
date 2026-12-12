@@ -280,7 +280,7 @@ async function propagate(events: ResearchEvent[], previous: ResearchSnapshot, li
         const cards = await withSuite('knowledge', (k) =>
           k.autoGenerateAnkiDeckFromDocHighlights(doc, [{ page: ev.prov.page, text: ev.text, semanticLabel: ev.label, comment: ev.comment }])
         );
-        if (cards.length) {
+        if (cards?.length) {
           ctx.onNewSrsCards(cards);
           targets.push(`Anki · ${cards.length} card(s)`);
         }
@@ -323,7 +323,7 @@ async function propagate(events: ResearchEvent[], previous: ResearchSnapshot, li
       });
       if (ctx.getLibraryId() !== libraryId) return;
       if (!r) continue;
-      journal.push({ ts: Date.now(), summary: `@${doc.citekey}: literature note ${exists ? 'refreshed' : 'created'}`, targets: [`Obsidian · ${r.title}`] });
+      journal.push({ ts: Date.now(), summary: `@${doc.citekey}: literature note ${r.needsReview ? 'ready for source review' : exists ? 'refreshed' : 'created'}`, targets: [`Obsidian · ${r.title}`] });
     }
   }
 

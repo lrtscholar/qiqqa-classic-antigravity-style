@@ -10,7 +10,7 @@ import {
 } from './home_library_reader_pro';
 import type { AtlasFeatureItem } from './home_library_reader_pro';
 import { shell } from './app_shell';
-import type { ResearchTodoItem } from './qiqqa_start_hub_state';
+import { HOME_HUB_STORAGE_KEY, pendingTaskActivity, retryTaskActivity, type ResearchTodoItem } from './qiqqa_start_hub_state';
 import { openResearchSyncPanel } from './research_bus';
 import {
   CPU_AI_LAB_FEATURE_CATALOG,
@@ -169,6 +169,9 @@ export function openQuickCaptureNow() {
     docs: state.docs,
     onSendToObsidian: (md) => appendQuickCaptureToVaultLazy(md, 'fleeting_note'),
     onRecordActivity: recordResearchActivityPulse,
+    taskStorageKey: HOME_HUB_STORAGE_KEY,
+    pendingTaskActivity,
+    retryTaskActivity,
     onKeepHomeOnly: async (id, text) => {
       const result = await keepTaskOnHome(id, text);
       if (state.tab === 'start') shell.renderWorkspace();
