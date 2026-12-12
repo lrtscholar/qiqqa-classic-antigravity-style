@@ -1,9 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { DocRecord, WordDocumentModelDto } from '../../src/bridge.ts';
-import { pinWordReferences, wordCitationPlan, wordMarkerCopy, wordWithList } from '../../src/word_citation_plan.ts';
-import { reformatWordReferences, wordFormattingReview } from '../../src/word_citations.ts';
+import { pinWordReferences, wordCitationPlan, wordMarkerCopy, wordOccurrence, wordWithList } from '../../src/word_citation_plan.ts';
+import { formatWordExport, projectWordEdits, reformatWordReferences, sameWordOccurrences, wordFormattingReview } from '../../src/word_citations.ts';
 import { importedWordDraft } from '../../src/word_import.ts';
+import { insertTextIntoWordModelAtCursor } from '../../src/office_word_pane.ts';
 import { clipInputEvent, replaceWriterBody, setWordText, watchWritingInput, type WritingOrigins } from '../../src/writing_ranges.ts';
 import { keepClusterLabel } from '../../src/qiqqa_incite_state.ts';
 import { changedParts, writingProposal } from '../../src/writing_versions.ts';
@@ -312,6 +313,162 @@ test('adding and removing a repeated key preserves a live citation, its literal 
         assert.equal(xml.includes(extra.replace(marker, '[1]')), text === next);
       }
     }
+  }
+});
+
+const locatedForms = ['[@Ann, p. 4]', '[@Ann] (p. 4)', '[@Ann, pp. 4–6]', '[@Ann, ch. 4]', '[@Ann] (ch. 4)'];
+
+test('formatting an authored locator leaves its imported twin untouched in both bibliography styles', async () => {
+  const docs = papers.map((p, i) => ({ ...p, title: i ? 'The second study' : 'The original study' }));
+  for (const token of locatedForms) for (const numeric of [true, false]) for (const another of [true, false]) {
+    const literal = 'Example. See ' + token + '.';
+    const body = literal + ' Evidence. See ' + token + '.' + (another ? ' Compare [@Ben].' : '');
+    const doc = importedWordDraft(model(''), model(literal), false, false);
+    const block = doc.blocks[0];
+    assert.ok(block.kind === 'paragraph');
+    edited(block)(literal.length, literal.length, body, 'insertText');
+    pinWordReferences(doc, docs);
+    const preview = wordCitationPlan(doc, docs);
+    assert.deepEqual(preview.spans.map((s) => s.docIds), another ? [['a'], ['b']] : [['a']]);
+    const copy = structuredClone(doc);
+    const converted = formatWordExport(copy, docs, numeric);
+    assert.ok(typeof converted !== 'string', String(converted));
+    assert.equal(sameWordOccurrences(preview, converted), true);
+    assert.equal(converted.spans[0].kind, 'generated');
+    assert.equal(converted.spans[0].start, body.lastIndexOf(token));
+    assert.deepEqual(copy.blocks[0].captured, block.captured);
+    assert.equal(block.text, body);
+    const xml = async (data: Uint8Array) => new TextDecoder().decode((await readZip(data)).get('word/document.xml'));
+    const actual = await xml(buildQuickWordFile(copy, converted, numeric));
+    assert.equal(actual, await xml(buildQuickWordFile(doc, preview, numeric)));
+    assert.ok(actual.includes(literal));
+    assert.ok(actual.includes('The original study'));
+    assert.equal(actual.includes('The second study'), another);
+    if (numeric) {
+      const label = token.includes('ch.') ? 'chapter 4' : token.includes('–') ? 'page 4–6' : 'page 4';
+      assert.ok(actual.includes('Evidence. See [1, ' + label + '].'));
+      assert.equal(actual.includes('Compare [2].'), another);
+    }
+  }
+});
+
+test('parenthetical prose outside the single-page grammar is preserved beside duplicate locators', async () => {
+  const prose = 'Example. See [@Ann] (pp. 4–6).';
+  const draft = importedWordDraft(model(''), model(prose), false, false);
+  const block = draft.blocks[0];
+  assert.ok(block.kind === 'paragraph');
+  const text = prose + ' Evidence. See [@Ann] (pp. 4–6). Compare [@Ann, pp. 4–6].';
+  edited(block)(prose.length, prose.length, text, 'insertText');
+  pinWordReferences(draft, papers);
+  const plan = formatWordExport(draft, papers, true);
+  assert.ok(typeof plan !== 'string');
+  const xml = new TextDecoder().decode((await readZip(buildQuickWordFile(draft, plan, true))).get('word/document.xml'));
+  assert.ok(xml.includes(prose + ' Evidence. See [1] (pp. 4–6). Compare [1, page 4–6].'));
+});
+
+test('locator decisions are independent of occurrence, review order, numbering and punctuation', () => {
+  for (const token of locatedForms) for (const numeric of [true, false]) for (const literal of [0, 1]) {
+    for (const first of [0, 1]) for (const [lead, join, tail] of [
+      ['Example. See ', '. Evidence. See ', '.'], ['📚 Example — ', '… Evidence — ', '!'],
+      ['Example (', '), evidence (', ').'], ['Example. See ', '.\nEvidence. See ', '.'],
+    ]) {
+      const example = 'Use ' + token + ' as an example.';
+      const initial = example + ' Compare ' + token + ' for details.';
+      const text = lead + token + join + token + tail;
+      let doc = importedWordDraft(model(''), model(example), false, false);
+      const block = doc.blocks[0];
+      assert.ok(block.kind === 'paragraph');
+      const edit = edited(block);
+      edit(example.length, example.length, initial, 'insertText');
+      pinWordReferences(doc, papers);
+      edit(0, initial.length, text, 'insertText');
+      pinWordReferences(doc, papers);
+      for (const i of [first, 1 - first]) {
+        const sites = wordCitationPlan(doc, papers).unresolved;
+        assert.equal(sites.length, i === first ? 2 : 1, text);
+        const site = sites[i === first ? i : 0];
+        assert.equal(wordOccurrence(doc.blocks[0], site), 'occurrence ' + (i + 1) + ' of 2');
+        const next = reviewedWord(doc, site, papers, i === literal ? 'literal' : 'current', i === first ? numeric : !numeric, site.cluster);
+        assert.ok(next, text);
+        doc = next;
+        if (i === first) reformatWordReferences(doc, papers, numeric ? 'apa' : 'ieee', true);
+      }
+      const resolved = wordCitationPlan(doc, papers);
+      const result = doc.blocks[0];
+      assert.ok(result.kind === 'paragraph');
+      assert.deepEqual(resolved.issues, []);
+      assert.deepEqual(resolved.spans.map((s) => s.docIds), [['a']]);
+      const actual = resolved.spans[0];
+      const pair = literal ? [actual.text, token] : [token, actual.text];
+      assert.equal(result.text, lead + pair.join(join) + tail);
+      assert.deepEqual(result.captured, [{ start: lead.length + (literal ? pair[0].length + join.length : 0), text: token }]);
+      assert.equal(actual.start, lead.length + (literal ? 0 : token.length + join.length));
+      assert.equal(actual.cluster?.items[0].locatorValue, token.includes('–') ? '4–6' : '4');
+      assert.notEqual(typeof formatWordExport(structuredClone(doc), papers, numeric), 'string');
+    }
+  }
+});
+
+test('Cite inserts the same marker twice beside an imported literal without moving its boundary', async () => {
+  const doc = importedWordDraft(model(''), model(marker), false, false);
+  for (let i = 1; i <= 2; i++) {
+    assert.ok(insertTextIntoWordModelAtCursor(doc, marker, ['Ann'], ['a']));
+    const plan = formatWordExport(structuredClone(doc), papers, true);
+    assert.ok(typeof plan !== 'string');
+    assert.deepEqual(plan.spans.map((s) => s.start), Array.from({ length: i }, (_, j) => (j + 1) * (marker.length + 1)));
+    assert.deepEqual(doc.blocks[0].captured, [{ start: 0, text: marker }]);
+    const xml = new TextDecoder().decode((await readZip(buildQuickWordFile(doc, plan, true))).get('word/document.xml'));
+    assert.ok(xml.includes(marker + ' [1]'.repeat(i)));
+  }
+});
+
+test('exact edits preserve both sides of a protected capture and cannot cut a pin or a literal in half', () => {
+  const text = '📚 ' + marker + ' ' + marker + ' ' + marker + ' [@Ben]';
+  const left = text.indexOf(marker), right = text.lastIndexOf(marker);
+  const captured = [{ start: left + marker.length + 1, text: marker, source }];
+  const formatted = [right, left].map((start) => ({ start, text: marker, keys: ['Ann'], docIds: ['a'], markerOnly: true }));
+  formatted.push({ start: text.indexOf('[@Ben]'), text: '[@Ben]', keys: ['Ben'], docIds: ['b'], markerOnly: true });
+  const original = { text, captured, formatted };
+  for (const [start, end] of [[left + 1, left + marker.length], [left, left + marker.length + 2], [right + 1, right + 2]]) {
+    const copy = structuredClone(original);
+    assert.equal(projectWordEdits(copy, [{ start, end, replacement: 'X' }]), false);
+    assert.deepEqual(copy, original);
+  }
+  const copy = structuredClone(original);
+  assert.ok(projectWordEdits(copy, [{ start: left, end: left + marker.length, replacement: 'Earlier citation' },
+    { start: right, end: right + marker.length, replacement: 'Later' }]));
+  assert.equal(copy.text, '📚 Earlier citation ' + marker + ' Later [@Ben]');
+  assert.deepEqual(copy.captured, [{ start: copy.text.indexOf(marker), text: marker, source }]);
+  assert.deepEqual(copy.formatted, [{ ...formatted[2], start: copy.text.indexOf('[@Ben]') }]);
+  for (const start of [left + 1, captured[0].start + 1]) {
+    const blocked = structuredClone(original);
+    assert.equal(projectWordEdits(blocked, [{ start, end: start, replacement: marker }]), false);
+    assert.deepEqual(blocked, original);
+  }
+});
+
+test('formatting refuses an incomplete projection instead of dropping an overlapping paper silently', () => {
+  const text = 'See [@Ann, p. 4].';
+  const doc = model(text, { formatted: [{ start: 0, text, markerOnly: true, keys: ['Ann'], docIds: ['a'] }] });
+  const before = structuredClone(doc);
+  assert.deepEqual(wordCitationPlan(doc, papers).cited, [papers[0]]);
+  assert.equal(typeof formatWordExport(doc, papers, true), 'string');
+  assert.deepEqual(doc, before);
+});
+
+test('the export comparison rejects missing, shifted or reassigned occurrences even with the same bibliography', () => {
+  const original = wordCitationPlan(model('[@Ann, p. 4] and [@Ben], also [@Ann, p. 4].'), papers);
+  assert.equal(original.spans.length, 3);
+  for (const alter of [
+    (plan: typeof original) => plan.spans.pop(),
+    (plan: typeof original) => plan.spans[2].start++,
+    (plan: typeof original) => plan.spans[2].docIds[0] = 'b',
+    (plan: typeof original) => plan.spans[2].block++,
+    (plan: typeof original) => plan.spans[2].cluster!.items[0].locatorValue = '5',
+  ]) {
+    const copy = structuredClone(original);
+    alter(copy);
+    assert.equal(sameWordOccurrences(original, copy), false);
   }
 });
 
