@@ -390,6 +390,44 @@ test('only the owning library shows linked notes in the item pane and the expand
   expect(pageErrors).toEqual([]);
 });
 
+test('the linter opens the named paper despite a different, multiple or empty Library selection', async ({ page, pageErrors }) => {
+  await boot(page);
+  await runPaletteAction(page, 'Open Active Research Library');
+  await runPaletteAction(page, 'Library layout: switch to Zotero-familiar');
+  await page.locator('#lm-confirm-cancel').click();
+  const review = page.locator('tr[data-cat-id="doc-asreview"]');
+  const book = page.locator('tr[data-cat-id="doc-vanilla"]');
+  const key = page.locator('#snf-f-key');
+  const pool = page.locator('#snf-f-pdf');
+  const wizard = 'Open Qiqqa BibTeX Sniffer Wizard';
+  await review.click();
+  await runPaletteAction(page, wizard);
+  await expect(key).toHaveValue('vandeschoot2021open');
+  await pool.check();
+
+  for (const count of [1, 2, 0]) {
+    await runPaletteAction(page, 'Open Active Research Library');
+    await review.click();
+    if (count !== 1) await (count === 2 ? book : review).click({ modifiers: ['Control'] });
+    await expect(page.locator('tr[data-cat-id][aria-selected="true"]')).toHaveCount(count);
+    if (count !== 1) {
+      // Neither implicit action may fall back to the last selected record.
+      if (count === 2) await page.locator('#lc-catalog-zone').press('Control+b');
+      else await runPaletteAction(page, wizard);
+      await expect(page.locator('#status-toast')).toContainText('Select one paper in this view');
+      await expect(page.locator('[data-zotero-layout]')).toBeVisible();
+    }
+    await page.locator('#zl-folio-tools').click();
+    await page.locator('.aug-menu-item', { hasText: 'Lint the bibliography and citekeys' }).click();
+    await page.locator('[data-blm-sniff="doc-vanilla"]').first().click();
+    await expect(key).toHaveValue('tufte2001visual');
+    await expect(page.locator('#snf-query-input')).toHaveValue('The Visual Display of Quantitative Information Tufte, Edward R.');
+    await expect(pool).toBeChecked();
+    await expect(page.getByText('Library item outside current filters', { exact: true })).toBeVisible();
+  }
+  expect(pageErrors).toEqual([]);
+});
+
 test('BibTeX Sniffer drops a delayed response after Next and clears imports on a query edit', async ({ page, pageErrors }) => {
   await boot(page);
   const endpoint = /^https:\/\/api\.crossref\.org\/works\?/;
