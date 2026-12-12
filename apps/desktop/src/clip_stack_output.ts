@@ -1,6 +1,7 @@
-// Keep full copies in this window only. Peers can reconstruct the current
-// queued output from the shared clip and a receipt, without clipboard reads.
+// Keep full copies in this window only. Peers reconstruct the current
+// output from saved clips and a device receipt, without clipboard reads.
 import { formatClips, PASTE_FORMATS, queueCurrent, type Clip, type ClipStackState } from './clip_stack_core';
+import { devicePaste } from './clip_stack_receipt';
 import { stableHash } from './import_merge_core';
 import { newId } from './new_id';
 
@@ -25,13 +26,13 @@ function sourceDigest(state: ClipStackState, revision: string, format: string) {
 
 /** Start a new revision even when Next/Previous returns to identical text.
  * Only a successful clipboard write can confirm this revision. */
-export function prepareQueue(state: ClipStackState, before?: ClipStackState): ClipStackState {
+export function prepareQueue(state: ClipStackState, before?: ClipStackState, format = state.format): ClipStackState {
   const clip = queueCurrent(state);
   if (!clip || !state.queue) return state;
   const revision = newId('queue');
-  const { format, separator } = state;
-  const text = formatClips([clip], format, separator);
-  const old = before?.queue?.receipt;
+  const text = formatClips([clip], format, state.separator);
+  const previous = before?.queue?.receipt;
+  const old = previous?.prior ?? previous;
   const receipt = { revision, format, source: sourceDigest(state, revision, format),
     digest: stableHash([revision, lines(text)]), confirmed: false,
     ...(old && { prior: { revision: old.revision, digest: old.digest } }) };
@@ -57,8 +58,14 @@ export function reservedQueueCopy(output: StackOutput, state: ClipStackState) {
     receipt.prior?.digest === expected?.prior?.digest && matchesQueueWrite(output, state);
 }
 
-function unverified(text: string, head: Clip, state: ClipStackState) {
-  return stackOutput([{ ...head, text, sourceLibraryId: undefined }], { ...state, format: 'plain' });
+function unverified(text: string, head: Clip | undefined, state: ClipStackState) {
+  const clips = head ? [{ ...head, text, sourceDocId: null, sourceLibraryId: undefined, citekey: '' }] : [];
+  return { ...stackOutput(clips, { ...state, format: 'plain' }), text };
+}
+
+function sameOwners(a: Clip[], b: Clip[]) {
+  return a.length === b.length && a.every((c, i) => c.sourceLibraryId === b[i].sourceLibraryId &&
+    c.sourceDocId === b[i].sourceDocId && c.citekey === b[i].citekey);
 }
 
 function peerPaste(text: string, state: ClipStackState) {
@@ -96,6 +103,14 @@ function sameHead(output: StackOutput, state: ClipStackState) {
     if (head[key] !== original[key]) return false;
   }
   return true;
+}
+
+/** Compare what the user saw, even when its old confirmation is no longer
+ * usable. Confirmation alone may have changed while a button was waiting. */
+export function reviewedQueue(before: ClipStackState, saved: ClipStackState) {
+  if (!before.queue || !saved.queue) return before.queue === saved.queue;
+  const clip = queueCurrent(before);
+  return !!clip && sameHead(stackOutput([clip], before, true), saved);
 }
 
 export class StackOutputs {
@@ -146,6 +161,9 @@ export class StackOutputs {
     const local = this.recent.get(normalized);
     if (!state || !normalized) return local;
     const peer = peerPaste(normalized, state);
+    const device = devicePaste(normalized, state);
+    const unknown = () => unverified(normalized, peer?.clips[0] ?? local?.clips[0] ?? state.clips[0], state);
+    if (device === 'unverified') return unknown();
     // A pending UI edit can still show a different queue. It can restrict
     // attribution but only the committed queue may authorize a link or step.
     if (pending?.queue && pending !== state && (!pending.queue.receipt ||
@@ -153,17 +171,27 @@ export class StackOutputs {
       const preview = peerPaste(normalized, pending);
       if (preview) return unverified(normalized, preview.clips[0], pending);
     }
-    if (local?.queue && sameHead(local, state)) return local;
+    if (device === 'different') {
+      // A restored or stale queue no longer describes the clipboard.
+      if (peer) return unknown();
+      return local?.queue ? { ...local, queue: null } : local;
+    }
+    if (device) {
+      if (local && !sameOwners(local.clips, device.clips)) return unknown();
+      if (device.revision !== state.queue?.receipt?.revision) {
+        // Manual selections and finished queues have source evidence only.
+        // They cannot authorize a step even if their text equals a queue head.
+        return stackOutput(device.clips, { ...state, format: device.format });
+      }
+      if (!peer?.queue || !sameOwners(peer.clips, device.clips) || peer.format !== device.format) return unknown();
+    }
+    if (local?.queue && sameHead(local, state) && state.queue?.receipt?.confirmed) return local;
     if (!peer?.queue) return peer ?? local;
     if (local) {
       // The same visible bytes can come from two different libraries. When
       // provenance conflicts, preserve the text without assigning a paper.
-      const a = local.clips[0], b = peer.clips[0];
-      if (local.clips.length !== 1 || a.sourceLibraryId !== b.sourceLibraryId ||
-          a.sourceDocId !== b.sourceDocId || a.citekey !== b.citekey) {
-        return unverified(normalized, b, state);
-      }
-      if (local === this.current && !local.queue) return local;
+      if (!sameOwners(local.clips, peer.clips)) return unknown();
+      if (!device && local === this.current && !local.queue) return local;
     }
     this.begin(peer)();
     return peer;

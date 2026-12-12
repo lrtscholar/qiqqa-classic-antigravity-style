@@ -108,6 +108,11 @@
   overflow: auto;
   overflow-wrap: anywhere;
 }
+.cs-queue button,
+.cs-queue summary {
+  min-block-size: 24px;
+  cursor: pointer;
+}
 .cs-body {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(260px, 340px);

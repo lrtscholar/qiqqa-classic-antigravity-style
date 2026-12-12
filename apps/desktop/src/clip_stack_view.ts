@@ -32,9 +32,10 @@ import {
 } from './clip_stack_core';
 import { captureChoices, changeClipCapture } from './clip_stack_settings';
 import { TYPE_BADGE, renderClipList, type ClipStackCtx } from './clip_stack_list';
-import { prepareQueue, stackOutput } from './clip_stack_output';
+import { sameQueueSource, stackOutput } from './clip_stack_output';
+import { deviceQueueMatches, withOutputWriter } from './clip_stack_receipt';
 import { canUndoClipStack, commitClipStack, discardUnsavedClip, getClipStack, latestClipStack,
-  retryUnsavedClip, subscribeClipStack, undoClipStack, unsavedClips } from './clip_stack_store';
+  retryUnsavedClip, saveReviewedQueue, subscribeClipStack, undoClipStack, unsavedClips } from './clip_stack_store';
 import { html, setHtml } from './html_util';
 import { openStudioModal } from './ui_modal';
 import { newId } from './new_id';
@@ -78,8 +79,7 @@ export function pasteSet(state: ClipStackState, selected: Set<string>): { clips:
 // Serialize the user gesture through confirmation, including a slow permission
 // prompt. Do not hold the Stack writer while waiting on the clipboard.
 export function queueAction(ctx: ClipStackCtx, run: () => Promise<void>) {
-  const job = navigator.locks?.request ? navigator.locks.request('folio-queue-copy', run) : run();
-  void job.catch(() => ctx.onToast('Could not verify this queue action. Check Clipboard Stack and try again.'));
+  void withOutputWriter(run).catch(() => ctx.onToast('Could not verify this queue action. Check Clipboard Stack and try again.'));
 }
 
 export async function copyQueueHead(ctx: ClipStackCtx, state: ClipStackState): Promise<void> {
@@ -138,6 +138,8 @@ export function renderClipStackPane(container: HTMLElement, ctx: ClipStackCtx): 
     const undoLabel = canUndoClipStack();
     const cursor = ctx.cursorLabel();
     const head = queueCurrent(s);
+    const ready = s.queue?.receipt?.confirmed && sameQueueSource(s) && deviceQueueMatches(s);
+    const retryFormat = s.queue?.receipt?.format ?? s.format;
     const prevFocus = (document.activeElement as HTMLElement | null)?.closest?.('.cs-pane') === root ? (document.activeElement as HTMLElement) : null;
     const focusKey = prevFocus?.id || (prevFocus?.closest('.cs-card') as HTMLElement | null)?.dataset.clipId || '';
     const sourceLabel =
@@ -175,10 +177,13 @@ export function renderClipStackPane(container: HTMLElement, ctx: ClipStackCtx): 
         </div>`)}
         ${s.queue && head
           ? html`<div class="cs-queue" role="status">
-              <span><b>Paste queue</b> · clip ${s.queue.index + 1} of ${s.queue.ids.length}. ${s.queue.receipt?.confirmed
+              <span><b>Paste queue</b> · clip ${s.queue.index + 1} of ${s.queue.ids.length}. ${ready
                 ? 'Pasting the queued copy in Folio advances it. For other apps press Next after each paste.'
-                : 'Copy not confirmed. Retry this clip or stop the queue.'}</span>
-              ${s.queue.receipt && !s.queue.receipt.confirmed && html`<button class="aug-small-btn" id="cs-q-retry">Retry copy</button>`}
+                : 'Copy not confirmed. Review this clip before retrying.'}</span>
+              ${!ready && html`<details class="cs-recovery">
+                <summary>Review clip in ${PASTE_FORMATS.find((f) => f.id === retryFormat)?.label}</summary>
+                <pre class="cs-preview-text" tabindex="0" aria-label="Queued clip">${formatClips([head], retryFormat, s.separator)}</pre>
+              </details><button class="aug-small-btn" id="cs-q-retry">Retry copy</button>`}
               <button class="aug-small-btn" id="cs-q-prev" ${s.queue.index === 0 ? 'disabled' : ''}>◀ Previous</button>
               <button class="aug-small-btn primary" id="cs-q-next">${s.queue.index + 1 >= s.queue.ids.length ? 'Finish' : 'Next ▶'}</button>
               <button class="aug-small-btn" id="cs-q-stop">Stop</button>
@@ -346,6 +351,8 @@ export function renderClipStackPane(container: HTMLElement, ctx: ClipStackCtx): 
     if (focusKey) {
       const byId = root.querySelector<HTMLElement>(`#${CSS.escape(focusKey)}`);
       if (byId) byId.focus();
+      else if (focusKey === 'cs-q-retry') root.querySelector<HTMLElement>('#cs-q-next')?.focus();
+      else if (focusKey.startsWith('cs-q-')) root.querySelector<HTMLElement>('#cs-sel-all')?.focus();
       else focusClip(focusKey);
     }
     wire(root, ctx, s, toPaste, formatted, visible, render);
@@ -553,20 +560,18 @@ function wire(
       }
     });
   }
-  const changeQueue = (draft: ClipStackState, stop = false) => queueAction(ctx, async () => {
-    if (!stop && s.queue?.receipt?.prior) {
-      return ctx.onToast('The last copy is unconfirmed. Retry it or stop the queue first.');
-    }
-    const next = prepareQueue(draft, s);
-    if (!await commitClipStack(next, undefined, s)) {
-      return ctx.onToast('Could not save the queue. The clipboard is unchanged. Check storage and retry.');
+  const changeQueue = (draft: ClipStackState, action?: 'stop' | 'retry') => queueAction(ctx, async () => {
+    if (ui.edit) return ctx.onToast('Save or cancel the open clip first.');
+    const next = await saveReviewedQueue(s, draft, action === 'retry');
+    if (!next) {
+      return ctx.onToast('Could not save the queue. The clipboard is unchanged. Review the latest clips and check storage before retrying.');
     }
     if (next.queue) await copyQueueHead(ctx, next);
-    else ctx.onToast(stop ? 'Paste queue stopped.' : 'Paste queue finished.');
+    else ctx.onToast(action === 'stop' ? 'Paste queue stopped.' : 'Paste queue finished.');
   });
   $('cs-queue')?.addEventListener('click', () => changeQueue(startQueue(s, toPaste.map((c) => c.id))));
   $('cs-q-next')?.addEventListener('click', () => changeQueue(stepQueue(s, 1)));
   $('cs-q-prev')?.addEventListener('click', () => changeQueue(stepQueue(s, -1)));
-  $('cs-q-retry')?.addEventListener('click', () => queueAction(ctx, () => copyQueueHead(ctx, s)));
-  $('cs-q-stop')?.addEventListener('click', () => changeQueue({ ...s, queue: null }, true));
+  $('cs-q-retry')?.addEventListener('click', () => changeQueue(s, 'retry'));
+  $('cs-q-stop')?.addEventListener('click', () => changeQueue({ ...s, queue: null }, 'stop'));
 }

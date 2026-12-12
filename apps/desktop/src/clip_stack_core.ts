@@ -315,7 +315,8 @@ export function addClip(state: ClipStackState, input: ClipInput, now: number, id
     for (const c of unpinned.slice(0, excess)) drop.add(c.id);
   }
   const clips = [...state.clips.filter((c) => !drop.has(c.id)), clip];
-  return { state: { ...state, clips }, clip, duplicate: false, evicted: drop.size, full: false };
+  const next = { ...state, clips };
+  return { state: drop.size ? pruneQueue(next) : next, clip, duplicate: false, evicted: drop.size, full: false };
 }
 
 function pruneQueue(state: ClipStackState): ClipStackState {

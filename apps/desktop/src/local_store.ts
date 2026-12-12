@@ -171,10 +171,11 @@ export function preserveUnreadable(
 }
 
 /** Enumerate keys for a local recovery queue without reading unrelated values. */
-export function localKeysWithPrefix(prefix: string): string[] {
-  if (!prefix || typeof window === 'undefined') return [];
+export function localKeysWithPrefix(prefix: string, onFailure?: () => void): string[] {
+  if (!prefix) return [];
   try {
-    const storage = window.localStorage;
+    if (typeof localStorage === 'undefined' && typeof window === 'undefined') return [];
+    const storage = localStorage;
     const keys: string[] = [];
     for (let i = 0; i < storage.length; i++) {
       const key = storage.key(i);
@@ -182,6 +183,7 @@ export function localKeysWithPrefix(prefix: string): string[] {
     }
     return keys;
   } catch (error) {
+    onFailure?.();
     notify(`Could not check for pending local changes. ${describe(error)}`);
     return [];
   }
