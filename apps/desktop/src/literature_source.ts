@@ -18,7 +18,9 @@ export function literalNoteText(text: string): string {
 // Titles and passages can contain example links. Only the source links
 // generated independently by Folio should navigate from a captured text.
 export function literatureText(text: string): string {
-  return text.replace(/\\|\[\[|\(\(|\[(?=[^\]\n]*\]\(folio:\/\/doc\/)/g, (token) => '\\' + token);
+  // Escape each opening delimiter. A single backslash before a run of
+  // three brackets still leaves a wiki link. Preserve literal "&lt;" too.
+  return text.replace(/\\|\[|\((?=\()|(?<=\()\(|&(?=(?:lt|gt|amp);)/g, '\\$&');
 }
 
 /** A wiki alias displays the key the author copied. Its target remains the

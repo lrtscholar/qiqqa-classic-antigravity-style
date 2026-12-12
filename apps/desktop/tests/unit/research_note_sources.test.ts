@@ -132,6 +132,18 @@ test('link suggestions cannot rewrite a quote or dislodge its protected ranges',
   assert.deepEqual(wikiTargets(noteBody(n)), ['AuthoredTerm']);
 });
 
+test('Writing protects every nested source delimiter and literal entity through a Notes reload', () => {
+  const catalog = writingCatalog(docs, library);
+  const text = phrase + ' [[[@Beta]]] (((secret))) &lt; &gt; &amp; <x> & y';
+  const fragment = evidenceFragment({ ...item, text }, catalog);
+  const bindings = bindDraftCitations(fragment.text, fragment.captured, undefined, catalog, true);
+  const result = draftForNotes(fragment.text, catalog, library, fragment.captured, bindings);
+  assert.ok(createResearchNote('Nested', result.text, library, 'draft', result.captures, result.bindings));
+  const n = checkSavedSnapshot(true);
+  const rendered = renderObsidianMarkdownToHtml(n.body, [n], docs, 0, library, { libraryId: library, note: n });
+  assert.ok(rendered.includes('[[[@Beta]]] (((secret))) &amp;lt; &amp;gt; &amp;amp; &lt;x&gt; &amp; y'), rendered);
+});
+
 test('typed source links require an unambiguous identity, matching owner and actual prose', () => {
   const link = '[A \\[sample\\]](folio://doc/A%281%29?page=2&library=library%2Bone)';
   const index = notePaperIndex(docs, library);
