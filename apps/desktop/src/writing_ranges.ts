@@ -388,14 +388,17 @@ function survivingWordTokens(before: string, after: string) {
   }
   const locations = new Map<number, number>();
   const current = positions(after);
+  const embedded = after.indexOf(before);
+  const unique = embedded >= 0 && embedded === after.lastIndexOf(before);
   for (const [name, prior] of positions(before)) {
     const next = current.get(name);
-    if (next?.length === prior.length) prior.forEach((start, i) => locations.set(start, next[i]));
+    if (unique) prior.forEach((start) => locations.set(start, embedded + start));
+    else if (next?.length === prior.length) prior.forEach((start, i) => locations.set(start, next[i]));
   }
   return locations;
 }
 
-function moveWordTokens(ref: GeneratedReference, after: string, edits: Replacement[], recover: (start: number) => number) {
+function moveWordTokens(ref: GeneratedReference, after: string, edits: Replacement[], recover: (start: number, token: string) => number) {
   const kept: GeneratedReference[] = [];
   for (const token of wordMarkerTokens(ref)) {
     const end = token.start + token.text.length;
@@ -403,7 +406,7 @@ function moveWordTokens(ref: GeneratedReference, after: string, edits: Replaceme
     for (const e of edits) {
       if (e.start >= end) break;
       if (e.end <= token.start) { start += e.replacement.length - (e.end - e.start); continue; }
-      start = recover(token.start);
+      start = recover(token.start, token.text);
       break;
     }
     const text = after.slice(start, start + token.text.length);
@@ -477,7 +480,13 @@ export function setWordText(
     const renames: readonly WordRename[] = !rename ? [] : 'from' in rename ? [rename] : rename;
     const moved: GeneratedReference[] = [];
     let retained: Map<number, number> | undefined;
-    const recover = (start: number) => transfer ? -1 : (retained ??= survivingWordTokens(prior, next)).get(start) ?? -1;
+    const uncertain = new Set<string>();
+    const recover = (start: number, token?: string) => {
+      if (transfer) return -1;
+      const match = (retained ??= survivingWordTokens(prior, next)).get(start);
+      if (match === undefined && token) uncertain.add(token.toLowerCase());
+      return match ?? -1;
+    };
     if (Array.isArray(block.formatted)) for (const ref of block.formatted) {
       if (!Number.isSafeInteger(ref?.start) || ref.start < 0 || !ref.text || !Array.isArray(ref.keys) ||
           !prior.startsWith(ref.text, ref.start)) continue;
@@ -498,7 +507,8 @@ export function setWordText(
           // is not an edit to that label. Keep its immutable IDs and options.
           const marker = ref.text.lastIndexOf('[@') + 1;
           let at = marker ? recover(ref.start + marker) - marker : -1;
-          if (at < 0 && !transfer && !ref.damaged && prior.indexOf(ref.text) === prior.lastIndexOf(ref.text)) {
+          if (at < 0 && !transfer && !ref.damaged && edits.some((e) => e.replacement.includes('@')) &&
+              prior.indexOf(ref.text) === prior.lastIndexOf(ref.text)) {
             const first = next.indexOf(ref.text);
             if (first === next.lastIndexOf(ref.text)) at = first;
           }
@@ -514,6 +524,21 @@ export function setWordText(
       const text = next.slice(start, start + length);
       const keys = rename && ref.text !== text ? renamedWordKeys(ref, edits, renames) : ref.keys;
       moved.push({ ...ref, start, text, keys });
+    }
+    // A bulk replacement can repeat a previously owned spelling a different
+    // number of times. Never choose a new paper for an ambiguous occurrence.
+    if (uncertain.size) {
+      const occupied = new Set(moved.flatMap((ref) => wordMarkerTokens(ref).map((token) => token.start)));
+      let shift = 0;
+      for (const edit of edits) {
+        for (const m of edit.replacement.matchAll(/@[A-Za-z0-9_:-]+/g)) {
+          const start = edit.start + shift + m.index!;
+          if (uncertain.has(m[0].toLowerCase()) && !occupied.has(start)) {
+            moved.push({ start, text: m[0], keys: [m[0].slice(1)], docIds: [], markerOnly: true });
+          }
+        }
+        shift += edit.replacement.length - (edit.end - edit.start);
+      }
     }
     block.formatted = moved;
   }

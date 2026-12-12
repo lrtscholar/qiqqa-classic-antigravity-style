@@ -284,3 +284,21 @@ test('batch renaming a live token cannot overwrite a quoted pin with the same sp
   pinWordReferences(doc, other);
   assert.deepEqual(wordCitationPlan(doc, other).issues, ['Ann']);
 });
+
+test('a bulk edit that quotes one marker while adding its duplicate cannot reassign the original', () => {
+  const changed = [{ ...papers[1], citekey: 'Ann' }];
+  for (const text of ['@Ann', marker, '[@Ann; @Ann]']) {
+    const doc = model(text);
+    const block = doc.blocks[0];
+    assert.ok(block.kind === 'paragraph');
+    pinWordReferences(doc, papers);
+    const replacement = '“' + text + '” @Ann';
+    setWordText(block, replacement, [{ start: 0, end: text.length, replacement }]);
+    pinWordReferences(doc, changed);
+    setWordText(block, block.text.slice(1));
+    pinWordReferences(doc, changed);
+    const plan = wordCitationPlan(doc, changed);
+    assert.ok(plan.unresolved.some((s) => s.start === 0), text);
+    assert.ok(!plan.spans.some((s) => s.start === 0), text);
+  }
+});
