@@ -372,20 +372,21 @@ test('a split save and a conflict copy keep foreign writing out of local API res
   expect(pageErrors).toEqual([]);
 });
 
-test('a recovered foreign Markdown draft cannot rebind quoted keys to the active library', async ({ page, pageErrors }) => {
+for (const refusal of ['quota', 'silent']) test(`a recovered foreign Markdown draft cannot rebind quoted keys to the active library (${refusal})`, async ({ page, pageErrors }) => {
   await foreignNote(page);
   const editor = page.locator('#obs-md-textarea');
   const draft = (await editor.inputValue()) + '\nPrivate writing [[@ye2022stochastic]]';
-  await page.evaluate((key) => {
+  await page.evaluate(({ key, refusal }) => {
     const set = Storage.prototype.setItem;
     Storage.prototype.setItem = function (name, value) {
       if (name === key && value.includes('Private writing')) {
         Storage.prototype.setItem = set;
+        if (refusal === 'silent') return;
         throw new DOMException('Storage refusal', 'QuotaExceededError');
       }
       set.call(this, name, value);
     };
-  }, key);
+  }, { key, refusal });
   await editor.fill(draft);
   await editor.blur();
   await page.getByRole('button', { name: /Save as (a )?new note/i }).first().click();

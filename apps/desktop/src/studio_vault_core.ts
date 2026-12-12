@@ -517,6 +517,7 @@ export function applyBundleToStore(
         if (!(k in bundle.entries)) {
           store.removeItem(k);
           delete applied[k];
+          if (store.getItem(k) !== null) throw new Error('A suite could not be removed.');
           removed++;
         }
       }
@@ -526,6 +527,7 @@ export function applyBundleToStore(
       if (store.getItem(k) !== v) {
         store.setItem(k, v);
         applied[k] = v;
+        if (store.getItem(k) !== v) throw new Error('A restored suite could not be verified.');
         written++;
       }
     }
@@ -547,6 +549,7 @@ export function restoreSuiteEntries(store: KeyValueStore, snapshot: Entries, app
     try {
       if (applied && store.getItem(k) !== applied[k]) continue;
       store.removeItem(k);
+      if (store.getItem(k) !== null) ok = false;
     } catch {
       ok = false;
     }
@@ -556,7 +559,10 @@ export function restoreSuiteEntries(store: KeyValueStore, snapshot: Entries, app
     try {
       const current = store.getItem(k);
       if (applied && current !== (applied[k] ?? null)) continue;
-      if (current !== v) store.setItem(k, v);
+      if (current !== v) {
+        store.setItem(k, v);
+        if (store.getItem(k) !== v) ok = false;
+      }
     } catch {
       ok = false;
     }
