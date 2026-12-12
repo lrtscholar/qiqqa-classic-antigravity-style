@@ -663,6 +663,10 @@ test('native primary replacement opens its actual bytes and restores only that f
     await expect(pickerItem(clip)).toContainText(originalText);
     await expect(pickerItem(clip)).toBeDisabled();
   }
+  const closePicker = page.locator('#rs-clip-picker [data-close-modal]');
+  await expect(closePicker).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(closePicker).toBeFocused();
   await page.keyboard.press('Escape');
   await inspect(page);
   await promote(page);
@@ -671,6 +675,7 @@ test('native primary replacement opens its actual bytes and restores only that f
   await page.locator('[data-section-nav=evidence]').click();
   await page.locator('[data-clip-import]').click();
   for (const clip of [copied, marked]) await expect(pickerItem(clip)).toBeEnabled();
+  await expect(page.locator('#rs-clip-picker [data-clip]:enabled').first()).toBeFocused();
   await page.keyboard.press('Escape');
   await page.locator('[data-section-nav=papers]').click();
   await page.locator('[data-rp-section=annotations]').click();

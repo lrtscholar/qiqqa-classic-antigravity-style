@@ -1,11 +1,11 @@
 import { beginExpedition, expeditionPayload } from './qiqqa_expedition_core';
 // Library and document actions behind the shell's buttons and menus: create/import/export, DOI enrichment, annotation reports, flashcards, read-aloud and expeditions.
-import { fullTextResultFor } from './fulltext_search';
+import { resolvePaper, type PaperTarget } from './main_paper_selection';
 import { openReferenceLookup } from './main_metadata_lookup';
 import { changeBrowserDirectory, catalogLibraries } from './browser_catalog';
 import { openBrowserCatalog } from './browser_library';
 import { isDoi, normalizeDoi } from './metadata_resolve_core';
-import { changeWorkbook, getSelectedDoc, saveWordDocToStorage, setToast, state } from './app_state';
+import { changeWorkbook, saveWordDocToStorage, setToast, state } from './app_state';
 import {
   base64ToBytes,
   describeReferencesJump,
@@ -411,7 +411,9 @@ export async function exportAnnotationsJson(selected: DocRecord[]) {
 export async function handleOpenDocRefsSplit(docId: string) {
   const doc = state.docs.find((d) => d.id === docId);
   if (!doc) return;
+  const libraryId = state.activeLibraryId;
   const lookup = await findReferencesPage(doc.id, doc.page_or_spine_cnt || 1);
+  if (!resolvePaper({ doc, libraryId })) return setToast('The paper changed. Open its references again.');
   shell.openDocInReader(doc.id, state.pdfPageByDoc[doc.id] || 1, 'top-left');
   shell.cloneDocTab(doc.id, 'top-right', lookup.page);
   setToast(`Split Same Paper in DualTabbedLayout · ${describeReferencesJump(lookup, 'Right pane')}`);
@@ -490,48 +492,12 @@ export async function toggleKokoroReadAloud(doc: DocRecord, fullTextOverride?: s
   }
 }
 
-type SnifferTarget = {
-  libraryId: string;
-  doc: DocRecord;
-  initialQuery?: string;
-  fromCatalog?: boolean;
-};
-
-function currentCatalogPaperId(): string | null {
-  const { treeSelection: tree, classicCurrent: classic } = state.libFilters;
-  if (tree) {
-    return tree.libraryId === state.activeLibraryId && tree.ids.length === 1 && tree.ids[0] === tree.current
-      ? tree.current : null;
-  }
-  return classic?.libraryId === state.activeLibraryId ? classic.id : null;
-}
-
-/** Explicit actions own a particular paper, even when another dock has focus.
- * Shortcuts have no such target and must use the active view's current paper. */
-export function openSnifferForDoc(request?: SnifferTarget) {
+export function openSnifferForDoc(request?: PaperTarget & { initialQuery?: string }) {
   const libraryId = state.activeLibraryId;
-  const fromCatalog = request ? request.fromCatalog : state.tab === 'library';
-  const selected = fromCatalog ? currentCatalogPaperId() : null;
-  if (fromCatalog && (!selected || (request && request.doc.id !== selected))) {
-    return setToast('Select one paper in this view to use BibTeX Sniffer.');
-  }
-  const id = request?.doc.id ?? selected;
-  let target: DocRecord | undefined;
-  if (id !== null) {
-    const loaded = state.docs.find((d) => d.id === id);
-    target = loaded ?? (fromCatalog ? fullTextResultFor(state.searchQuery, libraryId)?.documents?.get(id) : undefined);
-    if (!target || (request && (request.libraryId !== libraryId || request.doc !== target))) {
-      return setToast('That paper changed or is no longer available. Select it again in the active library.');
-    }
-    if (!loaded) state.docs.push(target);
-  } else if (state.tab === 'reader') {
-    const dock = state.dockLayout;
-    const reader = dock.tabs.find((t) => t.id === dock.activeTabByGroup[dock.focusedGroup] && t.kind === 'reader');
-    target = state.docs.find((d) => d.id === (reader?.docId ?? state.selectedDocId));
-    if (!target) return setToast('This document is unavailable in the current library.');
-  } else {
-    target = getSelectedDoc();
-  }
+  const target = resolvePaper(request);
+  if (!target && request) return setToast('That paper changed or is no longer available. Select it again in the active library.');
+  if (!target && state.tab === 'library') return setToast('Select one paper in this view to use BibTeX Sniffer.');
+  if (!target && state.tab === 'reader') return setToast('This document is unavailable in the current library.');
   if (target) {
     // A late response from a previous tab or query cannot populate this session.
     const previous = state.snifferState;
@@ -655,7 +621,10 @@ export function dropDocsIntoBrainstorm(docs: DocRecord[]) {
   void persistCanvasToVault();
 }
 
-export async function refreshExpeditionFromRust(numThemes: number, updateTags = true) {
+/** Opening a tab never updates paper metadata. Only explicit refresh actions
+ * ask the native engine to persist AutoTags. */
+export async function refreshExpeditionFromRust(numThemes: number, mode: 'preview' | 'update') {
+  const updateTags = mode === 'update';
   const owner = state.expeditionState;
   if (!isTauriRuntime()) {
     setToast('Expedition runs in the desktop app. No themes or tags changed.');
@@ -668,7 +637,7 @@ export async function refreshExpeditionFromRust(numThemes: number, updateTags = 
   }
   const libraryId = state.activeLibraryId;
   const current = beginExpedition(state);
-  owner.busy = updateTags ? 'update' : 'preview';
+  owner.busy = mode;
   owner.numThemes = numThemes;
   if (updateTags) setToast('Finding themes and updating automatic tags locally…');
   try {

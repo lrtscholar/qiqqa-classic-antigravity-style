@@ -248,16 +248,16 @@
   background-color: var(--rs-surface);
   border-radius: var(--ll-corner);
 }
-[data-ll-style="1"] :is(#rs-editor, #rs-guide) .qiqqa-modal-window {
+[data-ll-style="1"] :is(#rs-editor, #rs-guide, #rs-clip-picker, #rs-draft-recovery) .qiqqa-modal-window {
   border-radius: var(--ll-corner);
   box-shadow: var(--ll-shadow-lift);
 }
-[data-ll-style="1"] :is(#rs-editor, #rs-guide) .rs-scope:is(.rs-guide, .rs-dialog) {
+[data-ll-style="1"] :is(#rs-editor, #rs-guide, #rs-clip-picker, #rs-draft-recovery) .rs-scope:is(.rs-guide, .rs-dialog) {
   color: var(--rs-ink);
   background-color: var(--rs-surface);
   background-image: var(--ll-paper-grain);
 }
-[data-ll-style="1"] :is(#rs-editor, #rs-guide) .qiqqa-modal-titlebar.rs-scope {
+[data-ll-style="1"] :is(#rs-editor, #rs-guide, #rs-clip-picker, #rs-draft-recovery) .qiqqa-modal-titlebar.rs-scope {
   border-bottom-color: var(--ll-rule-red);
   background-color: var(--rs-pad);
   background-image: var(--ll-paper-grain);

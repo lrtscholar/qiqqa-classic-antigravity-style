@@ -28,6 +28,7 @@ function load<T>(name: string) {
 }
 
 const loadActions = load<Actions>('main_actions');
+const loadSelection = load<typeof import('../../src/main_paper_selection')>('main_paper_selection');
 const loadShell = load<ShellActions>('main_shell_actions');
 
 function fixture() {
@@ -48,11 +49,15 @@ function fixture() {
   const opened: string[] = [];
   const toasts: string[] = [];
   const app = { state, getSelectedDoc: () => a, setToast: (s: string) => toasts.push(s) };
+  const selection = loadSelection({
+    './app_state': app,
+    './fulltext_search': { fullTextResultFor: (q: string, library: string) => q === 'Display' && library === 'reading'
+      ? { documents: new Map([[b.id, b]]) } : null },
+  });
   const { openSnifferForDoc } = loadActions({
     './app_state': app,
     './app_shell': { shell: { openToolMdiTab: (kind: string) => opened.push(kind) } },
-    './fulltext_search': { fullTextResultFor: (q: string, library: string) => q === 'Display' && library === 'reading'
-      ? { documents: new Map([[b.id, b]]) } : null },
+    './main_paper_selection': selection,
   });
   let linter!: Linter;
   loadShell({

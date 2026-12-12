@@ -51,7 +51,7 @@ export function renderQiqqaConfigTab(container: HTMLElement) {
     onImportQiqqa: () => void shell.handleImportQiqqa(),
     onImportZotero: () => void shell.handleImportZotero(),
     onMigrateQiqqaDocx: () => void shell.handleMigrateLegacyQiqqaDocx(),
-    onRefreshExpedition: () => void shell.refreshExpeditionFromRust(state.expeditionState.numThemes),
+    onRefreshExpedition: () => void shell.refreshExpeditionFromRust(state.expeditionState.numThemes, 'update'),
     onAddWatchFolder: () => void shell.handleAddWatchFolder(),
     onScanWatchFolders: () => void shell.handleScanWatchFolders(),
     onRunCloudSync: () => void shell.handleRunCloudSync(),

@@ -901,6 +901,11 @@ test.describe('Writing source and history safeguards', () => {
     }
     const normal = await download('[data-rw-download]');
     await page.locator('[data-unsaved]').click();
+    const recovery = page.locator('#rs-draft-recovery');
+    await recovery.locator('[data-discard]').click();
+    await expect(recovery.locator('[data-keep]')).toBeFocused();
+    await recovery.locator('[data-keep]').press('Enter');
+    await expect(recovery.locator('[data-download]')).toBeFocused();
     const recovered = await download('#rs-draft-recovery [data-download]');
     expect(recovered).toBe(normal);
     expect(recovered).toContain('\\> 0.5 mg/kg');

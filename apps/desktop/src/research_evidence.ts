@@ -8,7 +8,7 @@ import { openStudioModal } from './ui_modal';
 import { downloadBlobFile } from './home_pro_util';
 import { groupEvidence, sourceLocator, STANCES, uniqueSourceCount, verbatimText, type Evidence, type ResearchProject } from './research_project';
 import {
-  canFollowStep, clipText, deliverSelection, emptyPanel, formError, paperTitle, plural, selectionSources, sourceLink,
+  canFollowStep, clipText, deliverSelection, emptyPanel, formError, paperTitle, plural, selectionSources, sourceLink, themeStudioModal,
   type SelectionHandoff, type Studio, type VerifyDraft,
 } from './research_shared';
 import { mountClaimMap, selectMapClaim } from './research_map';
@@ -72,8 +72,8 @@ function chooseClip(studio: Studio): void {
   openStudioModal({
     id: 'rs-clip-picker', title: 'Add from Clipboard Stack', width: '620px',
     render: (body, dialog) => {
-      body.classList.add('rs-scope', 'rs-dialog');
-      body.dataset.accent = studio.layout.accent;
+      body.classList.add('rs-dialog');
+      themeStudioModal(body, studio.layout);
       setHtml(body, html`<div class="rs-list">
         ${clips.length ? clips.map((clip) => html`<button class="rs-clip" data-clip="${clip.id}" ${!available(clip) && html`disabled`}>
           <strong>${paperTitle(studio.byId.get(clip.sourceDocId!)!)}${clip.page ? ` · ${sourceLocator(clip.page, isChapterSource(studio.byId.get(clip.sourceDocId!)))}` : ''}</strong>

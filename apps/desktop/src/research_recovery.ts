@@ -3,7 +3,8 @@
 import { guardNativeClose } from './native_close';
 import { downloadBlobFile } from './home_pro_util';
 import { html, setHtml } from './html_util';
-import type { ResearchProject } from './research_project';
+import { loadResearchLayout, type ResearchProject } from './research_project';
+import { themeStudioModal } from './research_shared';
 import { openStudioModal } from './ui_modal';
 import { portableMarkdown } from './writing_ranges';
 
@@ -46,7 +47,8 @@ export function openDraftRecovery(): void {
   openStudioModal({
     id: 'rs-draft-recovery', title: 'Unsaved research drafts', width: '540px',
     render: (body, modal) => {
-      body.classList.add('rs-scope', 'rs-dialog');
+      body.classList.add('rs-dialog');
+      themeStudioModal(body, loadResearchLayout());
       const items = [...entries];
       setHtml(body, html`<div class="rs-form">
         <p>These changes are only in this window. Open the project in Writing to retry or save a separate copy.</p>

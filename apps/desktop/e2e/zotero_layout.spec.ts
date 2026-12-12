@@ -390,6 +390,55 @@ test('only the owning library shows linked notes in the item pane and the expand
   expect(pageErrors).toEqual([]);
 });
 
+test('palette lookup follows the filtered Classic row and rejects empty or ambiguous selections', async ({ page, pageErrors }) => {
+  await boot(page);
+  await page.route(/^https:\/\/api\.(?:crossref|openalex)\.org\//, (route) =>
+    route.fulfill({ status: 200, json: { message: { items: [] }, results: [] } }));
+  await runPaletteAction(page, 'Open Active Research Library');
+  const review = page.locator('[data-cat-id="doc-asreview"]');
+  const book = page.locator('[data-cat-id="doc-vanilla"]');
+  const search = page.locator('#lc-quick-search');
+  const zone = page.locator('#lc-catalog-zone');
+  const dialog = page.locator('#reference-lookup-modal');
+  const lookup = async (valid: boolean) => {
+    // Escape in a focused native search field would reset the query.
+    await zone.focus();
+    await runPaletteAction(page, 'Look up details of the selected record');
+    if (valid) {
+      await expect(dialog.getByRole('dialog')).toHaveAccessibleName(/The Visual Display of Quantitative Information/);
+      await dialog.locator('[data-close-modal]').click();
+    } else {
+      await expect(dialog).toHaveCount(0);
+      await expect(page.locator('#status-toast')).toContainText('Select one available paper');
+    }
+  };
+  await review.click();
+  await search.fill('Quantitative Information');
+  await expect(book).toHaveAttribute('aria-current', 'true');
+  await expect(review).toHaveCount(0);
+  await lookup(true);
+  await search.fill('no-matching-paper-here');
+  await expect(page.locator('[data-cat-id]')).toHaveCount(0);
+  await lookup(false);
+
+  await search.clear();
+  await review.click();
+  await runPaletteAction(page, 'Library layout: switch to Zotero-familiar');
+  await page.locator('#lm-confirm-cancel').click();
+  await review.click();
+  await book.click({ modifiers: ['Control'] });
+  await expect(page.locator('.zl-count')).toContainText('2 selected');
+  await lookup(false);
+  await review.click();
+  await search.fill('Quantitative Information');
+  await expect(review).toHaveCount(0);
+  await expect(page.locator('.zl-count')).toContainText('0 selected');
+  await lookup(false);
+  await book.click();
+  await lookup(true);
+  expect(pageErrors).toEqual([]);
+});
+
 test('the linter opens the named paper despite a different, multiple or empty Library selection', async ({ page, pageErrors }) => {
   await boot(page);
   await runPaletteAction(page, 'Open Active Research Library');
