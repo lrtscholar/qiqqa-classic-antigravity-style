@@ -75,6 +75,7 @@ export async function deliverSelection(studio: Studio, selected: Iterable<string
 
 export interface ResearchStudioOptions {
   initialGuide?: boolean;
+  focusOnLaunch?: boolean;
   libraryId: string;
   isCurrent: (sourceIds?: string[]) => boolean;
   checkSources: (sourceIds: string[]) => Promise<boolean>;

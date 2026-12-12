@@ -69,6 +69,106 @@ test('Studio keeps Classic Home, lets a researcher opt in, and restores an archi
   expect(pageErrors).toEqual([]);
 });
 
+test('Studio keeps edited project fields until Save or Discard before either archive action', async ({ page, pageErrors }) => {
+  await start(page);
+  await create(page, 'Current study');
+  const form = dialog(page);
+  const edit = () => page.locator('[data-project-editor]').first().click();
+  await edit();
+  await form.locator('[name=title]').fill('Updated study');
+  await form.locator('[name=question]').fill('Does the effect transfer?');
+  await form.locator('[name=target]').fill('3100');
+  await form.locator('[data-archive]').click();
+  await expect(form.getByRole('alert')).toContainText('Save your changes');
+  await expect(form.locator('[name=target]')).toHaveValue('3100');
+  await expect(form.locator('[type=submit]')).toBeFocused();
+  await submit(page);
+  await edit();
+  await form.locator('[data-archive]').click();
+  await expect(project(page)).toHaveValue('inbox');
+  await edit();
+  await form.locator('[name=question]').fill('Unsaved in the other project');
+  await form.locator('summary').click();
+  await form.locator('[data-restore]').click();
+  await expect(form.getByRole('alert')).toContainText('Save your changes');
+  await expect(form.locator('[name=question]')).toHaveValue('Unsaved in the other project');
+  await form.getByRole('button', { name: 'Discard changes' }).click();
+  await edit();
+  await form.locator('summary').click();
+  await form.locator('[data-restore]').click();
+  await expect(project(page).locator('option:checked')).toHaveText('Updated study');
+  await edit();
+  await expect(form.locator('[name=question]')).toHaveValue('Does the effect transfer?');
+  await expect(form.locator('[name=target]')).toHaveValue('3100');
+  await form.locator('[data-cancel]').click();
+  expect(pageErrors).toEqual([]);
+});
+
+test('Read next follows task completion and reopening without leaving Overview', async ({ page, pageErrors }) => {
+  await start(page);
+  await page.locator('[data-add-task]').click();
+  await dialog(page).locator('[name=task]').fill('Recheck retention @ahrens2022smart');
+  await submit(page);
+  const queue = page.locator('[data-queue]');
+  const reason = 'Linked to active To-Do';
+  await expect(queue).toContainText(reason);
+  const item = page.locator('[data-home-tasks] [data-task]').first();
+  await expect(item).not.toBeChecked();
+  // Toggling immediately removes the row from its current list.
+  await item.click();
+  await expect(queue).not.toContainText(reason);
+  await page.locator('[data-home-tasks] [data-flip]').click();
+  await expect(item).toBeChecked();
+  await item.focus();
+  await page.keyboard.press('Space');
+  await expect(queue).toContainText(reason);
+  expect(pageErrors).toEqual([]);
+});
+
+test('Library first follows keyboard order and previews cards without saving hidden choices', async ({ page, pageErrors }) => {
+  await page.setViewportSize({ width: 1360, height: 890 });
+  await start(page);
+  const settings = page.locator('.rs-root [data-customize]');
+  const form = dialog(page);
+  const chart = page.locator('[data-library-chart]'), tasks = page.locator('[data-home-tasks]');
+  const checkCards = async (shown: boolean) => {
+    for (const name of ['showChart', 'showTasks']) await form.locator(`[name=${name}]`).setChecked(shown);
+    for (const card of [chart, tasks]) {
+      if (shown) await expect(card).toBeVisible();
+      else await expect(card).toBeHidden();
+    }
+  };
+  await settings.click();
+  await checkCards(false);
+  await page.keyboard.press('Escape');
+  await expect(chart).toBeVisible();
+  await expect(tasks).toBeVisible();
+  await settings.click();
+  await form.locator('[name=layout][value=reading]').check();
+  await checkCards(false);
+  await submit(page);
+  await expect(chart).toBeHidden();
+  await settings.click();
+  await checkCards(true);
+  await expect(chart).toContainText('Reading landscape');
+  await expect(tasks).toContainText('Home tasks');
+  await page.keyboard.press('Escape');
+  await expect(tasks).toBeHidden();
+  await settings.click();
+  await checkCards(true);
+  await submit(page);
+  for (const width of [1360, 655, 1360]) {
+    await page.setViewportSize({ width, height: 890 });
+    await page.locator('[data-section-nav=brief]').focus();
+    await page.keyboard.press('Tab');
+    await expect(page.locator('[data-queue] [data-papers]')).toBeFocused();
+  }
+  await page.locator('.rs-root [data-classic]').click();
+  await runPaletteAction(page, 'Research Studio');
+  await expect(page.locator('[data-section-nav=overview]')).toBeFocused();
+  expect(pageErrors).toEqual([]);
+});
+
 test('Studio previews layout, adapts its sidebar, and restores dock tabs without losing input', async ({ page, pageErrors }) => {
   await page.setViewportSize({ width: 1360, height: 900 });
   await start(page);
