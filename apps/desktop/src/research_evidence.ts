@@ -6,7 +6,7 @@ import { openStudioModal } from './ui_modal';
 import { downloadBlobFile } from './home_pro_util';
 import { groupEvidence, sourceLocator, STANCES, uniqueSourceCount, verbatimText, type Evidence, type ResearchProject } from './research_project';
 import { clipText, emptyPanel, paperTitle, plural, sourceLink, type Studio } from './research_shared';
-import { mountClaimMap } from './research_map';
+import { mountClaimMap, selectMapClaim } from './research_map';
 import { safeSpreadsheetText } from './research_map_core';
 import { recallAnswer, recallQuestion } from './research_recall';
 import type { DocRecord } from './bridge';
@@ -139,6 +139,12 @@ function bindEntry(el: HTMLElement, entry: Evidence, studio: Studio): void {
 }
 
 let mappedProject: string | undefined;
+
+export function openClaimMap(studio: Studio, claim?: string) {
+  mappedProject = JSON.stringify([studio.options.libraryId, studio.project.id]);
+  selectMapClaim(studio, claim);
+  studio.navigate('evidence');
+}
 export function mountEvidence(host: HTMLElement, studio: Studio, initialId?: string): void {
   const { project, byId, options } = studio;
   const entries = project.evidence;

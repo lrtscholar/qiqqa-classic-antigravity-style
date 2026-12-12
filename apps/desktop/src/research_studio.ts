@@ -2,6 +2,7 @@ import { html, setHtml } from './html_util';
 import { icon, type IconName } from './icons';
 import { mountAtlas } from './research_atlas';
 import type { AtlasFilter } from './research_atlas_core';
+import { mountBrief } from './research_brief';
 import { mountDashboard } from './research_dashboard';
 import { evidenceEditor, layoutEditor, projectEditor, studioForm, taskEditor } from './research_dialogs';
 import { mountEvidence } from './research_evidence';
@@ -20,6 +21,7 @@ import { mountResearchWriting } from './research_writing';
 const SECTIONS: [ResearchSection, IconName, string][] = [
   ['overview', 'home', 'Overview'], ['papers', 'book', 'Papers'], ['atlas', 'chart', 'Atlas'],
   ['evidence', 'quote', 'Evidence'], ['ideas', 'sparkles', 'Ideas'], ['writing', 'ink', 'Writing'], ['practice', 'cards', 'Practice'],
+  ['brief', 'review', 'Brief'],
 ];
 
 const SHORTCUTS: [ResearchTool, IconName, string][] = [
@@ -286,6 +288,7 @@ export function mountResearchStudio(container: HTMLElement, options: ResearchStu
       case 'ideas': mountIdeas(body, studio); break;
       case 'writing': mountWriter(body, studio, key); break;
       case 'practice': mountPractice(body, studio); break;
+      case 'brief': mountBrief(body, studio); break;
     }
     const active = root.querySelector<HTMLButtonElement>('.rs-nav [aria-current="page"]')!;
     const navigation = root.querySelector<HTMLElement>('.rs-nav')!;
