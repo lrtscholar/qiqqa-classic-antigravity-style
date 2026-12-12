@@ -263,3 +263,228 @@ for (const failure of ['storage refusal', 'silent event refusal'] as const) {
     expect(pageErrors).toEqual([]);
   });
 }
+
+// A native drag of selected text is distinct from a Playwright dragTo
+// on the clip's handle. Start over a real selected text rectangle.
+async function dragSelection(page: Page, selector: string, part: string) {
+  const pre = page.locator(selector);
+  await pre.scrollIntoViewIfNeeded();
+  const start = await pre.evaluate((el, part) => {
+    (el as HTMLElement).focus();
+    const range = document.createRange();
+    if (part) {
+      const node = el.firstChild!;
+      const offset = node.textContent!.indexOf(part);
+      if (offset < 0) throw new Error('Missing drag selection');
+      range.setStart(node, offset);
+      range.setEnd(node, offset + part.length);
+    } else range.selectNodeContents(el);
+    const selection = window.getSelection()!;
+    selection.removeAllRanges();
+    selection.addRange(range);
+    document.addEventListener('dragstart', (event) => {
+      document.body.dataset.dragSource = event.target instanceof Text ? 'text' : 'element';
+      document.body.dataset.dragPrevented = String(event.defaultPrevented);
+    }, { once: true });
+    const rect = Array.from(range.getClientRects()).find((r) => r.width && r.height)!;
+    return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+  }, part);
+  const box = (await page.locator(field).boundingBox())!;
+  const x = box.x + box.width / 2, y = box.y + box.height / 2;
+  await page.mouse.move(start.x, start.y);
+  await page.mouse.down();
+  await page.waitForTimeout(350);
+  await page.mouse.move(x, y, { steps: 14 });
+  await page.mouse.move(x + 3, y + 3);
+  await page.mouse.up();
+  await expect(page.locator('body')).toHaveAttribute('data-drag-source', 'text');
+  await expect(page.locator('body')).toHaveAttribute('data-drag-prevented', 'true');
+}
+
+for (const mode of ['preview', 'partial tag', 'queue review'] as const) {
+  test('Stack gesture protects the private note on native selection drag from ' + mode, async ({ page, pageErrors }) => {
+    await privateNote(page);
+    await prepareTransfer(page, 'obsidian');
+    if (mode === 'queue review') {
+      await page.evaluate(() => {
+        navigator.clipboard.writeText = async () => { throw new DOMException('Denied', 'NotAllowedError'); };
+      });
+      await page.locator('#cs-queue').click();
+      await expect(page.locator('#status-toast')).toContainText('Could not copy');
+      await page.locator('.cs-queue summary').press('Enter');
+    } else await select(page, foreign);
+    await dragSelection(page, mode === 'queue review' ? queued : preview, mode === 'partial tag' ? label : '');
+    await expect(page.locator('#status-toast')).toContainText('drag the clip handle');
+    await expect(page.locator(field)).toHaveValue(personal);
+    expect(await guards(page)).toEqual([]);
+    await installLocalNotesRequest(page);
+    await reload(page);
+    expect((await notes(page))[0].body).toBe(personal);
+    expect(await linkedNotes(page)).toEqual([]);
+    if (mode === 'queue review') expect((await stack(page)).queue.index).toBe(0);
+    expect(pageErrors).toEqual([]);
+  });
+}
+
+test('Stack gesture distinguishes a mixed selection from a real clip handle', async ({ page, pageErrors }) => {
+  await privateNote(page);
+  await prepareTransfer(page, 'obsidian');
+  await select(page, foreign);
+  const result = await page.locator(preview).evaluate((el) => {
+    const outside = document.createElement('span');
+    outside.textContent = 'Start outside the pane';
+    el.closest('.cs-pane')!.before(outside);
+    const range = document.createRange();
+    range.setStart(outside.firstChild!, 2);
+    range.setEnd(el.firstChild!, el.firstChild!.textContent!.length);
+    const selection = window.getSelection()!;
+    selection.removeAllRanges();
+    selection.addRange(range);
+    const dataTransfer = new DataTransfer();
+    dataTransfer.setData('text/plain', selection.toString());
+    const drag = new DragEvent('dragstart', { bubbles: true, cancelable: true, dataTransfer });
+    outside.firstChild!.dispatchEvent(drag);
+    const cut = new ClipboardEvent('cut', { bubbles: true, cancelable: true, clipboardData: new DataTransfer() });
+    outside.firstChild!.dispatchEvent(cut);
+    selection.removeAllRanges();
+    return { canceled: drag.defaultPrevented, payload: dataTransfer.getData('text/plain'), cut: cut.defaultPrevented };
+  });
+  expect(result).toEqual({ canceled: true, payload: '', cut: true });
+  await select(page, 'Local Ye excerpt');
+  await page.locator('.cs-card').filter({ hasText: 'Local Ye excerpt' }).locator('.cs-grip').dragTo(page.locator(field));
+  await expect(page.locator(field)).toHaveValue(/Local Ye excerpt/);
+  const body = await page.locator(field).inputValue();
+  expect(body).toContain(personal);
+  expect(body).toContain(label);
+  expect(body).not.toContain(foreign);
+  await expect.poll(async () => (await notes(page))[0].body).toBe(body);
+  await installLocalNotesRequest(page);
+  await reload(page);
+  const note = (await notes(page))[0];
+  expect(note.body).toBe(body);
+  expect(note.captured?.some((s) => s.source?.libraryId === 'default' && s.source.docId === 'doc-fsrs')).toBe(true);
+  // A free-form personal note has no paper owner. The explicit Vault
+  // destination, covered above, creates a separate scoped note.
+  expect(await linkedNotes(page)).toEqual([]);
+  expect(pageErrors).toEqual([]);
+});
+
+async function openDraft(page: Page, body: string, note = '') {
+  await localQuote(page, body, note);
+  await page.locator('.cs-card').filter({ hasText: body }).locator('[data-act="edit"]').click();
+  await expect(page.locator('.cs-edit-text')).toHaveValue(body);
+}
+
+// A synthetic Cut has no default browser edit. Simulate that edit only
+// when the event was allowed. The OS clipboard is never involved.
+async function draftTransfer(page: Page, selector: string, part: string, gesture: 'copy' | 'cut', deleteByCut = true) {
+  return page.locator(selector).evaluate((el, { part, gesture, deleteByCut }) => {
+    const draft = el as HTMLTextAreaElement;
+    draft.focus();
+    const start = draft.value.indexOf(part);
+    if (start < 0) throw new Error('Missing clip draft selection');
+    draft.setSelectionRange(start, start + part.length);
+    const clipboardData = new DataTransfer();
+    const event = new ClipboardEvent(gesture, { bubbles: true, cancelable: true, clipboardData });
+    const allowed = draft.dispatchEvent(event);
+    const selected = draft.value.slice(draft.selectionStart, draft.selectionEnd);
+    const text = allowed ? selected : clipboardData.getData('text/plain');
+    if (allowed && gesture === 'cut' && deleteByCut) {
+      draft.setRangeText('', draft.selectionStart, draft.selectionEnd, 'end');
+      draft.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'deleteByCut' }));
+    }
+    return { allowed, text, selected, remaining: draft.value };
+  }, { part, gesture, deleteByCut });
+}
+
+for (const mode of ['copy', 'cut', 'cut annotation', 'unconfirmed cut'] as const) {
+  test('Stack gesture keeps a draft reference literal after a restarted peer receives a ' + mode, async ({ page, pageErrors }) => {
+    await privateNote(page);
+    const sender = await peerOf(page, pageErrors);
+    const annotation = mode === 'cut annotation';
+    await openDraft(sender, annotation ? 'Review evidence' : literal, annotation ? literal : '');
+    const part = annotation ? '[@ye2022stochastic]' : literal;
+    const gesture = mode === 'copy' ? 'copy' : 'cut';
+    const result = await draftTransfer(sender, annotation ? '.cs-edit-note' : '.cs-edit-text', part, gesture, mode !== 'unconfirmed cut');
+    expect(result.selected).toBe(part);
+    expect(result.text).toBe(part);
+    expect(result.allowed).toBe(gesture === 'cut');
+    expect(result.remaining).toBe(mode === 'cut' || annotation ? literal.replace(part, '') : literal);
+    const receipts = await guards(sender);
+    expect(receipts).toHaveLength(1);
+    expect(JSON.parse(receipts[0][1])).toMatchObject({ sources: [], status: mode === 'unconfirmed cut' ? 'event' : 'confirmed' });
+    expect(JSON.stringify(receipts)).not.toMatch(/ye2022stochastic|literally|doc-asreview/);
+    await checkPrivate(page, sender, part);
+    expect(pageErrors).toEqual([]);
+  });
+}
+
+test('Stack gesture keeps ordinary text editable after a cut and paste', async ({ page, pageErrors }) => {
+  await privateNote(page);
+  const sender = await peerOf(page, pageErrors);
+  await openDraft(sender, 'Keep ordinary text here.');
+  const result = await draftTransfer(sender, '.cs-edit-text', 'ordinary text ', 'cut');
+  expect(result.allowed).toBe(true);
+  expect(result.remaining).toBe('Keep here.');
+  await sender.locator('.cs-edit [data-act="save"]').click();
+  await expect.poll(async () => (await stack(sender)).clips[0].text).toBe('Keep here.');
+  await pasteAfterRestart(page, sender, result.text);
+  await expect(page.locator(field)).toHaveValue(personal + result.text);
+  await expect.poll(async () => (await notes(page))[0].body).toBe(personal + result.text);
+  await installLocalNotesRequest(page);
+  await reload(page);
+  expect(await linkedNotes(page)).toEqual([]);
+  expect(await linkedNotes(page, review)).toEqual([]);
+  expect(pageErrors).toEqual([]);
+});
+
+for (const refusal of ['silent', 'quota'] as const) {
+  test('Stack gesture retains the original draft selection and prior output on ' + refusal + ' cut refusal', async ({ page, pageErrors }) => {
+    await privateNote(page);
+    const sender = await peerOf(page, pageErrors);
+    await prepareTransfer(sender, 'obsidian');
+    await select(sender, foreign);
+    await sender.locator('#cs-to-system').click();
+    await expect(sender.locator('#status-toast')).toContainText('Copied 1 clip');
+    const prior = await guards(sender);
+    const original = await fakeClipboard(sender);
+    await openDraft(sender, literal);
+    await sender.evaluate((mode) => {
+      const write = Storage.prototype.setItem;
+      Storage.prototype.setItem = function (key, value) {
+        if (!key.startsWith('folio_clip_output/')) write.call(this, key, value);
+        else if (mode === 'quota') throw new DOMException('Full', 'QuotaExceededError');
+      };
+    }, refusal);
+    const result = await draftTransfer(sender, '.cs-edit-text', literal, 'cut');
+    expect(result).toEqual({ allowed: false, text: '', selected: literal, remaining: literal });
+    await expect(sender.locator('#status-toast')).toContainText('Check storage and retry');
+    expect(await guards(sender)).toEqual(prior);
+    await checkPrivate(page, sender, original);
+    expect(pageErrors).toEqual([]);
+  });
+}
+
+test('Stack gesture permits movement inside the draft and blocks an external native drop', async ({ page, pageErrors }) => {
+  await privateNote(page);
+  await openDraft(page, literal);
+  const result = await page.locator('.cs-edit-text').evaluate((el) => {
+    const input = el as HTMLTextAreaElement;
+    input.focus();
+    input.select();
+    const dataTransfer = new DataTransfer();
+    dataTransfer.setData('text/plain', input.value);
+    const dispatch = (target: Element, type: string) => target.dispatchEvent(
+      new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer }));
+    const start = dispatch(input, 'dragstart');
+    const same = dispatch(document.querySelector('.cs-edit-note')!, 'drop');
+    const external = dispatch(document.querySelector('#obs-md-textarea')!, 'drop');
+    dispatch(input, 'dragend');
+    return { start, same, external, text: dataTransfer.getData('text/plain'), types: dataTransfer.types };
+  });
+  expect(result).toMatchObject({ start: true, same: true, external: false, text: literal });
+  expect(result.types).not.toContain('application/x-folio-clips+json');
+  await expect(page.locator('.cs-edit-text')).toHaveValue(literal);
+  await expect(page.locator(field)).toHaveValue(personal);
+  expect(pageErrors).toEqual([]);
+});
