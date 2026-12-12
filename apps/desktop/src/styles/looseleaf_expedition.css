@@ -19,6 +19,7 @@
   align-content: start;
   flex-wrap: wrap;
 }
+.exp-tools .aug-tb-caption { white-space: nowrap; }
 .exp-library, .exp-count { display: grid; gap: 2px; min-width: 0; }
 .exp-library { overflow-wrap: anywhere; flex: 0 1 12rem; }
 .exp-library span, .exp-count, .exp-related span { font-size: .94em; }
@@ -185,3 +186,22 @@
 @media (forced-colors: active) {
   .exp-workspace button[aria-current="true"] { outline: 2px solid Highlight; }
 }
+
+/* Reader's theme controls use the same paper colors and compact spacing. */
+.exp-reader { display: grid; gap: 7px; overflow-wrap: anywhere; min-width: 0; }
+.exp-reader > div { border-bottom: 1px solid var(--q-verydark); padding-bottom: 5px; min-width: 0; }
+.exp-reader span { display: block; margin-block: 3px; }
+.exp-reader .q-hyperlink {
+  display: block;
+  font-size: inherit;
+  min-width: 24px;
+  min-height: 26px;
+  max-width: 100%;
+  text-align: start;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.exp-reader .aug-small-btn { justify-self: start; max-width: 100%; white-space: normal; }
+[data-ll-style="1"] .exp-reader { color: var(--ll-text); }
+[data-ll-style="1"] .exp-reader > div { border-bottom-color: var(--ll-rule); }
+[data-ll-style="1"] .exp-reader .q-hyperlink { color: var(--ll-link); }

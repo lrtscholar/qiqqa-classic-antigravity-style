@@ -14,6 +14,16 @@ Product commit `1a1fb4f` on `codex/research-expedition`. This is a Folio design 
 On Windows with Node 22.24.0, all 29 checks passed in the following `apps/desktop/tests/unit` files.
 
 - `qiqqa_expedition.test.ts` covers reorder, removals, duplicate IDs, bad and repeated indices, shared themes after the first three, superseded previews and switching away and back.
-- `qiqqa_library_filters.test.ts`, `html_safety.test.ts`, `inline_style.test.ts`, `desktop_calls.test.ts` and `vite_layers.test.ts` passed. Removed 46 inline styles and two raw baseline entries. The new module is registered in the existing views layer in `vite.config.ts`.
+- `qiqqa_library_filters.test.ts`, `html_safety.test.ts`, `inline_style.test.ts`, `desktop_calls.test.ts` and `vite_layers.test.ts` passed. Removed 46 inline styles and two raw baseline entries. The first implementation registered the helpers in the views layer.
 
 The desktop engine still analyzes up to 1,000 papers per run. The browser build reports that computation needs the desktop app. No Rust, persistence format, telemetry, external assets or dependencies changed. Integration owns typecheck, builds, browser and native checks. Independent review remains pending.
+
+## Round 1 fixes
+
+Product commit 1b56e3a addresses both major findings and the wrapped toolbar captions from the integration audit.
+
+- The Reader sidebar and menu now open Expedition without triggering tag writes. The shared-paper list gives the total count, identifies the matching themes and shows up to six links with an explicit route to the complete index. Unassigned papers show an explanation. The Reader consumer and Expedition helpers are in the same reader layer of the build.
+- The AutoTag dialog and Review inputs trim terms, deduplicate without regard to case and give ignored terms priority. The actual desktop payload also normalizes earlier mixed-case rules before sending. Preferred labels retain their spelling. The dialog explains the five-tag limit and that ignored terms do not clear existing tags.
+- Toolbar captions stay on one line. The Reader sidebar drops seven inline styles and two counted raw interpolations.
+
+The six focused Node files listed above passed 31 of 31 checks on Node 22.24.0. The additional tests exercise the command payload and the markup used by the Reader, including a sixth theme and an unassigned paper. Native tag extraction and browser verification remain with integration.

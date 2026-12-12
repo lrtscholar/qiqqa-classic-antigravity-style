@@ -227,7 +227,7 @@ export function wireToolbarMenus(rv: ReaderSession) {
         onClick: () => ctx.onResearchStudio?.(doc),
       },
       {
-        label: 'Run Qiqqa Expedition on this document',
+        label: 'Open this paper in Expedition',
         iconName: 'expedition',
         onClick: () => ctx.onOpenExpedition(doc),
       },
