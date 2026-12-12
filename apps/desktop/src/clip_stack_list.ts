@@ -19,6 +19,22 @@ export function dragCard(target: EventTarget | null): HTMLElement | null {
   return target.closest<HTMLElement>('.cs-card[draggable="true"]');
 }
 
+/** A webview can refuse a custom type while accepting plain text. Never
+ * start a whole-card drag if the passage would travel without its source. */
+export function setClipDragData(
+  data: Pick<DataTransfer, 'types' | 'setData' | 'clearData'>, clips: Clip[], format: PasteFormatId, separator: string,
+): boolean {
+  try {
+    data.setData(CLIP_DRAG_MIME, JSON.stringify(clips));
+    if (data.types.includes(CLIP_DRAG_MIME)) {
+      data.setData('text/plain', formatClips(clips, format, separator));
+      if (data.types.includes(CLIP_DRAG_MIME) && data.types.includes('text/plain')) return true;
+    }
+  } catch { /* The caller cancels the gesture on either write failure. */ }
+  try { data.clearData(); } catch { /* A read-only transfer can still be canceled. */ }
+  return false;
+}
+
 /** What the clipboard views need from the app shell (built in main_clip_stack.ts). */
 export interface ClipStackCtx {
   onToast(message: string): void;
@@ -357,8 +373,12 @@ export function renderClipList(o: ClipListOptions): (id: string) => void {
       dragIds = o.selected.has(id) ? order.filter((x) => o.selected.has(x)) : [id];
       const clips = dragIds.map((x) => byId.get(x)).filter((c): c is Clip => Boolean(c));
       e.dataTransfer.effectAllowed = 'copyMove';
-      e.dataTransfer.setData(CLIP_DRAG_MIME, JSON.stringify(clips));
-      e.dataTransfer.setData('text/plain', formatClips(clips, o.dragFormat, o.separator));
+      if (!setClipDragData(e.dataTransfer, clips, o.dragFormat, o.separator)) {
+        e.preventDefault();
+        dragIds = [];
+        o.ctx.onToast('Could not verify the drag. Use Copy in Clipboard Stack.');
+        return;
+      }
       card.classList.add('is-dragging');
     };
     o.host.ondragend = () => {
