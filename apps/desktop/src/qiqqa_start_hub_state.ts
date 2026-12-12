@@ -1,6 +1,5 @@
 // Home Hub persisted state: card layout, research wisdom quotes, to-dos and storage.
 
-import { localYmd } from './date_local';
 import { RESEARCH_FIELDS, type PoolRankFilter, type ResearchFieldId } from './journal_alerts';
 import { preserveUnreadable, readLocal, saveLocalJson } from './local_store';
 import { migrateCardOrder, normalizeSpan, type HomeCardSpan } from './home_card_layout';
@@ -155,7 +154,6 @@ export function dropSeededTodos<T extends { id?: unknown; text?: unknown }>(todo
 const LEGACY_HOME_HUB_KEY = 'folio_home_hub_v7';
 
 export function loadHomeHubState(): HomeHubPersistedState {
-  const todayYmd = localYmd();
   const dayOfYear = Math.floor(
     (Date.now() - new Date(new Date().getFullYear(), 0, 0).getTime()) / 86400000
   );
@@ -172,7 +170,6 @@ export function loadHomeHubState(): HomeHubPersistedState {
     focusPresetMinutes: 25,
     focusMinutesLoggedToday: 0,
     focusSessionsCompleted: 0,
-    focusDateYmd: todayYmd,
     homeJournalField: 'ALL_FIELDS',
     homeJournalRank: 'ALL',
     homeJournalQuery: '',
@@ -196,7 +193,7 @@ export function loadHomeHubState(): HomeHubPersistedState {
       homeJournalField: validField,
       // Legacy fields now seed the weekly focus chart. Keep the recorded day even when
       // someone first opens this version the morning after their last sprint.
-      focusDateYmd: parsed.focusDateYmd ?? todayYmd,
+      focusDateYmd: typeof parsed.focusDateYmd === 'string' ? parsed.focusDateYmd : undefined,
       cardOrder: order,
       hiddenCards: Array.isArray(parsed.hiddenCards)
         ? parsed.hiddenCards.filter((id) => DEFAULT_CARD_ORDER.includes(id))

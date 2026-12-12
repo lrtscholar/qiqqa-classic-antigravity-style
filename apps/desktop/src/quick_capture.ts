@@ -2,8 +2,12 @@
 
 import type { DocRecord } from './bridge';
 import { copyTextReporting } from './copy_text';
-import { loadFocusProductivityState, saveFocusProductivityState } from './focus_productivity';
-import { escapeHtml } from './html_util';
+import { loadFocusText, saveFocusText } from './focus_productivity';
+import { escapeHtml, html, setHtml } from './html_util';
+
+// The editor may close via the backdrop, Done, its close button or the shortcut itself.
+// Keep a failed write, including an intentional empty note, until it can be saved.
+let pendingDraft: string | undefined;
 
 // ============================================================================
 // 3. Global Quick-Capture Scratchpad Modal (`Alt+N` from anywhere!)
@@ -20,7 +24,6 @@ export function openGlobalQuickCaptureModal(opts: {
     existing.remove();
     return;
   }
-  const { quickScratchpad } = loadFocusProductivityState();
   const wrap = document.createElement('div');
   wrap.id = 'folio-quick-capture-modal';
   wrap.className = 'qiqqa-modal-backdrop';
@@ -34,7 +37,7 @@ export function openGlobalQuickCaptureModal(opts: {
       </div>
       <div style="padding:12px 14px;background:var(--q-surface);color:var(--q-text);display:flex;flex-direction:column;gap:9px;">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));color:var(--q-muted);">
-          <span>Jot fleeting hypotheses, equations, or <code>@citekey</code> notes without leaving your current view. Auto-saved locally.</span>
+          <span>Jot fleeting hypotheses, equations, or <code>@citekey</code> notes without leaving your current view.</span>
           <select id="qcm-insert-cite" style="padding:3px 6px;font-size:max(11px, calc(11px * var(--q-fs, 1)));max-width:210px;">
             <option value="">+ Insert @citekey…</option>
             ${opts.docs
@@ -45,7 +48,7 @@ export function openGlobalQuickCaptureModal(opts: {
               .join('')}
           </select>
         </div>
-        <textarea id="qcm-editor" aria-label="Quick research scratchpad" placeholder="Jot a fleeting thought, a question or a @citekey to follow up…" style="width:100%;min-height:210px;padding:10px;font-family:inherit;font-size:12.5px;line-height:1.5;">${escapeHtml(quickScratchpad)}</textarea>
+        <textarea id="qcm-editor" aria-label="Quick research scratchpad" placeholder="Jot a fleeting thought, a question or a @citekey to follow up…" style="width:100%;min-height:210px;padding:10px;font-family:inherit;font-size:12.5px;line-height:1.5;"></textarea>
         <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
           <span id="qcm-wc" style="font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--q-muted);"></span>
           <div style="display:flex;gap:6px;flex-wrap:wrap;">
@@ -60,15 +63,27 @@ export function openGlobalQuickCaptureModal(opts: {
   `;
 
   const ed = wrap.querySelector<HTMLTextAreaElement>('#qcm-editor')!;
+  ed.value = pendingDraft ?? loadFocusText('quickScratchpad');
+  const recovery = document.createElement('div');
+  recovery.setAttribute('role', 'status');
+  setHtml(recovery, html`<span>Not saved. Retry or copy this draft before closing this window.</span>
+    <button type="button" class="aug-small-btn" id="qcm-retry">Retry save</button>`);
+  recovery.hidden = pendingDraft === undefined;
+  ed.after(recovery);
   const wc = wrap.querySelector<HTMLElement>('#qcm-wc')!;
   const updateWc = (edited: boolean) => {
     const words = ed.value.trim() ? ed.value.trim().split(/\s+/).length : 0;
-    // Timers can finish and another window can edit the goal while the scratchpad is open.
     wc.textContent = `${words} word${words === 1 ? '' : 's'}`;
     if (!edited) return;
-    const saved = saveFocusProductivityState({ ...loadFocusProductivityState(), quickScratchpad: ed.value });
-    wc.textContent += saved ? ' · Saved locally' : ' · Not saved. Edit to retry.';
+    const saved = saveFocusText('quickScratchpad', ed.value);
+    pendingDraft = saved ? undefined : ed.value;
+    recovery.hidden = saved;
+    if (saved) wc.textContent += ' · Saved locally';
   };
+  recovery.querySelector('button')!.addEventListener('click', () => {
+    updateWc(true);
+    if (recovery.hidden) ed.focus();
+  });
   updateWc(false);
   ed.addEventListener('input', () => updateWc(true));
 

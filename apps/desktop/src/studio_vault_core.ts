@@ -88,7 +88,9 @@ export interface KeyValueStore {
 }
 
 export function isSyncableSuiteKey(key: string): boolean {
-  return key.startsWith(SUITE_KEY_PREFIX) && !DEVICE_LOCAL_KEYS.has(key) && /^[A-Za-z0-9_.:-]{1,96}$/.test(key);
+  // Recovery copies retain exactly the same device boundary as their originals.
+  const source = key.split('__unreadable_', 1)[0];
+  return key.startsWith(SUITE_KEY_PREFIX) && !DEVICE_LOCAL_KEYS.has(source) && /^[A-Za-z0-9_.:-]{1,96}$/.test(key);
 }
 
 /** Captures every syncable `folio_*` payload from a Storage-like object (sorted for stable digests). */
@@ -126,14 +128,15 @@ export async function buildStudioBundle(
   entries: Record<string, string>,
   meta: { deviceId?: string; hlc?: string; nowMs?: number } = {}
 ): Promise<StudioSuitesBundle> {
+  const syncable = Object.fromEntries(Object.entries(entries).filter(([key]) => isSyncableSuiteKey(key)));
   return {
     format: STUDIO_BUNDLE_FORMAT,
     version: STUDIO_BUNDLE_VERSION,
     device_id: meta.deviceId ?? 'browser',
     hlc: meta.hlc ?? '',
     saved_at_ms: meta.nowMs ?? Date.now(),
-    entries,
-    sha256: await sha256Hex(canonicalEntriesJson(entries)),
+    entries: syncable,
+    sha256: await sha256Hex(canonicalEntriesJson(syncable)),
   };
 }
 
@@ -229,6 +232,7 @@ export function restoreSuiteEntries(store: KeyValueStore, snapshot: Record<strin
     }
   }
   for (const [k, v] of Object.entries(snapshot)) {
+    if (!isSyncableSuiteKey(k)) continue;
     try {
       if (store.getItem(k) !== v) store.setItem(k, v);
     } catch {

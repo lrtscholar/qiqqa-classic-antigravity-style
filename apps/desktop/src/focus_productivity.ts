@@ -2,10 +2,11 @@
 // The heatmap model is year_heatmap.ts; this file keeps the saved state and its markup.
 
 import { localYmd } from './date_local';
+import { loadFocusSessions } from './focus_clock';
 import { html, type SafeHtml } from './html_util';
 import { newId } from './new_id';
 import { buildYearHeatmap, heatLevel } from './year_heatmap';
-import { preserveUnreadable, readLocal, saveLocalJson } from './local_store';
+import { isLocalStoreLocked, loadLocalJson, preserveUnreadable, readLocal, saveLocalJson } from './local_store';
 
 // ============================================================================
 // 2. Focus Intention, Distraction Parking Lot & 365-Day Research Heatmap
@@ -22,6 +23,15 @@ export interface FocusProductivityPersisted {
 }
 
 export const FOCUS_PROD_KEY = 'folio_focus_productivity_v10';
+export const FOCUS_GOAL_KEY = 'folio_focus_goal_v1';
+export const FOCUS_SCRATCHPAD_KEY = 'folio_focus_scratchpad_v1';
+
+const textFields = {
+  sprintIntention: { key: FOCUS_GOAL_KEY, label: 'focus sprint goal' },
+  quickScratchpad: { key: FOCUS_SCRATCHPAD_KEY, label: 'research scratchpad' },
+} as const;
+
+type FocusTextField = keyof typeof textFields;
 
 export type ParkedDistraction = FocusProductivityPersisted['distractionPark'][number];
 
@@ -42,8 +52,8 @@ export function dropSeededParkItems<T extends { id: string; text: string }>(item
   return items.filter((x) => !(x.id === 'dp-1' && x.text === SEEDED_PARK_TEXT));
 }
 
-export function loadFocusProductivityState(): FocusProductivityPersisted {
-
+/** The writable source contains ordinary activity and legacy values, never derived sprint points. */
+function loadProductivitySource(): FocusProductivityPersisted {
   const def: FocusProductivityPersisted = {
     sprintIntention: '',
     // Starts empty: earlier builds seeded one invented parked thought.
@@ -55,7 +65,7 @@ export function loadFocusProductivityState(): FocusProductivityPersisted {
     dailyWritingGoalWords: 500,
   };
   try {
-    const raw = readLocal(FOCUS_PROD_KEY);
+    const raw = readLocal(FOCUS_PROD_KEY, undefined, 'focus and sprint data');
     if (!raw) return def;
     const parsed = JSON.parse(raw) as Partial<FocusProductivityPersisted>;
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('not a saved focus state');
@@ -82,42 +92,78 @@ export function loadFocusProductivityState(): FocusProductivityPersisted {
   }
 }
 
-export function saveFocusProductivityState(st: FocusProductivityPersisted): boolean {
+function saveProductivitySource(st: FocusProductivityPersisted): boolean {
   return saveLocalJson(FOCUS_PROD_KEY, st, 'the focus and sprint data');
 }
 
+function readTextEntry(field: FocusTextField): string | null {
+  const { key, label } = textFields[field];
+  return loadLocalJson<string | null>(key, label, (value) => typeof value === 'string' ? value : null, () => null);
+}
+
+export function loadFocusText(field: FocusTextField): string {
+  return readTextEntry(field) ?? loadProductivitySource()[field];
+}
+
+/** Each live editor owns one key. An explicit empty string clears the field, including old text. */
+export function saveFocusText(field: FocusTextField, value: string): boolean {
+  const { key, label } = textFields[field];
+  const current = readTextEntry(field);
+  if (isLocalStoreLocked(key)) return false;
+  if (current === null) {
+    // A missing dedicated entry may mean this user's only copy is in a previous version's data.
+    readLocal(FOCUS_PROD_KEY, undefined, 'focus and sprint data');
+    if (isLocalStoreLocked(FOCUS_PROD_KEY)) return false;
+  }
+  return saveLocalJson(key, value, label);
+}
+
+/** Read-only projection. An interrupted finish needs no second write to the activity store. */
+export function loadFocusProductivityState(): FocusProductivityPersisted {
+  const st = loadProductivitySource();
+  st.sprintIntention = readTextEntry('sprintIntention') ?? st.sprintIntention;
+  st.quickScratchpad = readTextEntry('quickScratchpad') ?? st.quickScratchpad;
+  for (const [date, day] of Object.entries(loadFocusSessions().days)) {
+    // Existing counts already contributed to the old activity log. Derive only later sessions.
+    const completed = day.count - (day.priorActivityCount ?? day.count);
+    if (completed > 0) {
+      const prior = st.dailyActivityByYmd[date];
+      st.dailyActivityByYmd[date] = (Number.isSafeInteger(prior) && prior >= 0 ? prior : 0) + completed * 3;
+    }
+  }
+  return st;
+}
+
 export function recordResearchActivityPulse(points = 1, today = localYmd()) {
-  const st = loadFocusProductivityState();
+  const st = loadProductivitySource();
   st.dailyActivityByYmd[today] = (st.dailyActivityByYmd[today] ?? 0) + points;
-  saveFocusProductivityState(st);
+  saveProductivitySource(st);
 }
 
 /** Parks a distracting thought so the sprint can go on; returns false for blank text. */
 export function parkDistraction(text: string): boolean {
   const clean = text.trim().replace(/\s+/g, ' ');
   if (!clean) return false;
-  const st = loadFocusProductivityState();
+  const st = loadProductivitySource();
   st.distractionPark.unshift({ id: newId('dp'), text: clean.slice(0, 500), createdAt: localYmd() });
-  saveFocusProductivityState(st);
-  return true;
+  return saveProductivitySource(st);
 }
 
 /** Takes one parked thought out of the lot and returns it (for undo or "make it a to-do"). */
 export function unparkDistraction(id: string): ParkedDistraction | null {
-  const st = loadFocusProductivityState();
+  const st = loadProductivitySource();
   const idx = st.distractionPark.findIndex((x) => x.id === id);
   if (idx < 0) return null;
   const [item] = st.distractionPark.splice(idx, 1);
-  saveFocusProductivityState(st);
-  return item;
+  return saveProductivitySource(st) ? item : null;
 }
 
 /** Puts a removed thought back where it was (undo). */
 export function restoreParkedDistraction(item: ParkedDistraction, index = 0): void {
-  const st = loadFocusProductivityState();
+  const st = loadProductivitySource();
   if (st.distractionPark.some((x) => x.id === item.id)) return;
   st.distractionPark.splice(Math.max(0, Math.min(index, st.distractionPark.length)), 0, item);
-  saveFocusProductivityState(st);
+  saveProductivitySource(st);
 }
 
 const HEAT_BG = [
@@ -136,7 +182,7 @@ export function render365DayContributionHeatmapHtml(activityByYmd: Record<string
       const pos = `grid-column:${w + 2};grid-row:${dow + 2};`;
       if (!c.inWindow) return html`<span class="q-heat-cell q-heat-out" style="${pos}"></span>`;
       const lvl = heatLevel(c.count);
-      const tip = `${c.ymd}: ${c.count === 0 ? 'no' : c.count} research action${c.count === 1 ? '' : 's'}`;
+      const tip = `${c.ymd} · ${c.count} activity point${c.count === 1 ? '' : 's'}`;
       return html`<span class="q-heat-cell" data-heat-level="${lvl}" style="${pos}background:${HEAT_BG[lvl]};" title="${tip}"></span>`;
     })
   );
@@ -151,25 +197,28 @@ export function render365DayContributionHeatmapHtml(activityByYmd: Record<string
     .flat()
     .filter((c) => c.inWindow && c.count > 0)
     .reverse();
-  const summary = `${m.activeDays} active days and ${m.totalActions} research actions from ${m.firstYmd} to ${m.lastYmd}; current streak ${m.currentStreak} days, longest ${m.longestStreak} days.`;
+  const daysLabel = `${m.activeDays} active day${m.activeDays === 1 ? '' : 's'}`;
+  const pointsLabel = `${m.totalActions} activity point${m.totalActions === 1 ? '' : 's'}`;
+  const streak = (n: number) => `${n} day${n === 1 ? '' : 's'}`;
+  const summary = `${daysLabel} and ${pointsLabel} from ${m.firstYmd} to ${m.lastYmd}. Current streak ${streak(m.currentStreak)}, longest ${streak(m.longestStreak)}.`;
   return html`
     <div class="q-heat-card">
       <div class="q-heat-head">
         <strong>365-Day Research Activity</strong>
-        <span class="q-heat-stats">${m.activeDays} active days · ${m.totalActions} actions · <strong>🔥 ${m.currentStreak}-day streak</strong> · best ${m.longestStreak}</span>
+        <span class="q-heat-stats">${daysLabel} · ${pointsLabel} · <strong>🔥 ${m.currentStreak}-day streak</strong> · best ${m.longestStreak}</span>
       </div>
       <div class="q-heat-scroll" data-heat-scroll="1" tabindex="0" role="region" aria-label="365-day activity heatmap (scrolls sideways)">
         <div class="q-heat-grid" role="img" aria-label="${summary}">${months}${days}${cells}</div>
       </div>
       <div class="q-heat-legend-row" aria-hidden="true">Less ${legend} More</div>
       <details class="q-heat-days">
-        <summary>Daily counts (${m.activeDays} active day${m.activeDays === 1 ? '' : 's'})</summary>
+        <summary>Daily counts (${daysLabel})</summary>
         ${
           active.length === 0
-            ? html`<p>No research actions recorded in the last 365 days.</p>`
+            ? html`<p>No activity points recorded in the last 365 days.</p>`
             : html`<div class="q-heat-days-scroll" tabindex="0" role="region" aria-label="Daily counts"><table>
-                <caption>Research actions per active day, newest first; every other day had none.</caption>
-                <thead><tr><th scope="col">Date</th><th scope="col">Actions</th></tr></thead>
+                <caption>Activity points per active day, newest first. Other days had none.</caption>
+                <thead><tr><th scope="col">Date</th><th scope="col">Activity points</th></tr></thead>
                 <tbody>${active.map((c) => html`<tr><td>${c.ymd}</td><td>${c.count}</td></tr>`)}</tbody>
               </table></div>`
         }

@@ -11,11 +11,12 @@ import {
   stopFocusSoundscape, type FocusTrack,
 } from './focus_soundscape';
 import {
-  FOCUS_PROD_KEY, loadFocusProductivityState, recordResearchActivityPulse,
-  render365DayContributionHeatmapHtml, saveFocusProductivityState,
+  FOCUS_GOAL_KEY, FOCUS_PROD_KEY, loadFocusProductivityState, loadFocusText,
+  render365DayContributionHeatmapHtml, saveFocusText,
 } from './focus_productivity';
 import { html, setHtml, type SafeHtml } from './html_util';
 import { icon } from './icons';
+import { isLocalStoreLocked } from './local_store';
 import { formatPomoClock } from './qiqqa_start_format';
 import { loadHomeHubState } from './qiqqa_start_hub_state';
 
@@ -72,6 +73,10 @@ function controlsHtml(): SafeHtml {
       </select>
       <button type="button" data-ff-play>Play</button>
       <input aria-label="Sound volume" data-ff-vol type="range" min="0" max="100" step="1" />
+    </div>
+    <div class="ff-save-error" data-ff-volume-error role="status" hidden>
+      Volume is set in this window only.
+      <button type="button" data-ff-volume-retry>Retry saving volume</button>
     </div>`;
 }
 
@@ -97,7 +102,9 @@ function weekHtml(settings: FocusSessions): SafeHtml {
             <span class="ff-bar-value">${value}</span><span>${day}</span>
           </li>`)}
       </ol>
-    </figure>`;
+    </figure>
+    ${settings.undated && html`<span>Earlier focus time without a date · ${settings.undated.minutes} min
+      (${settings.undated.count} session${settings.undated.count === 1 ? '' : 's'})</span>`}`;
 }
 
 let run: FocusRun = idleTimer();
@@ -109,6 +116,8 @@ let savingCompletion = false;
 let retryCompletion = false;
 let dayAtPaint = '';
 let unsavedGoal: string | undefined;
+let localVolume: number | undefined;
+let volumeUnsaved = false;
 let soundRequest = 0;
 const refitStatus = new WeakMap<HTMLElement, () => void>();
 
@@ -118,15 +127,13 @@ function showGoal(panel: HTMLElement, text: string, force = false) {
   panel.querySelector<HTMLElement>('[data-ff-goal-error]')!.hidden = unsavedGoal === undefined;
 }
 
-function updateGoal(text = unsavedGoal ?? loadFocusProductivityState().sprintIntention, force = false) {
+function updateGoal(text = unsavedGoal ?? loadFocusText('sprintIntention'), force = false) {
   document.querySelectorAll<HTMLElement>('[data-ff-root]').forEach((panel) => showGoal(panel, text, force));
 }
 
 /** Called by article and project actions as well as both timer panels. */
 export function setFocusGoal(goal: string): boolean {
-  const st = loadFocusProductivityState();
-  st.sprintIntention = goal;
-  const saved = saveFocusProductivityState(st);
+  const saved = saveFocusText('sprintIntention', goal);
   unsavedGoal = saved ? undefined : goal;
   if (typeof document !== 'undefined') updateGoal(goal, true);
   return saved;
@@ -174,8 +181,9 @@ function paintPanel(panel: HTMLElement): void {
   const track = panel.querySelector<HTMLSelectElement>('[data-ff-track]')!;
   track.value = settings.sound;
   const volume = panel.querySelector<HTMLInputElement>('[data-ff-vol]')!;
-  if (!volume.dataset.dragging) volume.value = String(Math.round(settings.volume * 100));
+  volume.value = String(Math.round((localVolume ?? settings.volume) * 100));
   volume.setAttribute('aria-valuetext', `${volume.value}%`);
+  panel.querySelector<HTMLElement>('[data-ff-volume-error]')!.hidden = !volumeUnsaved;
   const form = panel.querySelector<HTMLFormElement>('[data-ff-settings]')!;
   for (const key of ['focusMinutes', 'breakMinutes', 'dailyTarget'] as const) {
     const input = form.querySelector<HTMLInputElement>(`[name="${key}"]`)!;
@@ -196,7 +204,7 @@ function paintTime(now: number): void {
     const button = host.querySelector('button')!;
     const phase = run.phase === 'focus' ? 'Focus' : 'Break';
     const prefix = run.session?.endsAt === null ? 'Paused' : phase;
-    const sound = settings.volume === 0 ? 'Sound muted' : 'Sound on';
+    const sound = (localVolume ?? settings.volume) === 0 ? 'Sound muted' : 'Sound on';
     const next = run.session ? `${prefix} ${text}` : sound;
     if (button.textContent !== next) button.textContent = next;
     // Only refit for a width change, never on every tick. The shell owns the hidden property.
@@ -250,17 +258,21 @@ function refreshHeatmap(): void {
 
 function refresh(): void {
   const previous = run;
+  const previousDays = settings?.days;
   run = loadFocusRun();
-  settings = loadFocusSessions(loadHomeHubState);
+  const saved = loadFocusSessions(loadHomeHubState);
+  // Do not substitute fallback gain, totals or settings while the saved data is unreadable.
+  if (!settings || !isLocalStoreLocked(FOCUS_SESSIONS_KEY)) settings = saved;
   if (!sameFocusRun(previous, run)) {
     retryCompletion = false;
     if (previous.session?.endsAt && previous.session.endsAt <= Date.now() && settings.stopAtEnd) silence();
-    const finished = previous.phase === 'focus' && previous.session?.id;
-    if (finished && Object.values(settings.days).some((day) => day.lastId === finished)) refreshHeatmap();
+  }
+  if (previousDays && Object.entries(settings.days).some(([date, day]) => previousDays[date]?.count !== day.count)) {
+    refreshHeatmap();
   }
   const { mode } = getFocusSoundscapeState();
   if (mode !== 'off' && mode !== settings.sound) silence();
-  if (!document.querySelector('[data-ff-vol][data-dragging]')) setFocusSoundscapeVolume(settings.volume);
+  setFocusSoundscapeVolume(localVolume ?? settings.volume);
   dayAtPaint = localYmd();
   document.querySelectorAll<HTMLElement>('[data-ff-root]').forEach(paintPanel);
   document.querySelectorAll<HTMLElement>('[data-hub-card="parking"] .q-park-hint').forEach((hint) => {
@@ -290,7 +302,7 @@ async function settle(): Promise<void> {
     const actual = loadFocusRun();
     const st = loadFocusSessions(loadHomeHubState);
     if (actual.session?.endsAt && actual.session.endsAt <= Date.now() && st.stopAtEnd) silence();
-    const result = finishIfDue(actual, st, Date.now(), (date) => recordResearchActivityPulse(3, date));
+    const result = finishIfDue(actual, Date.now(), loadHomeHubState);
     retryCompletion = result.status === 'unsaved';
     if (result.status === 'completed') {
       toast(result.phase === 'focus'
@@ -332,13 +344,25 @@ function changePreferences(values: FocusPreferences, onSaved?: () => void): void
   });
 }
 
+/** A failed preference write must never unmute playback or move the slider back. */
+function persistVolume(value: number): void {
+  localVolume = value;
+  volumeUnsaved = true;
+  setFocusSoundscapeVolume(value);
+  changePreferences({ volume: value }, () => {
+    if (localVolume !== value) return;
+    localVolume = undefined;
+    volumeUnsaved = false;
+  });
+}
+
 function init(onToast: Toast): void {
   toast = onToast;
   if (installed) return;
   installed = true;
   window.addEventListener('storage', (e) => {
     if (!e.key || e.key === FOCUS_RUN_KEY || e.key === FOCUS_SESSIONS_KEY) refresh();
-    if (!e.key || e.key === FOCUS_PROD_KEY) updateGoal();
+    if (!e.key || e.key === FOCUS_PROD_KEY || e.key === FOCUS_GOAL_KEY) updateGoal();
   });
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden) refresh();
@@ -362,7 +386,7 @@ function bindPanel(panel: HTMLElement, onToast: Toast): void {
     button.addEventListener('click', () => changeTimer(run.phase, Number(button.dataset.pomoMin)));
   });
   const goal = panel.querySelector<HTMLInputElement>('[data-ff-goal]')!;
-  showGoal(panel, unsavedGoal ?? loadFocusProductivityState().sprintIntention);
+  showGoal(panel, unsavedGoal ?? loadFocusText('sprintIntention'));
   goal.addEventListener('input', () => setFocusGoal(goal.value));
   goal.addEventListener('blur', () => updateGoal());
   const form = panel.querySelector<HTMLFormElement>('[data-ff-settings]')!;
@@ -401,13 +425,13 @@ function bindPanel(panel: HTMLElement, onToast: Toast): void {
     refresh();
   });
   volume.addEventListener('input', () => {
-    volume.dataset.dragging = '1';
-    setFocusSoundscapeVolume(Number(volume.value) / 100);
+    localVolume = Number(volume.value) / 100;
+    setFocusSoundscapeVolume(localVolume);
     volume.setAttribute('aria-valuetext', `${volume.value}%`);
   });
-  volume.addEventListener('change', () => {
-    delete volume.dataset.dragging;
-    changePreferences({ volume: Number(volume.value) / 100 });
+  volume.addEventListener('change', () => persistVolume(Number(volume.value) / 100));
+  panel.querySelector('[data-ff-volume-retry]')!.addEventListener('click', () => {
+    if (localVolume !== undefined) persistVolume(localVolume);
   });
   refresh();
   if (!panel.isConnected) {

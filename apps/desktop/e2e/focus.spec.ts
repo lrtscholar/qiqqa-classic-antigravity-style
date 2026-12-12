@@ -1,4 +1,20 @@
 import { audit, boot, expect, expectAccessible, test } from './fixtures';
+import type { Page } from '@playwright/test';
+
+async function denyWrites(page: Page, ...blocked: string[]) {
+  await page.evaluate((keys) => {
+    const original = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (keys.includes(key)) throw new DOMException('Full', 'QuotaExceededError');
+      original.call(this, key, value);
+    };
+    window.addEventListener('storage-freed', () => { Storage.prototype.setItem = original; }, { once: true });
+  }, blocked);
+}
+
+async function allowWrites(page: Page) {
+  await page.evaluate(() => window.dispatchEvent(new Event('storage-freed')));
+}
 
 test('one focus clock survives reload, pauses, and credits exactly once across windows', async ({ page, pageErrors, context }) => {
   await page.clock.install({ time: new Date(2026, 11, 10, 12, 0) });
@@ -51,7 +67,7 @@ test('one focus clock survives reload, pauses, and credits exactly once across w
     await expect(area.locator('.ff-today')).toContainText('1 session');
     await expect(area.locator('.ff-week li')).toHaveCount(7);
     await expect(area.locator('.ff-week li').last()).toHaveAttribute('aria-label', /, 1 minute$/);
-    await expect(tab.getByRole('img', { name: /3 research actions from/ })).toHaveCount(1);
+    await expect(tab.getByRole('img', { name: /3 activity points from/ })).toHaveCount(1);
   }
   // Saving a previously opened scratchpad must preserve the other window's goal and the timer pulse.
   await scratchpad.fill('Does the same mechanism hold in smaller firms?');
@@ -66,12 +82,49 @@ test('one focus clock survives reload, pauses, and credits exactly once across w
   await page.reload();
   await expect(timer).toHaveText('01:00');
   await expect(panel.locator('#sp-sprint-intention')).toHaveValue('Write the alternative explanation');
-  await expect(page.getByRole('img', { name: /3 research actions from/ })).toHaveCount(1);
+  await expect(page.getByRole('img', { name: /3 activity points from/ })).toHaveCount(1);
   await page.keyboard.press('Alt+n');
   await expect(scratchpad).toHaveValue('Does the same mechanism hold in smaller firms?');
   await expect(panel.locator('.ff-week figcaption')).toContainText('1 min');
   expect(viewerErrors).toEqual([]);
   expect(pageErrors).toEqual([]);
+});
+
+test('two windows without Web Locks credit once while the goal and scratchpad are edited', async ({ page, context, pageErrors }) => {
+  await context.addInitScript(() => {
+    Object.defineProperty(navigator, 'locks', { value: undefined });
+    const write = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (key === 'folio_focus_productivity_v10') throw new DOMException('Full', 'QuotaExceededError');
+      write.call(this, key, value);
+    };
+  });
+  await page.clock.install({ time: new Date(2026, 11, 10, 11, 0) });
+  await boot(page);
+  await page.locator('#sp-pomo-toggle').click();
+  await expect(page.locator('#sp-pomo-toggle')).toHaveText('Pause');
+  const other = await context.newPage();
+  const errors: string[] = [];
+  other.on('pageerror', (error) => errors.push(error.message));
+  await other.route(/^https?:\/\/(?!127\.0\.0\.1|localhost)/, (route) => route.abort('internetdisconnected'));
+  await other.goto('/');
+  await expect(other.locator('#sp-pomo-toggle')).toHaveText('Pause');
+  await page.keyboard.press('Alt+n');
+  await Promise.all([
+    page.locator('#qcm-editor').fill('Draft from window A'),
+    other.locator('#sp-sprint-intention').fill('Goal from window B'),
+    page.clock.fastForward(26 * 60_000),
+  ]);
+  for (const tab of [page, other]) {
+    await expect(tab.locator('[data-hub-card="quotes"] .ff-today')).toContainText('25 / 60 min');
+    await expect(tab.getByRole('img', { name: /3 activity points from/ })).toHaveCount(1);
+  }
+  await other.close();
+  await page.reload();
+  await expect(page.locator('#sp-sprint-intention')).toHaveValue('Goal from window B');
+  await page.keyboard.press('Alt+n');
+  await expect(page.locator('#qcm-editor')).toHaveValue('Draft from window A');
+  expect([...errors, ...pageErrors]).toEqual([]);
 });
 
 test('focus music is opt-in, can be silenced and stops at completion', async ({ page, pageErrors, externalRequests }) => {
@@ -135,16 +188,7 @@ test('a failed save keeps drafts and a retryable completion through Home redraws
   await panel.getByRole('button', { name: '10m' }).click();
   await toggle.click();
   await expect(toggle).toHaveText('Pause');
-  await page.evaluate(() => {
-    const original = Storage.prototype.setItem;
-    Storage.prototype.setItem = function (key, value) {
-      if (key === 'folio_focus_productivity_v10' || key === 'folio_focus_sessions_v1') {
-        throw new DOMException('Full', 'QuotaExceededError');
-      }
-      original.call(this, key, value);
-    };
-    window.addEventListener('storage-freed', () => { Storage.prototype.setItem = original; }, { once: true });
-  });
+  await denyWrites(page, 'folio_focus_goal_v1', 'folio_focus_sessions_v1');
   await goal.fill('Review the exclusions');
   await expect(panel.locator('[data-ff-goal-error]')).toBeVisible();
   await panel.locator('#sp-q-shuffle').click();
@@ -152,7 +196,7 @@ test('a failed save keeps drafts and a retryable completion through Home redraws
   await page.clock.fastForward(12 * 60_000);
   await expect(toggle).toHaveText('Retry save');
   await expect(panel.locator('.ff-today')).toContainText('0 sessions');
-  await page.evaluate(() => window.dispatchEvent(new Event('storage-freed')));
+  await allowWrites(page);
   await goal.fill('Review the exclusions again');
   await expect(panel.locator('[data-ff-goal-error]')).toBeHidden();
   await toggle.click();
@@ -160,5 +204,74 @@ test('a failed save keeps drafts and a retryable completion through Home redraws
   await page.reload();
   await expect(panel.locator('.ff-today')).toContainText('1 session');
   await expect(goal).toHaveValue('Review the exclusions again');
+  expect(pageErrors).toEqual([]);
+});
+
+test('a failed volume save never unmutes a playing audio graph, even after a redraw', async ({ page, pageErrors }) => {
+  await boot(page);
+  const panel = page.locator('[data-hub-card="quotes"]');
+  const volume = panel.getByRole('slider', { name: 'Sound volume' });
+  await page.evaluate(() => {
+    const create = AudioContext.prototype.createGain;
+    AudioContext.prototype.createGain = function () {
+      const gain = create.call(this);
+      Object.assign(window, { __focusTestGain: gain.gain });
+      return gain;
+    };
+  });
+  const gain = () => page.evaluate(() => (window as Window & { __focusTestGain?: AudioParam }).__focusTestGain?.value);
+  await panel.locator('[data-ff-play]').click();
+  await expect(panel.locator('[data-ff-play]')).toHaveText('Stop');
+  expect(await gain()).toBeGreaterThan(0);
+  await denyWrites(page, 'folio_focus_sessions_v1');
+  await volume.press('Home');
+  const retry = panel.getByRole('button', { name: 'Retry saving volume' });
+  await expect(retry).toBeVisible();
+  expect(await gain()).toBe(0);
+  await panel.locator('#sp-q-shuffle').click();
+  await expect(retry).toBeVisible();
+  await expect(volume).toHaveValue('0');
+  expect(await gain()).toBe(0);
+  await allowWrites(page);
+  await retry.click();
+  await expect(retry).toBeHidden();
+  expect(await gain()).toBe(0);
+  await page.reload();
+  await expect(volume).toHaveValue('0');
+  await expect(panel.locator('[data-ff-play]')).toHaveText('Play');
+  expect(pageErrors).toEqual([]);
+});
+
+test('scratchpad retains a failed draft through every close path and retries the same text', async ({ page, pageErrors }) => {
+  await boot(page);
+  await denyWrites(page, 'folio_focus_scratchpad_v1');
+  const editor = page.locator('#qcm-editor');
+  const draft = 'Compare measurement windows.\nKeep the paragraph below.\n';
+  const retry = page.locator('#qcm-retry');
+  await page.keyboard.press('Alt+n');
+  await editor.fill(draft);
+  await expect(retry).toBeVisible();
+  for (const dismiss of [
+    () => page.locator('#qcm-done').click(),
+    () => page.locator('#qcm-close').click(),
+    () => page.keyboard.press('Escape'),
+    () => page.locator('#folio-quick-capture-modal').click({ position: { x: 2, y: 2 } }),
+    // The global keyboard handler blocks background shortcuts during a modal. Reinvoke
+    // the shell's Quick Capture action directly to exercise its toggle-closed path.
+    () => page.locator('#sb-quicknote-btn').dispatchEvent('click'),
+  ]) {
+    await dismiss();
+    await expect(editor).toHaveCount(0);
+    await page.keyboard.press('Alt+n');
+    await expect(editor).toHaveValue(draft);
+    await expect(retry).toBeVisible();
+  }
+  await allowWrites(page);
+  await retry.click();
+  await expect(retry).toBeHidden();
+  await page.reload();
+  await expect(page.locator('.qiqqa-statusbar')).toBeVisible();
+  await page.keyboard.press('Alt+n');
+  await expect(editor).toHaveValue(draft);
   expect(pageErrors).toEqual([]);
 });

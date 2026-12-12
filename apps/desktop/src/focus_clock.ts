@@ -24,6 +24,8 @@ export interface FocusRun {
 export interface FocusDay {
   minutes: number;
   count: number;
+  /** Sessions already accounted for by older versions' activity entries. */
+  priorActivityCount?: number;
   lastId?: string;
 }
 
@@ -36,6 +38,7 @@ export interface FocusSessions {
   volume: number;
   stopAtEnd: boolean;
   days: Record<string, FocusDay>;
+  undated?: Pick<FocusDay, 'minutes' | 'count'>;
 }
 
 interface LegacyFocus {
@@ -61,9 +64,12 @@ function validDay(value: unknown): value is string {
 
 export function initialFocusSessions(legacy?: LegacyFocus): FocusSessions {
   const days: Record<string, FocusDay> = {};
-  if (legacy && validDay(legacy.focusDateYmd) && integerIn(legacy.focusMinutesLoggedToday, 1)
-    && integerIn(legacy.focusSessionsCompleted, 0)) {
-    days[legacy.focusDateYmd] = { minutes: legacy.focusMinutesLoggedToday, count: legacy.focusSessionsCompleted };
+  let undated: FocusSessions['undated'];
+  if (legacy && integerIn(legacy.focusMinutesLoggedToday, 0) && integerIn(legacy.focusSessionsCompleted, 0)
+    && (legacy.focusMinutesLoggedToday > 0 || legacy.focusSessionsCompleted > 0)) {
+    const totals = { minutes: legacy.focusMinutesLoggedToday, count: legacy.focusSessionsCompleted };
+    if (validDay(legacy.focusDateYmd)) days[legacy.focusDateYmd] = totals;
+    else undated = totals;
   }
   return {
     focusMinutes: legacy && integerIn(legacy.focusPresetMinutes, 1, FOCUS_LIMITS.focusMinutes)
@@ -74,6 +80,7 @@ export function initialFocusSessions(legacy?: LegacyFocus): FocusSessions {
     volume: 0.28,
     stopAtEnd: true,
     days,
+    ...(undated && { undated }),
   };
 }
 
@@ -86,9 +93,14 @@ function parseSessions(value: unknown): FocusSessions | null {
     || !FOCUS_SOUNDS.some((s) => s.id === st.sound)
     || typeof st.volume !== 'number' || !Number.isFinite(st.volume) || st.volume < 0 || st.volume > 1
     || typeof st.stopAtEnd !== 'boolean') return null;
+  if (st.undated !== undefined) {
+    const totals = asRecord(st.undated);
+    if (!totals || !integerIn(totals.minutes, 0) || !integerIn(totals.count, 0)) return null;
+  }
   for (const [ymd, stats] of Object.entries(days)) {
     const day = asRecord(stats);
     if (!validDay(ymd) || !day || !integerIn(day.minutes, 0) || !integerIn(day.count, 0)
+      || (day.priorActivityCount !== undefined && !integerIn(day.priorActivityCount, 0, day.count))
       || (day.lastId !== undefined && typeof day.lastId !== 'string')) return null;
   }
   return value as FocusSessions;
@@ -106,8 +118,8 @@ function parseRun(value: unknown): FocusRun | null {
   return value as FocusRun;
 }
 
-export function loadFocusSessions(legacy: () => LegacyFocus): FocusSessions {
-  return loadLocalJson(FOCUS_SESSIONS_KEY, 'focus settings and daily totals', parseSessions, () => initialFocusSessions(legacy()));
+export function loadFocusSessions(legacy?: () => LegacyFocus): FocusSessions {
+  return loadLocalJson(FOCUS_SESSIONS_KEY, 'focus settings and daily totals', parseSessions, () => initialFocusSessions(legacy?.()));
 }
 
 export function saveFocusSessions(st: FocusSessions): boolean {
@@ -166,19 +178,20 @@ export type Completion =
   | { status: 'completed'; phase: FocusPhase; minutes: number; next: FocusRun };
 
 /**
- * Call under the timer lock with freshly read state. If one write succeeds and the next fails,
- * the persisted session id on the completion date prevents another credit on retry. A second
- * session cannot start until the finished clock has been cleared.
+ * A single saved day contains the credit for both minutes and heatmap points. If clearing the
+ * clock fails, its session ID still identifies the credit after a restart. Re-read the clock
+ * and history here too, so a second window cannot replay its pre-completion snapshot.
  */
 export function finishIfDue(
   run: FocusRun,
-  st: FocusSessions,
   now: number,
-  recordActivity: (ymd: string) => void,
+  legacy?: () => LegacyFocus,
 ): Completion {
   const session = run.session;
   if (!session || session.endsAt === null || session.endsAt > now) return { status: 'pending' };
+  if (!sameFocusRun(run, loadFocusRun())) return { status: 'pending' };
   if (run.phase === 'focus') {
+    const st = loadFocusSessions(legacy);
     // A delayed callback (overnight sleep, tab throttling) belongs to the day of the deadline.
     const date = localYmd(new Date(session.endsAt));
     const previous = st.days[date];
@@ -187,12 +200,13 @@ export function finishIfDue(
       const day = {
         minutes: (previous?.minutes ?? 0) + session.minutes,
         count: (previous?.count ?? 0) + 1,
+        priorActivityCount: previous?.priorActivityCount ?? previous?.count ?? 0,
         lastId: session.id,
       };
       if (!saveFocusSessions({ ...st, days: { ...st.days, [date]: day } })) return { status: 'unsaved' };
-      recordActivity(date);
     }
   }
+  if (!sameFocusRun(run, loadFocusRun())) return { status: 'pending' };
   const next = idleTimer(run.phase === 'focus' ? 'break' : 'focus');
   if (!saveFocusRun(next)) return { status: 'unsaved' };
   return { status: 'completed', phase: run.phase, minutes: session.minutes, next };
