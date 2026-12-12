@@ -6,7 +6,7 @@ import { downloadBlobFile } from './home_pro_util';
 import { html, setHtml, type SafeHtml } from './html_util';
 import { icon } from './icons';
 import { isSampleDoc } from './sample_library';
-import { writingInlineParts, writingLiterals } from './writing_citations';
+import { writingInlineParts, writingProtection } from './writing_citations';
 import { bindingIndex, bindCitations, bindDraftCitations, matchesBinding } from './writing_bindings';
 import { editBindings, type CitationBinding, editCaptures, portableMarkdown, sliceCaptures, transferAt, verifiedCaptures, type TextRange } from './writing_ranges';
 import { insertWritingText, watchWritingHistory } from './writing_history';
@@ -114,8 +114,7 @@ function previewLine(line: string, catalog: WritingCatalog, captured: TextRange[
 
 export function renderWritingPreview(markdown: string, catalog: WritingCatalog, captured?: TextRange[], bindings?: CitationBinding[]): SafeHtml {
   const byStart = bindingIndex(bindings);
-  const protectedText = verifiedCaptures(markdown, captured);
-  const quotes = writingLiterals(markdown, protectedText);
+  const { opaque: protectedText, literals: quotes } = writingProtection(markdown, captured);
   const content: SafeHtml[] = [];
   let list: SafeHtml[] = [];
   const closeList = () => {

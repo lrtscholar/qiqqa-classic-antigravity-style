@@ -4,7 +4,7 @@ import type { WordDocumentModelDto } from '../../src/bridge.ts';
 import { addClip, clipCaptures, createClipStackState, formatClips } from '../../src/clip_stack_core.ts';
 import { SEED_DOCUMENTS } from '../../src/data.ts';
 import { createDefaultState } from '../../src/office_state.ts';
-import { buildWriterDocx } from '../../src/office_docx.ts';
+import { buildWriterDocx, matchImportedKeys, readDocxFile } from '../../src/office_docx.ts';
 import { insertTextIntoWordModelAtCursor } from '../../src/office_word_pane.ts';
 import { buildWriterLatex, renderRichScholarlyMarkdown } from '../../src/office_writer_core.ts';
 import { readZip } from '../../src/ooxml_zip.ts';
@@ -61,12 +61,31 @@ test('a Writer or Project revision retains an earlier source through temporary q
     assert.equal(checkedWriter(writer, reassigned, 'default').issues, 0);
     const copy = { title: '', blocks: writerToWord(writer) };
     assert.equal(wordCitationPlan(copy, reassigned).cited.length, 0);
-    const block = copy.blocks[0];
-    if (block.kind === 'paragraph' && copy.blocks.length === 1) {
-      setWordText(block, after);
+    const block = copy.blocks.at(-1)!;
+    assert.ok(block.kind === 'paragraph');
+    const origin = { libraryId: 'default', docId: first.id, pdfId: 'file-a', page: 7 };
+    assert.deepEqual(block.formatted?.[0]?.source, origin);
+    if (copy.blocks.length > 1) {
+      const opening = copy.blocks[0];
+      assert.ok(opening.kind === 'paragraph');
+      setWordText(opening, opening.text.replace('“', ''));
       pinWordReferences(copy, reassigned);
       assert.deepEqual(wordCitationPlan(copy, reassigned).issues, [key]);
     }
+    setWordText(block, after);
+    pinWordReferences(copy, reassigned);
+    const plan = wordCitationPlan(copy, reassigned);
+    assert.deepEqual(plan.issues, [key]);
+    assert.deepEqual(plan.unresolved[0].source, origin);
+    assert.equal(plan.unresolved[0].cluster?.items[0].locatorValue, '8');
+    assert.throws(() => buildQuickWordFile(copy, plan, true));
+    const restored = reviewedWord(copy, plan.unresolved[0], reassigned, 'original', true, plan.unresolved[0].cluster)!;
+    const corrected = wordCitationPlan(restored, reassigned);
+    assert.deepEqual(corrected.spans[0].source, { ...origin, page: 8 });
+    assert.deepEqual(corrected.cited, [reassigned[0]]);
+    const readback = await xml(buildQuickWordFile(restored, corrected, true));
+    assert.match(readback, /After\. \[1, page 8\] revised\./);
+    assert.doesNotMatch(readback, /Machine Learning Framework/);
     replaceWriterBody(writer, after);
     bindWriter(writer, updated, true);
     assert.deepEqual(writer.bindings?.map((b) => [b.docId, b.pdfId, b.page]), [[first.id, 'file-a', 8]]);
@@ -76,6 +95,112 @@ test('a Writer or Project revision retains an earlier source through temporary q
     assert.equal(wordCitationPlan({ title: '', blocks: writerToWord(checked.writer) }, reassigned).cited.length, 0);
     const output = await xml(buildWriterDocx(checked.writer, reassigned).bytes);
     assert.ok(output.includes('@' + key) && !output.includes('Machine Learning Framework'));
+  }
+});
+
+test('one linked token never unlocks an uncited neighbor or loses its PDF when quoted across blocks', () => {
+  const prior = 'Before. ' + marker + ' (p. 7)';
+  const initial = bindCitations(prior, undefined, undefined, catalog, true);
+  for (const [open, close] of [['“', '”'], ['\\begin{verbatim}', '\\end{verbatim}']]) {
+    const body = open + '\r\n' + prior + ' with ' + other + '\r\n' + close;
+    const bindings = bindDraftCitations(body, undefined, editBindings(prior, body, initial), catalog, true);
+    const writer = { ...createDefaultState(docs).writer, bodyMarkdown: body, bindings, title: '', abstractText: '', authors: '', affiliation: '' };
+    const copy = { title: '', blocks: writerToWord(writer) };
+    pinWordReferences(copy, reassigned);
+    const [firstLine, example] = copy.blocks;
+    assert.ok(firstLine.kind === 'paragraph' && example.kind === 'paragraph');
+    assert.deepEqual(example.formatted?.map((s) => s.source?.pdfId), ['file-a']);
+    assert.equal(renameWordBatch(copy, rename), 0);
+    assert.deepEqual(wordCitationPlan(copy, reassigned).cited, []);
+    setWordText(firstLine, 'Opening changed.');
+    pinWordReferences(copy, reassigned);
+    assert.deepEqual(wordCitationPlan(copy, reassigned).cited, [], 'the unrelated example stays literal');
+    setWordText(example, 'Revised. ' + marker + ' (p. 8) next.');
+    pinWordReferences(copy, reassigned);
+    const plan = wordCitationPlan(copy, reassigned);
+    assert.deepEqual(plan.issues, [key]);
+    assert.equal(plan.unresolved[0].source?.pdfId, 'file-a');
+  }
+});
+
+test('an ambiguous imported token cannot inherit a new owner, even in a partially pinned group', async () => {
+  const collision = [...docs, reassigned[2]];
+  for (const text of [marker, '@' + key, '[@' + key + '; @' + second.citekey + ']', '[@' + second.citekey + '; @' + key + ']']) {
+    const copy = importedWordDraft(model(), model('Compare ' + text + '.'), false, true);
+    const block = copy.blocks[0];
+    assert.ok(block.kind === 'paragraph');
+    if (text.startsWith('[@' + second.citekey)) {
+      block.formatted = [{ start: block.text.indexOf('@'), text: '@' + second.citekey, keys: [second.citekey],
+        docIds: [second.id], markerOnly: true }];
+    }
+    pinWordReferences(copy, collision);
+    assert.deepEqual(wordCitationPlan(copy, collision).issues, [key]);
+    const saved = structuredClone(copy);
+    pinWordReferences(copy, reassigned);
+    assert.deepEqual(copy, saved);
+    assert.equal(renameWordBatch(copy, rename), 0);
+    const plan = wordCitationPlan(copy, reassigned);
+    assert.deepEqual(plan.issues, [key]);
+    assert.deepEqual(plan.cited, []);
+    const site = plan.unresolved[0];
+    assert.deepEqual(site.owners, site.keys.map((k) => k === key ? '' : second.id));
+    assert.throws(() => buildQuickWordFile(copy, plan, true));
+    assert.equal(reviewedWord(copy, site, reassigned, 'original', true), undefined);
+    const literal = reviewedWord(copy, site, reassigned, 'literal', true)!;
+    assert.deepEqual(wordCitationPlan(literal, reassigned).issues, []);
+    assert.ok((await xml(buildQuickWordFile(literal, wordCitationPlan(literal, reassigned), true))).includes(text));
+    const accepted = reviewedWord(copy, site, reassigned, 'current', true)!;
+    const checked = wordCitationPlan(accepted, reassigned);
+    assert.deepEqual(checked.issues, []);
+    assert.deepEqual(checked.spans[0].docIds, site.keys.map((k) => k === key ? reassigned[2].id : second.id));
+  }
+});
+
+test('accepting a newly unique key does not claim a page number outside the review selection', async () => {
+  const collision = [...docs, reassigned[2]];
+  const spaced = '[ @' + key + ' ]';
+  for (const token of ['@' + key, spaced, '[ @' + key + ', @' + second.citekey + ' ]', '{' + key + '}', '{@' + key + '}']) {
+    const copy = model('Compare ' + token + ' (p. 7) in the appendix.');
+    pinWordReferences(copy, collision);
+    const site = wordCitationPlan(copy, reassigned).unresolved[0];
+    assert.equal(site.text, token);
+    assert.equal(site.cluster, undefined);
+    const accepted = reviewedWord(copy, site, reassigned, 'current', true);
+    assert.ok(accepted, token);
+    const plan = wordCitationPlan(accepted, reassigned);
+    assert.equal(plan.spans[0].text, token.startsWith('{') ? spaced : token);
+    assert.equal(plan.spans[0].cluster, undefined);
+    assert.equal(plan.cited[0].id, reassigned[2].id);
+    const output = await xml(buildQuickWordFile(accepted, plan, true));
+    assert.match(output, /\[1(?:, 2)?\] \(p\. 7\) in the appendix\./);
+  }
+});
+
+test('Writer matches only selected Word citations outside quotations spanning imported paragraphs', async () => {
+  for (const pair of ['“”', '‘’', '""', "''", '«»', '「」', '『』']) {
+    const before = '📝 Instructions said ' + pair[0] + 'Use the abbreviation';
+    const after = marker + ' in the text.' + pair[1] + ' Then cite ' + other + '.';
+    const incoming = model(before, after);
+    incoming.blocks.push({ kind: 'quote', text: marker });
+    const imported = await readDocxFile(buildQuickWordFile(incoming));
+    const writer = { ...createDefaultState(docs).writer, bodyMarkdown: imported.markdown, captured: imported.captured,
+      title: '', authors: '', affiliation: '', abstractText: '', marginComments: [], trackedChanges: [], citationStyle: 'ieee' as const };
+    const start = imported.markdown.indexOf(marker);
+    assert.equal(matchImportedKeys(writer, docs, start, start + marker.length), 0);
+    assert.equal(matchImportedKeys(writer, docs, 0, imported.markdown.length), 1);
+    assert.equal(matchImportedKeys(writer, docs, 0, imported.markdown.length), 0);
+    bindWriter(writer, catalog, true);
+    assert.deepEqual(writer.bindings?.map((b) => b.docId), [second.id]);
+    const copy = { title: '', blocks: writerToWord(writer) };
+    assert.equal(renameWordBatch(copy, rename), 0);
+    const plan = wordCitationPlan(copy, docs);
+    assert.deepEqual(plan.cited, [second]);
+    for (const bytes of [buildWriterDocx(writer, docs).bytes, buildQuickWordFile(copy, plan, true)]) {
+      const output = await xml(bytes);
+      assert.equal(output.split(marker).length, 3);
+      assert.ok(output.includes('How to Take Smart Notes'));
+      assert.doesNotMatch(output, /Stochastic Shortest Path/);
+    }
   }
 });
 
@@ -288,6 +413,113 @@ test('delimited TeX examples and comments keep literal placeholders without hidi
     assert.equal(reformatWordReferences(doc, docs, 'ieee'), 1);
     assert.equal((doc.blocks[0] as { text: string }).text, example + ' then [1] ' + marker);
   }
+});
+
+test('unmatched DOCX TeX lists survive Inspector renames with both authors and external keys intact', async () => {
+  const list = key + ', ' + second.citekey;
+  for (const command of ['\\cite{' + list + '}', '\\citep[see][p. 5]{' + list + '}',
+    '\\parencite{' + list + '}', '\\textcite{other.key, ' + list + '}', '\\autocite[appendix]{' + list + '}']) {
+    for (const append of [true, false]) {
+      const copy = importedWordDraft(model('Author ' + marker), model('Methods ' + command + '.', 'Appendix ' + marker), append, false);
+      pinWordReferences(copy, docs);
+      assert.equal(renameWordBatch(copy, rename), Number(append));
+      const plan = wordCitationPlan(copy, reassigned);
+      assert.deepEqual(plan.issues, []);
+      const saved = await xml(buildQuickWordFile(copy, plan, true));
+      assert.ok(saved.includes('Methods ' + command + '.'), command);
+      assert.ok(saved.includes('Appendix ' + marker));
+      assert.ok(!saved.includes('Machine Learning Framework'));
+    }
+    const authored = model('Methods ' + command + '.');
+    assert.equal(renameWordBatch(authored, rename), 1, 'a real manuscript citation can still follow the owner');
+  }
+});
+
+test('Word paragraphs share verbatim state for matching, renaming, reformatting and both export copies', async () => {
+  const tag = '{' + key + '}';
+  const explicit = '\\cite{' + key + ',' + second.citekey + '}';
+  for (const name of ['verbatim', 'verbatim*', 'Verbatim', 'lstlisting', 'minted']) {
+    const open = '\\begin{' + name + '}' + (name === 'minted' ? '{tex}' : '');
+    const close = '\\end{' + name + '}';
+    const lines = [open, '📝 Example ' + tag + ' and ' + marker, explicit, close + ' Then ' + other + '.'];
+    const copy = importedWordDraft(model(), model(...lines), false, true);
+    pinWordReferences(copy, docs);
+    assert.equal(copy.blocks[1].formatted, undefined);
+    assert.equal(renameWordBatch(copy, rename), 0);
+    assert.equal(reformatWordReferences(copy, docs, 'ieee'), 0);
+    const plan = wordCitationPlan(copy, docs);
+    assert.deepEqual(plan.cited, [second]);
+    assert.deepEqual(plan.issues, []);
+    const detached = structuredClone(copy);
+    reformatWordReferences(detached, docs, 'ieee', 'export');
+    assert.deepEqual(wordCitationPlan(detached, docs).cited, [second]);
+    const output = await xml(buildQuickWordFile(copy, plan, true));
+    assert.ok(output.includes(lines[1]) && output.includes(explicit) && output.includes(close + ' Then [1].'));
+    assert.ok(!output.includes('Stochastic Shortest Path'));
+    const imported = await readDocxFile(buildQuickWordFile(model(...lines)));
+    const writer = { ...createDefaultState(docs).writer, bodyMarkdown: imported.markdown, captured: imported.captured,
+      title: '', authors: '', affiliation: '', abstractText: '', marginComments: [], trackedChanges: [] };
+    assert.equal(matchImportedKeys(writer, docs, 0, imported.markdown.length), 1);
+    bindWriter(writer, catalog, true);
+    assert.deepEqual(writer.bindings?.map((b) => b.docId), [second.id]);
+    assert.deepEqual(wordCitationPlan({ title: '', blocks: writerToWord(writer) }, docs).cited, [second]);
+  }
+  const incomplete = model('\\begin{verbatim}', 'Example ' + marker, tag);
+  assert.deepEqual(wordCitationPlan(incomplete, docs, true).cited, []);
+});
+
+test('verbatim punctuation cannot pair across real manuscript citations or consume the next placeholder', async () => {
+  const tag = '{' + key + '}';
+  for (const command of ['\\verb', '\\verb*', '\\Verb[showspaces=true]', '\\Verb[commandchars={abc}]',
+    '\\lstinline[language=TeX]', '\\mintinline{tex}']) {
+    const body = '📝 Read ' + command + '|"| before ' + marker + ' and ' + command + '|"|, then ' + other + '.';
+    const copy = model(body);
+    pinWordReferences(copy, docs);
+    assert.deepEqual(writingCitations(body).map((t) => t.key), [key, second.citekey], command);
+    assert.equal(renderWritingPreview(body, catalog).toString().match(/data-rw-open=/g)?.length, 2);
+    assert.deepEqual(renderRichScholarlyMarkdown(body, 'ieee', docs, []).orderedEntries.map((e) => e.docId), docs.map((d) => d.id));
+    const plan = wordCitationPlan(copy, docs);
+    assert.deepEqual(plan.cited, docs);
+    const output = await xml(buildQuickWordFile(copy, plan, true));
+    assert.ok(output.includes(' before [1] and ') && output.includes('then [2].'));
+    assert.equal(renameWordBatch(copy, rename), 1);
+    const example = command + '|' + tag + '|, \\texttt ' + tag;
+    const placeholders = model(example + ' and ' + tag + '.');
+    pinWordReferences(placeholders, docs);
+    assert.equal(reformatWordReferences(placeholders, docs, 'ieee'), 1);
+    assert.equal((placeholders.blocks[0] as { text: string }).text, example + ' and [1] ' + marker + '.');
+  }
+  const spoken = '“A literal \\verb|”| does not end ' + marker + ' here.” Then ' + other;
+  assert.deepEqual(writingCitations(spoken).map((t) => t.key), [second.citekey]);
+  for (const command of ['\\verb', '\\begin{verbatim}']) {
+    const body = '“' + command + '” and ' + marker;
+    assert.deepEqual(writingCitations(body).map((t) => t.key), [key]);
+  }
+});
+
+test('verbatim code cannot lend punctuation to Markdown, and quoted environment names do not open a code block', async () => {
+  const bodies = ['\x60', '$', '*', '"'].map((punctuation) => {
+    const command = '\\verb|' + punctuation + '|';
+    return 'Read ' + command + ' before ' + marker + ' or ' + command + ' and ' + other;
+  });
+  bodies.push('“\\begin{verbatim}” and ' + marker + '. “\\end{verbatim}” and ' + other,
+    '\\begin{verbatim}\n\x60\x60\x60\n' + marker + '\n\\end{verbatim}\nThen ' + marker + ' and ' + other);
+  for (const body of bodies) {
+    assert.deepEqual(writingCitations(body).map((token) => token.key), [key, second.citekey], body);
+    assert.equal(renderWritingPreview(body, catalog).toString().match(/data-rw-open=/g)?.length, 2, body);
+    const writer = { ...createDefaultState(docs).writer, bodyMarkdown: body, title: '', abstractText: '',
+      authors: '', affiliation: '', marginComments: [], trackedChanges: [], citationStyle: 'ieee' as const };
+    const output = await xml(buildWriterDocx(writer, docs).bytes);
+    assert.ok(output.includes('[1]') && output.includes('[2]'), body);
+    for (const copy of [model(...body.split('\n')), { title: '', blocks: writerToWord(writer) }]) {
+      const plan = wordCitationPlan(copy, docs);
+      assert.deepEqual(plan.spans.map((site) => site.keys[0]), [key, second.citekey], body);
+      assert.equal(renameWordBatch(copy, rename), 1, body);
+    }
+  }
+  const fenced = model('\x60\x60\x60tex', '\\begin{verbatim}', marker, '\x60\x60\x60', 'Then ' + other);
+  assert.deepEqual(wordCitationPlan(fenced, docs).cited, [second]);
+  assert.equal(renameWordBatch(fenced, rename), 0);
 });
 
 for (const pageEnd of [2, 5]) test('a page-two clip keeps one editable locator in all Word handoffs, end=' + pageEnd, async () => {

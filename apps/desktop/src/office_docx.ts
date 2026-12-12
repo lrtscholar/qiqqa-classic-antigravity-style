@@ -7,13 +7,12 @@ import {
   formatInlineCitationCluster,
   writerReferenceOrder,
 } from './office_writer_core';
-import { checkedWriter } from './writing_bindings';
+import { checkedWriter, citationScope } from './writing_bindings';
 import { packageWordDocument } from './word_package';
 import { visibleWordParagraph, wordParagraphs } from './word_xml';
 import { html, type SafeHtml } from './html_util';
 import { readZip, xmlText, xmlUnescape } from './ooxml_zip';
-import { locatedLabel, writingCitationGroups, writingInlineParts, writingLines, writingLiterals } from './writing_citations';
-import { buildCitationKeyLookup } from './citation_keys';
+import { locatedLabel, writingCitationGroups, writingInlineParts, writingProtection } from './writing_citations';
 import { changeRange, commentRange } from './writing_changes';
 import { verifiedCaptures, type TextRange } from './writing_ranges';
 
@@ -175,10 +174,8 @@ export interface DocxBuildResult {
 /** Builds a Word .docx of the manuscript with its open comments and pending tracked changes. */
 export function buildWriterDocx(w: WriterState, docs: DocRecord[], sampleNote = '', csl?: DocxCslOutput): DocxBuildResult {
   w = checkedWriter(w, docs).writer;
-  const captures = verifiedCaptures(w.bodyMarkdown, w.captured);
-  const abstract = verifiedCaptures(w.abstractText, w.abstractCaptured);
-  const quotes = writingLiterals(w.bodyMarkdown, captures);
-  const abstractQuotes = writingLiterals(w.abstractText, abstract);
+  const { opaque: captures, literals: quotes, lines } = writingProtection(w.bodyMarkdown, w.captured);
+  const { opaque: abstract, literals: abstractQuotes, lines: abstractLines } = writingProtection(w.abstractText, w.abstractCaptured);
   const { entries, order } = writerReferenceOrder(w.bodyMarkdown, docs, w.abstractText, captures, abstract);
   const style = w.citationStyle;
   const seg = (line: string, start?: number) => inlineSegments(line, style, docs, order, csl, start,
@@ -192,14 +189,14 @@ export function buildWriterDocx(w: WriterState, docs: DocRecord[], sampleNote = 
   if (w.affiliation.trim()) paras.push({ kind: 'Normal', segs: [{ text: w.affiliation, italic: true }] });
   if (w.abstractText.trim()) {
     paras.push({ kind: 'Heading1', segs: [{ text: 'Abstract' }] });
-    for (const { raw, code, start } of writingLines(w.abstractText, abstract)) {
+    for (const { raw, code, start } of abstractLines) {
       if (code !== 'fence' && raw.trim()) paras.push({ kind: 'Normal',
         segs: code ? [{ text: raw }] : inlineSegments(raw, style, docs, order, csl, start, abstract, abstractQuotes) });
     }
   }
   if (w.keywords.trim()) paras.push({ kind: 'Normal', segs: [{ text: 'Keywords: ', bold: true }, { text: w.keywords, italic: true }] });
   const sources: { pi: number; markerStart?: number; start: number; raw: string; bullet: boolean; code?: boolean }[] = [];
-  for (const { raw, syntax, code, start } of writingLines(w.bodyMarkdown, captures)) {
+  for (const { raw, syntax, code, start } of lines) {
     if (code === 'fence') continue;
     if (code === 'content') {
       sources.push({ pi: paras.length, start, raw, bullet: false, code: true });
@@ -383,7 +380,7 @@ function paragraphsToMarkdown(content: Iterable<WordParagraph>): DocxImport {
       /quote/i.test(styleId) ? '> ' : /list/i.test(styleId) ? '- ' : '';
     const literal = styleId === 'FolioListBullet' ? text.replace(/^•[ \t]/, '') : text;
     markdown += (markdown ? '\n\n' : '') + prefix;
-    if (literal) captured.push({ start: markdown.length, text: literal, imported: 'docx' });
+    if (literal) captured.push({ start: markdown.length, text: literal, ...(prefix !== '> ' && { imported: 'docx' as const }) });
     markdown += literal;
   }
   return { title, markdown, paragraphs, captured };
@@ -391,29 +388,30 @@ function paragraphsToMarkdown(content: Iterable<WordParagraph>): DocxImport {
 
 /** Unlock only explicitly selected, unambiguous Word citations. */
 export function matchImportedKeys(w: WriterState, docs: DocRecord[], start: number, end: number) {
-  const lookup = buildCitationKeyLookup(docs, true);
-  const keys = new Set<string>(), ambiguous = new Set<string>();
-  for (const d of docs) {
-    const key = d.citekey?.toLowerCase();
-    if (keys.has(key)) ambiguous.add(key);
-    keys.add(key);
-  }
+  const scope = citationScope(docs, '');
+  const captures = verifiedCaptures(w.bodyMarkdown, w.captured);
+  // Parse the complete manuscript with only the imported prose unlocked.
+  // Selection boundaries, earlier matches and Word paragraphs cannot cut a
+  // quotation or a verbatim environment in half. Other evidence stays opaque.
+  const groups = writingCitationGroups(w.bodyMarkdown, captures.filter((r) => r.imported !== 'docx'));
   const retained: TextRange[] = [];
-  let count = 0;
-  for (const span of verifiedCaptures(w.bodyMarkdown, w.captured)) {
-    if (span.imported !== 'docx' || span.start >= end || span.start + span.text.length <= start) { retained.push(span); continue; }
+  let count = 0, next = 0;
+  for (const span of captures) {
+    const until = span.start + span.text.length;
+    if (span.imported !== 'docx' || span.start >= end || until <= start) { retained.push(span); continue; }
     let cursor = span.start;
     function keep(to: number) {
       if (to > cursor) retained.push({ ...span, start: cursor, text: w.bodyMarkdown.slice(cursor, to) });
     }
-    for (const part of writingCitationGroups(span.text)) {
-      if (!part.citations?.every((c) => span.start + c.start >= start && span.start + c.end <= end &&
-          c.supported && !ambiguous.has(c.key.toLowerCase()) && lookup(c.key).doc)) continue;
-      keep(span.start + part.start);
-      cursor = span.start + part.end;
+    while (next < groups.length && groups[next].start < until) {
+      const part = groups[next++];
+      if (part.start < span.start || part.end > until || !part.citations?.every((c) =>
+          c.start >= start && c.end <= end && c.supported && scope.resolve(c.key))) continue;
+      keep(part.start);
+      cursor = part.end;
       count += part.citations.length;
     }
-    keep(span.start + span.text.length);
+    keep(until);
   }
   if (count) w.captured = retained.length ? retained : undefined;
   return count;

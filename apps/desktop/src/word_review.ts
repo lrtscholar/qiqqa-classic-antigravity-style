@@ -5,7 +5,7 @@ import { CSL_LOCATOR_TYPES } from './qiqqa_incite_state';
 import { wordCitationPlan, wordSourceIndex, type WordSite } from './word_citation_plan';
 import { reformatWordReferences } from './word_citations';
 import { compactCaptures, overlaps, setWordText, verifiedCaptures, type WordCluster } from './writing_ranges';
-import { WRITER_KEY } from './writing_citations';
+import { citationLocator, WRITER_KEY } from './writing_citations';
 
 export type ReviewSite = WordSite & { block: number };
 type Choice = 'original' | 'current' | 'literal';
@@ -21,6 +21,18 @@ function owners(site: ReviewSite, docs: DocRecord[]) {
       ? known : undefined;
     return { key, original, current, conflict: id !== undefined && current?.id !== id };
   });
+}
+
+/** A review changes only the selected keys. Retain authored delimiters,
+ * including a bare @key. When converting a placeholder just before an
+ * independent "(p. 7)", a spaced group keeps that prose outside the marker. */
+function reviewedMarker(site: ReviewSite, keys: string[], following: string) {
+  if (site.kind === 'author' && !site.cluster) {
+    let i = 0;
+    return site.text.replace(/@[A-Za-z0-9_:-]+/g, () => '@' + keys[i++]);
+  }
+  const group = keys.map((k) => '@' + k).join('; ');
+  return keys.length === 1 && citationLocator(']' + following) ? '[ ' + group + ' ]' : '[' + group + ']';
 }
 
 /** Build the exact replacement on a copy. A failed review must leave both
@@ -71,7 +83,7 @@ export function reviewedWord(
     [item.prefix, item.suffix, item.locatorValue].some((value) => /\[@|[\r\n]/.test(value))))) return;
   const generated = !!cluster || site.kind === 'generated';
   const replacement = generated ? keys.map((k) => '[@' + k + ']').join(' ')
-    : '[' + keys.map((k) => '@' + k).join('; ') + ']';
+    : reviewedMarker(site, keys, block.text.slice(end, end + 48));
   setWordText(block, block.text.slice(0, start) + replacement + block.text.slice(end), [{ start, end, replacement }]);
   const priorSource = site.source ?? (active.length === 1 ? active[0].source : undefined);
   const source = priorSource?.docId === docIds[0] ? { ...priorSource } : undefined;
@@ -113,6 +125,11 @@ export function reviewWordCitation(
   const restore = rows.every((r) => !!r.original);
   const reassign = conflict && rows.every((r) => !!r.current);
   const editable = restore || reassign;
+  const unresolved = site.owners?.includes('') || site.docIds?.includes('');
+  const warning = unresolved
+    ? reassign ? 'A key had no unique saved source. Check the current owner before accepting it.'
+      : 'A key has no unique source. Make it unique in the library, then review it here, or keep the text literal.'
+    : 'A key changed or belongs to another paper. Check each title before choosing a source.';
   openStudioModal({
     id: 'ww-review', title: conflict || site.damaged ? 'Review citation' : 'Edit citation', width: '580px',
     render: (body, modal) => {
@@ -126,7 +143,7 @@ export function reviewWordCitation(
         </label>
         <label><input type="checkbox" data-ww-confirm> Replace exactly the selection shown above</label>`}
         ${site.keepLabel && !site.cluster && html`<p role="alert">This custom label has no saved locator fields. Enter its details below or keep the text literal.</p>`}
-        ${conflict && html`<p role="alert">A key changed or belongs to another paper. Check each title before choosing a source.</p>`}
+        ${conflict && html`<p role="alert">${warning}</p>`}
         ${rows.map((row, i) => {
           const item = site.cluster?.items?.[i];
           return html`<fieldset data-ww-item="${i}">

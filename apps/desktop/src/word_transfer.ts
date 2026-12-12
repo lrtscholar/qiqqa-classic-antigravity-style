@@ -1,16 +1,34 @@
 import type { WordBlockDto } from './bridge';
 import type { WriterState } from './office_types';
+import { importedCitationRanges } from './word_citation_plan';
 import { bindingIndex } from './writing_bindings';
-import { writingCitationGroups, writingLines, writingLiterals } from './writing_citations';
-import { overlaps, sliceCaptures, verifiedCaptures, type CitationBinding, type GeneratedReference, type TextRange } from './writing_ranges';
+import { writingCitationGroups, writingLines, writingProtection } from './writing_citations';
+import { compactCaptures, overlaps, sliceCaptures, verifiedCaptures, type CitationBinding, type GeneratedReference, type TextRange } from './writing_ranges';
 
-/** A line break becomes a block boundary. Preserve a quoted example even
- * if someone later moves the block containing its opening quotation mark.
- * Keep exact pasted origins intact where the quoted text crosses a clip. */
-function protectedLines(text: string, captures: TextRange[]) {
-  const protectedText = [...captures];
-  for (const quote of writingLiterals(text, captures)) {
+/** A soft break becomes a Word block boundary. Keep examples and TeX
+ * arguments literal even if their first block moves. Previously linked
+ * citations are only temporarily inactive: Word must see their delimiters
+ * and recheck their original owners as soon as the author unquotes them. */
+function protectedLines(text: string, captures: TextRange[], index: Map<number, CitationBinding>) {
+  const { quotes, commands } = writingProtection(text, captures);
+  const permanent = commands.filter((range) => range.text.includes('\n'));
+  const temporary: TextRange[] = [];
+  for (const quote of quotes) {
     if (!quote.text.includes('\n')) continue;
+    const spellings = index.size ? importedCitationRanges({ kind: 'paragraph', text: quote.text }) : [];
+    const examples = spellings.filter((span) => {
+      const tokens = Array.from(span.text.matchAll(/@[A-Za-z0-9_:-]+/g));
+      return !tokens.length || tokens.some((m) => index.get(quote.start + span.start + m.index!)?.text !== m[0]);
+    });
+    if (examples.length === spellings.length) permanent.push(quote);
+    else {
+      temporary.push(quote);
+      // A neighbor in the same quotation may have never been cited.
+      for (const span of examples) permanent.push({ start: quote.start + span.start, text: span.text });
+    }
+  }
+  const protectedText = [...captures];
+  for (const quote of compactCaptures(text, permanent.sort((a, b) => a.start - b.start))) {
     const end = quote.start + quote.text.length;
     let cursor = quote.start;
     for (const span of sliceCaptures(captures, quote.start, end)) {
@@ -20,34 +38,38 @@ function protectedLines(text: string, captures: TextRange[]) {
     }
     if (cursor < end) protectedText.push({ start: cursor, text: text.slice(cursor, end) });
   }
-  return protectedText.sort((a, b) => a.start - b.start);
+  protectedText.sort((a, b) => a.start - b.start);
+  // Suppress Markdown structure inside either kind of multiline literal.
+  const syntax = temporary.length ? compactCaptures(text, [...protectedText, ...temporary].sort((a, b) => a.start - b.start)) : protectedText;
+  return { syntax, protectedText };
 }
 
 /** Pin a whole authored group, using block-relative offsets. Quick Word
  * verifies the exact syntax and ordered IDs before it formats the group. */
-function wordOrigins(text: string, captured: TextRange[], index: Map<number, CitationBinding>, offset: number) {
+function wordOrigins(text: string, captured: TextRange[], index: Map<number, CitationBinding>, offset: number, evidence = captured) {
   const formatted: GeneratedReference[] = [];
+  const grouped = new Set<number>();
   if (index.size) for (const group of writingCitationGroups(text, captured)) {
     const tokens = group.citations!;
     const refs = tokens.map((c) => index.get(offset + c.start));
     if (!refs.every((b, i) => b && b.text === '@' + tokens[i].key)) continue;
+    if (refs.length > 1 && refs.some((b) => b?.pdfId || b?.page)) continue;
     const b = refs[0]!;
+    for (const token of tokens) grouped.add(token.start);
     formatted.push({
       start: group.start, text: group.text, markerOnly: true,
       keys: tokens.map((c) => c.key), docIds: refs.map((r) => r!.docId ?? ''),
       ...(refs.length === 1 && b.docId && { source: { docId: b.docId, libraryId: b.libraryId, page: b.page, pdfId: b.pdfId } }),
     });
   }
-  // Preserve a previously linked citation while a surrounding quotation
-  // keeps it inactive. A never-linked example stays entirely unbound.
-  if (index.size) for (const quote of writingLiterals(text, captured)) {
-    for (const match of quote.text.matchAll(/@([A-Za-z0-9_:-]+)/g)) {
-      const start = quote.start + match.index!;
-      const b = index.get(offset + start);
-      if (b?.text !== match[0] || overlaps(captured, start, start + b.text.length)) continue;
-      formatted.push({ start, text: b.text, keys: [match[1]], markerOnly: true, docIds: [b.docId ?? ''],
-        ...(b.docId && { source: { docId: b.docId, libraryId: b.libraryId, page: b.page, pdfId: b.pdfId } }) });
-    }
+  // A local line may contain only part of a quoted passage or a group
+  // with just one linked token. Recover only exact, previously saved pins.
+  if (index.size) for (const match of text.matchAll(/@([A-Za-z0-9_:-]+)/g)) {
+    const start = match.index!;
+    const b = index.get(offset + start);
+    if (grouped.has(start) || b?.text !== match[0] || overlaps(evidence, start, start + b.text.length)) continue;
+    formatted.push({ start, text: b.text, keys: [match[1]], markerOnly: true, docIds: [b.docId ?? ''],
+      ...(b.docId && { source: { docId: b.docId, libraryId: b.libraryId, page: b.page, pdfId: b.pdfId } }) });
   }
   formatted.sort((a, b) => a.start - b.start);
   return { ...(captured.length && { captured }), ...(formatted.length && { formatted }) };
@@ -70,8 +92,9 @@ export function writerToWord(w: WriterState): WordBlockDto[] {
   }
 
   const index = bindingIndex(w.bindings);
-  const protectedText = protectedLines(w.bodyMarkdown, verifiedCaptures(w.bodyMarkdown, w.captured));
-  for (const { raw, syntax, start, code } of writingLines(w.bodyMarkdown, protectedText)) {
+  const evidence = verifiedCaptures(w.bodyMarkdown, w.captured);
+  const { protectedText, syntax: masked } = protectedLines(w.bodyMarkdown, evidence, index);
+  for (const { raw, syntax, start, code } of writingLines(w.bodyMarkdown, masked)) {
     if (!syntax.trim()) continue;
     const heading = !code && /^ {0,3}(#{1,9})[ \t]+/.exec(syntax);
     const quote = !code && /^\s*>[ \t]?/.exec(syntax);
@@ -80,7 +103,8 @@ export function writerToWord(w: WriterState): WordBlockDto[] {
     const left = prefix ? prefix[0].length : 0;
     const text = raw.slice(left);
     const captured = code ? [{ start: 0, text }] : sliceCaptures(protectedText, start + left, start + raw.length);
-    const origins = wordOrigins(text, captured, index, start + left);
+    const originals = code || !index.size ? captured : sliceCaptures(evidence, start + left, start + raw.length);
+    const origins = wordOrigins(text, captured, index, start + left, originals);
     if (heading) blocks.push({ kind: 'heading', level: heading[1].length, text, ...origins });
     else if (quote) blocks.push({ kind: 'quote', text, ...origins });
     else if (bullet) blocks.push({ kind: 'bullet', text, ...origins });
