@@ -2,7 +2,7 @@
 
 The Papers view uses the active library supplied by Research Studio. It adds no network requests,
 models or background polling. The host handles project writes, the evidence editor,
-Reader, Focus and the full synthesis matrix. Five review rounds requested fixes. Independent re-review is pending.
+Reader, Focus and the full synthesis matrix. Six review rounds requested fixes. Independent re-review is pending.
 
 | Workflow | Implementation | Checks |
 | --- | --- | --- |
@@ -177,3 +177,31 @@ covered two-window deletion and draft recovery, conflicting notes, desktop close
 ID collisions, changes between preview and confirmation, a fresh browser profile, legacy files,
 the old pending key, full suite round trips, a denied storage write and simulated desktop restore.
 This lane did not run an installed desktop binary or the full suite.
+
+## Round 6 fresh backups across browser windows
+
+This lane merged `bbf4be1` before addressing the missing papers in a second window’s export.
+
+- A successful restore announces the change on the destination library’s channel after its
+  transaction commits. Open windows reload committed rows and reconcile saved annotations.
+- Unified browser export reads the saved rows directly from IndexedDB even if the tab missed
+  every notification. It refreshes a stale view and uses the saved annotations from the same
+  private snapshot for the portable reference block. A damaged row or pending local edit stops
+  the export. PDFs remain on this device.
+- File checksums take time. Before starting the download, the exporter checks the owner, all
+  active records including attachment metadata, and the saved suites again inside a second
+  read transaction. If a writer changed them, Folio explains why the reader should retry.
+  Neither the export nor the restore notification requires Web Locks.
+
+The production Chrome regression starts with Alpha in one profile and Beta in another. It
+restores Alpha beside Beta, exports from the second tab, opens the restored annotation in
+Papers and recovers both papers and notes from that download alone in a third profile. It
+repeats the workflow without broadcast or storage events and without Web Locks. Additional
+cases cover a suspended empty tab, a delayed note writer, a changed attachment or comment
+during hashing, a trash move and a damaged record.
+
+Node 22.24.0 passed TypeScript, the Vite production build and all 188 targeted unit and
+guardrail checks. Vite repeated the existing mixed import warning for `main_library_actions.ts`.
+All 22 production Chrome cases passed serially on port 45722, covering the unified library
+tests and the existing vault round trip in Mateo and Arthur. Native behavior used the simulated
+Tauri bridge. This lane did not run the installed desktop binary or the full suite.

@@ -10,7 +10,7 @@ import type { MainStudioSubTab } from './shelf3d_and_galaxy';
 import type { KnowledgeSubSuite } from './knowledge_productivity_suites';
 import type { OfficeStatsSubSuite } from './academic_office_and_stats_lab';
 import { openStudioVaultDialog } from './studio_vault';
-import { buildUnifiedLibrary, planUnifiedRestore } from './main_bundles';
+import { planUnifiedRestore, withUnifiedLibrary } from './main_bundles';
 import { userDocs } from './browser_library';
 import {
   loadNamedLayouts,
@@ -110,7 +110,7 @@ export function openOfficeStatsLabNow(
 
 export function openUnifiedVaultNow() {
   openStudioVaultDialog({
-    buildLibraryPayload: buildUnifiedLibrary,
+    withLibrary: withUnifiedLibrary,
     planRestore: planUnifiedRestore,
     librarySummary: () => {
       const docs = userDocs();
