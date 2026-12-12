@@ -395,6 +395,12 @@
     color: var(--ll-text);
     border-block-end-color: var(--ll-strong-rule);
   }
+  /* Keep conditional fills over the paper they were checked against. A second
+     translucent wash on the parent can make bright cells unreadable at night. */
+  :root[data-ll-style="1"] .aos-calc-table td {
+    color: var(--ll-text);
+    background-color: var(--ll-paper);
+  }
   :root[data-ll-style="1"] :is(.aos-calc-cell.selected, .sheet-cell.selected) { outline-color: var(--ll-link); }
   :root[data-ll-style="1"] .sheet-grid-scroll { background-color: var(--ll-slip); }
   :root[data-ll-style="1"] :is(.sheet-grid-scroll, .sheet-formula-bar, .sheet-tabs-bar) { margin-inline: var(--ll-gutter); }

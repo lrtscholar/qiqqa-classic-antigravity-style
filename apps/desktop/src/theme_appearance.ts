@@ -180,6 +180,7 @@ export function looseleafColors(pal: ThemePaletteTokens): Record<string, string>
     '--ll-ink': ink,
     '--ll-ink-soft': ensureContrast(pal.muted, surfaces, 5),
     '--ll-ink-you': ensureContrast(pal.link, surfaces, 5),
+    '--ll-warning': ensureContrast(dark ? '#f87171' : '#b91c1c', surfaces, 5.2),
     '--ll-pencil-mark': pencil,
     '--ll-control-color': ensureContrast(pencil, surfaces, 3.25),
     '--ll-marker': marker,
@@ -263,7 +264,8 @@ export function applyAppearanceSettingsToDom(s: AppearanceSettings) {
   root.style.setProperty('--q-bibtex-err', pal.bibtexErr);
   // Semantic status inks (ratings, FSRS intervals, pass/warn/fail) tuned to ≥ 4.5:1 on every surface.
   const statusBgs = [pal.surface, pal.light, pal.verylight, pal.base, pal.verydark, ...Object.values(skinTokens?.textFills ?? {})];
-  const statusTarget = pal.id.startsWith('hc-') ? 7 : 4.5;
+  // The paper tile can lighten a dark surface by up to 9/255 of white.
+  const statusTarget = pal.id.startsWith('hc-') ? 7 : isLl ? 5.2 : 4.5;
   root.style.setProperty('--q-star', ensureContrast(pal.scheme === 'dark' ? '#fbbf24' : '#b45309', statusBgs, statusTarget));
   root.style.setProperty('--q-danger-text', ensureContrast(pal.scheme === 'dark' ? '#f87171' : '#b91c1c', statusBgs, statusTarget));
   root.style.setProperty('--q-warn-text', ensureContrast(pal.scheme === 'dark' ? '#fbbf24' : '#b45309', statusBgs, statusTarget));

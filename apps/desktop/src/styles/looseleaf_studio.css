@@ -26,7 +26,7 @@
   --rs-surface: var(--ll-slip);
   --rs-line: var(--ll-rule);
   --rs-control: var(--ll-control);
-  --rs-warning: var(--q-danger-text);
+  --rs-warning: var(--ll-warning);
   --rs-tint: color-mix(in srgb, var(--rs-accent) 9%, var(--rs-surface));
   --rs-on-accent: var(--rs-surface);
   --rs-elevation: var(--ll-shadow-card);
@@ -252,7 +252,9 @@
   border-radius: var(--ll-corner);
   box-shadow: var(--ll-shadow-lift);
 }
-[data-ll-style="1"] .rs-scope:is(.rs-guide, .rs-dialog, .qiqqa-modal-titlebar) {
+[data-ll-style="1"] :is(#rs-editor, #rs-guide) .rs-scope:is(.rs-guide, .rs-dialog) {
+  color: var(--rs-ink);
+  background-color: var(--rs-surface);
   background-image: var(--ll-paper-grain);
 }
 [data-ll-style="1"] :is(#rs-editor, #rs-guide) .qiqqa-modal-titlebar.rs-scope {

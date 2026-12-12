@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { contrastRatio } from '../../src/a11y_contrast.ts';
+import { contrastRatio, parseHexColor, toHexColor } from '../../src/a11y_contrast.ts';
 import { createDefaultAppearanceSettings, looseleafColors, resolveActivePalette } from '../../src/theme_appearance.ts';
+import { computeScaleColor } from '../../src/office_calc_model.ts';
 import { CURATED_THEMES } from '../../src/theme_palettes.ts';
 
 test('the default desktop uses the Sage and Cream stocks, writing ink and marker', () => {
@@ -27,8 +28,33 @@ test('legible marker, controls and ink on each light and dark Looseleaf stock', 
       'hi', 'hover-wash', 'sticky-yellow']) {
       for (const ink of ['ink', 'ink-soft', 'ink-you']) check(ink, stock, 4.5);
       check('control-color', stock, 3);
+      const { r, g, b } = parseHexColor(p[`--ll-${stock}`]);
+      const edge = theme.scheme === 'dark' ? 255 : 0;
+      const tint = (v: number) => v + (edge - v) * 9 / 255;
+      const textured = toHexColor({ r: tint(r), g: tint(g), b: tint(b) });
+      assert.ok(contrastRatio(p['--ll-warning'], textured) >= 4.5, `${theme.id} warning on ${stock}${textured}`);
     }
     check('action-text', 'action-color', 4.5);
+  }
+});
+
+test('Calc color scales keep readable numbers on every Looseleaf paper', () => {
+  for (const theme of CURATED_THEMES.filter(t => t.looseleafStyle)) {
+    const colors = looseleafColors(resolveActivePalette({ ...createDefaultAppearanceSettings(), themeId: theme.id }));
+    const paper = parseHexColor(colors['--ll-paper']);
+    for (const scale of ['viridis', 'coolwarm', 'gyr'] as const) {
+      for (let n = 0; n <= 100; n++) {
+        const tint = computeScaleColor(n / 100, scale)!;
+        const [r, g, b, alpha] = tint.bg.slice(5, -1).split(',').map(Number);
+        const background = toHexColor({
+          r: paper.r + (r - paper.r) * alpha,
+          g: paper.g + (g - paper.g) * alpha,
+          b: paper.b + (b - paper.b) * alpha,
+        });
+        const ratio = contrastRatio(colors['--ll-ink'], background);
+        assert.ok(ratio >= 4.5, `${theme.id} ${scale} at ${n}% has contrast ${ratio.toFixed(2)}`);
+      }
+    }
   }
 });
 
