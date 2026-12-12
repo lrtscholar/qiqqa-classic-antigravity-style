@@ -5,15 +5,19 @@ import { escapeHtml } from './html_util';
 
 export { escapeHtml };
 
+function focusableInside(wrap: HTMLElement): HTMLElement[] {
+  const candidates = wrap.querySelectorAll<HTMLElement>(
+    'button, [href], input, select, textarea, [tabindex], [contenteditable=true], summary'
+  );
+  return Array.from(candidates).filter((el) => el.tabIndex >= 0 && !el.matches(':disabled') &&
+    !el.closest('[inert]') && el.getClientRects().length > 0 && getComputedStyle(el).visibility === 'visible');
+}
+
 /** Keep keyboard navigation in the active dialog, including when results or
  * controls change while it is open. A child dialog owns its own Tab key. */
 export function cycleDialogFocus(wrap: HTMLElement, event: KeyboardEvent): void {
   if (event.key !== 'Tab' || event.defaultPrevented || !wrap.contains(document.activeElement)) return;
-  const candidates = wrap.querySelectorAll<HTMLElement>(
-    'button, [href], input, select, textarea, [tabindex], [contenteditable=true], summary'
-  );
-  const visible = Array.from(candidates).filter((el) => el.tabIndex >= 0 && !el.matches(':disabled') &&
-    !el.closest('[inert]') && el.getClientRects().length > 0 && getComputedStyle(el).visibility === 'visible');
+  const visible = focusableInside(wrap);
   const boundary = event.shiftKey ? visible[0] : visible.at(-1);
   if (visible.length && document.activeElement !== boundary) return;
   event.preventDefault();
@@ -52,9 +56,19 @@ export function openStudioModal(opts: {
     </div>`;
   const body = wrap.querySelector<HTMLElement>('.studio-modal-body')!;
 
+  // A nested editor or picker opened during a render owns focus until it closes.
+  const onTop = () => wrap.isConnected && !document.getElementById('cs-picker') &&
+    Array.from(document.querySelectorAll('.qiqqa-modal-backdrop')).filter((el) =>
+      el.getClientRects().length && getComputedStyle(el).visibility === 'visible').at(-1) === wrap;
+
+  const focusBody = () => {
+    if (!onTop()) return;
+    (focusableInside(body)[0] ?? wrap.querySelector<HTMLElement>('[data-close-modal]'))?.focus();
+  };
+
   const onKey = (e: KeyboardEvent) => {
-    // The clipboard picker can open on top of this dialog; it handles its own keys.
-    if (document.getElementById('cs-picker')) return;
+    if (!wrap.isConnected) return window.removeEventListener('keydown', onKey, true);
+    if (e.defaultPrevented || (e.key !== 'Tab' && e.key !== 'Escape') || !onTop()) return;
     if (e.key === 'Escape') {
       e.preventDefault();
       e.stopPropagation();
@@ -75,7 +89,9 @@ export function openStudioModal(opts: {
       previouslyFocused?.focus?.();
     },
     rerender: () => {
+      const hadFocus = wrap.contains(document.activeElement);
       opts.render(body, handle);
+      if (hadFocus && document.activeElement === document.body) focusBody();
     },
   };
 
@@ -86,7 +102,6 @@ export function openStudioModal(opts: {
   window.addEventListener('keydown', onKey, true);
   document.body.appendChild(wrap);
   opts.render(body, handle);
-  const firstFocusable = body.querySelector<HTMLElement>('input, select, textarea, button');
-  (firstFocusable ?? wrap.querySelector<HTMLElement>('[data-close-modal]'))?.focus();
+  if (!wrap.contains(document.activeElement)) focusBody();
   return handle;
 }
