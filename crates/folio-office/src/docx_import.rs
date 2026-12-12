@@ -61,27 +61,96 @@ fn tagged(node: Node<'_, '_>, ns: &str, name: &str) -> bool {
     node.has_tag_name((ns, name))
 }
 
-fn paragraph_text(p: Node<'_, '_>, ns: &str) -> String {
-    let mut text = String::new();
-    for node in p
-        .descendants()
-        .filter(|n| n.tag_name().namespace() == Some(ns))
-    {
-        match node.tag_name().name() {
-            "t" => text.extend(
-                node.children()
-                    .filter(Node::is_text)
-                    .filter_map(|n| n.text()),
-            ),
-            "tab" => text.push('\t'),
-            "br" | "cr" => text.push('\n'),
-            _ => {}
+// Only walk containers that can supply visible text. Deleted or moved-out
+// runs, paragraph settings, and nested drawing text are separate content.
+fn visible<'a, 'input: 'a>(
+    root: Node<'a, 'input>,
+    ns: &'a str,
+    target: &'static str,
+) -> impl Iterator<Item = Node<'a, 'input>> {
+    let mut pending: Vec<_> = root.children().rev().collect();
+    std::iter::from_fn(move || {
+        while let Some(node) = pending.pop() {
+            if node.tag_name().namespace() != Some(ns) {
+                continue;
+            }
+            let name = node.tag_name().name();
+            if name == target {
+                return Some(node);
+            }
+            if matches!(
+                name,
+                "ins"
+                    | "moveTo"
+                    | "sdt"
+                    | "sdtContent"
+                    | "customXml"
+                    | "smartTag"
+                    | "fldSimple"
+                    | "hyperlink"
+                    | "dir"
+                    | "bdo"
+            ) || (target == "p" && matches!(name, "tbl" | "tr" | "tc"))
+            {
+                pending.extend(node.children().rev());
+            }
         }
-    }
-    text
+        None
+    })
 }
 
-fn paragraph(p: Node<'_, '_>, ns: &str, text: String, style: &str) -> WordBlock {
+#[derive(Default)]
+struct ParagraphText {
+    text: String,
+    supported: bool,
+    bold: bool,
+    italic: bool,
+}
+
+fn paragraph_text(p: Node<'_, '_>, ns: &str) -> ParagraphText {
+    let mut value = ParagraphText::default();
+    for run in visible(p, ns, "r") {
+        let props = run.children().find(|n| tagged(*n, ns, "rPr"));
+        let enabled = |name| {
+            props
+                .and_then(|properties| properties.children().find(|n| tagged(*n, ns, name)))
+                .is_some_and(|n| !matches!(n.attribute((ns, "val")), Some("0" | "false" | "off")))
+        };
+        if enabled("vanish") {
+            continue;
+        }
+        let mut seen = false;
+        for node in run
+            .children()
+            .filter(|n| n.tag_name().namespace() == Some(ns))
+        {
+            match node.tag_name().name() {
+                "t" => value.text.extend(
+                    node.children()
+                        .filter(Node::is_text)
+                        .filter_map(|n| n.text()),
+                ),
+                "tab" | "ptab" => value.text.push('\t'),
+                "br" | "cr" => value.text.push('\n'),
+                "noBreakHyphen" => value.text.push('\u{2011}'),
+                "softHyphen" => value.text.push('\u{ad}'),
+                _ => continue,
+            }
+            seen = true;
+        }
+        if seen {
+            value.bold = (!value.supported || value.bold) && enabled("b");
+            value.italic = (!value.supported || value.italic) && enabled("i");
+            value.supported = true;
+        }
+    }
+    value
+}
+
+fn paragraph(value: ParagraphText, style: &str, numbered: bool) -> WordBlock {
+    let ParagraphText {
+        text, bold, italic, ..
+    } = value;
     if let Some(level) = style
         .strip_prefix("heading")
         .and_then(|s| s.trim().parse::<u8>().ok())
@@ -93,38 +162,19 @@ fn paragraph(p: Node<'_, '_>, ns: &str, text: String, style: &str) -> WordBlock 
         return WordBlock::Quote { text };
     }
     if style == "foliolistbullet" {
-        // The display prefix belongs only to the style we write. A literal
-        // bullet typed by an author in a normal list must survive.
+        // Quick Word and Writer use a space and a tab respectively.
         return WordBlock::Bullet {
-            text: text.strip_prefix("• ").map(str::to_owned).unwrap_or(text),
+            text: text
+                .strip_prefix("• ")
+                .or_else(|| text.strip_prefix("•\t"))
+                .map(str::to_owned)
+                .unwrap_or(text),
         };
     }
-    if style.starts_with("list") || p.descendants().any(|n| tagged(n, ns, "numPr")) {
+    if style.starts_with("list") || numbered {
         return WordBlock::Bullet { text };
     }
-    // The editor has paragraph-level switches. Avoid extending the style of
-    // one isolated run to the author's entire paragraph.
-    let mut any = false;
-    let mut bold = true;
-    let mut italic = true;
-    for run in p.descendants().filter(|n| tagged(*n, ns, "r")) {
-        if !run.descendants().any(|n| tagged(n, ns, "t")) {
-            continue;
-        }
-        any = true;
-        let enabled = |name| {
-            run.descendants()
-                .find(|n| tagged(*n, ns, name))
-                .is_some_and(|n| !matches!(n.attribute((ns, "val")), Some("0" | "false" | "off")))
-        };
-        bold &= enabled("b");
-        italic &= enabled("i");
-    }
-    WordBlock::Paragraph {
-        text,
-        bold: any && bold,
-        italic: any && italic,
-    }
+    WordBlock::Paragraph { text, bold, italic }
 }
 
 fn parse_document(xml: &str) -> Result<WordDocumentModel> {
@@ -162,17 +212,19 @@ fn parse_document(xml: &str) -> Result<WordDocumentModel> {
         match child.tag_name().name() {
             "p" => {
                 let text = paragraph_text(child, ns);
-                let style = child
-                    .descendants()
-                    .find(|n| tagged(*n, ns, "pStyle"))
+                let properties = child.children().find(|n| tagged(*n, ns, "pPr"));
+                let style = properties
+                    .and_then(|props| props.children().find(|n| tagged(*n, ns, "pStyle")))
                     .and_then(|n| n.attribute((ns, "val")))
                     .unwrap_or("")
                     .to_ascii_lowercase();
-                supported |= !text.is_empty() || child.descendants().any(|n| tagged(n, ns, "t"));
+                supported |= text.supported;
                 if title.is_none() && blocks.is_empty() && style == "title" {
-                    title = Some(text);
+                    title = Some(text.text);
                 } else {
-                    blocks.push(paragraph(child, ns, text, &style));
+                    let numbered = properties
+                        .is_some_and(|props| props.children().any(|n| tagged(n, ns, "numPr")));
+                    blocks.push(paragraph(text, &style, numbered));
                 }
             }
             "tbl" => {
@@ -185,11 +237,11 @@ fn parse_document(xml: &str) -> Result<WordDocumentModel> {
                             return Err(invalid("more than 10,000 table cells"));
                         }
                         let mut content = String::new();
-                        for (i, p) in tc.descendants().filter(|n| tagged(*n, ns, "p")).enumerate() {
+                        for (i, p) in visible(tc, ns, "p").enumerate() {
                             if i > 0 {
                                 content.push('\n');
                             }
-                            content.push_str(&paragraph_text(p, ns));
+                            content.push_str(&paragraph_text(p, ns).text);
                         }
                         row.push(content);
                     }

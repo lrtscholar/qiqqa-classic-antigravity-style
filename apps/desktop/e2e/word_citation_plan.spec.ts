@@ -2,6 +2,9 @@ import type { Page } from '@playwright/test';
 import { audit, boot, clickToolbarButton, expect, expectAccessible, runPaletteAction, test } from './fixtures';
 
 const key = 'folio_word_doc_v8:default';
+test.beforeEach(async ({ page }) => {
+  await page.context().addInitScript(() => Object.defineProperty(navigator, 'clipboard', { value: undefined }));
+});
 async function start(page: Page, body: string, captured?: string) {
   await page.addInitScript(({ key, body, captured }) => {
     if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify({

@@ -9,6 +9,7 @@ import {
 } from './office_writer_core';
 import { checkedWriter } from './writing_bindings';
 import { packageWordDocument } from './word_package';
+import { visibleWordParagraph, wordParagraphs } from './word_xml';
 import { html, type SafeHtml } from './html_util';
 import { readZip, xmlText, xmlUnescape } from './ooxml_zip';
 import { writingCitationGroups, writingInlineParts, writingLines } from './writing_citations';
@@ -72,7 +73,8 @@ export function inlineSegments(line: string, style: CitationStyleId, docs: DocRe
   });
 }
 
-type ParaKind = 'Title' | 'Subtitle' | 'Heading1' | 'Heading2' | 'Heading3' | 'Quote' | 'Equation' | 'FolioListBullet' | 'Bibliography' | 'Normal';
+const headingKinds = ['Heading1', 'Heading2', 'Heading3', 'Heading4', 'Heading5', 'Heading6', 'Heading7', 'Heading8', 'Heading9'] as const;
+type ParaKind = 'Title' | 'Subtitle' | typeof headingKinds[number] | 'Quote' | 'Equation' | 'FolioListBullet' | 'Bibliography' | 'Normal';
 
 interface Para {
   kind: ParaKind;
@@ -204,14 +206,12 @@ export function buildWriterDocx(w: WriterState, docs: DocRecord[], sampleNote = 
     if (!marker) continue;
     const leading = syntax.indexOf(marker);
     const t = raw.slice(leading, leading + marker.length);
-    const prefix = /^(?:#{1,3}|>|[-*]) /.exec(marker)?.[0] ?? '';
+    const prefix = /^(?:#{1,9}|>|[-*]) /.exec(marker)?.[0] ?? '';
     const at = start + leading + prefix.length;
     sources.push({ pi: paras.length, start: at, markerStart: start + leading,
       raw: t.slice(prefix.length), bullet: /^[-*] /.test(marker) });
     if (marker === t && t.startsWith('$$') && t.endsWith('$$') && t.length > 4) paras.push({ kind: 'Equation', segs: [{ text: t.slice(2, -2).trim(), math: true, italic: true }] });
-    else if (prefix === '### ') paras.push({ kind: 'Heading3', segs: seg(t.slice(4), at) });
-    else if (prefix === '## ') paras.push({ kind: 'Heading2', segs: seg(t.slice(3), at) });
-    else if (prefix === '# ') paras.push({ kind: 'Heading1', segs: seg(t.slice(2), at) });
+    else if (prefix.startsWith('#')) paras.push({ kind: headingKinds[prefix.length - 2], segs: seg(t.slice(prefix.length), at) });
     else if (prefix === '> ') paras.push({ kind: 'Quote', segs: seg(t.slice(2), at) });
     else if (prefix) paras.push({ kind: 'FolioListBullet', segs: [{ text: '•\t' }, ...seg(t.slice(2), at)] });
     else paras.push({ kind: 'Normal', segs: seg(t, at) });
@@ -340,33 +340,23 @@ function* visibleParagraphs(parsed: Document): Generator<WordParagraph> {
   if (root.localName !== 'document' || parsed.querySelector('parsererror') ||
       (ns !== 'http://schemas.openxmlformats.org/wordprocessingml/2006/main' &&
        ns !== 'http://purl.oclc.org/ooxml/wordprocessingml/main')) throw new Error('invalid Word document XML');
-  const body = root.getElementsByTagNameNS(ns, 'body')[0];
-  if (!body) throw new Error('invalid Word document body');
-  for (const p of body.getElementsByTagNameNS(ns, 'p')) {
-    const styleId = p.getElementsByTagNameNS(ns, 'pStyle')[0]?.getAttributeNS(ns, 'val') ?? '';
-    let text = '';
-    const content = parsed.createTreeWalker(p, NodeFilter.SHOW_ELEMENT, {
-      acceptNode: (node) => {
-        const el = node as Element;
-        if (el.namespaceURI !== ns) return NodeFilter.FILTER_SKIP;
-        if (['p', 'del', 'moveFrom'].includes(el.localName)) return NodeFilter.FILTER_REJECT;
-        return ['t', 'tab', 'br', 'cr'].includes(el.localName) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP;
-      },
-    });
-    for (let el = content.nextNode() as Element | null; el; el = content.nextNode() as Element | null) {
-      text += el.localName === 't' ? el.textContent ?? '' : el.localName === 'tab' ? '\t' : '\n';
-    }
-    yield { styleId, text };
-  }
+  const bodies = Array.from(root.children).filter((node) => node.namespaceURI === ns && node.localName === 'body');
+  if (bodies.length !== 1 || root.getElementsByTagName('*').length > 250_000) throw new Error('invalid or oversized Word document body');
+  for (const p of wordParagraphs(bodies[0], ns)) yield visibleWordParagraph(p, ns);
 }
 
 /** Also support reading our own serialized paragraphs without a DOM. */
 function* serializedParagraphs(xml: string): Generator<WordParagraph> {
   for (const pm of xml.match(/<w:p[\s>][\s\S]*?<\/w:p>|<w:p\/>/g) ?? []) {
     const styleId = /<w:pStyle w:val="([^"]+)"/.exec(pm)?.[1] ?? '';
-    const text = Array.from(pm.matchAll(/<w:t(?:\s[^>]*)?>([\s\S]*?)<\/w:t>|<w:tab\/>|<w:br\/>/g))
-      .map((m) => (m[0].startsWith('<w:tab') ? '\t' : m[0].startsWith('<w:br') ? '\n' : xmlUnescape(m[1] ?? '')))
-      .join('');
+    const content = pm.replace(/<w:(del|moveFrom)\b[^>]*>[\s\S]*?<\/w:\1>/g, '');
+    const controls: Record<string, string> = { tab: '\t', ptab: '\t', br: '\n', cr: '\n', noBreakHyphen: '\u2011', softHyphen: '\u00ad' };
+    let text = '';
+    for (const run of content.matchAll(/<w:r\b[^>]*>([\s\S]*?)<\/w:r>/g)) {
+      for (const m of run[1].matchAll(/<w:t(?:\s[^>]*)?>([\s\S]*?)<\/w:t>|<w:(tab|ptab|br|cr|noBreakHyphen|softHyphen)\b[^>]*\/>/g)) {
+        text += m[2] ? controls[m[2]] : xmlUnescape(m[1] ?? '');
+      }
+    }
     yield { styleId, text };
   }
 }
@@ -383,11 +373,11 @@ function paragraphsToMarkdown(content: Iterable<WordParagraph>): DocxImport {
   for (const { styleId, text } of content) {
     if (!text.trim()) continue;
     paragraphs++;
-    const lvl = /^(?:Heading|heading)\s?([1-6])$/.exec(styleId)?.[1];
+    const lvl = /^heading\s?([1-9])$/i.exec(styleId)?.[1];
     if (/^Title$/i.test(styleId) && !title) { title = text; continue; }
-    const prefix = lvl ? '#'.repeat(Math.min(3, Number(lvl))) + ' ' :
+    const prefix = lvl ? '#'.repeat(Number(lvl)) + ' ' :
       /quote/i.test(styleId) ? '> ' : /list/i.test(styleId) ? '- ' : '';
-    const literal = styleId === 'FolioListBullet' ? text.replace(/^•\t/, '') : text;
+    const literal = styleId === 'FolioListBullet' ? text.replace(/^•[ \t]/, '') : text;
     markdown += (markdown ? '\n\n' : '') + prefix;
     if (literal) captured.push({ start: markdown.length, text: literal, imported: 'docx' });
     markdown += literal;

@@ -33,6 +33,8 @@ async function start(page: Page) {
   await expect(field(page)).toBeVisible();
 }
 async function incite(page: Page, text: string, withLocator = false) {
+  // InCite also copies its label. Keep that side effect inside the test.
+  await page.addInitScript(() => Object.defineProperty(navigator, 'clipboard', { value: undefined }));
   await start(page);
   await field(page).fill(text);
   await expect.poll(async () => (await draft(page))?.blocks[0]?.text).toBe(text);
@@ -138,6 +140,35 @@ test('partial XML and unsupported-only imports cannot offer a replacement', asyn
   await expect(page.locator('#ww-open')).toHaveCount(0);
   await expect(field(page)).toHaveValue('Keep this paragraph');
   expect((await draft(page)).blocks[0].text).toBe('Keep this paragraph');
+  expect(pageErrors).toEqual([]);
+});
+
+test('Word reads visible ranges and their real tabs and keeps heading styles H4–H9 in the downloaded file', async ({ page, pageErrors }) => {
+  await start(page);
+  const content = '<w:p><w:pPr><w:tabs><w:tab w:val="left" w:pos="700"/></w:tabs></w:pPr>' +
+    '<w:r><w:t>10</w:t><w:noBreakHyphen/></w:r><w:del><w:r><w:t>13</w:t><w:br/></w:r></w:del>' +
+    '<w:r><w:rPr><w:vanish/></w:rPr><w:t>14</w:t></w:r>' +
+    '<w:ins><w:hyperlink><w:r><w:t>12</w:t><w:tab/><w:t>out</w:t><w:softHyphen/><w:t>come</w:t></w:r></w:hyperlink></w:ins></w:p>';
+  const levels = [4, 5, 6, 7, 8, 9];
+  const headings = levels.map((n) => '<w:p><w:pPr><w:pStyle w:val="Heading' + n + '"/></w:pPr><w:r><w:t>H' + n + '</w:t></w:r></w:p>');
+  await open(page, xml(content + '<w:tbl><w:tr><w:tc>' + content + '</w:tc></w:tr></w:tbl>' + headings.join('')));
+  await page.locator('[data-ww-replace]').click();
+  const expected = '10\u201112\tout\u00adcome';
+  await expect(field(page)).toHaveValue(expected);
+  await expect(page.locator('[data-wtbl-col="0"]')).toHaveValue(expected);
+  const { buffer, source } = await download(page);
+  const styles = new TextDecoder().decode((await readZip(buffer)).get('word/styles.xml'));
+  expect(source.match(/10\u201112<\/w:t><w:tab\/>/g)).toHaveLength(2);
+  for (const n of levels) {
+    expect(source).toContain('w:pStyle w:val="Heading' + n + '"');
+    const style = styles.split('<w:style ').find((s) => s.includes('w:styleId="Heading' + n + '"'));
+    expect(style).toContain('w:outlineLvl w:val="' + (n - 1) + '"');
+  }
+  await open(page, buffer);
+  await page.locator('[data-ww-replace]').click();
+  await expect(page.locator('[data-wact=doc-title]')).toBeFocused();
+  await expect(field(page)).toHaveValue(expected);
+  await expect(page.locator('[data-wtbl-col="0"]')).toHaveValue(expected);
   expect(pageErrors).toEqual([]);
 });
 
