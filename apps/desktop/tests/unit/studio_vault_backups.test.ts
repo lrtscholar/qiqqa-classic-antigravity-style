@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { collectSuiteEntries, MemoryKeyValueStore, type StudioSuitesBundle } from '../../src/studio_vault_core.ts';
+import { respectCaptureOptOut, collectSuiteEntries, MemoryKeyValueStore, type StudioSuitesBundle } from '../../src/studio_vault_core.ts';
 import { SuiteVaultSync } from '../../src/studio_vault_sync.ts';
 import { restoreQuestion, restoreSuiteBackup } from '../../src/studio_vault_backups.ts';
 
@@ -126,4 +126,56 @@ test('a peer copy made after confirmation cancels even a successful delayed read
   assert.equal(result.ok, false);
   assert.equal(saved, false);
   assert.equal(store.getItem(key), fresh);
+});
+
+test('restoring older clips backs up the latest local bytes first and never opts in to capture', async () => {
+  const key = 'folio_clip_stack_v1';
+  const current = JSON.stringify({ version: 1, captureAll: false, collectionMode: false, clips: [{ text: 'Just copied' }] });
+  const older = JSON.stringify({ version: 1, captureAll: true, collectionMode: true, clips: [{ text: 'Earlier' }] });
+  for (const failure of ['none', 'preserve', 'save', 'changed during backup']) {
+    const store = seeded();
+    store.setItem(key, current);
+    const latest = current.replace('Just copied', 'Another copy');
+    const events: string[] = [];
+    let savedCopy = '';
+    let storedOnCopy: string | null = null;
+    let written: string | null = null;
+    const result = await restoreSuiteBackup('overwritten-4.json', {
+      store, read: async () => ({ ok: true, value: { ...backup, entries: { [key]: older } } }),
+      preserve: async (before) => {
+        events.push('preserve');
+        savedCopy = before[key];
+        storedOnCopy = store.getItem(key);
+        if (failure === 'changed during backup') store.setItem(key, latest);
+        return failure !== 'preserve';
+      },
+      flush: async () => {
+        events.push('save');
+        written = store.getItem(key);
+        return failure !== 'save';
+      },
+    });
+    assert.equal(result.ok, failure === 'none');
+    assert.equal(savedCopy, current);
+    assert.equal(storedOnCopy, current);
+    const canApply = failure === 'none' || failure === 'save';
+    assert.deepEqual(events, canApply ? ['preserve', 'save'] : ['preserve']);
+    if (canApply) assert.deepEqual(JSON.parse(written ?? '{}'), {
+      version: 1, captureAll: false, collectionMode: false, clips: [{ text: 'Earlier' }],
+    });
+    assert.equal(store.getItem(key), failure === 'changed during backup' ? latest : failure === 'none' ? written : current);
+  }
+});
+
+test('even an empty backup cannot undo a privacy decision or turn on collection mode', () => {
+  const key = 'folio_clip_stack_v1';
+  const before = { [key]: '{"clips":[],"captureAll":false}' };
+  const after = respectCaptureOptOut(before, {});
+  assert.equal(JSON.parse(after![key]).captureAll, false);
+  const active = respectCaptureOptOut({}, { [key]: '{"clips":[],"collectionMode":true}' });
+  assert.equal(JSON.parse(active![key]).collectionMode, false);
+  for (const raw of ['{', 'null', '{"clips":[],"captureAll":"false"}', '{"clips":1}']) {
+    assert.equal(respectCaptureOptOut(before, { [key]: raw }), undefined);
+    assert.equal(JSON.parse(respectCaptureOptOut({ [key]: raw }, {})![key]).captureAll, false);
+  }
 });

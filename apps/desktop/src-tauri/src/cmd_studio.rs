@@ -21,7 +21,21 @@ pub(crate) fn save_studio_suite_snapshot(
         .map_err(|e| e.to_string())
 }
 
-/// Lists the vault's `suite-backups/` files (suites removed or overwritten by a save).
+/// Capture the local versions supplied by the restore writer, without changing SQLite.
+#[tauri::command]
+pub(crate) fn back_up_before_restore(
+    state: State<'_, AppState>,
+    entries: BTreeMap<String, String>,
+) -> Result<(), String> {
+    state
+        .engine
+        .lock()
+        .map_err(|e| e.to_string())?
+        .back_up_before_restore(entries)
+        .map_err(|e| e.to_string())
+}
+
+/// Lists the vault's `suite-backups/` files.
 #[tauri::command]
 pub(crate) fn list_suite_backups(
     state: State<'_, AppState>,

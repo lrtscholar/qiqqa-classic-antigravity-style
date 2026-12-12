@@ -134,6 +134,7 @@ test('a rejected desktop restore cannot clear a new peer capture when neither sn
       __TAURI_INTERNALS__: {
         invoke: async (name: string) => {
           if (name === 'list_suite_backups') return [];
+          if (name === 'back_up_before_restore') return;
           if (name === 'save_studio_suite_snapshot') {
             document.body.dataset.restoring = 'yes';
             await new Promise<void>((resolve) => window.addEventListener('deny-save', () => resolve(), { once: true }));
@@ -233,5 +234,74 @@ test('a failed opt-out remains private after reload and can be saved again', asy
   await expect(retry).toHaveCount(0);
   expect((await saved(page)).clips).toEqual([]);
   expect(await page.evaluate(() => localStorage.getItem('folio_clip_paused/captureAll'))).toBe(null);
+  expect(pageErrors).toEqual([]);
+});
+
+test('an interrupted desktop restore cannot capture a private peer copy or miss a fresh local clip', async ({ page, context, pageErrors }) => {
+  await boot(page);
+  await stack(page);
+  await page.locator('#cs-capture').press('Space');
+  await expect.poll(async () => (await saved(page)).captureAll).toBe(false);
+  await page.keyboard.press('Escape');
+  const peer = await context.newPage();
+  peer.on('pageerror', (e) => pageErrors.push(e.message));
+  await peer.route(/^https?:\/\/(?!127\.0\.0\.1|localhost)/, (route) => route.abort('internetdisconnected'));
+  await boot(peer);
+  const clipKey = 'folio_clip_stack_v1';
+  const backup = {
+    format: 'folio-studio-suites', version: 1, device_id: 'test', hlc: '', saved_at_ms: 1,
+    entries: { [clipKey]: JSON.stringify({ version: 1, clips: [], captureAll: true, collectionMode: true }) },
+  };
+  await page.evaluate((key) => {
+    Object.assign(window, {
+      __TAURI_INTERNALS__: { invoke: async (name: string, args: { entries: Record<string, string> }) => {
+        if (name === 'list_suite_backups') return [];
+        if (name === 'back_up_before_restore') {
+          document.body.dataset.preserved = String(args.entries[key] === localStorage.getItem(key) &&
+            args.entries[key].includes('Saved just before restore'));
+          return;
+        }
+        if (name === 'save_studio_suite_snapshot') {
+          document.body.dataset.restoring = 'yes';
+          await new Promise<void>((resolve) => window.addEventListener('deny-save', () => resolve(), { once: true }));
+          throw new Error('Simulated vault save failure');
+        }
+        throw new Error('Unexpected desktop call ' + name);
+      } },
+    });
+  }, clipKey);
+  await page.keyboard.press('Control+Alt+b');
+  const select = () => page.locator('#svm-restore-file').setInputFiles({
+    name: 'older.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(backup)),
+  });
+  await select();
+  await expect(page.locator('#svm-restore-confirm')).toBeVisible();
+  await peer.evaluate(() => window.dispatchEvent(new CustomEvent('folio:clip', {
+    cancelable: true, detail: { text: 'Saved just before restore' },
+  })));
+  await expect.poll(async () => (await saved(peer)).clips.length).toBe(1);
+  await page.locator('#svm-restore-confirm').click();
+  await expect(page.locator('#studio-vault-modal')).toContainText('Clipboard Stack changed');
+  await select();
+  await page.locator('#svm-restore-confirm').click();
+  await expect(page.locator('body')).toHaveAttribute('data-restoring', 'yes');
+  try {
+    await expect(page.locator('body')).toHaveAttribute('data-preserved', 'true');
+    expect(await saved(peer)).toMatchObject({ clips: [], captureAll: false, collectionMode: false });
+    await peer.evaluate(() => {
+      const clipboardData = new DataTransfer();
+      clipboardData.setData('text/plain', 'This private text must not enter the queue');
+      document.dispatchEvent(new ClipboardEvent('copy', { bubbles: true, clipboardData }));
+    });
+    expect(await pending(peer)).toBe(0);
+  } finally { await page.evaluate(() => window.dispatchEvent(new Event('deny-save'))); }
+  await expect(page.locator('#studio-vault-modal')).toContainText(/Restore undone|Restore stopped/);
+  await peer.reload();
+  await expect(peer.locator('.qiqqa-statusbar')).toBeVisible();
+  expect(await saved(peer)).toMatchObject({
+    clips: [{ text: 'Saved just before restore' }], captureAll: false, collectionMode: false,
+  });
+  expect(await pending(peer)).toBe(0);
+  await peer.close();
   expect(pageErrors).toEqual([]);
 });

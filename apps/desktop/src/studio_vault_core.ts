@@ -273,6 +273,37 @@ export function restoredRevisions(before: Entries, after: Entries, activeTimer: 
   return changes;
 }
 
+/** A backup may be older than a privacy choice. Prepare the exact bytes
+ * before taking receipts, writing storage or notifying peers. In particular,
+ * replacing a stack with no stack would otherwise turn on default capture.
+ * A restore may turn a switch off but never enables it on this device. */
+export function respectCaptureOptOut(
+  before: Record<string, string>, incoming: Record<string, string>,
+): Record<string, string> | undefined {
+  const key = 'folio_clip_stack_v1';
+  if (before[key] === incoming[key]) return incoming;
+  function options(raw: string | undefined) {
+    if (raw === undefined) return { version: 1, clips: [], captureAll: true, collectionMode: false };
+    try {
+      const record: Record<string, unknown> = JSON.parse(raw);
+      if (!record || !Array.isArray(record.clips)
+        || (record.captureAll !== undefined && typeof record.captureAll !== 'boolean')
+        || (record.collectionMode !== undefined && typeof record.collectionMode !== 'boolean')) return undefined;
+      return record;
+    } catch {
+      // Leave malformed stacks untouched. Parsing must not reset a privacy preference.
+      return undefined;
+    }
+  }
+  const previous = options(before[key]);
+  const next = options(incoming[key]);
+  if (!next) return;
+  const captureAll = !!previous && previous.captureAll !== false && next.captureAll !== false;
+  const collectionMode = previous?.collectionMode === true && next.collectionMode === true;
+  if (captureAll === (next.captureAll !== false) && collectionMode === (next.collectionMode === true)) return incoming;
+  return { ...incoming, [key]: JSON.stringify({ ...next, captureAll, collectionMode }) };
+}
+
 export function sameSuiteEntries(left: Entries, right: Entries): boolean {
   return Object.keys(left).length === Object.keys(right).length && Object.keys(left).every((key) => left[key] === right[key]);
 }
@@ -281,7 +312,7 @@ export function sameSuiteEntries(left: Entries, right: Entries): boolean {
  * existing writers. The caller chooses the point in its catalog transaction
  * at which to apply the snapshot, then confirms any required desktop save. */
 export async function commitSuiteRestore<T>(
-  store: KeyValueStore, before: Entries, entries: Entries, commit: (write: () => void) => Promise<T>,
+  store: KeyValueStore, before: Entries, entries: Entries, commit: (write: () => void, target: Entries) => Promise<T>,
 ): Promise<{ ok: true; value: T } | { ok: false; message: string }> {
   let rollback: (() => boolean) | undefined;
   let undone = true;
@@ -289,7 +320,9 @@ export async function commitSuiteRestore<T>(
   try {
     const localBefore = rawSuiteEntries(store);
     if (!sameSuiteEntries(before, withoutJournalText(localBefore))) throw new Error('Saved work changed while preparing the restore.');
-    entries = withoutJournalText(entries, true);
+    const target = respectCaptureOptOut(before, entries);
+    if (!target) throw new Error('Cannot read the clipboard in this backup. Nothing was restored.');
+    entries = withoutJournalText(target, true);
     // Restoring an unrelated suite must not overwrite an unchanged local search.
     for (const key of JOURNAL_TEXT.keys()) {
       if (localBefore[key] !== undefined && before[key] === entries[key]) entries[key] = localBefore[key];
@@ -314,7 +347,7 @@ export async function commitSuiteRestore<T>(
         }
       };
       try {
-        const result = await commit(write);
+        const result = await commit(write, entries);
         check();
         if (!rollback) throw new Error('The restore stopped before saving any suites.');
         return result;

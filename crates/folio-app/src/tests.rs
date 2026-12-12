@@ -576,6 +576,51 @@ fn two_suites() -> std::collections::BTreeMap<String, String> {
 }
 
 #[test]
+fn pre_restore_copy_keeps_local_data_ahead_of_sqlite_without_publishing_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut engine = StudioEngine::open(dir.path()).unwrap();
+    engine
+        .save_studio_suite_snapshot(two_suites(), true)
+        .unwrap();
+    let original = engine.load_studio_suite_snapshot().unwrap().entries;
+    let key = "folio_clip_stack_v1";
+    let local = std::collections::BTreeMap::from([(
+        key.to_owned(),
+        r#"{"clips":[{"text":"Still in the autosave interval"}]}"#.to_owned(),
+    )]);
+    engine.back_up_before_restore(local.clone()).unwrap();
+    assert_eq!(
+        engine.load_studio_suite_snapshot().unwrap().entries,
+        original
+    );
+    drop(engine);
+
+    let engine = StudioEngine::open(dir.path()).unwrap();
+    let list = engine.list_suite_backups().unwrap();
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0].kind, "before-restore");
+    assert_eq!(list[0].keys, [key]);
+    let saved = engine.read_suite_backup(&list[0].file_name).unwrap();
+    assert_eq!(saved.entries, local);
+}
+
+#[test]
+fn pre_restore_failure_leaves_the_vault_untouched() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut engine = StudioEngine::open(dir.path()).unwrap();
+    let blocked = engine.suite_prune_backup_dir();
+    std::fs::write(blocked, "unwritable backup directory").unwrap();
+    assert!(engine.back_up_before_restore(two_suites()).is_err());
+    assert!(
+        engine
+            .load_studio_suite_snapshot()
+            .unwrap()
+            .entries
+            .is_empty()
+    );
+}
+
+#[test]
 fn non_pruning_save_from_a_window_that_missed_the_vault_keeps_every_suite() {
     // A window whose vault load timed out holds only one suite; its first save must not prune.
     let dir = tempfile::tempdir().unwrap();
