@@ -10,10 +10,10 @@ interface Details {
   pageEnd?: number | null;
 }
 
-/** Mathematical symbols, case and column boundaries are significant.
- * Only ordinary prose uses the loose, case-insensitive match. */
+/** Keep case even in prose. A single capital can change a unit or a variable.
+ * Text and quote events for the same copy still share the same key. */
 export function clipTextKey(type: string | undefined, text: string): string | string[] {
-  return type === 'table' || type === 'equation' || type === 'image' ? [type, text] : text.replace(/\s+/g, ' ').trim().toLowerCase();
+  return type === 'table' || type === 'equation' || type === 'image' ? [type, text] : text.replace(/\s+/g, ' ').trim();
 }
 
 /** Preserve columns including a final empty one. Quote literal separators

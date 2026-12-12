@@ -79,6 +79,16 @@ test('clips keep collection order; copies of the same passage from the same pape
   assert.equal(addClip(s, { text: '  ' }, 1, 'z').clip, null, 'empty copies are ignored');
 });
 
+test('deduplication keeps case-sensitive units in quotations and plain text', () => {
+  const quotes = ['5 mW', '5 MW', '5 mM', '5 mm', 'g', 'G', 'p', 'P'];
+  const stack = build(quotes.map((text) => ({ ...smith, page: 3, text, contentType: 'quote' as const })));
+  assert.deepEqual(stack.clips.map((clip) => clip.text), quotes);
+  const repeated = addClip(stack, { ...smith, page: 3, text: '5   mW', contentType: 'text' }, 3000, 'again');
+  assert.equal(repeated.duplicate, true);
+  assert.equal(repeated.state.clips.length, quotes.length);
+  assert.equal(repeated.state.clips.at(-1)?.text, '5 mW');
+});
+
 test('the stack is capped, dropping the oldest unpinned clips first', () => {
   let s = createClipStackState();
   s = addClip(s, { text: 'keep me', pinned: true }, 0, 'pin').state;
