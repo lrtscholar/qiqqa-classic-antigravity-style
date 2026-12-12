@@ -463,13 +463,32 @@ impl StudioEngine {
         Ok(doc)
     }
 
-    /// Fetches full document details including annotations, portals, tags, PDF smart jumps, and EPUB spine.
-    pub fn get_document_detail(&self, doc_id: &str) -> Result<Option<DocumentDetailPayload>> {
+    /// Report reads need the document identity and complete annotation anchors.
+    /// Do not open or parse the PDF/EPUB for each selected paper.
+    pub fn get_document_annotation_detail(
+        &self,
+        doc_id: &str,
+    ) -> Result<Option<DocumentDetailPayload>> {
         let Some(doc) = self.store.get_document(doc_id)? else {
             return Ok(None);
         };
-        let tags = self.store.list_document_tags(doc_id)?;
-        let annotations = self.store.list_annotations_for_document(doc_id)?;
+        Ok(Some(DocumentDetailPayload {
+            document: doc,
+            tags: self.store.list_document_tags(doc_id)?,
+            annotations: self.store.list_annotations_for_document(doc_id)?,
+            portals: Vec::new(),
+            portal_targets: Vec::new(),
+            epub_chapters: Vec::new(),
+            smart_jumps: Vec::new(),
+        }))
+    }
+
+    /// Fetches full document details including annotations, portals, tags, PDF smart jumps, and EPUB spine.
+    pub fn get_document_detail(&self, doc_id: &str) -> Result<Option<DocumentDetailPayload>> {
+        let Some(detail) = self.get_document_annotation_detail(doc_id)? else {
+            return Ok(None);
+        };
+        let doc = &detail.document;
         let mut portals = self.store.list_portals_for_document(doc_id)?;
         let mut portal_targets = Vec::new();
         if !portals.is_empty() {
@@ -480,7 +499,7 @@ impl StudioEngine {
                 .filter(|a| {
                     a.library_id == doc.library_id
                         && a.deleted_hlc.is_none()
-                        && a.locator.matches_document_file(&doc)
+                        && a.locator.matches_document_file(doc)
                 })
                 .map(|a| (a.id.clone(), a))
                 .collect();
@@ -522,13 +541,11 @@ impl StudioEngine {
             smart_jumps = detect_smart_jump_links(&extracted.pages);
         }
         Ok(Some(DocumentDetailPayload {
-            document: doc,
-            tags,
-            annotations,
             portals,
             portal_targets,
             epub_chapters,
             smart_jumps,
+            ..detail
         }))
     }
 
