@@ -14,6 +14,7 @@ import type { PersonName } from './citation_format';
 import type { CitationStyleId, TrackedChangeItem, WriterState, WriterTemplateId } from './office_types';
 import { escapeHtml, escapeXml } from './office_util';
 import { html as safeHtml, rawHtml, type SafeHtml } from './html_util';
+import { changeRange } from './writing_changes';
 import { countWords as countWordsShared, proseWithMathLabels } from './submission_desk_core';
 import { doiUrl } from './doi_url';
 import { WRITER_KEY, writingCitationGroups, writingCitations, writingInlineParts, writingLines } from './writing_citations';
@@ -445,29 +446,32 @@ export function renderRichScholarlyMarkdown(
 
   // Assemble trusted pieces once. A second pass over the resulting HTML could mistake
   // an imported author name for a key or decorate part of an HTML attribute as a change.
-  function formatLineInline(rawLine: string, track = true): SafeHtml {
-    const changes = track ? trackedChanges.filter((tc) => tc.status === 'pending' && tc.text.length >= 4) : [];
-    function prose(text: string): SafeHtml {
+  const marks = trackedChanges.flatMap((tc) => {
+    if (tc.status !== 'pending' || tc.live && tc.kind === 'delete') return [];
+    const range = changeRange(tc, md);
+    return range ? [{ ...range, tc }] : [];
+  }).sort((a, b) => a.start - b.start);
+  function formatLineInline(rawLine: string, offset?: number): SafeHtml {
+    function prose(text: string, start: number): SafeHtml {
       const output: (string | SafeHtml)[] = [];
       let from = 0;
-      while (changes.length) {
-        let next = -1;
-        let pos = text.length;
-        for (let i = 0; i < changes.length; i++) {
-          const at = text.indexOf(changes[i].text, from);
-          if (at >= 0 && at < pos) { next = i; pos = at; }
+      if (offset !== undefined && md.slice(start, start + text.length) === text) {
+        for (const mark of marks) {
+          if (mark.start >= start + text.length) break;
+          if (mark.end <= start + from) continue;
+          const left = Math.max(from, mark.start - start);
+          const end = Math.min(text.length, mark.end - start);
+          const { tc } = mark;
+          output.push(text.slice(from, left), tc.kind === 'insert'
+            ? safeHtml`<span class="aos-ins" title="Inserted by ${tc.author}">${text.slice(left, end)}</span>`
+            : safeHtml`<span class="aos-del" title="Marked for deletion by ${tc.author}">${text.slice(left, end)}</span>`);
+          from = end;
         }
-        if (next === -1) break;
-        const [tc] = changes.splice(next, 1);
-        output.push(text.slice(from, pos), tc.kind === 'insert'
-          ? safeHtml`<span class="aos-ins" title="Inserted by ${tc.author}">${tc.text}</span>`
-          : safeHtml`<span class="aos-del" title="Marked for deletion by ${tc.author}">${tc.text}</span>`);
-        from = pos + tc.text.length;
       }
       output.push(text.slice(from));
       return safeHtml`${output}`;
     }
-    const pieces = writingInlineParts(rawLine).map((part) => {
+    const pieces = writingInlineParts(rawLine, offset).map((part) => {
       let value: SafeHtml;
       if (part.citations?.every((cite) => cite.supported)) {
         const keys = part.citations.map((cite) => cite.key);
@@ -475,7 +479,7 @@ export function renderRichScholarlyMarkdown(
         value = rawHtml(formatInlineCitationCluster(keys, style, docs, orderMap, numbered));
       } else if (part.kind === 'math') value = safeRenderKatex(part.text, false);
       else if (part.kind === 'code') value = safeHtml`<code>${part.text}</code>`;
-      else value = prose(part.text);
+      else value = prose(part.text, part.start);
       if (part.bold) return safeHtml`<strong>${value}</strong>`;
       if (part.italic) return safeHtml`<em>${value}</em>`;
       return value;
@@ -485,7 +489,7 @@ export function renderRichScholarlyMarkdown(
 
   // Handle display math blocks $$...$$
   const outBlocks: string[] = [];
-  for (const { raw: line, code } of writingLines(md)) {
+  for (const { raw: line, code, start } of writingLines(md)) {
     if (code === 'fence') continue;
     if (code === 'content') {
       outBlocks.push(safeHtml`<pre><code>${line}</code></pre>`.toString());
@@ -493,18 +497,19 @@ export function renderRichScholarlyMarkdown(
     }
     const trimmed = line.trim();
     if (!trimmed) continue;
+    const offset = start + line.indexOf(trimmed);
     if (trimmed.startsWith('$$') && trimmed.endsWith('$$') && trimmed.length > 4) {
       outBlocks.push(`<div style="margin:12px 0;text-align:center;">${safeRenderKatex(trimmed.slice(2, -2), true)}</div>`);
     } else if (trimmed.startsWith('### ')) {
-      outBlocks.push(`<h4 style="margin:14px 0 6px;">${formatLineInline(trimmed.slice(4))}</h4>`);
+      outBlocks.push(`<h4 style="margin:14px 0 6px;">${formatLineInline(trimmed.slice(4), offset + 4)}</h4>`);
     } else if (trimmed.startsWith('## ')) {
-      outBlocks.push(`<h3 style="margin:16px 0 7px;">${formatLineInline(trimmed.slice(3))}</h3>`);
+      outBlocks.push(`<h3 style="margin:16px 0 7px;">${formatLineInline(trimmed.slice(3), offset + 3)}</h3>`);
     } else if (trimmed.startsWith('# ')) {
-      outBlocks.push(`<h2 style="margin:18px 0 8px;border-bottom:1px solid rgba(128,128,128,0.25);padding-bottom:3px;">${formatLineInline(trimmed.slice(2))}</h2>`);
+      outBlocks.push(`<h2 style="margin:18px 0 8px;border-bottom:1px solid rgba(128,128,128,0.25);padding-bottom:3px;">${formatLineInline(trimmed.slice(2), offset + 2)}</h2>`);
     } else if (trimmed.startsWith('> ')) {
-      outBlocks.push(`<blockquote style="margin:10px 0;padding:6px 12px;border-left:3px solid var(--q-link);opacity:0.92;">${formatLineInline(trimmed.slice(2))}</blockquote>`);
+      outBlocks.push(`<blockquote style="margin:10px 0;padding:6px 12px;border-left:3px solid var(--q-link);opacity:0.92;">${formatLineInline(trimmed.slice(2), offset + 2)}</blockquote>`);
     } else {
-      outBlocks.push(`<p style="margin:0 0 10px;">${formatLineInline(trimmed)}</p>`);
+      outBlocks.push(`<p style="margin:0 0 10px;">${formatLineInline(trimmed, offset)}</p>`);
     }
   }
 
@@ -519,7 +524,7 @@ export function renderRichScholarlyMarkdown(
           .join('');
 
   const abstractHtml = safeHtml`${writingLines(abstractText).map(({ raw, code }, i) => safeHtml`${i > 0 && safeHtml`<br>`}${
-    code === 'fence' ? '' : code ? safeHtml`<code>${raw}</code>` : formatLineInline(raw, false)}`)}`;
+    code === 'fence' ? '' : code ? safeHtml`<code>${raw}</code>` : formatLineInline(raw)}`)}`;
   return { abstractHtml, bodyHtml: outBlocks.join('\n'), referencesHtml, orderedEntries };
 }
 

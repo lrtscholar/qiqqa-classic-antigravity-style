@@ -238,8 +238,14 @@ test('unassigned desktop Matrix entries require explicit review and recovery kee
 
 test('a Reader selection reaches a visible Matrix column and the literature note links back to the paper', async ({ page, pageErrors }) => {
   await boot(page);
+  const saved = () => page.evaluate((key) =>
+    JSON.parse(localStorage.getItem(key) ?? '{}').cells?.['doc-xycut']?.methodology?.value, matrixKey);
+  const authored = 'Methods match [@ye2022stochastic].';
+  await runPaletteAction(page, 'Synthesis Matrix');
+  await page.locator('.q-matrix-cell-ta[data-sm-doc="doc-xycut"][data-sm-col="methodology"]').fill(authored);
+  await expect.poll(saved).toBe(authored);
   await runPaletteAction(page, 'Open Active Research Library');
-  await page.locator('[data-cat-open]').first().click();
+  await page.locator('[data-cat-open="doc-xycut"]').first().click();
   const span = page.locator('[data-pdf-text-layer="1"] span').nth(3);
   await expect(span).toBeVisible({ timeout: 15000 });
   const reader = page.locator('[data-clip-doc]').filter({ has: page.locator('[data-pdf-text-layer="1"]') }).first();
@@ -260,12 +266,24 @@ test('a Reader selection reaches a visible Matrix column and the literature note
   await expect.poll(() => page.evaluate(({ key, id }) =>
     JSON.parse(localStorage.getItem(key) ?? '{}').cells?.[id]?.methodology?.value, { key: matrixKey, id: id! }))
     .toMatch(/\[p\.1\] \S/);
+  const mixed = await saved();
+  expect(mixed.startsWith(authored + '\n• ')).toBeTruthy();
   await clickToolbarButton(page, '#pr-btn-misc');
   await page.getByText(/Send Paper \+ Highlights to Obsidian Literature Note/).click();
   const link = page.locator('#obs-live-preview .fks-callout-title a[data-folio-prov]').first();
   await expect(link).toHaveAttribute('data-folio-prov', 'folio://doc/' + id + '?page=1&library=default');
   await link.click();
   await expect(mark).toBeVisible();
+  await runPaletteAction(page, 'Open Active Research Library');
+  await page.locator('[data-cat-id="doc-fsrs"]').first().click();
+  const properties = page.locator('[data-dm-tab=properties]');
+  if (!await properties.isVisible()) await page.getByTitle(/^Expand Document Inspector/).first().click();
+  await expect(properties).toBeVisible();
+  await properties.click();
+  const key = page.locator('#dm-bib-key');
+  await key.fill('Changed2025');
+  await key.blur();
+  await expect.poll(saved).toBe(mixed.replace('ye2022stochastic', 'Changed2025'));
   expect(pageErrors).toEqual([]);
 });
 

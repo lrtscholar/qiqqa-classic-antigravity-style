@@ -186,6 +186,10 @@ export interface NoteRecord {
   modified_at_ms?: number;
   /** The library record the note is about (vault notes with a `docId` in their frontmatter). */
   doc_id?: string;
+  /** Local identity retained when projecting a vault note into library search. */
+  source_library_id?: string;
+  source_citekey?: string;
+  source_kind?: 'draft' | 'snapshot' | 'literature';
 }
 
 export interface CanvasBoardRecord {

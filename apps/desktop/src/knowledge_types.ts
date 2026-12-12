@@ -19,6 +19,7 @@ export interface DocHighlightSnippet {
 export interface KnowledgeSuiteCtx {
   docs: DocRecord[];
   libraryId?: string;
+  isCurrent?: () => boolean;
   getDocHighlights?: (
     docId: string
   ) => { page: number; text: string; color: string; semanticLabel?: string; comment?: string }[];
@@ -70,6 +71,7 @@ export interface VaultNote {
 }
 
 export interface JsonCanvasNode {
+  citationLibraryId?: string;
   id: string;
   type: 'text' | 'file' | 'link' | 'group';
   x: number;

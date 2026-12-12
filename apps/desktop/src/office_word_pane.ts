@@ -16,6 +16,7 @@ export interface WordPaneContext {
   docs: DocRecord[];
   docModel: WordDocumentModelDto;
   onChange: (next: WordDocumentModelDto) => void;
+  onMount?: (root: HTMLElement) => void;
   onToast: (msg: string) => void;
 }
 
@@ -159,6 +160,7 @@ export function mountWordEditorPane(host: HTMLElement, ctx: WordPaneContext) {
       </div>
     `;
 
+    ctx.onMount?.(host.querySelector<HTMLElement>('.office-pane-shell')!);
     const titleEl = host.querySelector<HTMLInputElement>('[data-wact="doc-title"]');
     titleEl?.addEventListener('input', () => {
       ctx.docModel.title = titleEl.value;

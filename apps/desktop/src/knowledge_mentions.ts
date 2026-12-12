@@ -2,6 +2,7 @@
 
 import type { DocRecord } from './bridge';
 import type { VaultNote } from './knowledge_types';
+import { inNoteLibrary, notePaperIndex, noteProse } from './note_sources';
 
 // --- Backlinks, Outgoing Links & Unlinked Mentions Detector ---
 
@@ -15,7 +16,7 @@ export interface UnlinkedMentionHit {
 }
 
 function stripWikiLinksForPlainScan(body: string): string {
-  return body.replace(/!?\[\[[^\]]+\]\]/g, (m) => ' '.repeat(m.length));
+  return noteProse(body).replace(/!?\[\[[^\]]+\]\]|^#{1,6} .*$/gm, (m) => ' '.repeat(m.length));
 }
 
 export function escapeRegExp(s: string): string {
@@ -25,7 +26,7 @@ export function escapeRegExp(s: string): string {
 export function computeUnlinkedMentions(
   activeNote: VaultNote,
   allNotes: VaultNote[],
-  docs: DocRecord[]
+  docs: DocRecord[], libraryId?: string
 ): UnlinkedMentionHit[] {
   const hits: UnlinkedMentionHit[] = [];
 
@@ -92,8 +93,10 @@ export function computeUnlinkedMentions(
     }
   }
 
-  for (const doc of docs) {
+  const index = notePaperIndex(docs, libraryId);
+  for (const doc of inNoteLibrary(activeNote, libraryId) ? docs : []) {
     const ck = (doc.citekey || '').trim();
+    if (index.resolve(activeNote, ck) !== doc) continue;
     if (ck.length >= 4) {
       const re = new RegExp(`(?<!@)\\b${escapeRegExp(ck)}\\b`, 'i');
       const m = re.exec(activeMasked);
@@ -119,21 +122,13 @@ export function linkUnlinkedMentionInNote(
   matchedTerm: string,
   replacementLink: string
 ): boolean {
-  // Replace first occurrence of matchedTerm that is outside [[...]]
-  const segments = note.body.split(/(!?\[\[[^\]]+\]\])/g);
-  const re = new RegExp(`\\b${escapeRegExp(matchedTerm)}\\b`);
-  let replaced = false;
-  for (let i = 0; i < segments.length; i++) {
-    if (segments[i].startsWith('[[') || segments[i].startsWith('![[')) continue;
-    if (!replaced && re.test(segments[i])) {
-      segments[i] = segments[i].replace(re, replacementLink);
-      replaced = true;
-      break;
-    }
-  }
-  if (replaced) {
-    note.body = segments.join('');
-    note.updatedAt = new Date().toISOString();
-  }
-  return replaced;
+  // Locate in the same masked view used by the detector. Never edit code,
+  // an escaped example or a link destination just because it appeared first.
+  const masked = stripWikiLinksForPlainScan(note.body);
+  const re = new RegExp(`\\b${escapeRegExp(matchedTerm)}\\b`, 'g');
+  const match = Array.from(masked.matchAll(re)).find((m) => masked[m.index! - 1] !== '@');
+  if (!match) return false;
+  note.body = note.body.slice(0, match.index) + replacementLink + note.body.slice(match.index + matchedTerm.length);
+  note.updatedAt = new Date().toISOString();
+  return true;
 }

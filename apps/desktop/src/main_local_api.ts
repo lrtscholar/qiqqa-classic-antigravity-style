@@ -21,7 +21,8 @@ import { renderCitations } from './csl_render';
 import { newId } from './new_id';
 
 function notesFor(d: DocRecord): { id: string; title: string; markdown: string }[] {
-  return notesLinkedTo(state.notesList, d).map((n) => ({ id: n.id, title: n.title, markdown: n.markdown_cache }));
+  return notesLinkedTo(state.notesList, d, state.docs, state.activeLibraryId)
+    .map((n) => ({ id: n.id, title: n.title, markdown: n.markdown_cache }));
 }
 
 async function renderBibliography(docs: DocRecord[], opts: { style: string | null; locale: string | null; mode: 'bibliography' | 'citation' }) {

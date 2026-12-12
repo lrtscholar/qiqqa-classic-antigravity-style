@@ -32,6 +32,7 @@ import { editKnowledgeRecord } from './knowledge_store_lock';
 import { editWritingRecord } from './writing_store_lock';
 import { sourceLocator } from './research_project';
 import { isChapterSource } from './source_metadata';
+import { authoredSpans, changedMatrixCell } from './matrix_authorship';
 
 const BUS_KEY = 'folio_research_bus_v1';
 
@@ -259,9 +260,9 @@ async function propagate(events: ResearchEvent[], previous: ResearchSnapshot, li
         const st = loadSynthesisMatrixState(libraryId);
         const cell = st.cells[ev.prov.docId]?.[col];
         if (cell) {
-          const nextVal = removeBulletFromCell(cell.value, `${ev.text.trim()} (${location(ev.prov)})`);
+          const nextVal = removeBulletFromCell(cell.value, `${ev.text.trim()} (${location(ev.prov)})`, authoredSpans(cell, libraryId));
           if (nextVal !== cell.value) {
-            st.cells[ev.prov.docId][col] = { ...cell, value: nextVal };
+            st.cells[ev.prov.docId][col] = changedMatrixCell(cell, nextVal, libraryId, false);
             const result = await saveSynthesisMatrixState(st);
             if (ctx.getLibraryId() !== libraryId) return;
             if (result === 'saved') targets.push(`Synthesis Matrix · ${col}`);
@@ -312,7 +313,12 @@ async function propagate(events: ResearchEvent[], previous: ResearchSnapshot, li
           rect: h.rects?.[0] ? { x: h.rects[0].left ?? 0, y: h.rects[0].top ?? 0, w: h.rects[0].width ?? 0, h: h.rects[0].height ?? 0 } : undefined,
         }),
       }));
-      const r = k.createOrUpdateLiteratureNoteForDoc(doc, hls, { silent: true, libraryId });
+      const r = await k.createOrUpdateLiteratureNoteForDoc(doc, hls, {
+        silent: true, libraryId, existingOnly: !rules.litNotesCreate,
+        isCurrent: () => ctx.getLibraryId() === libraryId,
+      });
+      if (ctx.getLibraryId() !== libraryId) return;
+      if (!r) continue;
       journal.push({ ts: Date.now(), summary: `@${doc.citekey}: literature note ${exists ? 'refreshed' : 'created'}`, targets: [`Obsidian · ${r.title}`] });
     }
   }

@@ -78,12 +78,16 @@ export function renderObsidianEmptyVault(
     const kind = (ev.target as HTMLSelectElement).value as 'zettel' | 'lit' | 'moc' | 'protocol' | 'daily' | '';
     if (kind) open(buildObsidianNoteFromTemplate(kind, ctx.docs));
   });
-  host.querySelector<HTMLSelectElement>('#obs-empty-lit')?.addEventListener('change', (ev) => {
+  host.querySelector<HTMLSelectElement>('#obs-empty-lit')?.addEventListener('change', async (ev) => {
     const doc = ctx.docs.find((d) => d.id === (ev.target as HTMLSelectElement).value);
     if (!doc) return;
-    createOrUpdateLiteratureNoteForDoc(doc, ctx.getDocHighlights?.(doc.id) ?? [], { libraryId: ctx.libraryId });
-    obs.workspaceMode = 'split';
-    rerender();
+    const saved = await createOrUpdateLiteratureNoteForDoc(doc, ctx.getDocHighlights?.(doc.id) ?? [], {
+      libraryId: ctx.libraryId, isCurrent: ctx.isCurrent,
+    });
+    if (!saved) {
+      (ev.target as HTMLSelectElement).value = '';
+      ctx.onToast('Could not save the literature note. Choose the paper again to retry.');
+    }
   });
   host.querySelector('#obs-empty-import')?.addEventListener('click', () =>
     pickAndImportMarkdown({ ctx, obs, rerender, state })

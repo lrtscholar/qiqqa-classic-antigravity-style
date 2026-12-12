@@ -1,6 +1,7 @@
 // Block references: a line ending in " ^id" is an addressable block (Obsidian), which other notes
 // cite as ((id)) (Roam/Logseq), link as [[Note#^id]] or embed as ![[Note#^id]]. Pure, unit-tested.
 import type { VaultNote } from './knowledge_types';
+import { noteProse } from './note_sources';
 
 const ANCHOR_RE = /\s\^([A-Za-z0-9-]{1,40})\s*$/;
 export const BLOCK_REF_RE = /\(\(([A-Za-z0-9-]{1,40})\)\)/g;
@@ -39,8 +40,9 @@ function isBlockLine(line: string): boolean {
 export function listAnchoredBlocks(notes: VaultNote[]): VaultBlock[] {
   const out: VaultBlock[] = [];
   for (const n of notes) {
+    const prose = noteProse(n.body).split(/\r?\n/);
     n.body.split(/\r?\n/).forEach((line, i) => {
-      const { id } = stripBlockAnchor(line);
+      const { id } = stripBlockAnchor(prose[i] ?? '');
       if (id) out.push({ id, noteId: n.id, noteTitle: n.title, text: blockText(line), line: i });
     });
   }
@@ -48,14 +50,8 @@ export function listAnchoredBlocks(notes: VaultNote[]): VaultBlock[] {
 }
 
 export function findBlock(notes: VaultNote[], id: string, inNote?: VaultNote): VaultBlock | undefined {
-  const pool = inNote ? [inNote] : notes;
-  for (const n of pool) {
-    const lines = n.body.split(/\r?\n/);
-    for (let i = 0; i < lines.length; i++) {
-      if (stripBlockAnchor(lines[i]).id === id) return { id, noteId: n.id, noteTitle: n.title, text: blockText(lines[i]), line: i };
-    }
-  }
-  return undefined;
+  const hits = listAnchoredBlocks(inNote ? [inNote] : notes).filter((block) => block.id === id);
+  return hits.length === 1 ? hits[0] : undefined;
 }
 
 /** A short id that is not used anywhere in the vault yet. */
@@ -115,5 +111,6 @@ export function blockCandidates(
 export function notesReferencingBlocksOf(note: VaultNote, notes: VaultNote[]): VaultNote[] {
   const ids = new Set(listAnchoredBlocks([note]).map((b) => b.id));
   if (ids.size === 0) return [];
-  return notes.filter((n) => n.id !== note.id && Array.from(n.body.matchAll(BLOCK_REF_RE)).some((m) => ids.has(m[1])));
+  return notes.filter((n) => n.id !== note.id && Array.from(noteProse(n.body).matchAll(BLOCK_REF_RE))
+    .some((m) => ids.has(m[1]) && findBlock(notes, m[1])?.noteId === note.id));
 }

@@ -2,6 +2,7 @@
 // typing records insertions, deleting records deletions, deleting your own pending insertion
 // just shrinks it, and Reject puts deleted text back where it was.
 import type { TrackedChangeItem } from './office_types';
+import { anchorChange, changeRange, markUnplaced, rebaseTrackedChanges } from './writing_changes';
 
 const CONTEXT = 40;
 
@@ -27,7 +28,7 @@ export function diffSpan(prev: string, next: string): { at: number; removed: str
 }
 
 function livePending(changes: TrackedChangeItem[]): TrackedChangeItem[] {
-  return changes.filter((c) => c.live && c.status === 'pending' && typeof c.offset === 'number');
+  return changes.filter((c) => c.live && !c.unplaced && c.status === 'pending' && typeof c.offset === 'number');
 }
 
 /**
@@ -45,6 +46,11 @@ export function recordLiveEdit(
   const span = diffSpan(prev, next);
   if (!span) return 0;
   let { at, removed, added } = span;
+  for (const c of livePending(changes)) {
+    const range = changeRange(c, prev);
+    if (!range) markUnplaced(c);
+    else c.offset = range.start;
+  }
   const live = livePending(changes);
   // A pure insertion or deletion next to identical characters ("a" + "a") could sit at several
   // places; prefer the one that continues the author's current run, as a caret would.
@@ -82,7 +88,7 @@ export function recordLiveEdit(
         touched++;
       }
     }
-    const outside = Array.from(removed).filter((_, i) => !covered[i]).join('');
+    const outside = removed.split('').filter((_, i) => !covered[i]).join('');
     // A deletion that ends where this one starts was made with Backspace; one at the same
     // place was made with Delete. Both runs merge into one change, like Word.
     const ownDeletes = live.filter((c) => c.kind === 'delete' && c.author === author);
@@ -151,33 +157,43 @@ export function recordLiveEdit(
     }
     touched++;
   }
+  for (const c of livePending(changes)) anchorChange(c, next, c.offset!);
+  rebaseTrackedChanges(changes.filter((c) => !c.live), prev, next,
+    [{ start: at, end: at + removed.length, replacement: added }]);
   return touched;
 }
 
-/**
- * Applies Accept or Reject to one live change and returns the new text. Rejecting an insertion
- * removes it; rejecting a deletion restores it; accepting either keeps the current text.
- */
+/** A non-tracked edit still moves earlier pending changes. */
+export function followUntrackedEdit(changes: TrackedChangeItem[], previous: string, next: string): void {
+  const edit = diffSpan(previous, next);
+  if (edit) rebaseTrackedChanges(changes, previous, next, [
+    { start: edit.at, end: edit.at + edit.removed.length, replacement: edit.added },
+  ]);
+}
+
+/** Resolve a live or explicitly marked change. A stale range remains pending
+ * until the author can decide on it without changing unrelated text. */
 export function resolveLiveChange(changes: TrackedChangeItem[], tc: TrackedChangeItem, decision: 'accept' | 'reject', body: string): string {
-  tc.status = decision === 'accept' ? 'accepted' : 'rejected';
-  if (decision === 'accept') return body;
-  const others = livePending(changes).filter((c) => c !== tc);
-  if (tc.kind === 'insert') {
-    let o = tc.offset ?? -1;
-    if (!(o >= 0 && body.slice(o, o + tc.text.length) === tc.text)) o = body.indexOf(tc.text);
-    if (o < 0) return body;
-    const L = tc.text.length;
-    for (const c of others) if (c.offset! >= o + L) c.offset = c.offset! - L;
-    else if (c.offset! > o) c.offset = o;
-    return body.slice(0, o) + body.slice(o + L);
+  if (tc.status !== 'pending') return body;
+  const remove = tc.kind === 'insert' ? decision === 'reject' : !tc.live && decision === 'accept';
+  const restore = tc.live && tc.kind === 'delete' && decision === 'reject';
+  const status = decision === 'accept' ? 'accepted' : 'rejected';
+  if (!remove && !restore) {
+    // Legacy snapshot deletions may refer to absent text. Do not append them
+    // to the end or insert them at a guessed position.
+    if (!tc.live && tc.kind === 'delete' && !changeRange(tc, body)) return body;
+    tc.status = status;
+    return body;
   }
-  let o = tc.offset ?? -1;
-  const ctx = `${tc.beforeContext}${tc.afterContext ?? ''}`;
-  if (!(o >= 0 && o <= body.length && body.slice(Math.max(0, o - tc.beforeContext.length), o) === tc.beforeContext)) {
-    const found = ctx ? body.indexOf(ctx) : -1;
-    o = found >= 0 ? found + tc.beforeContext.length : Math.min(Math.max(0, o), body.length);
+  const range = changeRange(tc, body);
+  if (!range) {
+    if (!tc.live && tc.kind === 'delete' && tc.offset === undefined && !tc.unplaced && !body.includes(tc.text)) tc.status = status;
+    else markUnplaced(tc);
+    return body;
   }
-  const L = tc.text.length;
-  for (const c of others) if (c.offset! >= o) c.offset = c.offset! + L;
-  return body.slice(0, o) + tc.text + body.slice(o);
+  tc.status = status;
+  const replacement = restore ? tc.text : '';
+  const next = body.slice(0, range.start) + replacement + body.slice(range.end);
+  rebaseTrackedChanges(changes, body, next, [{ ...range, replacement }]);
+  return next;
 }

@@ -237,7 +237,8 @@ if (isPortalWindowMode()) {
         setToast(owner ? `Open “${owner}” to follow this source link.` : 'This source belongs to another library. Open the original library to follow it.');
         return;
       }
-      const doc = state.docs.find((d) => prov.docId ? d.id === prov.docId : prov.citekey && d.citekey === prov.citekey);
+      const matches = state.docs.filter((d) => prov.docId ? d.id === prov.docId : prov.citekey && d.citekey.toLowerCase() === prov.citekey.toLowerCase());
+      const doc = matches.length === 1 ? matches[0] : undefined;
       if (!doc) {
         setToast(`Source paper ${prov.citekey ? '@' + prov.citekey : prov.docId} is not in this library`);
         return;

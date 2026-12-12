@@ -5,6 +5,7 @@ import { asRecord, loadLocalJson, readLocal, reportLocalStoreProblem, saveLocalJ
 import { newId } from './new_id';
 import { BASE_MATRIX_KEY, matrixLibraryKey } from './studio_vault_core';
 import { writingWrite } from './writing_store_lock';
+import { authoredSpans, type AuthoredSpan } from './matrix_authorship';
 
 export interface MatrixColumnDef {
   id: string;
@@ -20,6 +21,8 @@ export interface MatrixCellData {
   autoExtracted: boolean;
   /** A manual edit has a known library. Imported text and synced highlights stay verbatim. */
   citationLibraryId?: string;
+  /** Undefined on an entirely authored legacy cell, explicit on mixed text. */
+  authoredSpans?: AuthoredSpan[];
   /** Sentence in the paper the value came from (custom-column fills). */
   sourceQuote?: string;
   sourcePage?: number;
@@ -318,11 +321,14 @@ export function setSynthesisCellValue(
       return false;
     }
     const existing = state.cells[docId]?.[colId];
-    const previous = existing && (!existing.autoExtracted || existing.verified) ? existing.value.trim() : '';
-    if (previous && previous.includes(clean)) return true;
+    const previous = existing && (!existing.autoExtracted || existing.verified) ? existing.value : '';
+    const spans = previous ? authoredSpans(existing, libraryId) : [];
+    if (previous.split('\n').some((line) => line.replace(/^•\s*/, '').trim() === clean)) return true;
     put(state, docId, colId, {
       value: previous ? `${previous}\n• ${clean}` : clean,
       verified, autoExtracted: false,
+      ...(spans.length && { citationLibraryId: libraryId }),
+      authoredSpans: spans,
     });
     return true;
   });

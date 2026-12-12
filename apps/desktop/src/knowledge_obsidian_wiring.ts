@@ -23,6 +23,9 @@ import { NOTE_ID_MIME } from './knowledge_canvas_drop';
 import { blockCandidates, ensureBlockId } from './knowledge_block_refs';
 import { copyTextReporting } from './copy_text';
 import { wireNotePropsGrid } from './knowledge_note_props';
+import { inNoteLibrary, notePaperIndex, noteProse } from './note_sources';
+
+const sourceHandlers = new WeakMap<HTMLElement, AbortController>();
 
 /** Block id to scroll to after the next render (set by a block link or ((ref)) click). */
 let pendingBlockScroll: string | null = null;
@@ -114,11 +117,16 @@ export function wireObsidianVaultControls({
   });
 
   const litDocPicker = host.querySelector<HTMLSelectElement>('#obs-lit-doc-picker');
-  litDocPicker?.addEventListener('change', () => {
+  litDocPicker?.addEventListener('change', async () => {
     const doc = ctx.docs.find((d) => d.id === litDocPicker.value);
     if (!doc) return;
     const hls = ctx.getDocHighlights ? ctx.getDocHighlights(doc.id) : undefined;
-    const res = createOrUpdateLiteratureNoteForDoc(doc, hls, { libraryId: ctx.libraryId });
+    const res = await createOrUpdateLiteratureNoteForDoc(doc, hls, { libraryId: ctx.libraryId, isCurrent: ctx.isCurrent });
+    if (ctx.isCurrent && !ctx.isCurrent()) return;
+    if (!res) {
+      litDocPicker.value = '';
+      return ctx.onToast('Could not save the literature note. Choose the paper again to retry.');
+    }
     ctx.onToast(`Synced Literature Note: ${res.title}`);
   });
 
@@ -211,49 +219,46 @@ export function wireObsidianVaultControls({
     });
   });
 
-  // Delegated clicks for [[WikiLinks]], Ghost Note creation, @Paper opening, +Anki promotion
-  host.querySelectorAll<HTMLElement>('[data-fks-open-note]').forEach((el) => {
-    el.addEventListener('click', (ev) => {
-      ev.preventDefault();
-      const targetId = el.dataset.fksOpenNote;
-      if (targetId) {
-        pendingBlockScroll = el.dataset.fksBlock ?? null;
-        obs.activeNoteId = targetId;
-        if (obs.workspaceMode === 'graph' || obs.workspaceMode === 'canvas') {
-          obs.workspaceMode = 'split';
-        }
-        saveSuiteState(state);
-        rerender();
-      }
-    });
-  });
-
-  host.querySelectorAll<HTMLElement>('[data-fks-create-note]').forEach((el) => {
-    el.addEventListener('click', (ev) => {
-      ev.preventDefault();
-      const newTitle = (el.dataset.fksCreateNote || '').trim();
-      if (!newTitle) return;
-      const created = buildObsidianNoteFromTemplate('zettel', ctx.docs);
-      created.title = newTitle;
-      created.body = `# ${newTitle}\n\nLinked from [[${activeNote.title}]].\n`;
-      obs.notes.unshift(created);
-      obs.activeNoteId = created.id;
+  // The live preview reuses its host and replaces the link elements as the
+  // author types. Bind once per mount and check the origin again at click time.
+  sourceHandlers.get(host)?.abort();
+  const links = new AbortController();
+  sourceHandlers.set(host, links);
+  host.addEventListener('click', (ev) => {
+    const el = ev.target instanceof Element
+      ? ev.target.closest<HTMLElement>('[data-fks-open-note],[data-fks-create-note],[data-fks-open-doc]') : null;
+    if (!el || !host.contains(el)) return;
+    ev.preventDefault();
+    if (ctx.isCurrent && !ctx.isCurrent()) return;
+    const { fksOpenNote: targetId, fksOpenDoc: docId, fksOwner: owner } = el.dataset;
+    if (docId) {
+      if (owner && owner !== ctx.libraryId) return ctx.onToast('Open the original library to follow this paper link.');
+      const current = notePaperIndex(ctx.docs, ctx.libraryId).byId(docId);
+      if (!current) return ctx.onToast('This paper is missing or ambiguous in this library.');
+      const page = Number(el.dataset.fksDocPage);
+      ctx.onOpenDoc(current.id, Number.isSafeInteger(page) && page > 0 ? page : undefined);
+      return;
+    }
+    if (targetId) {
+      if (obs.notes.filter((n) => n.id === targetId).length !== 1) return;
+      pendingBlockScroll = el.dataset.fksBlock ?? null;
+      obs.activeNoteId = targetId;
+      if (obs.workspaceMode === 'graph' || obs.workspaceMode === 'canvas') obs.workspaceMode = 'split';
       saveSuiteState(state);
-      ctx.onToast(`Created linked note "${newTitle}"`);
       rerender();
-    });
-  });
-
-  host.querySelectorAll<HTMLElement>('[data-fks-open-doc]').forEach((el) => {
-    el.addEventListener('click', (ev) => {
-      ev.preventDefault();
-      const docId = el.dataset.fksOpenDoc;
-      const pageAttr = el.dataset.fksDocPage;
-      if (docId) {
-        ctx.onOpenDoc(docId, pageAttr ? parseInt(pageAttr, 10) : undefined);
-      }
-    });
-  });
+      return;
+    }
+    const newTitle = (el.dataset.fksCreateNote || '').trim();
+    if (!newTitle) return;
+    const created = buildObsidianNoteFromTemplate('zettel', ctx.docs);
+    created.title = newTitle;
+    created.body = `# ${newTitle}\n\nLinked from [[${activeNote.title}]].\n`;
+    obs.notes.unshift(created);
+    obs.activeNoteId = created.id;
+    if (!saveSuiteState(state)) return;
+    ctx.onToast(`Created linked note "${newTitle}"`);
+    rerender();
+  }, { signal: links.signal });
 
   host.querySelectorAll<HTMLElement>('[data-fks-promote-anki]').forEach((btn) => {
     btn.addEventListener('click', async () => {
@@ -610,9 +615,9 @@ export function wireObsidianLiveEditor({
       previewContainer.innerHTML = renderObsidianMarkdownToHtml(
         draft.body,
         obs.notes,
-        activeNote.citationLibraryId && activeNote.citationLibraryId !== ctx.libraryId ? [] : ctx.docs,
+        ctx.docs,
         0,
-        activeNote.citationLibraryId
+        activeNote.citationLibraryId, { libraryId: ctx.libraryId, note: activeNote }
       );
       wirePreviewCheckboxes();
     }
@@ -650,7 +655,7 @@ export function wireObsidianLiveEditor({
         return;
       }
     }
-    const wikiTrigger = /\[\[([^\][\n]{0,36})$/.exec(before);
+    const wikiTrigger = before.includes('[[') ? /\[\[([^\][\n]{0,36})$/.exec(noteProse(before)) : null;
     if (wikiTrigger && popoverEl) {
       const query = wikiTrigger[1].toLowerCase();
       const replaceLen = wikiTrigger[0].length;
@@ -668,8 +673,10 @@ export function wireObsidianLiveEditor({
         }
       }
       const cleanQ = query.replace(/^@/, '');
-      for (const d of ctx.docs) {
+      const papers = notePaperIndex(ctx.docs, ctx.libraryId);
+      for (const d of inNoteLibrary(activeNote, ctx.libraryId) ? ctx.docs : []) {
         const ck = d.citekey || d.id.slice(0, 8);
+        if (papers.resolve(activeNote, ck) !== d) continue;
         if (!cleanQ || ck.toLowerCase().includes(cleanQ) || d.title.toLowerCase().includes(cleanQ)) {
           candidates.push({
             display: `📚 @${ck}`,
@@ -854,7 +861,9 @@ export function wireObsidianGraphControls({
           saveSuiteState(state);
           rerender();
         } else if (nodeId.startsWith('paper:')) {
-          ctx.onOpenDoc(nodeId.slice(6));
+          if (ctx.isCurrent && !ctx.isCurrent()) return;
+          const doc = notePaperIndex(ctx.docs, ctx.libraryId).byId(nodeId.slice(6));
+          if (doc) ctx.onOpenDoc(doc.id);
         } else if (nodeId.startsWith('tag:')) {
           obs.activeTagFilter = nodeId.slice(4);
           obs.workspaceMode = 'split';

@@ -36,11 +36,30 @@ export function hasLiteratureNoteForDoc(doc: DocRecord, libraryId?: string): boo
   return loadSuiteState().obsidian.notes.some((note) => matchesLiteratureNote(note, doc, libraryId));
 }
 
-export function createOrUpdateLiteratureNoteForDoc(
-  doc: DocRecord,
-  highlights?: { page: number; text: string; semanticLabel?: string; comment?: string; provUrl?: string }[],
-  opts: { silent?: boolean; libraryId?: string } = {}
-): { noteId: string; title: string } {
+interface LiteratureHighlight { page: number; text: string; semanticLabel?: string; comment?: string; provUrl?: string }
+interface LiteratureOptions { silent?: boolean; libraryId?: string; isCurrent?: () => boolean; existingOnly?: boolean }
+
+// An article's title or text can demonstrate link syntax. Keep it literal even
+// in a live preview. Only the links generated below should navigate anywhere.
+function literatureText(text: string): string {
+  return text.replace(/\\|\[\[|\(\(|\[(?=[^\]\n]*\]\(folio:\/\/doc\/)/g, (token) => '\\' + token);
+}
+
+export async function createOrUpdateLiteratureNoteForDoc(
+  doc: DocRecord, highlights?: LiteratureHighlight[], opts: LiteratureOptions = {},
+): Promise<{ noteId: string; title: string } | null> {
+  const saved = await withKnowledgeWrite(() => {
+    if (opts.isCurrent && !opts.isCurrent()) return null;
+    return updateLiteratureNote(doc, highlights, opts);
+  }, null);
+  if (saved && (!opts.isCurrent || opts.isCurrent())) {
+    if (opts.silent) refreshActiveMountUnlessEditing();
+    else refreshActiveMountIfConnected();
+  }
+  return saved;
+}
+
+function updateLiteratureNote(doc: DocRecord, highlights: LiteratureHighlight[] | undefined, opts: LiteratureOptions) {
   const state = loadSuiteState();
   const citekey = (doc.citekey || doc.id.slice(0, 10)).trim();
   const shortTitle = doc.title.length > 58 ? `${doc.title.slice(0, 55)}...` : doc.title;
@@ -48,6 +67,8 @@ export function createOrUpdateLiteratureNoteForDoc(
   const nowIso = new Date().toISOString();
 
   const existing = state.obsidian.notes.find((note) => matchesLiteratureNote(note, doc, opts.libraryId));
+  if (!existing && opts.existingOnly) return null;
+  if (!opts.silent && !state.obsidian.notes.length) state.obsidian.workspaceMode = 'split';
 
   const hlLines: string[] = [];
   const locator = (page: number) => sourceLocator(page, isChapterSource(doc));
@@ -64,18 +85,18 @@ export function createOrUpdateLiteratureNoteForDoc(
               : 'evidence';
       const url = h.provUrl || (opts.libraryId ? noteSourceUrl(doc.id, h.page, opts.libraryId) : undefined);
       hlLines.push(
-        `> [!${calloutType}] Highlight (${url ? `[${locator(h.page)} ↗](${url})` : locator(h.page)})${h.semanticLabel ? ` — ${h.semanticLabel}` : ''}\n> "${h.text.trim()}"${h.comment ? `\n> *Reader Commentary*: ${h.comment.trim()}` : ''}`
+        `> [!${calloutType}] Highlight (${url ? `[${locator(h.page)} ↗](${url})` : locator(h.page)})${h.semanticLabel ? ` — ${literatureText(h.semanticLabel)}` : ''}\n> "${literatureText(h.text.trim())}"${h.comment ? `\n> *Reader Commentary*: ${literatureText(h.comment.trim())}` : ''}`
       );
     }
   } else {
     hlLines.push(
-      `> [!note] Abstract Excerpt\n> ${(doc.abstract_text || 'Open paper in Reader to extract anchored highlights.').trim()}`
+      `> [!note] Abstract Excerpt\n> ${literatureText((doc.abstract_text || 'Open paper in Reader to extract anchored highlights.').trim())}`
     );
   }
 
   const portalFormulas = (doc.portals || [])
     .filter((p) => p.formula && p.formula.trim().length > 0)
-    .map((p) => `- **${p.label}** (${locator(p.page ?? 1)}):\n$$${p.formula!.trim()}$$`)
+    .map((p) => `- **${literatureText(p.label)}** (${locator(p.page ?? 1)}):\n$$${p.formula!.trim()}$$`)
     .join('\n');
 
   const personalMarker = '## Personal Synthesis & Connections';
@@ -88,15 +109,15 @@ export function createOrUpdateLiteratureNoteForDoc(
     }
   }
 
-  const syncedBody = `# ${doc.title}
+  const syncedBody = `# ${literatureText(doc.title)}
 
 > [!note] Bibliographic Provenance
-> - **Authors**: ${doc.authors_display || 'Unknown'} (${doc.year ?? 'n.d.'})
-> - **Venue**: ${doc.venue || 'Working Paper'} | **Citekey**: [[@${citekey}]]${doc.doi ? ` | **DOI**: \`${doc.doi}\`` : ''}
+> - **Authors**: ${literatureText(doc.authors_display || 'Unknown')} (${doc.year ?? 'n.d.'})
+> - **Venue**: ${literatureText(doc.venue || 'Working Paper')} | **Citekey**: [[@${citekey}]]${doc.doi ? ` | **DOI**: \`${doc.doi}\`` : ''}
 > - **Reading Stage**: ${doc.reading_stage} | **Rating**: ${'★'.repeat(Math.max(0, Math.min(5, doc.rating || 0)))}
 
 ## Abstract
-${doc.abstract_text || 'No abstract recorded.'}
+${literatureText(doc.abstract_text || 'No abstract recorded.')}
 ${portalFormulas ? `\n## Key Equations & Portals\n${portalFormulas}\n` : ''}
 ## Synced Highlights & Claims (${highlights?.length ?? 0})
 ${hlLines.join('\n\n')}
@@ -122,8 +143,7 @@ ${preservedPersonal}
     existing.body = syncedBody;
     existing.updatedAt = nowIso;
     if (!opts.silent) state.obsidian.activeNoteId = existing.id;
-    saveSuiteState(state);
-    refreshActiveMountIfConnected();
+    if (!saveSuiteState(state)) return null;
     return { noteId: existing.id, title: existing.title };
   }
 
@@ -151,8 +171,7 @@ ${preservedPersonal}
   }
   state.obsidian.notes.unshift(created);
   if (!opts.silent) state.obsidian.activeNoteId = created.id;
-  saveSuiteState(state);
-  refreshActiveMountIfConnected();
+  if (!saveSuiteState(state)) return null;
   return { noteId: created.id, title: created.title };
 }
 

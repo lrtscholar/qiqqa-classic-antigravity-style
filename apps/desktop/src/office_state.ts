@@ -4,7 +4,9 @@ import type { OfficeStatsPersistedState, SlideDeckPresetId, SlideItem } from './
 import { uid } from './office_util';
 import { asRecord, preserveUnreadable, readLocal, reportLocalStoreProblem, saveLocalJson } from './local_store';
 import { LEGACY_OFFICE_KEY, officeLibraryKey } from './studio_vault_core';
-import { writingWrite } from './writing_store_lock';
+import { writingInProgress, writingWrite } from './writing_store_lock';
+import { releaseWritingDraft, retainWritingDraft, writingDraft } from './writing_recovery';
+import { changedParts } from './writing_versions';
 import { newId } from './new_id';
 
 export const STORAGE_KEY = LEGACY_OFFICE_KEY;
@@ -12,6 +14,8 @@ export const STORAGE_KEY = LEGACY_OFFICE_KEY;
 interface OfficeVersion {
   libraryId: string;
   raw: string | null;
+  normalized?: string;
+  changed?: string[];
   pending?: Promise<boolean>;
 }
 const savedVersions = new WeakMap<OfficeStatsPersistedState, OfficeVersion>();
@@ -649,7 +653,30 @@ function migrateSummaryRows(cells: Record<string, string>): Record<string, strin
 }
 
 export function editorState(docs: DocRecord[], libraryId: string): OfficeStatsPersistedState {
-  return pendingEditors.get(libraryId) ?? loadState(docs, libraryId);
+  const pending = pendingEditors.get(libraryId);
+  if (pending) return pending;
+  const recovered = writingDraft('office', libraryId);
+  if (!recovered) return loadState(docs, libraryId);
+  const state = decodeOfficeState(docs, recovered.snapshot, libraryId);
+  state.libraryId = libraryId;
+  savedVersions.set(state, { libraryId, raw: recovered.base, normalized: recovered.snapshot, changed: recovered.changed });
+  pendingEditors.set(libraryId, state);
+  return state;
+}
+
+export function officeRecovery(state: OfficeStatsPersistedState, libraryId: string, reopen: () => void) {
+  return {
+    key: officeLibraryKey(libraryId),
+    retry: () => saveState(state),
+    busy: () => writingInProgress(officeLibraryKey(libraryId)),
+    discard: () => {
+      const old = pendingEditors.get(libraryId);
+      if (old) savedVersions.delete(old);
+      pendingEditors.delete(libraryId);
+      releaseWritingDraft('office', libraryId);
+      reopen();
+    },
+  };
 }
 
 export function loadState(docs: DocRecord[], libraryId: string): OfficeStatsPersistedState {
@@ -658,7 +685,7 @@ export function loadState(docs: DocRecord[], libraryId: string): OfficeStatsPers
   if (raw === null && previousOfficeFile(libraryId)) throw new Error('Choose an Office file for this library first.');
   const state = decodeOfficeState(docs, raw, libraryId);
   state.libraryId = libraryId;
-  savedVersions.set(state, { libraryId, raw });
+  savedVersions.set(state, { libraryId, raw, normalized: JSON.stringify(state) });
   return state;
 }
 
@@ -714,7 +741,11 @@ function commitOffice(state: OfficeStatsPersistedState): boolean {
   setCurrentSampleContent(state.sampleContent);
   const stamped = { ...state, revision: newId('office') };
   const saved = saveLocalJson(key, stamped, 'the Writer, Calc, Slides and PRISMA data');
-  if (saved) version.raw = JSON.stringify(stamped);
+  if (saved) {
+    version.raw = JSON.stringify(stamped);
+    version.normalized = version.raw;
+    version.changed = undefined;
+  }
   return saved;
 }
 
@@ -736,7 +767,18 @@ export async function saveState(state: OfficeStatsPersistedState): Promise<boole
   version.pending = save;
   const ok = await save;
   if (version.pending === save) version.pending = undefined;
-  if (!version.pending && pendingEditors.get(libraryId) === state) pendingEditors.delete(libraryId);
+  if (!version.pending && pendingEditors.get(libraryId) === state) {
+    if (ok) {
+      pendingEditors.delete(libraryId);
+      releaseWritingDraft('office', libraryId);
+    } else {
+      const snapshot = JSON.stringify(state);
+      retainWritingDraft('office', libraryId, version.raw, snapshot,
+        changedParts('office', version.normalized ?? snapshot, snapshot, version.changed));
+      // Headless callers have no active recovery panel.
+      if (!writingDraft('office', libraryId)) pendingEditors.delete(libraryId);
+    }
+  }
   return ok;
 }
 
@@ -746,6 +788,10 @@ export function changeOfficeState<T>(
   docs: DocRecord[], libraryId: string, edit: (state: OfficeStatsPersistedState) => T | undefined, failure: T,
 ): Promise<T> {
   return writingWrite(officeLibraryKey(libraryId), 'your Office file', () => {
+    if (writingDraft('office', libraryId)) {
+      reportLocalStoreProblem('Open Office to resolve your unsaved edits before appending to Writer.');
+      return failure;
+    }
     const state = loadState(docs, libraryId);
     const result = edit(state);
     return result !== undefined && commitOffice(state) ? result : failure;

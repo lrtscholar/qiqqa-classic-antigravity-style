@@ -5,6 +5,7 @@ import { createOrUpdateLiteratureNoteForDoc } from '../../src/knowledge_actions.
 import { invalidateKnowledgeSuiteCache, loadSuiteState } from '../../src/knowledge_state.ts';
 import { renderObsidianMarkdownToHtml } from '../../src/knowledge_markdown.ts';
 import { resetLocalStoreForTests } from '../../src/local_store.ts';
+import { authoredSpans, changedMatrixCell } from '../../src/matrix_authorship.ts';
 import {
   acceptMatrixBase, discardMatrixDraft, earlierMatrixCells, loadSynthesisMatrixState, saveMatrixCell,
   saveSynthesisMatrixState, setSynthesisCellValue, unresolvedMatrixCells, writeMatrixCell, type MatrixCellData,
@@ -92,6 +93,46 @@ test('Writer and Matrix edits respect a citation rename committed since the edit
   assert.equal(matrix().cells[doc.id].dataset.value, 'Separate cell.');
   assert.equal(unresolvedMatrixCells(library)[0].value.value, 'Old editor value.');
   assert.deepEqual(unresolvedMatrixCells(other), []);
+});
+
+test('Reader appends preserve authored Matrix citations without turning quotations into editable citations', async () => {
+  const key = matrixLibraryKey(library);
+  const view = matrix();
+  const methods = 'Methods match [@Old].';
+  const copy = '[p. 1] Reader text [@Old] and [@New].';
+  view.cells[doc.id] = { methodology: changedMatrixCell(undefined, methods, library) };
+  assert.equal(await saveMatrixCell(view, doc.id, 'methodology'), 'saved');
+  assert.equal(await setSynthesisCellValue(doc.id, 'methodology', copy, true, library), 'saved');
+  assert.equal(await rename(key), true);
+  const current = matrix();
+  const cell = current.cells[doc.id].methodology;
+  assert.equal(cell.value, 'Methods match [@New].\n• ' + copy);
+  assert.deepEqual(authoredSpans(cell, library), [{ start: 0, end: methods.length }]);
+  assert.deepEqual(authoredSpans(cell, other), []);
+  const extra = '\nSecond comparison [@New].';
+  current.cells[doc.id].methodology = changedMatrixCell(cell, cell.value + extra, library);
+  assert.equal(await saveMatrixCell(current, doc.id, 'methodology'), 'saved');
+  assert.equal(await setSynthesisCellValue(doc.id, 'methodology', 'Other [@New].', true, library), 'saved');
+  assert.equal(await editWritingRecord(key, 'a citation', (record) =>
+    renameSuiteCitations(record, key, library, { from: 'New', to: 'Expanded2025', docId: doc.id }) === 2), true);
+  const stored = matrix().cells[doc.id].methodology;
+  assert.equal(stored.value, 'Methods match [@Expanded2025].\n• ' + copy + '\nSecond comparison [@Expanded2025].\n• Other [@New].');
+  assert.deepEqual(authoredSpans(stored, library).map((s) => stored.value.slice(s.start, s.end)),
+    ['Methods match [@Expanded2025].', '\nSecond comparison [@Expanded2025].']);
+});
+
+test('Matrix source deletions and malformed ranges never give ownership of reader prose to the editor', () => {
+  const copy = 'Copied [@Old].';
+  const typed = 'Typed [@Old].';
+  const original = { ...manual(typed + '\n• ' + copy, library), authoredSpans: [{ start: 0, end: typed.length }] };
+  const stripped = changedMatrixCell(original, typed, library, false);
+  assert.deepEqual(authoredSpans(stripped, library), original.authoredSpans);
+  const rebuilt = changedMatrixCell({ ...auto(copy), verified: true }, copy + '\n' + typed, library);
+  assert.deepEqual(authoredSpans(rebuilt, library), [{ start: copy.length, end: rebuilt.value.length }]);
+  for (const spans of [[{ start: 0, end: 500 }], [{ start: 0, end: 5 }, { start: 4, end: 7 }], [{ start: -1, end: 7 }]]) {
+    const broken = { ...original, authoredSpans: spans };
+    assert.deepEqual(authoredSpans(broken, library), []);
+  }
 });
 
 test('Quick Word rejects a stale replacement, keeps the current library document and binds revisions to durable edits', async () => {
@@ -197,11 +238,26 @@ test('Reader cells stored under earlier column IDs become visible without replac
   assert.equal(matrix().cells[doc.id]['missing-column'], undefined);
 });
 
-test('a literature note links its highlight callout title, with a chapter for an EPUB and owner for earlier links', () => {
-  const book = { ...doc, doc_kind: 'epub' as const };
-  const { noteId } = createOrUpdateLiteratureNoteForDoc(book, [
-    { text: 'A passage', page: 3 }, { text: 'Another', page: 4, provUrl: noteSourceUrl(book.id, 4) },
+test('a switched library cancels queued literature notes and a title or excerpt cannot inject a new outgoing route', async () => {
+  const article = { ...doc, title: 'A study of [[@Other]] links', abstract_text: '[[example]]' };
+  const unrelated = { ...doc, id: 'other', citekey: 'Other' };
+  assert.equal(await createOrUpdateLiteratureNoteForDoc(article, [], { libraryId: library, isCurrent: () => false }), null);
+  assert.ok(!loadSuiteState().obsidian.notes.some((n) => n.frontmatter.docId === article.id));
+  const created = await createOrUpdateLiteratureNoteForDoc(article, [
+    { text: 'See [[@Other]] or [Other](folio://doc/other).', page: 2 },
   ], { libraryId: library });
+  const n = loadSuiteState().obsidian.notes.find((item) => item.id === created?.noteId)!;
+  const html = renderObsidianMarkdownToHtml(n.body, [n], [article, unrelated], 0, library, { libraryId: library, note: n });
+  assert.ok(html.includes('data-fks-open-doc="shared.id"'));
+  assert.doesNotMatch(html, /data-fks-open-doc="other"|data-folio-prov="folio:\/\/doc\/other"/);
+  assert.match(html, /A study of \[\[@Other\]\] links/);
+});
+
+test('a literature note links its highlight callout title, with a chapter for an EPUB and owner for earlier links', async () => {
+  const book = { ...doc, doc_kind: 'epub' as const };
+  const { noteId } = (await createOrUpdateLiteratureNoteForDoc(book, [
+    { text: 'A passage', page: 3 }, { text: 'Another', page: 4, provUrl: noteSourceUrl(book.id, 4) },
+  ], { libraryId: library }))!;
   const note = loadSuiteState().obsidian.notes.find((entry) => entry.id === noteId)!;
   const html = renderObsidianMarkdownToHtml(note.body, [note], [book], 0, note.citationLibraryId);
   assert.equal(html.split('data-folio-prov=').length - 1, 2);

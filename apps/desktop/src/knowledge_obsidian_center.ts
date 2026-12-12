@@ -2,7 +2,6 @@
 
 import {
   buildVaultGraphModel,
-  findDocByCitekeyOrId,
   findNoteByTarget,
   renderObsidianMarkdownToHtml,
   serializeNoteToMarkdownWithYaml,
@@ -11,6 +10,7 @@ import type { KnowledgeSuiteCtx, ObsidianVaultState, VaultNote } from './knowled
 import { escapeHtml } from './knowledge_util';
 import { renderNotePropsGridHtml } from './knowledge_note_props';
 import { html } from './html_util';
+import { inNoteLibrary, notePaperIndex } from './note_sources';
 
 /** Builds the centre workspace (editor/preview, graph or canvas) for the active note. */
 export function renderObsidianCenterHtml({
@@ -24,8 +24,9 @@ export function renderObsidianCenterHtml({
 }): string {
   // Render workspace center according to obs.workspaceMode
   let centerHtml = '';
+  const papers = notePaperIndex(ctx.docs, ctx.libraryId);
   if (obs.workspaceMode === 'graph') {
-    const graphModel = buildVaultGraphModel(obs, ctx.docs);
+    const graphModel = buildVaultGraphModel(obs, ctx.docs, ctx.libraryId);
     const nodeIndex = new Map(graphModel.nodes.map((n) => [n.id, n]));
     const svgEdges = graphModel.edges
       .map((e) => {
@@ -151,7 +152,7 @@ export function renderObsidianCenterHtml({
                <button class="is-55cec09 fks-btn fks-btn-xs" data-fks-open-note="${escapeHtml(linkedNote.id)}">Open Zettel ↗</button>`
             : `<div>Note reference</div>`;
         } else if (cn.type === 'link') {
-          const linkedDoc = ctx.docs.find((d) => d.id === cn.docId);
+          const linkedDoc = cn.docId && inNoteLibrary(cn, ctx.libraryId) ? papers.byId(cn.docId) : undefined;
           hdrTitle = `📚 @${linkedDoc?.citekey || 'Paper'}`;
           innerContent = linkedDoc
             ? `<div class="is-eed0f8f">${escapeHtml(linkedDoc.title)}</div>
@@ -159,7 +160,7 @@ export function renderObsidianCenterHtml({
                <button class="is-55cec09 fks-btn fks-btn-xs" data-fks-open-doc="${escapeHtml(linkedDoc.id)}">↗ Open PDF</button>`
             : `<div>${escapeHtml(cn.url || 'Paper Card')}</div>`;
         } else {
-          const srcDoc = cn.docId ? ctx.docs.find((d) => d.id === cn.docId) : undefined;
+          const srcDoc = cn.docId && inNoteLibrary(cn, ctx.libraryId) ? papers.byId(cn.docId) : undefined;
           hdrTitle = srcDoc ? `❝ @${srcDoc.citekey || 'Clip'}` : '🟨 Sticky Synthesis';
           if (srcDoc) openDocId = srcDoc.id;
           innerContent = `<textarea class="is-e04f1df fks-textarea" data-cnode-text="${escapeHtml(cn.id)}" aria-label="Card text">${escapeHtml(cn.text || '')}</textarea>`;
@@ -229,16 +230,9 @@ export function renderObsidianCenterHtml({
     </div>`;
   } else if (activeNote) {
     // Split / Editor / Preview Workspace
-    const noteDocs = activeNote.citationLibraryId && activeNote.citationLibraryId !== ctx.libraryId ? [] : ctx.docs;
-    const matchedDoc =
-      (activeNote.frontmatter.docId
-        ? noteDocs.find((d) => d.id === activeNote.frontmatter.docId)
-        : undefined) ??
-      (activeNote.frontmatter.citekey
-        ? findDocByCitekeyOrId(noteDocs, activeNote.frontmatter.citekey)
-        : undefined);
-
-    const previewHtml = renderObsidianMarkdownToHtml(activeNote.body, obs.notes, noteDocs, 0, activeNote.citationLibraryId);
+    const matchedDoc = papers.resolve(activeNote);
+    const previewHtml = renderObsidianMarkdownToHtml(activeNote.body, obs.notes, ctx.docs, 0,
+      activeNote.citationLibraryId, { libraryId: ctx.libraryId, note: activeNote, index: papers });
     const editorValue = obs.showRawYaml
       ? serializeNoteToMarkdownWithYaml(activeNote)
       : activeNote.body;
@@ -274,7 +268,10 @@ export function renderObsidianCenterHtml({
         <input class="is-09edf35 fks-input" id="obs-aliases-input" aria-label="Aliases" value="${escapeHtml(activeNote.frontmatter.aliases.join(', '))}" placeholder="comma-separated" />
         <span class="is-a04762f">Citekey:</span>
         <input class="is-401d975 fks-input" id="obs-citekey-input" aria-label="Citekey" value="${escapeHtml(activeNote.frontmatter.citekey)}" placeholder="@citekey" />
-        ${matchedDoc ? `<button class="fks-btn fks-btn-xs fks-btn-primary" data-fks-open-doc="${escapeHtml(matchedDoc.id)}">↗ PDF</button>` : activeNote.frontmatter.citekey.trim() ? `<span class="fks-citekey-missing" role="status">⚠ @${escapeHtml(activeNote.frontmatter.citekey.trim())} is not in your library</span>` : ''}
+        ${matchedDoc ? html`<button class="fks-btn fks-btn-xs fks-btn-primary" data-fks-open-doc="${matchedDoc.id}"
+          data-fks-owner="${activeNote.citationLibraryId ?? ''}">↗ PDF</button>` :
+          !inNoteLibrary(activeNote, ctx.libraryId) ? html`<span class="fks-citekey-missing" role="status">This note belongs to another library. Open the original library to follow its sources.</span>` :
+          activeNote.frontmatter.citekey.trim() || activeNote.frontmatter.docId ? html`<span class="fks-citekey-missing" role="status">The linked paper is missing or ambiguous in this library.</span>` : ''}
       </div>
       ${obs.showRawYaml ? '' : renderNotePropsGridHtml(activeNote)}
 
