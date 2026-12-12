@@ -1,7 +1,7 @@
 // Reader page navigation: visited-page history, scroll-to-page, minimap and right metadata refresh,
 // reading ruler, bookmarks and the prev/next/page-number controls.
 import { ensureDocExtraNormalized, escapeHtml, openPopupBelowButton, renderDocumentMetadataControlsPanel } from './qiqqa_widgets';
-import { loadAppearanceSettings } from './theme_and_layout';
+import { loadAppearanceSettings, onAppearanceChange } from './theme_and_layout';
 import type { ReaderSession } from './qiqqa_reader_types';
 
 export function refreshAnnotationMinimapInPlace(rv: ReaderSession) {
@@ -119,6 +119,15 @@ export function wireRulerAndMinimap(rv: ReaderSession) {
   // Wire Sioyek Focus Reading Ruler pointer tracking & Chartero Minimap click-to-jump
   const rulerStageWrap = container.querySelector<HTMLElement>('#pr-dual-split-wrap');
   const rulerEl = container.querySelector<HTMLElement>('#pr-reading-ruler');
+  onAppearanceChange(container, (appearance) => {
+    const previous = rv.appAppearance;
+    rv.appAppearance = appearance;
+    if (rulerEl) rulerEl.style.display = appearance.readingRulerEnabled ? 'block' : 'none';
+    const toggle = container.querySelector('#pr-btn-ruler');
+    toggle?.classList.toggle('checked', appearance.readingRulerEnabled);
+    toggle?.setAttribute('aria-pressed', String(appearance.readingRulerEnabled));
+    if (previous.minimapEnabled !== appearance.minimapEnabled) refreshAnnotationMinimapInPlace(rv);
+  });
   rulerStageWrap?.addEventListener('pointermove', (ev) => {
     if (!rulerEl || rulerEl.style.display === 'none') return;
     const rect = rulerStageWrap.getBoundingClientRect();

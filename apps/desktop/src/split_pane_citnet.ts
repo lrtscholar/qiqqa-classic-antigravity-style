@@ -1,5 +1,6 @@
 // Split workspace citation map pane.
 
+import { onAppearanceChange } from './theme_appearance';
 import { checkCitationLink } from './citation_link';
 import { invokeDesktopOrThrow, isTauriRuntime, type CitationNetworkDto } from './bridge';
 import { drawLiveCitationNetwork, type RenderedGraphNode } from './discovery';
@@ -142,9 +143,11 @@ export function mountCitationMapSplitPane(
       netView = { ...netView, edges: filteredEdges };
     }
 
-    requestAnimationFrame(() => {
+    const draw = () => {
       renderedNodes = drawLiveCitationNetwork(canvas, netView, selectedKey);
-    });
+    };
+    onAppearanceChange(canvas, draw);
+    requestAnimationFrame(draw);
 
     canvas.addEventListener('click', (e) => {
       const r = canvas.getBoundingClientRect();

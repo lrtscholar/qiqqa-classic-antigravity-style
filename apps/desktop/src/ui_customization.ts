@@ -115,7 +115,7 @@ let toolbarPassQueued = false;
 let resizeObserver: ResizeObserver | null = null;
 const observedToolbars = new WeakSet<Element>();
 
-function scheduleToolbarPass() {
+export function scheduleToolbarPass() {
   if (toolbarPassQueued) return;
   toolbarPassQueued = true;
   requestAnimationFrame(() => {

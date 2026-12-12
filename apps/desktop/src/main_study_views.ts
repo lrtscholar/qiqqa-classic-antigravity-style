@@ -1,3 +1,4 @@
+import { onAppearanceChange } from './theme_appearance';
 import { normalizeAutoTagRules } from './qiqqa_expedition_core';
 // The Review tab (citation network, screening queue).
 import { getSelectedDoc, setToast, state } from './app_state';
@@ -531,11 +532,15 @@ export function renderReviewView(container: HTMLElement) {
   if (state.reviewSubtab === 'citations') {
     const canvas = document.getElementById('citation-canvas') as HTMLCanvasElement | null;
     if (canvas) {
-      renderedCitationNodes = drawLiveCitationNetwork(
-        canvas,
-        state.liveCitationNet,
-        state.selectedCitationNode?.work_key ?? null
-      );
+      const draw = () => {
+        renderedCitationNodes = drawLiveCitationNetwork(
+          canvas,
+          state.liveCitationNet,
+          state.selectedCitationNode?.work_key ?? null
+        );
+      };
+      onAppearanceChange(canvas, draw);
+      draw();
       canvas.onclick = (ev) => {
         const rect = canvas.getBoundingClientRect();
         const x = ev.clientX - rect.left;

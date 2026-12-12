@@ -95,7 +95,7 @@ function renderSplitStudioView(container: HTMLElement) {
       const doc = docs.find((d) => d.id === id);
       if (doc && activePdfId(doc) === file) return getDocExtra(doc).pdfPassword;
     },
-    theme: state.theme === 'dark' ? 'dark' : 'light',
+    get theme(): 'dark' | 'light' { return state.theme === 'dark' ? 'dark' : 'light'; },
     touchMode: state.touchMode,
     docs: state.docs,
     notes: state.notesList,

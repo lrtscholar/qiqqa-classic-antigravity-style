@@ -30,7 +30,6 @@ import {
   getSidebarLayouts,
   loadAppearanceSettings,
   openQuickAppearanceDrawer,
-  resolveActivePalette,
   saveAppearanceSettings,
   saveSidebarLayouts,
 } from './theme_and_layout';
@@ -526,13 +525,7 @@ export function openQuickAppearanceDrawerNow() {
     appearance: state.appearance,
     isNovice: state.qConfig.isNovice,
     touchMode: state.touchMode,
-    onApplyAppearance: (next) => {
-      state.appearance = next;
-      const pal = resolveActivePalette(next);
-      state.qConfig.darkMode = pal.scheme === 'dark';
-      state.theme = pal.scheme === 'dark' ? 'dark' : 'qiqqa';
-      shell.renderApp();
-    },
+    onApplyAppearance: () => shell.refreshShellAppearance(),
     onApplyPreset: (preset) => applyWorkspacePresetNow(preset),
     onToggleNovice: () => {
       state.qConfig.isNovice = !state.qConfig.isNovice;

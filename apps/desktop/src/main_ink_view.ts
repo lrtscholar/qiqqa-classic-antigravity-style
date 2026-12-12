@@ -1,4 +1,5 @@
 // Ink & digital paper view: notebooks, pages, pen/lasso tools, undo/redo and audio-synced notes.
+import { onAppearanceChange } from './theme_appearance';
 import { safeUrl } from './html_util';
 import { escapeHtml, setToast, state } from './app_state';
 import type { AppState } from './app_state';
@@ -609,6 +610,7 @@ export function renderInkView(container: HTMLElement) {
 function setupInkPointerHandlers() {
   const canvas = document.getElementById('ink-canvas') as HTMLCanvasElement | null;
   if (!canvas) return;
+  onAppearanceChange(canvas, drawInkCanvas);
 
   let activeStroke: InkStrokeItem | null = null;
   let draggingSelection = false;
