@@ -6,7 +6,7 @@ import { icon } from './icons';
 import type { DocExtraUserMeta } from './qiqqa_widgets';
 import { copyTextReporting } from './copy_text';
 import { loadLocalJson, saveLocalJson } from './local_store';
-import { escapeHtml } from './html_util';
+import { html, setHtml } from './html_util';
 
 // ============================================================================
 // 2. Questions–Claims–Evidence (QCE) Discourse & CiTO Citation-Intent Ledger
@@ -150,128 +150,107 @@ export function renderDiscourseLedgerTab(
 ) {
   const claims = loadDiscourseClaims(opts.docs);
 
-  const intentBadgeStyle = (intent: CitationIntentKind): string => {
-    const isDark = document.documentElement.getAttribute('data-color-scheme') === 'dark';
-    switch (intent) {
-      case 'Supports':
-        return isDark
-          ? 'background:#14532d;color:#bbf7d0;border-color:#22c55e;'
-          : 'background:#dcfce7;color:#166534;border-color:#86efac;';
-      case 'Contrasts':
-      case 'Critiques':
-        return isDark
-          ? 'background:#7f1d1d;color:#fecaca;border-color:#f87171;'
-          : 'background:#fee2e2;color:#991b1b;border-color:#fca5a5;';
-      case 'Extends':
-        return isDark
-          ? 'background:#1e3a8a;color:#bfdbfe;border-color:#60a5fa;'
-          : 'background:#dbeafe;color:#1e40af;border-color:#93c5fd;';
-      case 'UsesMethod':
-      case 'UsesData':
-        return isDark
-          ? 'background:#78350f;color:#fde68a;border-color:#fbbf24;'
-          : 'background:#fef3c7;color:#92400e;border-color:#fcd34d;';
-    }
-  };
+  const counts = new Map<string, number>();
+  for (const d of opts.docs) counts.set(d.id, (counts.get(d.id) ?? 0) + 1);
+  const papers = opts.docs.filter((d) => counts.get(d.id) === 1);
+  const intents = Object.keys(CITO_URI_BY_INTENT) as CitationIntentKind[];
 
   const render = () => {
-    const isDark = document.documentElement.getAttribute('data-color-scheme') === 'dark';
-    container.innerHTML = `
-      <div style="display:flex;flex-direction:column;width:100%;height:100%;min-height:0;overflow:hidden;background:var(--q-verylight);">
-        <div class="aug-toolbar-tray" style="justify-content:space-between;">
-          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-            <span style="font-weight:700;font-size:13px;display:inline-flex;align-items:center;gap:6px;">
-              ${icon('discourse', 17)} Discourse QCE &amp; CiTO Citation-Intent Ledger
-            </span>
-            <button class="aug-small-btn primary" id="dl-add-claim">+ New Question / Claim</button>
-            ${
-              claims.length > 0
-                ? `<select id="dl-harvest-target" title="Target Claim for Harvested Highlights" style="max-width:210px;padding:2px 6px;border:1px solid var(--q-veryverydark);border-radius:3px;background:var(--q-surface);color:var(--q-text);font-size:max(11px, calc(11px * var(--q-fs, 1)));">
-                    ${claims
-                      .map(
-                        (c, i) =>
-                          `<option value="${escapeHtml(c.id)}">Claim ${i + 1}: ${escapeHtml(c.claimText.slice(0, 32))}...</option>`
-                      )
-                      .join('')}
-                  </select>`
-                : ''
-            }
-            <button class="aug-small-btn" id="dl-harvest-hl">✦ Harvest Paper Highlights</button>
+    const fields = (clm: DiscourseClaimItem) => html`
+      <div class="dl-fields" role="group" aria-label="Link evidence">
+        <label>Paper
+          <select data-dl-ev-doc="${clm.id}" required>
+            <option value="">Choose a paper…</option>
+          </select>
+        </label>
+        <label>Relationship
+          <select data-dl-ev-intent="${clm.id}">
+            ${intents.map((intent) => html`<option value="${intent}">${intent}</option>`)}
+          </select>
+        </label>
+        <label>Page or section
+          <input data-dl-ev-loc="${clm.id}" placeholder="e.g. p. 4" />
+        </label>
+        <label>Quote or finding
+          <input data-dl-ev-quote="${clm.id}" placeholder="Add the supporting or contrasting passage" required />
+        </label>
+        <button class="aug-small-btn primary" data-dl-add-ev="${clm.id}">Link evidence</button>
+      </div>`;
+    const evidence = (clm: DiscourseClaimItem, ev: DiscourseEvidenceItem) => {
+      const local = ev.sourceLibraryId === opts.libraryId && counts.get(ev.docId) === 1;
+      return html`
+        <div class="dl-evidence">
+          <div>
+            <div class="dl-group">
+              <strong class="dl-intent" data-intent="${ev.intent}">${ev.intent}</strong>
+              ${local ? html`<button class="q-hyperlink" data-dl-open="${ev.docId}">@${ev.citekey} (${ev.pageOrLoc})</button>`
+                : html`<span title="Open the original library or relink this evidence">@${ev.citekey} (${ev.pageOrLoc}) · Unlinked</span>`}
+            </div>
+            <blockquote>${ev.quote}</blockquote>
           </div>
-          <div style="display:flex;gap:6px;flex-wrap:wrap;">
-            <button class="aug-small-btn primary" id="dl-send-word">${icon('word', 13)} Send Argument Outline to Word (.docx)</button>
-            <button class="aug-small-btn" id="dl-copy-jsonld">Copy CiTO JSON-LD</button>
+          <button class="aug-small-btn" data-dl-del-ev="${ev.id}" data-claim="${clm.id}"
+            aria-label="Remove evidence from ${ev.citekey}" title="Remove evidence">${icon('close', 13)}</button>
+        </div>`;
+    };
+    setHtml(container, html`
+      <section class="dl-ledger" aria-label="Questions, claims and evidence">
+        <div class="aug-toolbar-tray">
+          <div class="dl-group">
+            <strong>${icon('discourse', 17)} Discourse ledger</strong>
+            <button class="aug-small-btn primary" id="dl-add-claim">+ New question and claim</button>
           </div>
+          ${claims.length > 0 && html`
+            <div class="dl-group">
+              <select id="dl-harvest-target" aria-label="Claim for harvested highlights">
+                ${claims.map((c, i) => html`<option value="${c.id}">${i + 1}. ${c.claimText}</option>`)}
+              </select>
+              <button class="aug-small-btn" id="dl-harvest-hl">Harvest highlights</button>
+            </div>
+            <div class="dl-group">
+              <button class="aug-small-btn" id="dl-send-word">${icon('word', 13)} Send outline to Word</button>
+              <button class="aug-small-btn" id="dl-copy-jsonld">Copy CiTO JSON-LD</button>
+            </div>
+          `}
         </div>
-
-        <div style="flex:1;overflow-y:auto;padding:14px 18px;display:flex;flex-direction:column;gap:14px;">
-          ${claims
-            .map((clm) => {
-              const supCnt = clm.evidence.filter((e) => e.intent === 'Supports' || e.intent === 'Extends').length;
-              const conCnt = clm.evidence.filter((e) => e.intent === 'Contrasts' || e.intent === 'Critiques').length;
-              const statusBadge =
-                conCnt > 0 && supCnt > 0
-                  ? `<span class="q-semantic-pill" style="${isDark ? 'background:#78350f;color:#fde68a;' : 'background:#fef3c7;color:#92400e;'}">⚡ Contested (${supCnt} Support · ${conCnt} Contrast)</span>`
-                  : supCnt >= 1
-                    ? `<span class="q-semantic-pill" style="${isDark ? 'background:#14532d;color:#bbf7d0;' : 'background:#dcfce7;color:#166534;'}">✓ Consensus (${supCnt} Supporting)</span>`
-                    : `<span class="q-semantic-pill" style="background:var(--q-light);color:var(--q-muted);">Needs Evidence</span>`;
-
-              return `
-                <div style="background:var(--q-surface);border:1px solid var(--q-veryverydark);border-radius:6px;padding:12px 14px;">
-                  <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px;">
-                    <span style="font-size:max(11px, calc(11px * var(--q-fs, 1)));font-weight:700;color:var(--q-link);text-transform:uppercase;">${escapeHtml(clm.questionText)}</span>
-                    <div style="display:flex;align-items:center;gap:6px;">
-                      ${statusBadge}
-                      <button aria-label="Delete Claim" class="aug-small-btn" data-dl-del-clm="${escapeHtml(clm.id)}" title="Delete Claim">✕</button>
-                    </div>
-                  </div>
-                  <div style="font-weight:700;font-size:14px;line-height:1.4;margin-bottom:10px;color:var(--q-text);">
-                    Claim: ${escapeHtml(clm.claimText)}
-                  </div>
-
-                  <div style="display:flex;flex-direction:column;gap:7px;margin-bottom:10px;">
-                    ${clm.evidence
-                      .map(
-                        (ev) => `
-                      <div style="padding:8px 10px;background:var(--q-verylight);border:1px solid var(--q-verydark);border-radius:4px;display:flex;justify-content:space-between;align-items:flex-start;gap:10px;">
-                        <div style="flex:1;">
-                          <div style="display:flex;align-items:center;gap:6px;margin-bottom:3px;flex-wrap:wrap;">
-                            <span style="font-size:max(11px, calc(10.5px * var(--q-fs, 1)));font-weight:700;padding:1px 6px;border-radius:999px;border:1px solid;${intentBadgeStyle(ev.intent)}">cito:${escapeHtml(ev.intent)}</span>
-                            <button class="q-hyperlink" data-dl-open="${escapeHtml(ev.docId)}" ${ev.sourceLibraryId === opts.libraryId && opts.docs.filter((d) => d.id === ev.docId).length === 1 ? '' : 'disabled title="Open the original library or relink this evidence"'} style="font-weight:700;">@${escapeHtml(ev.citekey)} (${escapeHtml(ev.pageOrLoc)})</button>
-                          </div>
-                          <div style="font-size:12px;font-style:italic;color:var(--q-text);">"${escapeHtml(ev.quote)}"</div>
-                        </div>
-                        <button class="aug-small-btn" data-dl-del-ev="${escapeHtml(clm.id)}::${escapeHtml(ev.id)}" aria-label="Remove evidence" title="Remove evidence">✕</button>
-                      </div>`
-                      )
-                      .join('')}
-                  </div>
-
-                  <!-- Inline Add Evidence Row -->
-                  <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;padding-top:8px;border-top:1px dashed var(--q-verydark);">
-                    <select data-dl-ev-doc="${escapeHtml(clm.id)}" style="padding:4px 6px;border:1px solid var(--q-veryverydark);border-radius:3px;background:var(--q-surface);color:var(--q-text);font-size:max(11px, calc(11px * var(--q-fs, 1)));">
-                      ${opts.docs
-                        .map(
-                          (d) =>
-                            `<option value="${escapeHtml(d.id)}">@${escapeHtml(d.citekey)} — ${escapeHtml(d.title.slice(0, 34))}</option>`
-                        )
-                        .join('')}
-                    </select>
-                    <select data-dl-ev-intent="${escapeHtml(clm.id)}" style="padding:4px 6px;border:1px solid var(--q-veryverydark);border-radius:3px;background:var(--q-surface);color:var(--q-text);font-size:max(11px, calc(11px * var(--q-fs, 1)));">
-                      ${(['Supports', 'Contrasts', 'Extends', 'UsesMethod', 'UsesData', 'Critiques'] as CitationIntentKind[])
-                        .map((k) => `<option value="${k}">${k}</option>`)
-                        .join('')}
-                    </select>
-                    <input data-dl-ev-loc="${escapeHtml(clm.id)}" value="p.1" title="Page or Section Locator" style="width:62px;padding:4px 6px;border:1px solid var(--q-veryverydark);border-radius:3px;background:var(--q-surface);color:var(--q-text);font-size:max(11px, calc(11.5px * var(--q-fs, 1)));" />
-                    <input data-dl-ev-quote="${escapeHtml(clm.id)}" placeholder="Grounded verbatim quote or finding..." style="flex:1;min-width:190px;padding:4px 7px;border:1px solid var(--q-veryverydark);border-radius:3px;background:var(--q-surface);color:var(--q-text);font-size:max(11px, calc(11.5px * var(--q-fs, 1)));" />
-                    <button class="aug-small-btn primary" data-dl-add-ev="${escapeHtml(clm.id)}">+ Link Evidence</button>
-                  </div>
-                </div>`;
-            })
-            .join('')}
+        <div class="dl-claims">
+          ${!claims.length && html`<article class="dl-sheet">
+            <h2>What question are you investigating?</h2>
+            <p>Start with a question and a claim. Link quotations to their papers, weigh the evidence and send your outline to Word.</p>
+          </article>`}
+          ${claims.map((clm, i) => {
+            const count = clm.evidence.length;
+            const supporting = clm.evidence.filter((e) => e.intent === 'Supports').length;
+            const critical = clm.evidence.filter((e) => e.intent === 'Contrasts' || e.intent === 'Critiques').length;
+            return html`
+              <article class="dl-sheet" aria-labelledby="dl-question-${i}">
+                <div class="dl-row">
+                  <h2 id="dl-question-${i}">${clm.questionText}</h2>
+                  <button class="aug-small-btn" data-dl-del-clm="${clm.id}" title="Delete claim"
+                    aria-label="Delete claim ${i + 1}">${icon('close', 13)}</button>
+                </div>
+                <p class="dl-claim">${clm.claimText}</p>
+                <div class="dl-count">
+                  ${count ? html`${count} ${count === 1 ? 'passage' : 'passages'} · ${supporting} supporting · ${critical} contrasting or critical` : 'No evidence linked yet'}
+                </div>
+                ${clm.evidence.map((ev) => evidence(clm, ev))}
+                ${papers.length ? fields(clm) : html`<p>Choose a library with papers to link new evidence.</p>`}
+              </article>`;
+          })}
         </div>
-      </div>
-    `;
+      </section>
+    `);
+
+    // Only materialise a full library of options in a picker when it is used.
+    container.querySelectorAll<HTMLSelectElement>('[data-dl-ev-doc]').forEach((select) => {
+      const populate = () => {
+        if (select.options.length > 1) return;
+        const options = document.createDocumentFragment();
+        for (const paper of papers) options.append(new Option(`@${paper.citekey} — ${paper.title}`, paper.id));
+        select.append(options);
+      };
+      select.addEventListener('pointerdown', populate);
+      select.addEventListener('focus', populate);
+    });
 
     container.querySelector('#dl-add-claim')?.addEventListener('click', () => {
       const rq = window.prompt('Research question') || '';
@@ -327,7 +306,8 @@ export function renderDiscourseLedgerTab(
 
     container.querySelectorAll<HTMLButtonElement>('[data-dl-del-ev]').forEach((b) =>
       b.addEventListener('click', () => {
-        const [cid, eid] = b.dataset.dlDelEv!.split('::');
+        const cid = b.dataset.claim;
+        const eid = b.dataset.dlDelEv;
         const clm = claims.find((c) => c.id === cid);
         if (clm) {
           clm.evidence = clm.evidence.filter((e) => e.id !== eid);
@@ -342,14 +322,18 @@ export function renderDiscourseLedgerTab(
         const cid = b.dataset.dlAddEv!;
         const clm = claims.find((c) => c.id === cid);
         if (!clm) return;
-        const docId = (container.querySelector(`[data-dl-ev-doc="${cid}"]`) as HTMLSelectElement).value;
-        const intent = (container.querySelector(`[data-dl-ev-intent="${cid}"]`) as HTMLSelectElement)
-          .value as CitationIntentKind;
-        const locVal =
-          (container.querySelector(`[data-dl-ev-loc="${cid}"]`) as HTMLInputElement | null)?.value.trim() || 'p.1';
-        const quote = (container.querySelector(`[data-dl-ev-quote="${cid}"]`) as HTMLInputElement).value.trim();
-        const doc = opts.docs.find((d) => d.id === docId);
-        if (!doc || !quote) return;
+        const fields = b.closest('.dl-fields')!;
+        const paper = fields.querySelector<HTMLSelectElement>('[data-dl-ev-doc]')!;
+        const content = fields.querySelector<HTMLInputElement>('[data-dl-ev-quote]')!;
+        const doc = papers.find((d) => d.id === paper.value);
+        const quote = content.value.trim();
+        if (!doc || !quote) {
+          (doc ? content : paper).focus();
+          opts.onToast(doc ? 'Add a quote or finding first.' : 'Choose the source paper first.');
+          return;
+        }
+        const intent = fields.querySelector<HTMLSelectElement>('[data-dl-ev-intent]')!.value as CitationIntentKind;
+        const locVal = fields.querySelector<HTMLInputElement>('[data-dl-ev-loc]')!.value.trim() || 'location not recorded';
         clm.evidence.push({
           sourceLibraryId: opts.libraryId,
           id: `ev-${Date.now()}`,

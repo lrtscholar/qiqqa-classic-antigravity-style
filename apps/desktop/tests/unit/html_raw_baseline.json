@@ -44,7 +44,6 @@
     "split_pane_ink.ts": 1,
     "split_workspace.ts": 2,
     "studio_vault.ts": 1,
-    "synthetic_pdf.ts": 2,
     "ui_customization.ts": 4,
     "ui_modal.ts": 2
   },
@@ -52,7 +51,6 @@
     "adaptive_sidebar_stage.ts": 4,
     "bib_linter.ts": 1,
     "cpu_semantic_llm_lab.ts": 1,
-    "discourse_ledger.ts": 1,
     "galaxy_view.ts": 1,
     "galaxy_view_networks.ts": 2,
     "galaxy_view_timeline.ts": 1,
@@ -102,7 +100,6 @@
     "split_pane_ink.ts": 2,
     "split_workspace.ts": 2,
     "studio_vault.ts": 1,
-    "synthetic_pdf.ts": 2,
     "ui_customization.ts": 3,
     "ui_modal.ts": 1
   }
