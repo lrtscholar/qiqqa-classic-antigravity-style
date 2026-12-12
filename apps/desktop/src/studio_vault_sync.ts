@@ -72,9 +72,9 @@ export class SuiteVaultSync {
   }
 
   /**
-   * Loads the vault into the store (vault values win, as at every start). On timeout the load keeps
-   * going in the background; if it then succeeds, every suite not changed in this window takes the
-   * vault's value (suites changed here keep theirs) and full saves are allowed from then on.
+   * Load missing suites and refresh unguarded preferences. Writing, Notes
+   * and Clipboard can be newer in another window even on a fresh launch.
+   * The same policy applies when a timed-out read finishes later.
    */
   async hydrate(timeoutMs: number): Promise<{ state: HydrationState; written: number }> {
     // Other windows can edit this storage even before our listener is installed.
@@ -122,11 +122,15 @@ export class SuiteVaultSync {
     // SQLite. Keep existing local data and snapshot any differing vault copy
     // on flush. Initial imports use the same writer as normal edits.
     const guarded = [CLIP_STACK_KEY, KNOWLEDGE_KEY, ...Object.values(OFFICE_WRITERS).map((writer) => writer.key)];
-    const hydrate = async () => {
+    // An import only fills a previously empty guarded key. Drop a key
+    // permanently from this load if another window writes it while we wait.
+    // Abort every staged receipt and prepare the remaining imports again.
+    const skipped = new Set<string>();
+    const hydrate = async (): Promise<{ written: number; error?: string }> => {
       const local = collectSuiteEntries(this.deps.store);
       const first = { ...local };
       for (const key of guarded) {
-        if (entries[key] !== undefined && local[key] === undefined && starting[key] === undefined && !this.touched.has(key)) {
+        if (entries[key] !== undefined && local[key] === undefined && starting[key] === undefined && !skipped.has(key) && !this.touched.has(key)) {
           first[key] = entries[key];
         }
       }
@@ -148,16 +152,26 @@ export class SuiteVaultSync {
         return applyBundleToStore(this.deps.store, { entries: toApply }, 'merge');
       };
       if (!revisions.length) return apply();
-      return withRestoreRevisions(revisions, async (check) => {
-        check();
-        if (guarded.some((key) => first[key] !== local[key] &&
-          (this.deps.store.getItem(key) !== null || this.touched.has(key)))) {
-          throw new Error('Another window saved a newer local copy. Reopen Folio to try again.');
-        }
-        const result = apply();
-        if (result.error) throw new Error(result.error);
-        return result;
-      });
+      const changed = () => guarded.filter((key) => first[key] !== local[key] &&
+        (this.deps.store.getItem(key) !== null || this.touched.has(key)));
+      let started = false;
+      try {
+        return await withRestoreRevisions(revisions, async (check) => {
+          check();
+          if (changed().length) throw new Error('Another window saved a newer local copy.');
+          started = true;
+          const result = apply();
+          if (result.error) throw new Error(result.error);
+          return result;
+        });
+      } catch (error) {
+        // Never retry a partial write. Every retry removes at least one
+        // reservation, so even continuous peer edits cannot loop forever.
+        const omit = started ? [] : changed();
+        if (!omit.length) throw error;
+        for (const key of omit) skipped.add(key);
+        return hydrate();
+      }
     };
     const applied = await hydrate().catch((error: unknown) => ({ written: 0, error: describe(error) }));
     if (applied.error) {
