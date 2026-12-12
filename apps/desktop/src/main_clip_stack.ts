@@ -475,8 +475,9 @@ const TARGETS: ClipTarget[] = [
     label: '✍ Writer Pro',
     title: 'Append to the end of the Academic Writer Pro manuscript',
     run: async (clips, formatted) => {
+      // A failed lazy load uses the same retry path as a refused save.
       const res = await withSuite('office', (o) => o.appendToWriterProManuscript(state.docs, formatted))
-        .catch(() => null); // A failed lazy load uses the same retry path as a refused save.
+        .catch(() => null);
       if (!res) return setToast('Writer Pro not saved. Your clips remain in the stack. Check storage and unsaved edits, then retry.');
       shell.openOfficeStatsLabNow('writer', 'top-right');
       setToast(`Appended ${plural(clips.length)} (${res.words} words) to "${res.title}" in Writer Pro.`);
