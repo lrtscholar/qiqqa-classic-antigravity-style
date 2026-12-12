@@ -82,7 +82,7 @@ export function adoptLegacyNotes(notes: NoteRecord[]): number {
     added++;
   }
   markImported(st, keys);
-  if (keys.length) saveSuiteState(st);
+  if (keys.length && !saveSuiteState(st)) throw new Error('Could not adopt notes from the desktop store.');
   if (added) refreshActiveMountIfConnected();
   return added;
 }
@@ -176,7 +176,7 @@ export function adoptLegacyCards(inputs: (LegacyCardInput | SrsCardItem)[]): num
   const rawIds = new Set(inputs.map((r) => ('card' in r ? r.rawDeckId : undefined)).filter(Boolean));
   st.anki.decks = st.anki.decks.filter((d) => used.has(d) || !rawIds.has(d) || d === DEFAULT_ANKI_DECK);
   markImported(st, keys);
-  if (keys.length) saveSuiteState(st);
+  if (keys.length && !saveSuiteState(st)) throw new Error('Could not adopt cards from the desktop store.');
   if (added || filled) notifyCards(st);
   return added;
 }
@@ -279,7 +279,7 @@ export function saveVaultNoteRecord(rec: { id: string; title: string; markdown: 
     note.body = rec.markdown;
     note.updatedAt = new Date().toISOString();
   }
-  saveSuiteState(st);
+  if (!saveSuiteState(st)) throw new Error('Could not save this note.');
   refreshActiveMountIfConnected();
   return { id: note.id, title: note.title, markdown_cache: note.body };
 }
@@ -347,6 +347,14 @@ export function loadBrainstormBoard(): { nodes: CanvasBoardNode[]; edges: Canvas
 /** Saves the Brainstorm tab's board into the vault canvas of the same name. */
 export function saveBrainstormBoard(nodes: CanvasBoardNode[], edges: CanvasBoardEdge[]): void {
   const st = loadSuiteState();
+  updateBrainstormBoard(st, nodes, edges);
+  if (!saveSuiteState(st)) throw new Error('Could not save the Brainstorm board.');
+  refreshActiveMountIfConnected();
+}
+
+function updateBrainstormBoard(
+  st: PersistedKnowledgeSuitesState, nodes: CanvasBoardNode[], edges: CanvasBoardEdge[],
+): JsonCanvasBoard {
   let board = brainstormBoard(st);
   if (!board) {
     board = { id: BRAINSTORM_CANVAS_ID, title: BRAINSTORM_CANVAS_TITLE, nodes: [], edges: [] };
@@ -356,8 +364,7 @@ export function saveBrainstormBoard(nodes: CanvasBoardNode[], edges: CanvasBoard
   const prevEdges = new Map(board.edges.map((e) => [e.id, e]));
   board.nodes = nodes.map((n) => toCanvasNode(n, prevNodes.get(n.id)));
   board.edges = edges.map((e) => ({ ...(prevEdges.get(e.id) ?? {}), id: e.id, fromNode: e.fromNode, toNode: e.toNode, ...(e.label ? { label: e.label } : {}) }));
-  saveSuiteState(st);
-  refreshActiveMountIfConnected();
+  return board;
 }
 
 /** Adopts the board an older release kept in the desktop store, unless the vault already has one. */
@@ -368,15 +375,10 @@ export function adoptLegacyBrainstorm(nativeId: string, nodes: CanvasBoardNode[]
   if (!nativeId || done.has(key)) return false;
   markImported(st, [key]);
   const has = brainstormBoard(st);
-  if (has && has.nodes.length > 0) {
-    saveSuiteState(st);
-    return false;
-  }
-  saveSuiteState(st);
-  if (!nodes.length) return false;
-  saveBrainstormBoard(nodes, edges);
-  const board = brainstormBoard(loadSuiteState());
-  if (board) board.nativeId = nativeId;
-  saveSuiteState(loadSuiteState());
-  return true;
+  const adopted = !has?.nodes.length && nodes.length > 0;
+  if (adopted) updateBrainstormBoard(st, nodes, edges).nativeId = nativeId;
+  // Commit the board and its imported marker atomically.
+  if (!saveSuiteState(st)) throw new Error('Could not adopt the Brainstorm board.');
+  if (adopted) refreshActiveMountIfConnected();
+  return adopted;
 }

@@ -6,7 +6,7 @@ import { addClipClozeCards, appendClipsToNotionRow, appendClipsToVault } from '.
 import { editKnowledgeRecord, knowledgeRevision } from '../../src/knowledge_store_lock';
 import {
   STORAGE_KEY, failedNoteEdits, invalidateKnowledgeSuiteCache, loadSuiteState, retryNoteEdit,
-  saveLiveNote, saveSuiteState, withKnowledgeWrite,
+  saveLiveNote, saveSuiteState, withKnowledgeWrite, persistSuiteView,
   commitFieldEdit, failedFieldEdits, hasPendingBoardEdit, openFieldEditor, openNoteEditor, stageFieldEdit, watchFieldRecovery,
 } from '../../src/knowledge_state';
 import type { PersistedKnowledgeSuitesState } from '../../src/knowledge_types';
@@ -38,6 +38,76 @@ beforeEach(() => {
 
 const capture = (body: string) => captureKnowledgeItem(body, 'fleeting_note');
 const stored = (): PersistedKnowledgeSuitesState => JSON.parse(storage.get(STORAGE_KEY)!);
+
+test('a view change is replayed against the current suite without erasing confirmed inserts', async () => {
+  const board = loadSuiteState();
+  board.activeSubSuite = 'notion';
+  assert.equal(await persistSuiteView(board), true);
+  const view = loadSuiteState();
+  assert.equal(await capture('Confirmed from another window'), true);
+  const inserted = stored().obsidian.notes[0];
+  view.notion.databases[0].activeView = 'kanban';
+  assert.equal(await persistSuiteView(view), true);
+  assert.deepEqual(stored().obsidian.notes, [inserted]);
+  assert.equal(stored().notion.databases[0].activeView, 'kanban');
+  assert.equal(stored().knowledgeReceipt, undefined);
+});
+
+test('keyed lists retain unrelated edits and refuse stale deletes or concurrent changes to one field', async () => {
+  assert.equal(await capture('Initial'), true);
+  const view = loadSuiteState();
+  const original = view.obsidian.notes[0];
+  assert.equal(await capture('Newer insert'), true);
+  original.pinned = true;
+  assert.equal(await persistSuiteView(view), true);
+  const snapshot = stored();
+  assert.equal(snapshot.obsidian.notes.length, 2);
+  assert.equal(snapshot.obsidian.notes.find((n) => n.id === original.id)?.pinned, true);
+  const deletion = loadSuiteState();
+  const editor = structuredClone(original);
+  assert.equal(await withKnowledgeWrite(() => {
+    const state = loadSuiteState();
+    state.obsidian.notes.find((n) => n.id === editor.id)!.title = 'Another editor';
+    return saveSuiteState(state);
+  }, false), true);
+  const confirmed = stored();
+  original.title = 'Conflicting edit';
+  assert.equal(await persistSuiteView(view), false);
+  deletion.obsidian.notes = deletion.obsidian.notes.filter((n) => n.id !== editor.id);
+  assert.equal(await persistSuiteView(deletion), false);
+  assert.deepEqual(stored(), confirmed);
+});
+
+test('a denied view edit cannot leak through a later, unrelated UI action', async () => {
+  assert.equal(await capture('Original title'), true);
+  const view = loadSuiteState();
+  const title = view.obsidian.notes[0].title;
+  denied = true;
+  view.obsidian.notes[0].title = 'Rejected';
+  assert.equal(await persistSuiteView(view), false);
+  denied = false;
+  view.notion.databases[0].activeView = 'kanban';
+  assert.equal(await persistSuiteView(view), true);
+  assert.equal(stored().obsidian.notes[0].title, title);
+  assert.equal(stored().notion.databases[0].activeView, 'kanban');
+});
+
+test('a synchronous writer cannot bypass the lock in a window', async () => {
+  assert.equal(await capture('Keep'), true);
+  const saved = stored();
+  const windowDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  try {
+    Object.defineProperty(globalThis, 'window', { configurable: true, value: new EventTarget() });
+    const view = loadSuiteState();
+    view.obsidian.notes.length = 0;
+    assert.equal(saveSuiteState(view), false);
+    assert.equal(saveSuiteState(view, { publishAfterSave: true }), false);
+    assert.deepEqual(stored(), saved);
+  } finally {
+    if (windowDescriptor) Object.defineProperty(globalThis, 'window', windowDescriptor);
+    else Reflect.deleteProperty(globalThis, 'window');
+  }
+});
 
 test('a cached view cannot replace a capture or an intervening raw citation change', async () => {
   const initial = loadSuiteState();

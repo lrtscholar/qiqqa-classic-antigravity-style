@@ -1,6 +1,6 @@
 // Obsidian sub-suite JSON Canvas 1.0 interactive controls.
 
-import { saveSuiteState } from './knowledge_state';
+import { persistSuiteView } from './knowledge_state';
 import type {
   JsonCanvasBoard,
   JsonCanvasEdge,
@@ -33,23 +33,23 @@ export function wireObsidianCanvasControls({
     const activeBoard =
       obs.canvases.find((c) => c.id === obs.activeCanvasId) ?? obs.canvases[0];
 
-    host.querySelector<HTMLSelectElement>('#obs-canvas-select')?.addEventListener('change', (ev) => {
+    host.querySelector<HTMLSelectElement>('#obs-canvas-select')?.addEventListener('change', async (ev) => {
       obs.activeCanvasId = (ev.target as HTMLSelectElement).value;
-      saveSuiteState(state);
+      if (!await persistSuiteView(state)) return;
       rerender();
     });
 
-    host.querySelector('#obs-canvas-new-board')?.addEventListener('click', () => {
+    host.querySelector('#obs-canvas-new-board')?.addEventListener('click', async () => {
       const title = window.prompt('New JSONCanvas Board Title:', 'Hypothesis Mapping Board');
       if (!title?.trim()) return;
       const b: JsonCanvasBoard = { id: uid('canvas'), title: title.trim(), nodes: [], edges: [] };
       obs.canvases.push(b);
       obs.activeCanvasId = b.id;
-      saveSuiteState(state);
+      if (!await persistSuiteView(state)) return;
       rerender();
     });
 
-    host.querySelector('#obs-canvas-add-sticky')?.addEventListener('click', () => {
+    host.querySelector('#obs-canvas-add-sticky')?.addEventListener('click', async () => {
       activeBoard.nodes.push({
         id: uid('cnode'),
         type: 'text',
@@ -60,11 +60,11 @@ export function wireObsidianCanvasControls({
         text: 'New synthesis sticky note…',
         color: '2',
       });
-      saveSuiteState(state);
+      if (!await persistSuiteView(state)) return;
       rerender();
     });
 
-    host.querySelector('#obs-canvas-add-note')?.addEventListener('click', () => {
+    host.querySelector('#obs-canvas-add-note')?.addEventListener('click', async () => {
       if (!activeNote) return;
       activeBoard.nodes.push({
         id: uid('cnode'),
@@ -77,11 +77,11 @@ export function wireObsidianCanvasControls({
         file: activeNote.title,
         color: '5',
       });
-      saveSuiteState(state);
+      if (!await persistSuiteView(state)) return;
       rerender();
     });
 
-    host.querySelector<HTMLSelectElement>('#obs-canvas-add-paper')?.addEventListener('change', (ev) => {
+    host.querySelector<HTMLSelectElement>('#obs-canvas-add-paper')?.addEventListener('change', async (ev) => {
       const sel = ev.target as HTMLSelectElement;
       const doc = ctx.docs.find((d) => d.id === sel.value);
       sel.value = '';
@@ -98,7 +98,7 @@ export function wireObsidianCanvasControls({
         url: `folio://doc/${doc.id}`,
         color: '6',
       });
-      saveSuiteState(state);
+      if (!await persistSuiteView(state)) return;
       rerender();
     });
 
@@ -113,7 +113,7 @@ export function wireObsidianCanvasControls({
     dropViewport?.addEventListener('dragleave', (ev) => {
       if (ev.target === dropViewport) dropViewport.classList.remove('is-drop-target');
     });
-    dropViewport?.addEventListener('drop', (ev) => {
+    dropViewport?.addEventListener('drop', async (ev) => {
       dropViewport.classList.remove('is-drop-target');
       if (!ev.dataTransfer) return;
       ev.preventDefault();
@@ -128,12 +128,12 @@ export function wireObsidianCanvasControls({
       }
       for (const node of nodes) if (node.docId) node.citationLibraryId = ctx.libraryId;
       activeBoard.nodes.push(...nodes);
-      saveSuiteState(state);
+      if (!await persistSuiteView(state)) return;
       ctx.onToast(`Added ${nodes.length} card${nodes.length === 1 ? '' : 's'} to "${activeBoard.title}".`);
       rerender();
     });
 
-    host.querySelector('#obs-canvas-add-group')?.addEventListener('click', () => {
+    host.querySelector('#obs-canvas-add-group')?.addEventListener('click', async () => {
       const label = window.prompt('Group Region Label:', 'Empirical Evidence Cluster') || 'Cluster';
       activeBoard.nodes.unshift({
         id: uid('cgroup'),
@@ -145,25 +145,25 @@ export function wireObsidianCanvasControls({
         label,
         color: '4',
       });
-      saveSuiteState(state);
+      if (!await persistSuiteView(state)) return;
       rerender();
     });
 
-    host.querySelector('#obs-canvas-zoom-in')?.addEventListener('click', () => {
+    host.querySelector('#obs-canvas-zoom-in')?.addEventListener('click', async () => {
       obs.canvasZoom = Math.min(2.0, +(obs.canvasZoom + 0.15).toFixed(2));
-      saveSuiteState(state);
+      if (!await persistSuiteView(state)) return;
       rerender();
     });
-    host.querySelector('#obs-canvas-zoom-out')?.addEventListener('click', () => {
+    host.querySelector('#obs-canvas-zoom-out')?.addEventListener('click', async () => {
       obs.canvasZoom = Math.max(0.35, +(obs.canvasZoom - 0.15).toFixed(2));
-      saveSuiteState(state);
+      if (!await persistSuiteView(state)) return;
       rerender();
     });
-    host.querySelector('#obs-canvas-reset-view')?.addEventListener('click', () => {
+    host.querySelector('#obs-canvas-reset-view')?.addEventListener('click', async () => {
       obs.canvasZoom = 1;
       obs.canvasPanX = 20;
       obs.canvasPanY = 20;
-      saveSuiteState(state);
+      if (!await persistSuiteView(state)) return;
       rerender();
     });
 
@@ -198,7 +198,7 @@ export function wireObsidianCanvasControls({
           };
           obs.canvases.push(importedBoard);
           obs.activeCanvasId = importedBoard.id;
-          saveSuiteState(state);
+          if (!await persistSuiteView(state)) return;
           ctx.onToast(`Imported JSONCanvas "${importedBoard.title}" (${importedBoard.nodes.length} nodes)`);
           rerender();
         } catch {
@@ -210,36 +210,36 @@ export function wireObsidianCanvasControls({
 
     // Sticky text edits
     host.querySelectorAll<HTMLTextAreaElement>('[data-cnode-text]').forEach((ta) => {
-      ta.addEventListener('change', () => {
+      ta.addEventListener('change', async () => {
         const node = activeBoard.nodes.find((n) => n.id === ta.dataset.cnodeText);
         if (node) {
           node.text = ta.value;
-          saveSuiteState(state);
+          if (!await persistSuiteView(state)) return;
         }
       });
     });
 
     // Cycle color, Delete node, Connect arrow, Edit edge label
     host.querySelectorAll<HTMLElement>('[data-cnode-color]').forEach((btn) => {
-      btn.addEventListener('click', (ev) => {
+      btn.addEventListener('click', async (ev) => {
         ev.stopPropagation();
         const node = activeBoard.nodes.find((n) => n.id === btn.dataset.cnodeColor);
         if (node) {
           const cur = parseInt(node.color || '1', 10) || 1;
           node.color = String((cur % 6) + 1);
-          saveSuiteState(state);
+          if (!await persistSuiteView(state)) return;
           rerender();
         }
       });
     });
 
     host.querySelectorAll<HTMLElement>('[data-cnode-del]').forEach((btn) => {
-      btn.addEventListener('click', (ev) => {
+      btn.addEventListener('click', async (ev) => {
         ev.stopPropagation();
         const id = btn.dataset.cnodeDel;
         activeBoard.nodes = activeBoard.nodes.filter((n) => n.id !== id);
         activeBoard.edges = activeBoard.edges.filter((e) => e.fromNode !== id && e.toNode !== id);
-        saveSuiteState(state);
+        if (!await persistSuiteView(state)) return;
         rerender();
       });
     });
@@ -256,7 +256,7 @@ export function wireObsidianCanvasControls({
     });
 
     host.querySelectorAll<SVGGElement>('[data-canvas-edge]').forEach((g) => {
-      g.addEventListener('click', () => {
+      g.addEventListener('click', async () => {
         const edge = activeBoard.edges.find((e) => e.id === g.dataset.canvasEdge);
         if (!edge) return;
         const nextLabel = window.prompt(
@@ -269,7 +269,7 @@ export function wireObsidianCanvasControls({
         } else {
           edge.label = nextLabel.trim();
         }
-        saveSuiteState(state);
+        if (!await persistSuiteView(state)) return;
         rerender();
       });
     });
@@ -283,7 +283,7 @@ export function wireObsidianCanvasControls({
       | null = null;
 
     host.querySelectorAll<HTMLElement>('[data-cnode-drag]').forEach((hdr) => {
-      hdr.addEventListener('mousedown', (ev) => {
+      hdr.addEventListener('mousedown', async (ev) => {
         if ((ev.target as HTMLElement).closest('button')) return;
         const nodeId = hdr.dataset.cnodeDrag || '';
         const node = activeBoard.nodes.find((n) => n.id === nodeId);
@@ -299,7 +299,7 @@ export function wireObsidianCanvasControls({
           });
           pendingConnectFromId = null;
           if (connectBanner) connectBanner.style.display = 'none';
-          saveSuiteState(state);
+          if (!await persistSuiteView(state)) return;
           rerender();
           return;
         }
@@ -379,11 +379,11 @@ export function wireObsidianCanvasControls({
       }
     });
 
-    const finishCanvasPointer = () => {
+    const finishCanvasPointer = async () => {
       if (!dragState) return;
       const shouldRerender = dragState.kind !== 'pan';
       dragState = null;
-      saveSuiteState(state);
+      if (!await persistSuiteView(state)) return;
       if (shouldRerender) rerender();
     };
     viewport?.addEventListener('mouseup', finishCanvasPointer);

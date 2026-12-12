@@ -113,7 +113,7 @@ function renderSplitStudioView(container: HTMLElement) {
     onCitationNetChange: (next) => {
       state.liveCitationNet = next;
     },
-    onSaveNote: (rec) => withSuite('knowledge', (k) => k.saveVaultNoteRecord(rec)),
+    onSaveNote: async (rec) => await withSuite('knowledge', (k) => k.saveVaultNoteRecord(rec)),
     onToast: (msg) => setToast(msg),
     onPersistState: () => {
       saveLocalJson('folio_split_workspace_v1', state.splitWorkspace, 'the split workspace layout');
@@ -589,9 +589,9 @@ function renderPaneByDockTab(container: HTMLElement, tab: DockTab) {
           const credited = await recordResearchActivityPulse(2);
           setToast(`Added "${title}" to your notes.${credited ? '' : ' Activity could not be recorded.'}`);
         },
-        onSendBriefToNotion: (brief) =>
-          withSuite('knowledge', (k) => {
-            const res = k.sendPaperBriefToNotion(brief);
+        onSendBriefToNotion: async (brief) =>
+          await withSuite('knowledge', async (k) => {
+            const res = await k.sendPaperBriefToNotion(brief);
             recordResearchActivityPulse(1);
             return res.createdRow
               ? `Added @${brief.citekey} to the "Paper Briefs" database${res.createdDb ? ' (new database in the Notion suite)' : ''}.`

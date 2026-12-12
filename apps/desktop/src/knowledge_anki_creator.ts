@@ -2,7 +2,7 @@
 
 import type { SrsCardItem } from './bridge';
 import { autoGenerateAnkiDeckFromDocHighlights, clozeifySentence } from './knowledge_actions';
-import { saveSuiteState } from './knowledge_state';
+import { persistSuiteView } from './knowledge_state';
 import type {
   AnkiCreatorKind,
   AnkiSuiteState,
@@ -28,14 +28,14 @@ export function wireAnkiCardCreators({
 }) {
   // --- Card Creators & Auto-Generator ---
   host.querySelectorAll<HTMLElement>('[data-ank-creator]').forEach((btn) => {
-    btn.addEventListener('click', () => {
+    btn.addEventListener('click', async () => {
       anki.creatorKind = btn.dataset.ankCreator as AnkiCreatorKind;
-      saveSuiteState(state);
+      if (!await persistSuiteView(state)) return;
       rerender();
     });
   });
 
-  host.querySelector('#ank-autogen-run')?.addEventListener('click', () => {
+  host.querySelector('#ank-autogen-run')?.addEventListener('click', async () => {
     const docId = host.querySelector<HTMLSelectElement>('#ank-autogen-doc')?.value || '';
     const doc = ctx.docs.find((d) => d.id === docId);
     if (!doc) {
@@ -43,7 +43,8 @@ export function wireAnkiCardCreators({
       return;
     }
     const highlights = ctx.getDocHighlights ? ctx.getDocHighlights(doc.id) : [];
-    const generated = autoGenerateAnkiDeckFromDocHighlights(doc, highlights);
+    const generated = await autoGenerateAnkiDeckFromDocHighlights(doc, highlights);
+    if (!generated) return ctx.onToast('Could not save the generated cards. Check storage and retry.');
     ctx.onToast(
       `Auto-generated ${generated.length} new FSRS-6 card(s) from @${doc.citekey || doc.id.slice(0, 8)}!`
     );
@@ -67,7 +68,7 @@ export function wireAnkiCardCreators({
     frontTa.focus();
   });
 
-  host.querySelector('#ank-save-card-btn')?.addEventListener('click', () => {
+  host.querySelector('#ank-save-card-btn')?.addEventListener('click', async () => {
     const deck = host.querySelector<HTMLSelectElement>('#ank-new-deck')?.value || DEFAULT_ANKI_DECK;
     const docId = host.querySelector<HTMLSelectElement>('#ank-new-doc')?.value || '';
     const docPage = parseInt(host.querySelector<HTMLInputElement>('#ank-new-page')?.value || '1', 10) || 1;
@@ -147,12 +148,10 @@ export function wireAnkiCardCreators({
         typeAnswer: typeAnswer ? true : undefined,
         createdAtMs: now,
       };
-      ctx.onToast('Created both Forward and Reverse cards.');
-    } else {
-      ctx.onToast('Added card to FSRS-6 deck.');
     }
 
-    saveSuiteState(state);
+    if (!await persistSuiteView(state)) return;
+    ctx.onToast(anki.creatorKind === 'bidirectional' && back ? 'Created both Forward and Reverse cards.' : 'Added card to FSRS-6 deck.');
     ctx.onMutateSrsCards?.([...anki.cards]);
     rerender();
   });
@@ -296,7 +295,7 @@ export function wireAnkiCardCreators({
     };
     occStage?.addEventListener('mouseup', finishOccDraw);
 
-    host.querySelector('#ank-occ-save')?.addEventListener('click', () => {
+    host.querySelector('#ank-occ-save')?.addEventListener('click', async () => {
       if (ankiUi.creatorOcclusionMasks.length === 0) {
         ctx.onToast('Draw at least 1 mask rectangle on the diagram.');
         return;
@@ -348,7 +347,7 @@ export function wireAnkiCardCreators({
         };
       }
 
-      saveSuiteState(state);
+      if (!await persistSuiteView(state)) return;
       ctx.onMutateSrsCards?.([...anki.cards]);
       ctx.onToast(`Generated ${rectsCopy.length} Visual Occlusion card(s).`);
       anki.subView = 'study';

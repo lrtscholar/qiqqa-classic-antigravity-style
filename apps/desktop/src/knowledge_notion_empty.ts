@@ -1,18 +1,17 @@
 // Notion suite with no databases (all deleted or none restored), and creating a database from a template.
 import { buildDatabaseFromTemplate, DB_TEMPLATE_CHOICES } from './knowledge_db_templates';
-import { saveSuiteState } from './knowledge_state';
+import { persistSuiteView } from './knowledge_state';
 import type { KnowledgeSuiteCtx, PersistedKnowledgeSuitesState } from './knowledge_types';
 import { html, setHtml } from './html_util';
 
 /** Adds an empty database built from a template and makes it active. */
-export function addDatabaseFromTemplate(state: PersistedKnowledgeSuitesState, key: string): boolean {
+export async function addDatabaseFromTemplate(state: PersistedKnowledgeSuitesState, key: string): Promise<boolean> {
   const db = buildDatabaseFromTemplate(key);
   if (!db) return false;
   state.notion.databases.push(db);
   state.notion.activeDbId = db.id;
   state.notion.peekRowId = null;
-  saveSuiteState(state);
-  return true;
+  return persistSuiteView(state);
 }
 
 export function renderNotionNoDatabases(
@@ -39,8 +38,8 @@ export function renderNotionNoDatabases(
     </section>`
   );
   host.querySelectorAll<HTMLElement>('[data-not-template]').forEach((btn) =>
-    btn.addEventListener('click', () => {
-      if (addDatabaseFromTemplate(state, btn.dataset.notTemplate ?? '')) {
+    btn.addEventListener('click', async () => {
+      if (await addDatabaseFromTemplate(state, btn.dataset.notTemplate ?? '')) {
         ctx.onToast(`Created an empty "${state.notion.databases[state.notion.databases.length - 1].name}" database.`);
         rerender();
       }

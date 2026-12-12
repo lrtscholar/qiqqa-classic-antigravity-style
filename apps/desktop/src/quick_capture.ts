@@ -3,6 +3,7 @@
 import type { DocRecord } from './bridge';
 import { copyTextReporting } from './copy_text';
 import { localYmd } from './date_local';
+import { protectDraft } from './focus_draft_guard';
 import { readScratchpad, saveScratchpadDraft, withFocusTextLock, type FocusTextWrite } from './focus_productivity';
 import { html, setHtml } from './html_util';
 import { openStudioModal } from './ui_modal';
@@ -44,9 +45,16 @@ function setSending(active: boolean): void {
 /** Keep the user's original draft even if a requested conflict resolution cannot be committed. */
 function submitDraft(draft: ScratchpadDraft, expected = draft.base, text = draft.text): void {
   pendingDraft = draft;
+  protectDraft('scratchpad', {
+    text: draft.text,
+    discard: () => { if (pendingDraft === draft) pendingDraft = undefined; },
+  });
   const finish = (result: FocusTextWrite) => {
     if (pendingDraft !== draft) return;
-    if (result.status === 'saved') pendingDraft = undefined;
+    if (result.status === 'saved') {
+      pendingDraft = undefined;
+      protectDraft('scratchpad', undefined);
+    }
     notifyEditor?.(result);
   };
   const commit = () => {

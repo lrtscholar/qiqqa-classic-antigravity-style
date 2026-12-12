@@ -54,7 +54,7 @@ export default defineConfig({
               'knowledge_store_lock', 'focus_board',
               'matrix_store', 'matrix_authorship', 'writing_changes', 'note_sources',
               'synthesis_matrix', 'matrix_column_fill', 'citation_refs_core', 'citation_refs', 'cpu_lab_model', 'cpu_lab_state', 'cpu_lab_prompts', 'discourse_ledger', 'bib_linter', 'reading_queue',
-              'focus_soundscape', 'focus_productivity', 'quick_capture', 'library_pro', 'reader_pro_inspector', 'feature_atlas',
+              'focus_soundscape', 'focus_productivity', 'focus_draft_guard', 'quick_capture', 'library_pro', 'reader_pro_inspector', 'feature_atlas',
               'focus_clock', 'focus_music', 'writing_citations', 'research_project', 'bundle_archive', 'research_store_lock', 'research_renames', 'submission_desk_core',
               'clip_stack_list', 'clip_stack_view', 'clip_stack_picker', 'journal_radar', 'journal_triage', 'journal_pool_index', 'journal_preset_counts',
               'csl_style_store', 'csl_render', 'cite_output', 'bibliography_dialog', 'cite_settings_ui', 'auto_export', 'cayw_picker', 'cayw_answer', 'manuscript_scan_ui',

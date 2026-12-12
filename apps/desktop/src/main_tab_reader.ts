@@ -183,9 +183,10 @@ export function renderQiqqaReaderTab(container: HTMLElement, tab: DockTab) {
         semanticLabel: h.semanticLabel,
         comment: h.comment,
       }));
-      void withSuite('knowledge', (k) => {
-        const newCards = k.autoGenerateAnkiDeckFromDocHighlights(d, hls);
-        recordResearchActivityPulse(2);
+      void withSuite('knowledge', async (k) => {
+        const newCards = await k.autoGenerateAnkiDeckFromDocHighlights(d, hls);
+        if (!newCards) return setToast('Could not save the generated cards. Check storage and retry.');
+        if (newCards.length) recordResearchActivityPulse(2);
         shell.openKnowledgeSuiteNow('anki', 'top-right');
         setToast(`Created ${newCards.length} flashcard${newCards.length === 1 ? '' : 's'} from @${d.citekey}.`);
       });

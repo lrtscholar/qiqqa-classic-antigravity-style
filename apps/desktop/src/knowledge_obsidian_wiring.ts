@@ -10,7 +10,7 @@ import {
 import { createOrUpdateLiteratureNoteForDoc } from './knowledge_actions';
 import {
   bindKnowledgeField, displayedNote, hasPendingNote, loadSuiteState, openNoteEditor, refreshActiveMountUnlessEditing,
-  saveLiveNote, saveSuiteState, withKnowledgeWrite,
+  saveLiveNote, persistSuiteView, saveSuiteState, withKnowledgeWrite,
 } from './knowledge_state';
 import type {
   KnowledgeSuiteCtx,
@@ -101,9 +101,9 @@ export function wireObsidianVaultControls({
 
   // Search input (preserve focus)
   const searchEl = host.querySelector<HTMLInputElement>('#obs-vault-search');
-  searchEl?.addEventListener('input', () => {
+  searchEl?.addEventListener('input', async () => {
     obs.searchQuery = searchEl.value;
-    saveSuiteState(state);
+    if (!await persistSuiteView(state)) return;
     const pos = searchEl.selectionStart ?? searchEl.value.length;
     rerender();
     const nextSearch = host.querySelector<HTMLInputElement>('#obs-vault-search');
@@ -150,16 +150,16 @@ export function wireObsidianVaultControls({
   });
 
   // Mini-calendar controls
-  host.querySelector('#obs-cal-prev')?.addEventListener('click', () => {
+  host.querySelector('#obs-cal-prev')?.addEventListener('click', async () => {
     const d = new Date(calYear, calMonth - 1, 1);
     obs.calendarMonthIso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
-    saveSuiteState(state);
+    if (!await persistSuiteView(state)) return;
     rerender();
   });
-  host.querySelector('#obs-cal-next')?.addEventListener('click', () => {
+  host.querySelector('#obs-cal-next')?.addEventListener('click', async () => {
     const d = new Date(calYear, calMonth + 1, 1);
     obs.calendarMonthIso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
-    saveSuiteState(state);
+    if (!await persistSuiteView(state)) return;
     rerender();
   });
   host.querySelectorAll<HTMLElement>('[data-obs-cal-day]').forEach((btn) => {
@@ -171,36 +171,36 @@ export function wireObsidianVaultControls({
 
   // Folder & Tag filters
   const statusFilterEl = host.querySelector<HTMLSelectElement>('#obs-status-filter');
-  statusFilterEl?.addEventListener('change', () => {
+  statusFilterEl?.addEventListener('change', async () => {
     obs.activeStatusFilter = statusFilterEl.value;
-    saveSuiteState(state);
+    if (!await persistSuiteView(state)) return;
     rerender();
   });
 
-  host.querySelector('#obs-new-folder')?.addEventListener('click', () => {
+  host.querySelector('#obs-new-folder')?.addEventListener('click', async () => {
     const folderName = window.prompt('New Vault Folder Name (e.g. "50 Referee Rebuttals"):', '50 Empirical Memos');
     if (folderName && folderName.trim()) {
       const clean = folderName.trim();
       if (!obs.folders.includes(clean)) {
         obs.folders.push(clean);
-        saveSuiteState(state);
+        if (!await persistSuiteView(state)) return;
         ctx.onToast(`Added folder "${clean}"`);
         rerender();
       }
     }
   });
 
-  host.querySelector('#obs-clear-tag')?.addEventListener('click', () => {
+  host.querySelector('#obs-clear-tag')?.addEventListener('click', async () => {
     obs.activeTagFilter = '';
-    saveSuiteState(state);
+    if (!await persistSuiteView(state)) return;
     rerender();
   });
 
   host.querySelectorAll<HTMLElement>('[data-fks-tag-chip]').forEach((chip) => {
-    chip.addEventListener('click', () => {
+    chip.addEventListener('click', async () => {
       const tag = chip.dataset.fksTagChip || '';
       obs.activeTagFilter = obs.activeTagFilter === tag ? '' : tag;
-      saveSuiteState(state);
+      if (!await persistSuiteView(state)) return;
       rerender();
     });
   });
@@ -271,13 +271,13 @@ export function wireObsidianVaultControls({
 
   // 1-Click [Link] on Unlinked Mentions
   host.querySelectorAll<HTMLElement>('[data-obs-link-hit]').forEach((btn) => {
-    btn.addEventListener('click', () => {
+    btn.addEventListener('click', async () => {
       const idx = parseInt(btn.dataset.obsLinkHit || '-1', 10);
       const hit = unlinkedHits[idx];
       if (!hit) return;
       const targetNote = obs.notes.find((n) => n.id === hit.sourceNoteId);
       if (targetNote && linkUnlinkedMentionInNote(targetNote, hit.matchedTerm, hit.replacementLink)) {
-        saveSuiteState(state);
+        if (!await persistSuiteView(state)) return;
         ctx.onToast(`Linked "${hit.matchedTerm}" → ${hit.replacementLink}`);
         rerender();
       }
@@ -288,8 +288,8 @@ export function wireObsidianVaultControls({
   wireNotePropsGrid(
     host,
     activeNote,
-    () => {
-      saveSuiteState(state);
+    async () => {
+      if (!await persistSuiteView(state)) return;
       rerender();
     },
     ctx.onToast
@@ -300,18 +300,18 @@ export function wireObsidianVaultControls({
   if (titleInput) bindKnowledgeField(titleInput, null, activeNote.id, 'title');
 
   const folderSelect = host.querySelector<HTMLSelectElement>('#obs-note-folder');
-  folderSelect?.addEventListener('change', () => {
+  folderSelect?.addEventListener('change', async () => {
     activeNote.folder = folderSelect.value;
     activeNote.updatedAt = new Date().toISOString();
-    saveSuiteState(state);
+    if (!await persistSuiteView(state)) return;
     rerender();
   });
 
   const statusSelect = host.querySelector<HTMLSelectElement>('#obs-note-status');
-  statusSelect?.addEventListener('change', () => {
+  statusSelect?.addEventListener('change', async () => {
     activeNote.frontmatter.status = statusSelect.value as ZettelStatus;
     activeNote.updatedAt = new Date().toISOString();
-    saveSuiteState(state);
+    if (!await persistSuiteView(state)) return;
     rerender();
   });
 
@@ -333,14 +333,14 @@ export function wireObsidianVaultControls({
     refreshActiveMountUnlessEditing();
   });
 
-  host.querySelector('#obs-toggle-yaml')?.addEventListener('click', () => {
+  host.querySelector('#obs-toggle-yaml')?.addEventListener('click', async () => {
     if (hasPendingNote(activeNote.id)) return ctx.onToast('Finish saving this draft before changing the editor format.');
     obs.showRawYaml = !obs.showRawYaml;
-    saveSuiteState(state);
+    if (!await persistSuiteView(state)) return;
     rerender();
   });
 
-  host.querySelector('#obs-delete-note')?.addEventListener('click', () => {
+  host.querySelector('#obs-delete-note')?.addEventListener('click', async () => {
     if (hasPendingNote(activeNote.id)) return ctx.onToast('Resolve the unsaved draft before deleting this note.');
     if (obs.notes.length <= 1) {
       ctx.onToast('Vault must retain at least one note.');
@@ -348,48 +348,48 @@ export function wireObsidianVaultControls({
     }
     obs.notes = obs.notes.filter((n) => n.id !== activeNote.id);
     obs.activeNoteId = obs.notes[0].id;
-    saveSuiteState(state);
+    if (!await persistSuiteView(state)) return;
     ctx.onToast(`Deleted "${activeNote.title}"`);
     rerender();
   });
 
   const addTagInput = host.querySelector<HTMLInputElement>('#obs-add-tag-input');
-  addTagInput?.addEventListener('keydown', (ev) => {
+  addTagInput?.addEventListener('keydown', async (ev) => {
     if (ev.key === 'Enter' && addTagInput.value.trim()) {
       ev.preventDefault();
       const clean = addTagInput.value.trim().replace(/^#/, '');
       if (clean && !activeNote.frontmatter.tags.includes(clean)) {
         activeNote.frontmatter.tags.push(clean);
         activeNote.updatedAt = new Date().toISOString();
-        saveSuiteState(state);
+        if (!await persistSuiteView(state)) return;
         rerender();
       }
     }
   });
 
   host.querySelectorAll<HTMLElement>('[data-obs-rm-tag]').forEach((el) => {
-    el.addEventListener('click', () => {
+    el.addEventListener('click', async () => {
       const rm = el.dataset.obsRmTag;
       activeNote.frontmatter.tags = activeNote.frontmatter.tags.filter((t) => t !== rm);
-      saveSuiteState(state);
+      if (!await persistSuiteView(state)) return;
       rerender();
     });
   });
 
   const aliasesInput = host.querySelector<HTMLInputElement>('#obs-aliases-input');
-  aliasesInput?.addEventListener('change', () => {
+  aliasesInput?.addEventListener('change', async () => {
     activeNote.frontmatter.aliases = aliasesInput.value
       .split(',')
       .map((a) => a.trim())
       .filter(Boolean);
-    saveSuiteState(state);
+    if (!await persistSuiteView(state)) return;
     rerender();
   });
 
   const citekeyInput = host.querySelector<HTMLInputElement>('#obs-citekey-input');
-  citekeyInput?.addEventListener('change', () => {
+  citekeyInput?.addEventListener('change', async () => {
     activeNote.frontmatter.citekey = citekeyInput.value.trim().replace(/^@/, '');
-    saveSuiteState(state);
+    if (!await persistSuiteView(state)) return;
     rerender();
   });
 }
@@ -825,29 +825,29 @@ export function wireObsidianGraphControls({
 }) {
   // --- Force Graph Interactive Controls ---
   if (obs.workspaceMode === 'graph') {
-    host.querySelector<HTMLSelectElement>('#obs-graph-hops')?.addEventListener('change', (ev) => {
+    host.querySelector<HTMLSelectElement>('#obs-graph-hops')?.addEventListener('change', async (ev) => {
       obs.graphHops = (ev.target as HTMLSelectElement).value as 'all' | '1' | '2';
-      saveSuiteState(state);
+      if (!await persistSuiteView(state)) return;
       rerender();
     });
-    host.querySelector<HTMLInputElement>('#obs-graph-papers')?.addEventListener('change', (ev) => {
+    host.querySelector<HTMLInputElement>('#obs-graph-papers')?.addEventListener('change', async (ev) => {
       obs.graphShowPapers = (ev.target as HTMLInputElement).checked;
-      saveSuiteState(state);
+      if (!await persistSuiteView(state)) return;
       rerender();
     });
-    host.querySelector<HTMLInputElement>('#obs-graph-tags')?.addEventListener('change', (ev) => {
+    host.querySelector<HTMLInputElement>('#obs-graph-tags')?.addEventListener('change', async (ev) => {
       obs.graphShowTags = (ev.target as HTMLInputElement).checked;
-      saveSuiteState(state);
+      if (!await persistSuiteView(state)) return;
       rerender();
     });
-    host.querySelector<HTMLInputElement>('#obs-graph-orphans')?.addEventListener('change', (ev) => {
+    host.querySelector<HTMLInputElement>('#obs-graph-orphans')?.addEventListener('change', async (ev) => {
       obs.graphOrphansOnly = (ev.target as HTMLInputElement).checked;
-      saveSuiteState(state);
+      if (!await persistSuiteView(state)) return;
       rerender();
     });
-    host.querySelector('#obs-graph-relayout')?.addEventListener('click', () => {
+    host.querySelector('#obs-graph-relayout')?.addEventListener('click', async () => {
       obs.graphPositions = {};
-      saveSuiteState(state);
+      if (!await persistSuiteView(state)) return;
       rerender();
     });
 
@@ -862,12 +862,12 @@ export function wireObsidianGraphControls({
         dragNodeKey = nodeId;
         movedDuringDrag = false;
       });
-      g.addEventListener('click', () => {
+      g.addEventListener('click', async () => {
         if (movedDuringDrag) return;
         if (nodeId.startsWith('note:')) {
           obs.activeNoteId = nodeId.slice(5);
           obs.workspaceMode = 'split';
-          saveSuiteState(state);
+          if (!await persistSuiteView(state)) return;
           rerender();
         } else if (nodeId.startsWith('paper:')) {
           if (ctx.isCurrent && !ctx.isCurrent()) return;
@@ -876,7 +876,7 @@ export function wireObsidianGraphControls({
         } else if (nodeId.startsWith('tag:')) {
           obs.activeTagFilter = nodeId.slice(4);
           obs.workspaceMode = 'split';
-          saveSuiteState(state);
+          if (!await persistSuiteView(state)) return;
           rerender();
         }
       });
@@ -901,10 +901,10 @@ export function wireObsidianGraphControls({
       );
     });
 
-    const endGraphDrag = () => {
+    const endGraphDrag = async () => {
       if (dragNodeKey) {
         dragNodeKey = null;
-        saveSuiteState(state);
+        if (!await persistSuiteView(state)) return;
         if (movedDuringDrag) rerender();
       }
     };

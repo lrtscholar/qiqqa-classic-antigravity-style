@@ -3,7 +3,7 @@ import type { SrsCardItem } from './bridge';
 import { computeFsrs6PreviewAllRatings } from './fsrs6_core';
 import type { FsrsRating } from './fsrs6_core';
 import { computeAnkiStreakDays, isCardDueToday } from './knowledge_actions';
-import { saveSuiteState } from './knowledge_state';
+import { persistSuiteView } from './knowledge_state';
 import type { AnkiCardExtraMeta, KnowledgeSuiteCtx, PersistedKnowledgeSuitesState } from './knowledge_types';
 import { ankiUi } from './knowledge_anki_ui_state';
 import { escapeHtml, todayIsoDate } from './knowledge_util';
@@ -42,7 +42,7 @@ export function renderAnkiSubSuite(
   const isRevealed =
     currentStudyCard !== null && ankiUi.studyAnswerRevealedCardId === currentStudyCard.id;
 
-  const applyRatingToCurrentCard = (rating: FsrsRating) => {
+  const applyRatingToCurrentCard = async (rating: FsrsRating) => {
     if (!currentStudyCard) return;
     const existingMeta: AnkiCardExtraMeta = anki.cardMeta[currentStudyCard.id] ?? {
       tags: [],
@@ -98,7 +98,7 @@ export function renderAnkiSubSuite(
 
     ankiUi.studyAnswerRevealedCardId = null;
     delete ankiUi.typedAnswers[currentStudyCard.id];
-    saveSuiteState(state);
+    if (!await persistSuiteView(state)) return;
     ctx.onMutateSrsCards?.([...anki.cards]);
     if (chosen.nextLapses >= 4 && rating === 1) {
       ctx.onToast(`🩸 Leech Alert: card reached ${chosen.nextLapses} lapses! Consider rewriting as simpler Cloze.`);
@@ -106,7 +106,7 @@ export function renderAnkiSubSuite(
     rerender();
   };
 
-  const undoLastAnkiRating = () => {
+  const undoLastAnkiRating = async () => {
     const snap = ankiUi.ankiUndoStack.pop();
     if (!snap) {
       ctx.onToast('Nothing to undo.');
@@ -123,7 +123,7 @@ export function renderAnkiSubSuite(
       anki.cramActive = true;
     }
     ankiUi.studyAnswerRevealedCardId = null;
-    saveSuiteState(state);
+    if (!await persistSuiteView(state)) return;
     ctx.onMutateSrsCards?.([...anki.cards]);
     ctx.onToast('Undid last FSRS-6 review rating.');
     rerender();
