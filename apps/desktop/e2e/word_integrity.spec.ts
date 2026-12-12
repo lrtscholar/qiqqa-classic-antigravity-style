@@ -448,6 +448,94 @@ test('adding and removing a third copy preserves the real citation and the examp
     expect(pageErrors).toEqual([]);
   });
 
+test('Word Cite appends a live marker next to its identical literal', async ({ page, pageErrors }) => {
+  await start(page);
+  await openWord(page, [marker], false);
+  await page.locator('[data-wact=toggle-num]').first().check();
+  await field(page).press('Control+End');
+  await page.locator('[data-ww-cite]').first().click();
+  await page.locator('[data-ww-query]').first().fill(key);
+  await page.locator('[data-ww-insert]').first().click();
+  await savedText(page).toBe(marker + ' ' + marker);
+  const block = (await draft(page)).blocks[0];
+  expect(block.captured).toEqual([{ start: 0, text: marker }]);
+  expect(block.formatted[0].docIds).toEqual(['doc-fsrs']);
+  expect(block.formatted[0].start).toBe(marker.length + 1);
+  const xml = await download(page);
+  expect(xml).toContain(marker + ' [1]');
+  expect(xml).toContain('Stochastic Shortest Path');
+  expect(pageErrors).toEqual([]);
+});
+
+for (const position of ['inside', 'outside']) {
+  const located = position === 'inside' ? '[@' + key + ', p. 4]' : marker + ' (p. 4)';
+  const example = 'Example. See ' + located + '.';
+  const evidence = ' Evidence. See ' + located + '.';
+
+  test(`Word duplicate locator ${position} the brackets keeps preview numbers in the downloaded XML`, async ({ page, pageErrors }) => {
+    await start(page);
+    await openWord(page, [example], false);
+    await page.locator('[data-wact=toggle-num]').first().check();
+    const secondPaper = position === 'outside';
+    const tail = evidence + (secondPaper ? ' Compare ' + other + '.' : '');
+    await field(page).press('Control+End');
+    await page.keyboard.insertText(tail);
+    await savedText(page).toBe(example + tail);
+    const original = (await draft(page)).blocks[0];
+    expect(original.formatted[0].docIds).toEqual(['doc-fsrs']);
+    await page.locator('[data-wact=csl-preview]').first().click();
+    const preview = page.locator('.word-csl-bib-entry');
+    await expect(preview).toHaveCount(secondPaper ? 2 : 1);
+    await expect(preview.first()).toHaveText(/^\[1\].*Stochastic Shortest Path/);
+    if (secondPaper) await expect(preview.last()).toHaveText(/^\[2\].*How to Take Smart Notes/);
+    const xml = await download(page);
+    expect(xml).toContain(example + ' Evidence. See [1, page 4].' + (secondPaper ? ' Compare [2].' : ''));
+    expect(xml).toContain('References');
+    expect(xml).toMatch(/\[1\] [^<]*Stochastic Shortest Path/);
+    if (secondPaper) expect(xml).toMatch(/\[2\] [^<]*How to Take Smart Notes/);
+    expect((await draft(page)).blocks[0]).toEqual(original);
+    expect(pageErrors).toEqual([]);
+  });
+
+  for (const literalFirst of [true, false]) test(`Word duplicate locator ${position} supports reviewing the ${literalFirst ? 'literal' : 'live'} occurrence first`,
+    async ({ page, pageErrors }) => {
+      await start(page);
+      const before = 'Use ' + located + ' as an example.';
+      await openWord(page, [before], false);
+      await page.locator('[data-wact=toggle-num]').first().check();
+      await field(page).press('Control+End');
+      await page.keyboard.insertText(' Compare ' + located + ' for details.');
+      await savedText(page).toBe(before + ' Compare ' + located + ' for details.');
+      await field(page).press('Control+a');
+      await page.keyboard.insertText(example + evidence);
+      await savedText(page).toBe(example + evidence);
+      const warnings = page.locator('[data-ww-warnings]');
+      await expect(warnings).toHaveText('2 to check');
+      for (const occurrence of literalFirst ? [1, 2] : [2, 1]) {
+        await warnings.click();
+        await page.getByRole('button', { name: new RegExp('Review citation .*occurrence ' + occurrence + ' of 2') }).click();
+        const context = page.locator('#ww-review blockquote');
+        await expect(context).toContainText('Example. See');
+        await expect(context).toContainText('Evidence. See');
+        await expect(context.locator('mark')).toHaveText(located);
+        if (occurrence === 2 && !literalFirst) expectAccessible(await audit(page), 'reviewing the second matching locator');
+        expect(await context.locator('mark').evaluate((el) => el.previousSibling?.textContent)).toMatch(
+          occurrence === 1 ? /Example\. See $/ : /Evidence\. See $/);
+        await page.locator(occurrence === 1 ? '[data-ww-choice=literal]' : '[data-ww-choice=current]').click();
+        await expect(page.locator('#ww-review')).toBeHidden();
+      }
+      await expect(warnings).toBeHidden();
+      await savedText(page).toBe(example + ' Evidence. See [1, page 4] ' + marker + '.');
+      const block = (await draft(page)).blocks[0];
+      expect(block.formatted.map((r: { docIds: string[] }) => r.docIds)).toEqual([['doc-fsrs']]);
+      expect(block.captured).toEqual([{ start: example.indexOf(located), text: located }]);
+      const xml = await download(page);
+      expect(xml).toContain(example + ' Evidence. See [1, page 4].');
+      expect(xml).toMatch(/\[1\] [^<]*Stochastic Shortest Path/);
+      expect(pageErrors).toEqual([]);
+    });
+}
+
 test('Writer keeps relocated DOCX examples available for explicit matching after a sentence swap', async ({ page, pageErrors }) => {
   await start(page);
   await runPaletteAction(page, 'Writer Pro');

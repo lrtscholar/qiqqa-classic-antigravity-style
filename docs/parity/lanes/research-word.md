@@ -1,6 +1,6 @@
 # Quick Word and source-linked writing
 
-Local branch `codex/research-native` for `codex/research-studio`. This lane covers findings 5 and 6 of the sixth writing review, the [first](judge-research-word-r1.md), [second](judge-research-word-r2.md), [third](judge-research-word-r3.md), [fourth](judge-research-word-r4.md), [fifth](judge-research-word-r5.md), [sixth](judge-research-word-r6.md), [seventh](judge-research-word-r7.md) and [eighth](judge-research-word-r8.md) Quick Word reviews, and the Quick Word paths in findings 4 and 7 of the eighth Project Writing review. The latest repairs await independent review.
+Local branch `codex/research-native` for `codex/research-studio`. This lane covers findings 5 and 6 of the sixth writing review, the [first](judge-research-word-r1.md), [second](judge-research-word-r2.md), [third](judge-research-word-r3.md), [fourth](judge-research-word-r4.md), [fifth](judge-research-word-r5.md), [sixth](judge-research-word-r6.md), [seventh](judge-research-word-r7.md), [eighth](judge-research-word-r8.md) and [ninth](judge-research-word-r9.md) Quick Word reviews, and the Quick Word paths in findings 4 and 7 of the eighth Project Writing review. The latest repairs await independent review.
 
 ## Workflow
 
@@ -13,6 +13,19 @@ Local branch `codex/research-native` for `codex/research-studio`. This lane cove
 - Choose **Cited → Edit citation** to change a locator or affix. For a repeated source, jump to the desired occurrence first. Hand-editing a generated label or its separator pauses formatted export. Select **to check** in the footer, then **Review label**. Check the saved fields against the current text before applying them, or keep the exact passage as literal text.
 - If a key now identifies another paper, review the source titles. Restore the saved source under its current unique key or explicitly accept the current key owner. If the original match was ambiguous, making the key unique still requires review. Choose **Use current key owner** or **Keep as literal text**. Text inside quotation marks or captured ranges stays literal. Removing quotation marks from a previously cited passage rechecks the saved paper.
 - **Annotation Report → Export to Word** writes a separate DOCX of the selected text. It leaves the Quick Word draft unchanged. The export includes requested comments, abstracts, visible box text, ink counts, highlights and BibTeX. Use Print / Save PDF for snapshots.
+
+## Ninth Word review repairs
+
+| Finding | Repair and verification path |
+| --- | --- |
+| 1 | **Done.** In Quick Word, import a literal example and append an identical citation with an inside or outside page locator. Numbered References and the downloaded document now agree on the first and second papers. A document with only one active use retains its bibliography. The export copy compares the block, projected UTF-16 position, source IDs, key order and locator fields of every occurrence before either exporter can save it. A mismatch or an incomplete conversion pauses formatted export. |
+| 2 | **Done.** Review can keep the first occurrence literal and link the second, or make the decisions in reverse. Explicit formatting, review and Cite insertions use the exact chosen ranges. Neighboring literal passages and source records shift only by the length of earlier edits. A partially intersected source blocks the replacement. Typing and bulk text edits still use the existing occurrence tracking. |
+| 3 | **Done.** Duplicate review controls include the occurrence number and count for that key in the block. Counts include previously reviewed literal text. The review dialog shows surrounding prose and highlights the selected marker. |
+
+## Ninth review checks
+
+- Source commits `e92894c` and `1e6791b` passed targeted TypeScript diagnostics on the five changed source files. All 85 serial Node tests passed across the four Word suites and `vite_layers`. The added checks cover 160 review permutations, including changes between author–year and numbered labels, and 20 comparisons between preview and converted DOCX XML. They also cover an overlapping source, wrong IDs, shifted and missing occurrences, repeated Cite insertions and preserved surrounding prose.
+- Chrome passed all 14 new Mateo and Arthur cases in `e2e/word_integrity.spec.ts` at `127.0.0.1:45874`. They checked downloaded XML, the saved draft, the References preview, both decision orders, highlighted context, occurrence-specific button names and the review dialog accessibility audit. An earlier Mateo run also passed the prior third-occurrence and competing-possessive cases. The checks used a local development server, synthetic documents and an in-memory clipboard with outside requests blocked. No native app, external word processor or production build was used.
 
 ## Eighth Word review repairs
 
