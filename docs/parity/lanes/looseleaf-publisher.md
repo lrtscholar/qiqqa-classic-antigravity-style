@@ -1,0 +1,25 @@
+# Looseleaf Publisher
+
+This lane covers Publisher on `codex/research-publisher`, based on `ec59af0`. It adds no Zotero gap-matrix rows.
+
+## Changes
+
+- `apps/desktop/src/main_publish_view.ts` now shows the current draft with a separate source view. Title, author, citation, format, style and editor controls have visible labels. Choosing a citation inserts it after the caret or selection and returns focus to the editor. The preview omits the unrelated library sample used by InCite.
+- `apps/desktop/src/styles/looseleaf_publisher.css` and its import in `src/boot.ts` give the editor a ruled pad and the preview a paper sheet. The two areas stack in narrow dock groups. Palette, density, grain and pen settings come from the shared theme. Compiled pages keep their own colors.
+- Typst, Pandoc and LaTeX save the current source. Typst can use the desktop compiler’s existing virtual `library.bib` for library citations. A handwritten bibliography stays in place. Word saves a separate DOCX using the Quick Word packager. Title, byline, headings and editable citation markers travel with the file. The open Quick Word document stays untouched.
+- Each native compile belongs to one draft, library, style and set of references. Edits retire the request and any earlier PDF. The save dialog rechecks the input before writing. A native response can only supply a PDF with matching pages. The preview uses image elements with temporary Blob URLs for SVG pages.
+- The HTML and inline style baselines under `apps/desktop/tests/unit` drop only this view’s counts. That removes six raw interpolations, one raw markup assignment and twelve inline styles.
+
+## Verification
+
+On Windows with Node 22.24.0, 15 focused tests passed from `apps/desktop`.
+
+```powershell
+node --import ./tests/unit/register.mjs --test --test-concurrency=1 tests/unit/publisher.test.ts tests/unit/inline_style.test.ts tests/unit/desktop_calls.test.ts
+```
+
+The nine Publisher cases mount the view in the existing miniature DOM and simulate file dialogs and native commands. They check the current source, actual DOCX ZIP parts in both paths, escaped content, isolated images, changed paper identities, catalog refresh, out-of-order compiler results, warnings, failures and edits during export. A separate `scanSnippet` check of the module reported zero raw values or markup assignments. Type checking, the production build, visual inspection, browser tests and native compilation remain with integration.
+
+## Scope and limits
+
+Publisher drafts remain in memory per library. Save a file before closing Folio. The draft view shows text and headings. Use the desktop compiler for page layout and PDF export. Exported text sources can reference separate bibliography and style files. The desktop DOCX formatter operates on an existing file, replaces supported markers and appends the library bibliography. It accepts a numeric or author–date mode. Publisher does not convert external Word files to PDF. This lane adds no Rust changes, new dependencies, storage keys or external requests.
