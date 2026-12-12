@@ -3,6 +3,7 @@ import { html, setHtml } from './html_util';
 import { icon } from './icons';
 import { isSampleDoc } from './sample_library';
 import { wordCitationPlan, type wordSourceIndex, type WordCitationPlan } from './word_citation_plan';
+import type { ReviewSite } from './word_review';
 
 type Tool = 'cited' | 'find' | 'outline';
 type Jump = { block: number; start: number; text: string };
@@ -11,11 +12,13 @@ export type WordSourceState = {
   query: string;
   open?: boolean;
   page: number;
+  issuePage?: number;
   last?: { docId: string; index: number };
 };
 interface Actions {
   insert: (doc: DocRecord) => void;
   jump: (target: Jump) => void;
+  review: (target: ReviewSite) => void;
   open?: (id: string) => void;
 }
 
@@ -81,7 +84,7 @@ function sourceLabel(doc: DocRecord) {
 }
 
 function showCited(host: HTMLElement, doc: WordDocumentModelDto, plan: WordCitationPlan, state: WordSourceState, actions: Actions) {
-  const sites = new Map<string, Jump[]>();
+  const sites = new Map<string, ReviewSite[]>();
   for (const span of plan.spans) for (const id of new Set(span.docIds)) {
     const entries = sites.get(id) ?? [];
     entries.push(span);
@@ -89,12 +92,20 @@ function showCited(host: HTMLElement, doc: WordDocumentModelDto, plan: WordCitat
   }
   const start = Math.min(state.page * 15, Math.max(0, Math.ceil(plan.cited.length / 15) - 1) * 15);
   const shown = plan.cited.slice(start, start + 15);
-  const warnings = plan.unresolved.slice(0, 5);
+  const issueStart = Math.min((state.issuePage ?? 0) * 5, Math.max(0, Math.ceil(plan.unresolved.length / 5) - 1) * 5);
+  const warnings = plan.unresolved.slice(issueStart, issueStart + 5);
   setHtml(host, html`
     ${warnings.length > 0 && html`<section class="ww-problems">
       <strong>Check ${amount(plan.unresolved.length, 'citation')}</strong>
-      <p>Missing or ambiguous sources. Select a key to review it in your text.</p>
-      ${warnings.map((site, i) => html`<button class="rs-link" data-ww-problem="${i}">@${site.name} · Block ${site.block + 1} ${icon('arrow_right', 13)}</button>`)}
+      <p>Review edited labels or missing, changed and ambiguous sources.</p>
+      ${warnings.map((site, i) => html`<div class="ww-ref-actions">
+        <button class="rs-link" data-ww-problem="${i}">@${site.name} · Block ${site.block + 1} ${icon('arrow_right', 13)}</button>
+        <button class="rs-link" data-ww-review="${i}" aria-label="Review ${site.damaged ? 'edited label' : 'citation'} for @${site.name} in block ${site.block + 1}">Review${site.damaged ? ' label' : ''}</button>
+      </div>`)}
+      ${plan.unresolved.length > 5 && html`<div class="ww-panel-row">
+        <button class="rs-button" data-ww-issues="-1" ${!issueStart && html`disabled`}>Previous issues</button>
+        <button class="rs-button" data-ww-issues="1" ${issueStart + 5 >= plan.unresolved.length && html`disabled`}>Next issues</button>
+      </div>`}
     </section>`}
     ${citedChart(doc.blocks.length, plan)}
     <div class="ww-panel-row"><h3>${amount(plan.cited.length, 'source')}</h3>
@@ -110,6 +121,7 @@ function showCited(host: HTMLElement, doc: WordDocumentModelDto, plan: WordCitat
             <button class="rs-link" data-ww-jump="${index}" aria-label="Go to citation ${next + 1} of ${markers.length} for ${name(item)}">
               ${icon('text_select', 14)} ${markers.length === 1 ? `Block ${markers[0].block + 1}` : `Go to ${next + 1} of ${markers.length}`}
             </button>
+            <button class="rs-link" data-ww-edit="${index}" aria-label="Edit citation and locator for @${item.citekey}">Edit citation</button>
             ${actions.open && html`<button class="rs-link" data-ww-open="${index}" aria-label="Open source ${name(item)}">${icon('book', 14)} Open</button>`}
           </div>
         </div>
@@ -126,6 +138,11 @@ function showCited(host: HTMLElement, doc: WordDocumentModelDto, plan: WordCitat
   };
   host.querySelector('[data-ww-prev]')?.addEventListener('click', () => page(-1));
   host.querySelector('[data-ww-next]')?.addEventListener('click', () => page(1));
+  host.querySelectorAll<HTMLButtonElement>('[data-ww-issues]').forEach((button) => button.addEventListener('click', () => {
+    state.issuePage = issueStart / 5 + Number(button.dataset.wwIssues);
+    showCited(host, doc, plan, state, actions);
+    host.querySelector<HTMLButtonElement>('[data-ww-review]')?.focus();
+  }));
   host.querySelectorAll<HTMLButtonElement>('[data-ww-jump]').forEach((b, index) => b.addEventListener('click', () => {
     const item = shown[index];
     const markers = sites.get(item.id)!;
@@ -142,6 +159,13 @@ function showCited(host: HTMLElement, doc: WordDocumentModelDto, plan: WordCitat
     b.addEventListener('click', () => actions.open?.(shown[index].id)));
   host.querySelectorAll<HTMLButtonElement>('[data-ww-problem]').forEach((b, i) =>
     b.addEventListener('click', () => actions.jump(warnings[i])));
+  host.querySelectorAll<HTMLButtonElement>('[data-ww-review]').forEach((b, i) =>
+    b.addEventListener('click', () => actions.review(warnings[i])));
+  host.querySelectorAll<HTMLButtonElement>('[data-ww-edit]').forEach((b, i) =>
+    b.addEventListener('click', () => {
+      const id = shown[i].id, markers = sites.get(id)!;
+      actions.review(markers[state.last?.docId === id ? state.last.index % markers.length : 0]);
+    }));
   const groups = wordDistribution(doc.blocks.length, plan);
   host.querySelectorAll<HTMLButtonElement>('[data-ww-bin]').forEach((b, i) =>
     b.addEventListener('click', () => { if (groups[i].first) actions.jump(groups[i].first!); }));
@@ -215,6 +239,7 @@ export function mountSources(
   const toggle = root.querySelector<HTMLButtonElement>('[data-ww-toggle]')!;
   const main = root.querySelector<HTMLElement>('.word-paper-scroll')!;
   const count = root.querySelector<HTMLElement>('[data-ww-count]')!;
+  const warnings = root.querySelector<HTMLButtonElement>('[data-ww-warnings]')!;
   const narrow = () => root.clientWidth < 870;
   const visible = () => state.open ?? !narrow();
   function adjust() {
@@ -239,8 +264,9 @@ export function mountSources(
     const plan = wordCitationPlan(model, catalog);
     const words = model.blocks.reduce((total, block) => total + (block.generatedList ? 0 :
       ((block.kind === 'table' ? block.rows.flat().join(' ') : block.text).match(/\S+/g)?.length ?? 0)), 0);
-    count.textContent = `${amount(words, 'word')} · ${amount(plan.cited.length, 'source')}${
-      plan.unresolved.length ? ` · ${plan.unresolved.length} to check` : ''}`;
+    count.textContent = `${amount(words, 'word')} · ${amount(plan.cited.length, 'source')}`;
+    warnings.hidden = !plan.unresolved.length;
+    warnings.textContent = `${plan.unresolved.length} to check`;
     adjust();
     if (recountOnly) return;
     if (!visible()) {
@@ -268,6 +294,10 @@ export function mountSources(
   }
   toggle.addEventListener('click', () => visible() ? hide() : open(state.tab));
   root.querySelector('[data-ww-cite]')!.addEventListener('click', () => open('find'));
+  warnings.addEventListener('click', () => {
+    open('cited');
+    rail.querySelector<HTMLButtonElement>('[data-ww-review]')?.focus();
+  });
   rail.addEventListener('keydown', (event) => {
     if (event.key === 'Escape') {
       event.stopPropagation();

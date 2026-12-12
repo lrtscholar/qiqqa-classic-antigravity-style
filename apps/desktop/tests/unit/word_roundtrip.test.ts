@@ -7,6 +7,9 @@ import { importedWordDraft } from '../../src/word_import.ts';
 import { clipInputEvent, setWordText, watchWritingInput, type WritingOrigins } from '../../src/writing_ranges.ts';
 import { keepClusterLabel } from '../../src/qiqqa_incite_state.ts';
 import { changedParts, writingProposal } from '../../src/writing_versions.ts';
+import { reviewedWord } from '../../src/word_review.ts';
+import { buildQuickWordFile } from '../../src/word_browser.ts';
+import { renameWordBatch } from '../../src/research_bus_core.ts';
 
 const papers = [
   { id: 'a', citekey: 'Ann', authors_display: 'Ann, P.', year: 2022 },
@@ -152,4 +155,132 @@ test('Quick Word recovery reviews Numeric even for a style-only change and reflo
   const proposal = writingProposal({ kind: 'word', libraryId, base: JSON.stringify(old), snapshot: JSON.stringify(revised),
     changed: ['numeric', 'blocks'] }, JSON.stringify(remote), papers)!;
   assert.deepEqual(proposal.file, { ...remote, numeric: false, blocks: [revised.blocks[0], remote.blocks[1]] });
+});
+
+test('continuous typing is one undoable operation, even when replacing a long captured passage', () => {
+  for (const length of [0, 121375]) {
+    const prefix = 'z'.repeat(length);
+    const text = prefix + 'Example ' + marker;
+    const captured = [{ start: length, text: 'Example ' + marker, source }];
+    const block = { text, captured };
+    const change = edited(block);
+    for (let i = 0; i < 104; i++) {
+      change(length + i, i ? length + i : text.length, prefix + 'x'.repeat(i + 1), 'insertText');
+    }
+    for (let i = 0; i < 10; i++) {
+      change(0, 0, text, 'historyUndo');
+      assert.deepEqual(block.captured, captured);
+      assert.equal(wordCitationPlan(model(text, block), papers).cited.length, 0);
+      change(0, 0, prefix + 'x'.repeat(104), 'historyRedo');
+      assert.equal(block.captured, undefined);
+    }
+  }
+});
+
+test('a restoration outside the retained history protects markers until the author verifies their sources', () => {
+  const block = { text: 'After', formatted: [] } as WritingOrigins & { text: string };
+  const change = edited(block);
+  change(0, 0, marker, 'historyUndo');
+  assert.equal(wordCitationPlan(model(marker, block), papers).cited.length, 0);
+  assert.deepEqual(block.captured, [{ start: 0, text: marker }]);
+});
+
+test('select-all replacement releases all of a source capture including a shared marker suffix', () => {
+  const text = 'A literal ' + marker + '.';
+  const original = [{ start: 0, text, source: { libraryId: 'library', docId: 'b' } }];
+  const block = { text, captured: original };
+  const change = edited(block);
+  const next = 'Author ' + marker + '.';
+  change(0, text.length, next, 'insertText');
+  assert.equal(block.captured, undefined);
+  assert.deepEqual(wordCitationPlan(model(next, block), papers).cited, [papers[0]]);
+  change(next.length, next.length, text, 'historyUndo');
+  assert.deepEqual(block.captured, original);
+});
+
+test('moving delimiters and splitting a quoted group preserves the ID of each surviving token', () => {
+  const doc = model('[@Ann; @Ben]');
+  const block = doc.blocks[0];
+  assert.ok(block.kind === 'paragraph');
+  pinWordReferences(doc, papers);
+  const other = [...papers.map((d) => d.id === 'a' ? { ...d, citekey: 'Changed2025' } : d),
+    { ...papers[0], id: 'c' }];
+  setWordText(block, '“[@Ann; @Ben]”');
+  pinWordReferences(doc, other);
+  assert.equal(wordCitationPlan(doc, other).spans.length, 0);
+  for (const text of ['[@Ann; @Ben]”', '[ @Ann; @Ben]”', '[ @Ann, @Ben ]', '[@Ann] [@Ben]', '[@Ann] @Ben', '@Ann']) {
+    setWordText(block, text);
+    pinWordReferences(doc, other);
+    const plan = wordCitationPlan(doc, other);
+    assert.deepEqual(plan.issues, ['Ann'], text);
+    assert.equal(plan.cited.some((d) => d.id === 'c'), false);
+    assert.equal(block.formatted!.find((ref) => ref.keys[0] === 'Ann')!.docIds![0], 'a');
+  }
+});
+
+test('InCite leaves TeX command arguments unchanged while reformatting a standalone placeholder', () => {
+  const commands = '\\texttt{Ann}, \\cite{Ann}, \\cite[p. 2]{Ann}, \\textbf{{Ann}}, \\cmd* {Ann}';
+  const doc = model(commands + ' and {Ann}.');
+  assert.equal(reformatWordReferences(doc, papers, 'ieee'), 1);
+  assert.equal((doc.blocks[0] as { text: string }).text, commands + ' and [1] [@Ann].');
+});
+
+test('editing a generated locator or separator blocks formatting until review or literal conversion', () => {
+  const cluster = { narrative: false, items: [{ locatorType: 'page', locatorValue: '7', prefix: '', suffix: '', suppressAuthor: false }] };
+  const label = '[1, page 7] ' + marker;
+  const prefix = 'Text. ';
+  for (const edit of [label.replace('7', '8'), label.replace('] ', ']'), label.replace('page', 'section')]) {
+    const doc = model(prefix + label, { formatted: [{ start: prefix.length, text: label, keys: ['Ann'], docIds: ['a'], keepLabel: true, cluster }] });
+    const block = doc.blocks[0];
+    assert.ok(block.kind === 'paragraph');
+    setWordText(block, prefix + edit);
+    pinWordReferences(doc, papers);
+    const broken = wordCitationPlan(doc, papers);
+    assert.deepEqual(broken.issues, ['Ann']);
+    assert.equal(broken.unresolved[0].damaged, true);
+    assert.equal(broken.unresolved[0].text, edit);
+    assert.equal(broken.cited.length, 0);
+    assert.throws(() => buildQuickWordFile(doc, broken, true), /changed citations/);
+    assert.equal(reformatWordReferences(doc, papers, 'ieee', true), 0);
+    const fixed = reviewedWord(doc, broken.unresolved[0], papers, 'original', true,
+      { narrative: false, items: [{ ...cluster.items[0], locatorValue: '8' }] })!;
+    assert.equal(fixed.blocks[0].formatted?.length, 1);
+    assert.equal(fixed.blocks[0].formatted?.[0].cluster?.items[0].locatorValue, '8');
+    assert.equal(wordCitationPlan(fixed, papers).spans[0]?.keepLabel, '[1, page 8]');
+    const literal = reviewedWord(doc, broken.unresolved[0], papers, 'literal', true)!;
+    assert.deepEqual(literal.blocks[0].captured, [{ start: prefix.length, text: edit }]);
+    assert.equal(wordCitationPlan(literal, papers).cited.length, 0);
+    assert.equal(wordCitationPlan(literal, papers).issues.length, 0);
+    assert.equal(block.text, prefix + edit);
+  }
+});
+
+test('restoring a renamed source and explicitly accepting the current key owner are distinct actions', () => {
+  const doc = model('[@Ann; @Ben]');
+  pinWordReferences(doc, papers);
+  const other = [{ ...papers[0], citekey: 'NewKey' }, papers[1], { ...papers[0], id: 'c' }];
+  const site = wordCitationPlan(doc, other).unresolved[0];
+  const original = reviewedWord(doc, site, other, 'original', true)!;
+  assert.equal(wordCitationPlan(original, other).spans[0].text, '[@NewKey; @Ben]');
+  assert.deepEqual(wordCitationPlan(original, other).spans[0].docIds, ['a', 'b']);
+  const reassigned = reviewedWord(doc, site, other, 'current', true)!;
+  assert.equal(wordCitationPlan(reassigned, other).spans[0].text, '[@Ann; @Ben]');
+  assert.deepEqual(wordCitationPlan(reassigned, other).spans[0].docIds, ['c', 'b']);
+  assert.deepEqual(wordCitationPlan(doc, other).issues, ['Ann']);
+});
+
+test('batch renaming a live token cannot overwrite a quoted pin with the same spelling', () => {
+  const label = '[1] [@Ann]';
+  const doc = model(label, { formatted: [{ start: 0, text: label, keys: ['Ann'], docIds: ['a'] }] });
+  const block = doc.blocks[0];
+  assert.ok(block.kind === 'paragraph');
+  setWordText(block, '“' + label + '” and [@Ann].');
+  pinWordReferences(doc, papers);
+  assert.equal(renameWordBatch(doc, [{ from: 'Ann', to: 'Other', docId: 'a' }]), 1);
+  assert.equal(block.text, '“' + label + '” and [@Other].');
+  assert.deepEqual(block.formatted?.map((r) => r.keys), [['Ann'], ['Other']]);
+  setWordText(block, block.text.slice(1));
+  const other = [{ ...papers[0], citekey: 'Other' }, { ...papers[1], citekey: 'Ann' }];
+  pinWordReferences(doc, other);
+  assert.deepEqual(wordCitationPlan(doc, other).issues, ['Ann']);
 });

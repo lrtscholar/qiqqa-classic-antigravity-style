@@ -411,3 +411,134 @@ test('review of a stale style change retains newer text and recomputes labels in
   }
   expect(pageErrors).toEqual([]);
 });
+
+test('one Undo after 104 consecutive keys restores literal examples and their exact origin', async ({ page, pageErrors }) => {
+  await start(page);
+  const text = 'Example ' + marker;
+  await open(page, xml(paragraph(text)));
+  await page.locator('[data-ww-replace]').click();
+  await expect(field(page)).toHaveValue(text);
+  const original = (await draft(page)).blocks[0];
+  await field(page).press('Control+a');
+  await field(page).pressSequentially('x'.repeat(104));
+  await expect(field(page)).toHaveValue('x'.repeat(104));
+  for (let i = 0; i < 2; ++i) {
+    if (i) {
+      await field(page).press('Control+y');
+      await expect(field(page)).toHaveValue('x'.repeat(104));
+    }
+    await field(page).press('Control+z');
+    await expect(field(page)).toHaveValue(text);
+    await expect.poll(async () => (await draft(page)).blocks[0]).toEqual(original);
+  }
+  const { source } = await download(page);
+  expect(source).toContain(text);
+  expect(source).not.toContain('References');
+  expect(pageErrors).toEqual([]);
+});
+
+test('replacing a whole captured clip does not transfer its author to a shared marker suffix', async ({ page, pageErrors }) => {
+  const text = 'A literal ' + marker + '.';
+  await page.addInitScript(({ storage, text }) => {
+    if (!localStorage.getItem(storage)) localStorage.setItem(storage, JSON.stringify({
+      libraryId: 'default', title: '', blocks: [{ kind: 'paragraph', text,
+        captured: [{ start: 0, text, source: { docId: 'doc-asreview', libraryId: 'default', page: 2 } }] }],
+    }));
+  }, { storage, text });
+  await start(page);
+  await field(page).press('Control+a');
+  await page.keyboard.insertText('Author ' + marker + '.');
+  await expect(page.locator('[data-ww-count]')).toContainText('1 source');
+  const saved = (await draft(page)).blocks[0];
+  expect(saved.captured).toBeUndefined();
+  expect(saved.formatted[0].docIds).toEqual(['doc-fsrs']);
+  expect((await download(page)).source).toContain('Stochastic Shortest Path');
+  await field(page).press('Control+z');
+  await expect(field(page)).toHaveValue(text);
+  await expect.poll(async () => (await draft(page)).blocks[0].captured?.[0].source.docId).toBe('doc-asreview');
+  expect(pageErrors).toEqual([]);
+});
+
+test('delimiter edits keep a reassigned key blocked until a user reviews both source titles', async ({ page, pageErrors }) => {
+  const pair = '[@ye2022stochastic; @ahrens2022smart]';
+  await page.addInitScript(({ storage, pair }) => {
+    if (!localStorage.getItem(storage)) localStorage.setItem(storage, JSON.stringify({
+      libraryId: 'default', title: '', blocks: [{ kind: 'paragraph', text: '“' + pair + '”',
+        formatted: [{ start: 1, text: pair, markerOnly: true, keys: ['ye2022stochastic', 'ahrens2022smart'],
+          docIds: ['doc-asreview', 'doc-epub-book'] }] }],
+    }));
+  }, { storage, pair });
+  await start(page);
+  await field(page).press('Control+Home');
+  await field(page).press('Delete');
+  await field(page).press('ArrowRight');
+  await field(page).press('Space');
+  await expect(page.locator('[data-ww-warnings]')).toContainText('1 to check');
+  const saved = (await draft(page)).blocks[0];
+  expect(saved.formatted[0].docIds[0]).toBe('doc-asreview');
+  await page.locator('[data-wact=save-docx]').click();
+  await expect(page.locator('#status-toast')).toContainText('Check @ye2022stochastic');
+  await page.reload();
+  await expect(page.locator('#sp-btn-research').first()).toBeAttached();
+  await runPaletteAction(page, 'Open Built-In Word');
+  await page.locator('[data-ww-warnings]').click();
+  await page.locator('[data-ww-review]').first().press('Enter');
+  await expect(page.locator('#ww-review')).toContainText('Stochastic Shortest Path');
+  await expect(page.locator('[data-ww-choice=original]')).toBeEnabled();
+  await page.locator('[data-ww-choice=current]').click();
+  await expect(page.locator('[data-ww-warnings]')).toBeHidden();
+  await expect.poll(async () => (await draft(page)).blocks[0]?.formatted[0]?.docIds).toEqual(['doc-fsrs', 'doc-epub-book']);
+  expect((await download(page)).source).toContain('Stochastic Shortest Path');
+  expect(pageErrors).toEqual([]);
+});
+
+test('reviewing a changed locator and a deleted separator prevents duplicate formatted labels', async ({ page, pageErrors }) => {
+  await incite(page, 'Text.', true);
+  const old = 'Text. [1, page 7] ' + marker;
+  await select(page, old.indexOf('7'), old.indexOf('7') + 1);
+  await field(page).press('8');
+  await expect(field(page)).toHaveValue(old.replace('7]', '8]'));
+  await expect(page.locator('[data-ww-warnings]')).toContainText('1 to check');
+  await page.locator('[data-wact=save-docx]').click();
+  await expect(page.locator('#status-toast')).toContainText('A citation label was edited');
+  await field(page).press('Control+z');
+  await expect(field(page)).toHaveValue(old);
+  await expect(page.locator('[data-ww-warnings]')).toBeHidden();
+  await field(page).press('Control+y');
+  await page.locator('[data-ww-warnings]').click();
+  await page.locator('[data-ww-review]').first().click();
+  await expect(page.locator('#ww-review')).toContainText('page 8');
+  await expect(page.locator('[data-ww-locator]')).toHaveValue('7');
+  await page.locator('[data-ww-locator]').fill('8');
+  expectAccessible(await audit(page), 'Locator review');
+  await page.locator('[data-ww-choice=original]').click();
+  await expect(page.locator('[data-ww-warnings]')).toBeHidden();
+  await expect.poll(async () => (await draft(page)).blocks[0].formatted[0]?.cluster?.items[0].locatorValue).toBe('8');
+  const output = await download(page);
+  expect(output.source).toContain('Text. [1, page 8]</w:t>');
+  expect(output.source).not.toContain('[1, page 8] [1]');
+  const before = old.indexOf(marker);
+  await select(page, before - 1, before);
+  await field(page).press('Backspace');
+  await expect(page.locator('[data-ww-warnings]')).toBeVisible();
+  await page.locator('[data-ww-warnings]').click();
+  await page.locator('[data-ww-review]').first().click();
+  await page.locator('[data-ww-choice=original]').click();
+  await expect(field(page)).toHaveValue(old.replace('7]', '8]'));
+  expect((await download(page)).source).toContain('Text. [1, page 8]</w:t>');
+  expect(pageErrors).toEqual([]);
+});
+
+test('Reformat Document distinguishes standalone placeholders from command arguments', async ({ page, pageErrors }) => {
+  await start(page);
+  const calls = '\\texttt{ye2022stochastic}, \\cite{ye2022stochastic}, \\cite[p. 2]{ye2022stochastic}';
+  await field(page).fill(calls + ' and {ye2022stochastic}.');
+  await expect.poll(async () => (await draft(page))?.blocks[0]?.text).toContain('and {ye2022stochastic}');
+  await runPaletteAction(page, 'Open Qiqqa InCite Citation Manager');
+  await clickToolbarButton(page, '#inc-reformat');
+  await expect.poll(async () => (await draft(page)).blocks[0].formatted?.length).toBe(1);
+  const saved = (await draft(page)).blocks[0].text;
+  expect(saved).toContain(calls + ' and ');
+  expect(saved).toContain(marker + '.');
+  expect(pageErrors).toEqual([]);
+});

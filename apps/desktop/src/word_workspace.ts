@@ -104,7 +104,7 @@ export function wordWorkspace(model: WordDocumentModelDto, style: WordAppearance
       <aside aria-label="Manuscript tools" class="ww-panel" hidden></aside>
     </div>
     <footer class="ww-footer">
-      <span data-ww-count></span>
+      <span><span data-ww-count></span> <button class="rs-link" data-ww-warnings hidden></button></span>
       <div class="ww-flags" role="group" aria-label="DOCX export settings">
         <label><input type="checkbox" data-wact="toggle-csl" ${style.format && html`checked`} /> ${style.desktop ? 'Format citations on save' : 'Use plain citations on save'}</label>
         <label data-ww-markers ${style.format && html`hidden`}><input type="checkbox" data-wact="toggle-markers" ${style.markerCopy && html`checked`} />

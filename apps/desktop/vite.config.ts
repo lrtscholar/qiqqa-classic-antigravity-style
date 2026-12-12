@@ -59,7 +59,7 @@ export default defineConfig({
               'clip_stack_list', 'clip_stack_view', 'clip_stack_picker', 'clip_stack_settings',
               'csl_style_store', 'csl_render', 'cite_output', 'bibliography_dialog', 'cite_settings_ui', 'auto_export', 'cayw_picker', 'cayw_answer', 'manuscript_scan_ui',
               'fulltext_search', 'feeds_store', 'feeds_panel', 'retraction_cited', 'cite_csl_bridge']],
-            ['shell-office', ['office_panes', 'office_word_pane', 'office_sheet_pane', 'word_workspace', 'word_sources',
+            ['shell-office', ['office_panes', 'office_word_pane', 'office_sheet_pane', 'word_workspace', 'word_sources', 'word_review',
               'word_browser', 'word_package', 'word_xml', 'word_import', 'word_outlines', 'word_clipboard', 'office_download', 'ooxml_zip']],
             ['shell-reader', ['qiqqa_reader', 'qiqqa_reader_deep_ocr', 'qiqqa_reader_scale', 'qiqqa_reader_fit', 'qiqqa_reader_stage', 'qiqqa_reader_highlights', 'qiqqa_reader_boxes', 'qiqqa_reader_interactions', 'qiqqa_reader_epub',
               'qiqqa_reader_types', 'qiqqa_reader_nav', 'qiqqa_reader_search', 'qiqqa_reader_ocr', 'qiqqa_reader_loader', 'qiqqa_reader_tools',

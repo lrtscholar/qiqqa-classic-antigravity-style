@@ -3,7 +3,7 @@
 import { saveWordDocToStorage, setToast, state } from './app_state';
 import { isTauriRuntime } from './bridge';
 import { reformatWordReferences } from './word_citations';
-import { pinWordReferences, wordCitationPlan, wordWithList, wordWithoutList } from './word_citation_plan';
+import { pinWordReferences, wordCitationPlan, wordReviewWarning, wordWithList, wordWithoutList } from './word_citation_plan';
 import { precedingCitations, renderWordReferences } from './office_word_pane';
 import { literalMask } from './writing_ranges';
 import { openBrowserCatalog } from './browser_library';
@@ -77,6 +77,8 @@ export function renderQiqqaInCiteTab(container: HTMLElement) {
       const copy = structuredClone(state.wordDoc);
       copy.numeric = state.cslStyle === 'ieee' || state.cslStyle === 'nature';
       pinWordReferences(copy, state.docs);
+      const review = wordReviewWarning(wordCitationPlan(copy, state.docs, true));
+      if (review) return setToast(review);
       const count = reformatWordReferences(copy, state.docs, state.cslStyle);
       if (!count) return setToast('No changes. Use {CiteKey} placeholders or insert citations with InCite to reformat them.');
       if (!await saveWordDocToStorage(copy)) return;

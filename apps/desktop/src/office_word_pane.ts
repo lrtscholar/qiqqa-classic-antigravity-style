@@ -18,10 +18,11 @@ import { triggerBinaryDownload } from './office_download';
 import { canStartOutline, outlineBlocks } from './word_outlines';
 import { wordWorkspace } from './word_workspace';
 import { mountSources, type WordSourceState } from './word_sources';
+import { reviewWordCitation } from './word_review';
 import { WRITER_KEY } from './writing_citations';
 import { quotedText, setWordText, useWordHistory, verifiedCaptures, watchWritingInput, type WordCluster } from './writing_ranges';
 import {
-  canFormatWordReference, insideWordReference, pinWordReferences, wordCitationPlan, wordMarkerCopy, wordReferenceWarning,
+  canFormatWordReference, insideWordReference, pinWordReferences, wordCitationPlan, wordMarkerCopy, wordReviewWarning,
   wordWithoutList, wordSourceIndex, type WordCitationPlan,
 } from './word_citation_plan';
 import { reformatWordReferences, wordFormattingReview } from './word_citations';
@@ -240,6 +241,23 @@ export function mountWordEditorPane(host: HTMLElement, ctx: WordPaneContext) {
     ctx.onMount?.(root);
     const sources = mountSources(root, model, ctx.docs, catalog, view, {
       insert: insertCitation,
+      review: (site) => {
+        const version = previewVersion;
+        if (superseded()) return;
+        const plan = wordCitationPlan(model, ctx.docs);
+        const latest = [...plan.unresolved, ...plan.spans].find((s) =>
+          s.block === site.block && s.start === site.start && s.text === site.text);
+        if (!latest) return ctx.onToast('The citation changed. Select it again.');
+        reviewWordCitation(model, latest, ctx.docs, numericStyle, () => !superseded() && version === previewVersion, (next) => {
+          model.blocks = next.blocks;
+          sources.returnToPaper();
+          view.tab = 'cited';
+          notifyEdit();
+          render();
+          focusBlock(site.block, site.start);
+          ctx.onToast('Updated the citation in Quick Word.');
+        });
+      },
       open: ctx.onOpenDoc && ((id) => {
         if (stale()) return ctx.onToast('Reopen Quick Word to follow this source.');
         ctx.onOpenDoc?.(id);
@@ -458,10 +476,14 @@ export function mountWordEditorPane(host: HTMLElement, ctx: WordPaneContext) {
       if (stale()) return ctx.onToast('Quick Word changed. Reopen it before exporting.');
       const draft = formatCslOnSave ? wordWithoutList(ctx.docModel) : ctx.docModel;
       if (!draft) return ctx.onToast('The generated list was edited. Turn off Format Citations to keep those changes.');
+      if (!formatCslOnSave && markerCopy) {
+        const pending = wordCitationPlan(draft, ctx.docs);
+        if (pending.unresolved.some((s) => s.damaged)) return ctx.onToast(wordReviewWarning(pending)!);
+      }
       const document = !formatCslOnSave && markerCopy ? wordMarkerCopy(draft) : structuredClone(draft);
       if (formatCslOnSave) reformatWordReferences(document, ctx.docs, numericStyle ? 'ieee' : 'apa', true);
       const plan = formatCslOnSave ? wordCitationPlan(document, ctx.docs) : undefined;
-      if (plan?.issues.length) return ctx.onToast(wordReferenceWarning(plan.issues));
+      if (plan?.issues.length) return ctx.onToast(wordReviewWarning(plan)!);
       const warning = plan && wordFormattingReview(plan, numericStyle);
       if (warning) return ctx.onToast(warning);
       if (draft !== ctx.docModel && !plan?.spans.length) {
@@ -482,6 +504,7 @@ export function mountWordEditorPane(host: HTMLElement, ctx: WordPaneContext) {
         watchWordClipboard(el, initial.kind === 'quote' || initial.generatedList ? undefined : initial, ctx.libraryId, ctx.onToast);
       }
       watchWritingInput(el);
+      useWordHistory(el);
       const syncCaret = () => {
         if (superseded()) return;
         activeBlockIdx = idx;
@@ -502,7 +525,9 @@ export function mountWordEditorPane(host: HTMLElement, ctx: WordPaneContext) {
         syncCaret();
         const blk = ctx.docModel.blocks[idx];
         if (blk && blk.kind !== 'table') {
-          setWordText(blk, el.value, undefined, undefined, event);
+          if (setWordText(blk, el.value, undefined, undefined, event) === 'unverified') {
+            ctx.onToast('The restored text has no source history. Its markers stay literal until you reinsert the citations.');
+          }
           notifyEdit(true);
         }
       });
@@ -665,7 +690,7 @@ export async function renderWordReferences(
   libraryId: string, plan: WordCitationPlan, numeric: boolean, toast: (message: string) => void,
 ): Promise<string[] | undefined> {
   if (plan.issues.length) {
-    toast(wordReferenceWarning(plan.issues));
+    toast(wordReviewWarning(plan)!);
     return;
   }
   const warning = wordFormattingReview(plan, numeric);
