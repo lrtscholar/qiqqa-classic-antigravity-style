@@ -155,14 +155,44 @@ export interface KeyValueStore {
   removeItem(key: string): void;
 }
 
+// Pre-upgrade pools and the Home card can hold a transient journal search.
+// Strip only this top-level UI field. Saved views and keyword watches travel.
+const JOURNAL_TEXT = new Map([
+  ['folio_journal_alerts_v10', 'searchQuery'], ['folio_journal_alerts_v7', 'searchQuery'],
+  ['folio_home_hub_v10', 'homeJournalQuery'], ['folio_home_hub_v7', 'homeJournalQuery'],
+]);
+
+function withoutJournalText(entries: Entries, restoring = false): Entries {
+  const result = { ...entries };
+  for (const [key, field] of JOURNAL_TEXT) {
+    const raw = result[key];
+    if (!raw || (!raw.includes(field) && !raw.includes('\\u'))) continue;
+    try {
+      const data = asRecord(JSON.parse(raw));
+      if (!data) throw new Error('Invalid suite payload');
+      if (Object.hasOwn(data, field)) {
+        delete data[field];
+        result[key] = JSON.stringify(data);
+      }
+    } catch {
+      // An unreadable incoming record must never act as a deletion on restore.
+      if (restoring) throw new Error('Cannot read the saved journal filters. Check the backup and try again.');
+      // Never export an uninspectable search. The original remains on this device.
+      delete result[key];
+    }
+  }
+  return result;
+}
+
 export function isSyncableSuiteKey(key: string): boolean {
-  // Recovery copies retain exactly the same device boundary as their originals.
+  // Unreadable journal and Home copies can also hold private search text.
   const source = key.split('__unreadable_', 1)[0];
+  if (source !== key && JOURNAL_TEXT.has(source)) return false;
   return key.startsWith(SUITE_KEY_PREFIX) && !DEVICE_LOCAL_KEYS.has(source) && /^[A-Za-z0-9_.:-]{1,96}$/.test(key);
 }
 
-/** Captures every syncable `folio_*` payload from a Storage-like object (sorted for stable digests). */
-export function collectSuiteEntries(store: KeyValueStore): Record<string, string> {
+/** Only local restore and rollback may use the original unredacted bytes. */
+function rawSuiteEntries(store: KeyValueStore): Entries {
   const keys: string[] = [];
   for (let i = 0; i < store.length; i++) {
     const k = store.key(i);
@@ -175,6 +205,11 @@ export function collectSuiteEntries(store: KeyValueStore): Record<string, string
     if (v !== null) out[k] = v;
   }
   return out;
+}
+
+/** Public snapshots for sync and export. */
+export function collectSuiteEntries(store: KeyValueStore): Entries {
+  return withoutJournalText(rawSuiteEntries(store));
 }
 
 export function canonicalEntriesJson(entries: Record<string, string>): string {
@@ -248,12 +283,19 @@ export async function commitSuiteRestore<T>(
   let undone = true;
   let written = false;
   try {
+    const localBefore = rawSuiteEntries(store);
+    if (!sameSuiteEntries(before, withoutJournalText(localBefore))) throw new Error('Saved work changed while preparing the restore.');
+    entries = withoutJournalText(entries, true);
+    // Restoring an unrelated suite must not overwrite an unchanged local search.
+    for (const key of JOURNAL_TEXT.keys()) {
+      if (localBefore[key] !== undefined && before[key] === entries[key]) entries[key] = localBefore[key];
+    }
     // A dry-run store has no other windows and must never publish real receipts.
-    const revisions = store instanceof MemoryKeyValueStore ? [] : restoredRevisions(before, entries, store.getItem(FOCUS_RUN_KEY));
+    const revisions = store instanceof MemoryKeyValueStore ? [] : restoredRevisions(localBefore, entries, store.getItem(FOCUS_RUN_KEY));
     const value = await withRestoreRevisions(revisions, async (check) => {
       const write = () => {
         check();
-        if (!sameSuiteEntries(before, collectSuiteEntries(store))) {
+        if (!sameSuiteEntries(localBefore, rawSuiteEntries(store))) {
           throw new Error('Saved work changed while preparing the restore. Review the latest work and try again.');
         }
         const applied = applyBundleToStore(store, { entries }, 'replace');
@@ -262,8 +304,8 @@ export async function commitSuiteRestore<T>(
           throw new Error(applied.error);
         }
         written = true;
-        rollback = () => restoreSuiteEntries(store, before, entries);
-        if (!sameSuiteEntries(entries, collectSuiteEntries(store))) {
+        rollback = () => restoreSuiteEntries(store, localBefore, entries);
+        if (!sameSuiteEntries(entries, rawSuiteEntries(store))) {
           throw new Error('The browser could not verify the restored values.');
         }
       };
@@ -298,8 +340,13 @@ function backupDetails(text?: string): Record<string, Record<string, unknown>> {
 /** A private backup retains complete annotations, ink, OCR and custom fields.
  * A saved PDF password belongs to the device, even in an older imported file. */
 export function privateBackupEntries(entries: Entries): Entries {
-  const result = { ...entries };
+  const result = withoutJournalText(entries);
   for (const [key, raw] of Object.entries(entries)) {
+    if (key.startsWith('folio_journal_query_v1') ||
+        (key.includes('__unreadable_') && JOURNAL_TEXT.has(key.split('__unreadable_', 1)[0]))) {
+      delete result[key];
+      continue;
+    }
     if (!ownedKey(key.split('__unreadable_', 1)[0], DETAILS_KEY)) continue;
     if (key.includes('__unreadable_')) {
       // A damaged document copy cannot be inspected for passwords.
@@ -360,7 +407,7 @@ export async function buildStudioBundle(
   entries: Record<string, string>,
   meta: { deviceId?: string; hlc?: string; nowMs?: number } = {}
 ): Promise<StudioSuitesBundle> {
-  const syncable = Object.fromEntries(Object.entries(entries).filter(([key]) => isSyncableSuiteKey(key)));
+  const syncable = withoutJournalText(Object.fromEntries(Object.entries(entries).filter(([key]) => isSyncableSuiteKey(key))));
   return {
     format: STUDIO_BUNDLE_FORMAT,
     version: STUDIO_BUNDLE_VERSION,
@@ -423,7 +470,7 @@ export function applyBundleToStore(
   bundle: Pick<StudioSuitesBundle, 'entries'>,
   mode: 'merge' | 'replace'
 ): ApplyBundleResult {
-  const before = collectSuiteEntries(store);
+  const before = rawSuiteEntries(store);
   const applied = { ...before };
   let written = 0;
   let removed = 0;

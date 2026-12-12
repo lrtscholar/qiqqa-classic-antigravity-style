@@ -29,7 +29,7 @@ function articles({ st, cb, selected }: JournalPanel, rows: JournalWorkItemDto[]
         <label class="jw-pick" title="Select for batch import">
           <input type="checkbox" data-jw-chk="${it.doi}" aria-label="Select ${it.title}" ${selected.has(it.doi) ? 'checked' : ''} />
         </label>
-        ${it.rank && html`<span class="jw-tier">${it.rank}</span>`}
+        <span class="jw-tier">${it.rank ?? 'Unranked'}</span>
         ${isNew && html`<span class="jw-new-badge" title="Arrived since your last visit">New</span>`}
         ${isUnread && html`<span class="jw-unread">Unread</span>`}
         ${watched.some((w) => authors.includes(w)) && html`<span>Watched author</span>`}
@@ -39,7 +39,7 @@ function articles({ st, cb, selected }: JournalPanel, rows: JournalWorkItemDto[]
           aria-label="Star in local pool" title="Star this article (S)">${starred ? '★' : '☆'}</button>
       </div>
       <h3>${it.title}</h3>
-      <div class="jw-byline">${it.authors_display}${it.venue && html` · <strong>${it.venue}</strong>`}</div>
+      <div class="jw-byline">${it.authors_display || 'Authors not given'} · <strong>${it.venue || 'Journal not given'}</strong></div>
       ${it.abstract_text && html`<p>${it.abstract_text.slice(0, 360)}${it.abstract_text.length > 360 ? '…' : ''}</p>`}
       <div class="jw-line jw-actions">
         ${doc ? html`<button class="aug-small-btn" data-jw-open-doc="${doc.id}" title="Open @${doc.citekey}">Open in library</button>`
@@ -107,8 +107,8 @@ export function updateJournalResults(panel: JournalPanel, fresh: boolean): void 
   for (const el of root.querySelectorAll<HTMLButtonElement>('#jw-mark-all-read, .jw-exports button')) el.disabled = !n;
   updateCurrentPreset(panel);
   // The first page often doesn't change between useful prefixes. Preserve those nodes
-  // and skip all per-article work when their immutable references are unchanged.
-  if (fresh || panel.rows.length !== rows.length || rows.some((it, i) => it !== panel.rows[i])) {
+  // unless the same rows moved to another offset and need new keyboard indices.
+  if (fresh || panel.rowOffset !== start || panel.rows.length !== rows.length || rows.some((it, i) => it !== panel.rows[i])) {
     setHtml(list, rows.length ? articles(panel, rows, start) : html`<div class="jw-empty">
       ${st.localPool.length ? html`<strong>No matching articles</strong><p>Try a shorter search or clear the filters to see all downloaded articles.</p>`
         : html`<strong>No articles downloaded yet</strong>
@@ -116,6 +116,7 @@ export function updateJournalResults(panel: JournalPanel, fresh: boolean): void 
           <button class="aug-small-btn primary" id="jw-empty-sync" aria-disabled="${String(syncingNow)}">${syncingNow ? 'Syncing…' : 'Sync now'}</button>`}
     </div>`);
     panel.rows = rows;
+    panel.rowOffset = start;
   }
   updateSelection(panel);
 }

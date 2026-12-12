@@ -14,7 +14,7 @@ function rail({ st, draftAlertInput, draftAuthorWatch }: JournalPanel, counts: R
   const current = openPresetId(st, RESEARCH_FIELDS.map((f) => f.id));
   const totals = new Map<string, number>();
   for (const it of st.localPool) {
-    for (const key of [it.fieldId, it.rank]) if (key) totals.set(key, (totals.get(key) ?? 0) + 1);
+    for (const key of [it.fieldId, it.rank ?? 'Unranked']) if (key) totals.set(key, (totals.get(key) ?? 0) + 1);
   }
   return html`<aside id="jw-rail" class="jw-rail" aria-label="Watchlists and filters">
     <section>
@@ -32,9 +32,10 @@ function rail({ st, draftAlertInput, draftAuthorWatch }: JournalPanel, counts: R
       </div>`)}
       <div class="jw-rail-row jw-entry">
         <input type="text" id="jw-new-input" value="${draftAlertInput}" placeholder="Topic or ISSN"
-          aria-label="Topic or ISSN to watch" />
+          aria-label="Topic or ISSN to watch" aria-describedby="jw-watch-help" />
         <button class="aug-small-btn" id="jw-add-alert" aria-label="Save filter preset" title="Save filter preset">Save</button>
       </div>
+      <p id="jw-watch-help">Topics filter saved articles. Enter an ISSN like 0363-7425 to sync one journal.</p>
     </section>
     <section>
       <h3>Watched authors</h3>
@@ -52,7 +53,7 @@ function rail({ st, draftAlertInput, draftAuthorWatch }: JournalPanel, counts: R
       Restore hidden articles (${st.dismissedDois.length})</button>`}
     <section role="group" aria-label="Journal tier">
       <h3>Journal tier</h3>
-      ${(['ALL', 'Nature/Science', 'ABDC A*', 'ABDC A'] as const).map((rank) => html`
+      ${(['ALL', 'Nature/Science', 'ABDC A*', 'ABDC A', 'Unranked'] as const).map((rank) => html`
         <button class="jw-choice" data-jw-rank="${rank}" aria-pressed="${String(rank === st.rankFilter)}">
           <span>${rank === 'ALL' ? 'All tiers' : rank === 'Nature/Science' ? 'Nature & Science' : rank}</span>
           <span>${rank === 'ALL' ? st.localPool.length : totals.get(rank) ?? 0}</span>

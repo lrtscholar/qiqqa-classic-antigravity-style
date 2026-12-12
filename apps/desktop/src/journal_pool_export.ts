@@ -28,7 +28,7 @@ export function formatPoolAsRis(items: JournalWorkItemDto[]): string {
         'TY  - JOUR',
         `TI  - ${it.title}`,
         auLines,
-        `JO  - ${it.venue}`,
+        it.venue ? `JO  - ${it.venue}` : '',
         it.year == null ? '' : `PY  - ${it.year}`,
         `DO  - ${it.doi}`,
         `UR  - ${it.url}`,
@@ -46,7 +46,7 @@ export function formatPoolAsCsv(items: JournalWorkItemDto[]): string {
   const header = 'Rank,Venue,Year,PublishedDate,Title,Authors,Citations,DOI,Citekey';
   const rows = items.map((it) =>
     [
-      q(it.rank ?? 'ABDC A*'),
+      q(it.rank ?? ''),
       q(it.venue),
       it.year ?? '',
       q(it.published_date),
@@ -62,14 +62,14 @@ export function formatPoolAsCsv(items: JournalWorkItemDto[]): string {
 
 export function formatPoolAsMarkdownDigest(items: JournalWorkItemDto[], label: string): string {
   const lines = [
-    `# ABDC (A* / A) & Nature/Science Literature Digest — ${label}`,
+    `# Journal digest — ${label}`,
     `Generated: ${localYmd()} · Articles Selected: ${items.length}`,
     '',
   ];
   for (const it of items) {
-    lines.push(`### [${it.rank ?? 'ABDC A*'}] ${it.title} (\`@${it.citekey}\`)`);
+    lines.push(`### [${it.rank ?? 'Unranked'}] ${it.title} (\`@${it.citekey}\`)`);
     lines.push(
-      `- **Authors:** ${it.authors_display} · **Venue:** *${it.venue}* (${it.published_date || it.year}) · **Citations:** ${it.cited_by_count} · **DOI:** ${doiUrl(it.doi)}`
+      `- **Authors:** ${it.authors_display || 'Not given'} · **Venue:** *${it.venue || 'Not given'}* (${it.published_date || it.year || 'undated'}) · **Citations:** ${it.cited_by_count} · **DOI:** ${doiUrl(it.doi)}`
     );
     if (it.abstract_text) lines.push(`- **Abstract:** ${it.abstract_text}`);
     lines.push('');

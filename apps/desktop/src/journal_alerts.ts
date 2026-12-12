@@ -37,6 +37,7 @@ export interface JournalPanel {
   filtered: JournalWorkItemDto[];
   page: number;
   rows: JournalWorkItemDto[];
+  rowOffset: number;
   refresh: () => void;
   search: () => void;
   showPage: (page: number, focus?: number) => void;
@@ -58,7 +59,7 @@ export function renderJournalAlertsTab(container: HTMLElement, cb: JournalWatchC
   const countPresets = presetNewCounter(fieldIds);
   const panel: JournalPanel = {
     root, cb, st: journalStateForEditing(), syncingNow: false, draftAlertInput: '', draftAuthorWatch: '',
-    dirSearch: '', selected: new Set(), filtered: [], page: 0, rows: [],
+    dirSearch: '', selected: new Set(), filtered: [], page: 0, rows: [], rowOffset: 0,
     refresh: () => draw(),
     search: () => {
       panel.page = 0;
@@ -102,13 +103,10 @@ export function renderJournalAlertsTab(container: HTMLElement, cb: JournalWatchC
     if (!root.isConnected) return unmount();
     const latest = journalStateForEditing();
     if (kind === 'query') {
-      // A peer typing cannot steal the caret from the active search box.
+      // Don't steal a local caret. When a peer narrows the list around a
+      // focused article, use the same handoff as a star, hide or bulk edit.
       const search = root.querySelector<HTMLInputElement>('#jw-instant-search');
-      if (search && search !== document.activeElement && latest.searchQuery !== panel.st.searchQuery) {
-        search.value = panel.st.searchQuery = latest.searchQuery;
-        panel.search();
-      }
-      return;
+      if (!search || search === document.activeElement || latest.searchQuery === panel.st.searchQuery) return;
     }
     panel.st = latest;
     draw();

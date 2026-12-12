@@ -76,8 +76,10 @@ test('an immediate save replaces a pending one, and flush writes what is pending
   state.saveJournalQuerySoon(st, 20);
   await state.editJournal('the new search', (fresh) => { fresh.searchQuery = 'now'; }, true);
   await new Promise((r) => setTimeout(r, 60));
-  assert.equal(JSON.parse(readLocal(KEY)!).searchQuery, 'now');
-  assert.deepEqual(JSON.parse(readLocal(QUERY_KEY)!), { q: 'pending' }, 'the cancelled pending save does not run later');
+  const saved = JSON.parse(readLocal(KEY)!);
+  assert.equal(Object.hasOwn(saved, 'searchQuery'), false);
+  assert.deepEqual(JSON.parse(readLocal(QUERY_KEY)!), { q: 'now', version: saved.queryVersion },
+    'the cancelled pending save cannot replace the new device-local search');
   assert.equal(state.loadJournalAlertsState().searchQuery, 'now', 'the earlier device-local query cannot override the change');
 });
 
@@ -185,16 +187,66 @@ test('a rejected search remains editable and retries only the small query key', 
   assert.equal(readLocal(KEY), full);
 });
 
-test('a view saved while typing persists its query atomically without a second write', async () => {
+test('sorting while typing saves the pool once, then the separate device-local query', async () => {
   const st = state.journalStateForEditing();
   const before = storage.writes;
   st.searchQuery = 'newly typed';
   state.saveJournalQuerySoon(st, 1000);
   assert.equal(await state.editJournal('sort', (fresh) => { fresh.sortBy = 'rank'; }), true);
-  assert.equal(JSON.parse(readLocal(KEY)!).searchQuery, st.searchQuery);
-  assert.equal(state.loadJournalAlertsState().searchQuery, st.searchQuery);
-  await state.flushJournalAlertsSave();
+  assert.doesNotMatch(readLocal(KEY)!, /newly typed/);
+  assert.equal(state.journalStateForEditing().searchQuery, st.searchQuery);
+  const pool = readLocal(KEY);
   assert.equal(storage.writes, before + 1);
+  await state.flushJournalAlertsSave();
+  assert.equal(storage.writes, before + 2);
+  assert.equal(readLocal(KEY), pool);
+  assert.equal(state.loadJournalAlertsState().searchQuery, st.searchQuery);
+  await state.editJournal('star', (fresh) => { fresh.starredDois.push('one'); });
+  assert.doesNotMatch(readLocal(KEY)!, /newly typed/);
+  st.searchQuery = '';
+  state.saveJournalQuerySoon(st);
+  await state.flushJournalAlertsSave();
+  const { collectSuiteEntries } = await import('../../src/studio_vault_core');
+  assert.doesNotMatch(JSON.stringify(collectSuiteEntries(storage)), /newly typed/);
+  assert.equal(state.loadJournalAlertsState().searchQuery, '');
+});
+
+test('a rejected nonempty search switch cannot publish half the new scope, then retries against current data', async () => {
+  saveLocalJson(KEY, { queryVersion: 'original', statusFilter: 'starred' }, 'test');
+  saveLocalJson(QUERY_KEY, { q: 'old', version: 'original' }, 'test');
+  storage.rejectKey = KEY;
+  const change = () => state.editJournal('Home filters', (st) => {
+    st.searchQuery = 'new filter';
+    st.statusFilter = 'all';
+  }, true);
+  assert.equal(await change(), false);
+  assert.equal(state.loadJournalAlertsState().searchQuery, 'old');
+  assert.equal(state.loadJournalAlertsState().statusFilter, 'starred');
+  storage.rejectKey = '';
+  assert.equal(await state.retryJournalSave(), true);
+  assert.equal(state.loadJournalAlertsState().searchQuery, 'new filter');
+  assert.equal(state.loadJournalAlertsState().statusFilter, 'all');
+  assert.doesNotMatch(readLocal(KEY)!, /old|new filter/);
+  storage.rejectKey = QUERY_KEY;
+  const before = readLocal(KEY);
+  assert.equal(await state.editJournal('author', (st) => { st.searchQuery = 'another'; }, true), false);
+  assert.equal(state.loadJournalAlertsState().searchQuery, 'new filter');
+  assert.equal(readLocal(KEY), before);
+  storage.rejectKey = '';
+  assert.equal(await state.retryJournalSave(), true);
+  assert.equal(state.loadJournalAlertsState().searchQuery, 'another');
+});
+
+test('a legacy inline query migrates locally, a deliberately saved view still travels', async () => {
+  saveLocalJson(KEY, {
+    searchQuery: 'legacy draft', queryVersion: 'legacy',
+    savedAlerts: [{ id: 'v', label: 'Selected', kind: 'view', issns: [], view: { query: 'chosen terms' } }],
+  }, 'test');
+  assert.equal(state.loadJournalAlertsState().searchQuery, 'legacy draft');
+  await state.editJournal('sort', (fresh) => { fresh.sortBy = 'relevance'; });
+  assert.doesNotMatch(readLocal(KEY)!, /legacy draft/);
+  assert.equal(state.loadJournalAlertsState().searchQuery, 'legacy draft');
+  assert.equal(JSON.parse(readLocal(KEY)!).savedAlerts[0].view.query, 'chosen terms');
 });
 
 test('a sort preserves a large saved pool, histories and unrecognized fields', async () => {
@@ -218,6 +270,60 @@ test('restore takes the journal writer lock when replacing or removing a saved r
   const after = { [KEY]: JSON.stringify({ revision: 'after' }) };
   assert.deepEqual(restoredRevisions(before, after), [{ name: 'folio-journal-pool', before: 'before', after: 'after', hash: true }]);
   assert.deepEqual(restoredRevisions(after, {}), [{ name: 'folio-journal-pool', before: 'after', after: undefined, hash: true }]);
+});
+
+test('Vault sync and backups redact legacy searches and Home text without damaging saved views or rollback', async () => {
+  const { collectSuiteEntries, privateBackupEntries, buildStudioBundle, validateStudioBundle,
+    MemoryKeyValueStore, commitSuiteRestore } = await import('../../src/studio_vault_core');
+  const { SuiteVaultSync } = await import('../../src/studio_vault_sync');
+  const store = new MemoryKeyValueStore();
+  const prior = JSON.stringify({
+    searchQuery: 'private unsaved text', revision: 'before',
+    savedAlerts: [{ kind: 'view', view: { query: 'terms I saved' } }, { kind: 'keyword', query: 'topic I saved' }],
+    localPool: [{ title: 'Retain me' }],
+  });
+  const home = JSON.stringify({ homeJournalQuery: 'private Home text', todos: ['retained'] });
+  const raw = {
+    [KEY]: prior, folio_journal_alerts_v7: prior, [QUERY_KEY]: 'private draft',
+    [KEY + '__unreadable_1']: 'private unreadable text',
+    folio_home_hub_v10: home, folio_home_hub_v7: home,
+  };
+  for (const [k, v] of Object.entries(raw)) store.setItem(k, v);
+  const before = collectSuiteEntries(store);
+  const bundle = await buildStudioBundle(raw);
+  assert.equal((await validateStudioBundle(bundle)).ok, true);
+  let sent = {};
+  const syncer = new SuiteVaultSync({
+    store, load: async () => ({ ...bundle, entries: {} }),
+    save: async (entries) => { sent = entries; return { ok: true }; }, report: assert.fail,
+  });
+  await syncer.flush({ forcePrune: true });
+  for (const digest of [before, privateBackupEntries(raw), bundle.entries, sent]) {
+    assert.doesNotMatch(JSON.stringify(digest), /private/);
+    assert.match(JSON.stringify(digest), /terms I saved/);
+    assert.match(JSON.stringify(digest), /topic I saved/);
+    assert.match(JSON.stringify(digest), /Retain me/);
+    assert.match(JSON.stringify(digest), /retained/);
+  }
+  assert.equal(store.getItem(KEY), prior);
+  const result = await commitSuiteRestore(store, before, { [KEY]: '{"revision":"different"}' }, async (write) => {
+    write();
+    throw new Error('Simulated save failure');
+  });
+  assert.equal(result.ok, false);
+  assert.equal(store.getItem(KEY), prior);
+  assert.equal(store.getItem('folio_home_hub_v10'), home);
+  assert.equal(store.getItem(QUERY_KEY), 'private draft');
+  const damaged = { ...before, [KEY]: '{"searchQuery":"private truncated value' };
+  const blocked = await commitSuiteRestore(store, before, damaged, async (write) => write());
+  assert.equal(blocked.ok, false);
+  assert.equal(store.getItem(KEY), prior);
+  assert.equal(store.getItem('folio_home_hub_v10'), home);
+  const unrelated = await commitSuiteRestore(store, before, { ...before, folio_other: 'updated' }, async (write) => write());
+  assert.equal(unrelated.ok, true);
+  assert.equal(store.getItem(KEY), prior);
+  assert.equal(store.getItem('folio_home_hub_v10'), home);
+  assert.equal(store.getItem('folio_other'), 'updated');
 });
 
 test('a legacy stale ID falling back to a saved view applies the filters that will be marked current', () => {

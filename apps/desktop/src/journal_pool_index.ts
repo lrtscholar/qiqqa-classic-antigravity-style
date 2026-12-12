@@ -349,7 +349,7 @@ function readyPoolIndexNoWarm(pool: JournalWorkItemDto[]): PoolIndex | null {
 type IdleDeadline = { timeRemaining: () => number };
 type IdleFn = (cb: (d?: IdleDeadline) => void, o?: { timeout: number }) => number;
 
-const rankWeight = (r?: JournalRankTier): number => (r === 'Nature/Science' ? 3 : r === 'ABDC A*' ? 2 : 1);
+const rankWeight = (r?: JournalRankTier): number => (r === 'Nature/Science' ? 3 : r === 'ABDC A*' ? 2 : r === 'ABDC A' ? 1 : 0);
 
 /** Packs a relevance score with the position as tie-breaker (ascending key = best first). */
 export function relevanceKey(score: number, i: number): number {
@@ -402,7 +402,7 @@ export function poolOrders(pool: JournalWorkItemDto[]): PoolOrders {
     o = {
       date: orderBy(n, (i) => dates[i]),
       cites: orderBy(n, (i) => cites[i]),
-      rank: orderBy(n, (i) => rw[i] * 1e7 + cites[i]),
+      rank: orderBy(n, (i) => rw[i] * (1e7 + 1) + cites[i]),
       base: Float64Array.from(rw, (w, i) => w * 4 + Math.min(15, Math.log1p(cites[i]) * 3)),
       relevance: new Uint32Array(0),
       relevanceKey: new Float64Array(0),

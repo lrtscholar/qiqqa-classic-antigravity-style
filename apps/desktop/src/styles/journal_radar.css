@@ -103,6 +103,7 @@
 .jw-rail h3 { margin: 0 0 3px; font-size: 1.08em; }
 .jw-rail-row { display: flex; gap: 4px; align-items: center; min-width: 0; }
 .jw-entry input { flex: 1 1 0; width: 0; }
+.jw-radar #jw-watch-help { color: var(--q-muted); font-size: var(--jw-small); line-height: 1.45; }
 .jw-rail-row .jw-choice { flex: 1 1 0; min-width: 0; }
 .jw-radar .jw-choice {
   text-align: left;

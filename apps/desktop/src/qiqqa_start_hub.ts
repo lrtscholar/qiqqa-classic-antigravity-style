@@ -9,6 +9,7 @@ import { loadFocusProductivityState } from './home_library_reader_pro';
 import {
   loadJournalAlertsState,
   editJournal,
+  homeJournalFilters,
   journalSaveFailure,
   describePoolSyncFailure,
   describePoolSyncSuccess,
@@ -482,7 +483,7 @@ export function renderHomeHubGrid(
   host.querySelector('#sp-vel-linter')?.addEventListener('click', () => ctx.onOpenBibLinter?.());
   host.querySelector('#sp-vel-themes')?.addEventListener('click', () => ctx.onOpenAppearanceDrawer?.());
 
-  // Instant 0ms Local ABDC A*/A + Nature/Science Home Pool Filter bindings!
+  // Home filters the downloaded pool locally.
   host.querySelectorAll<HTMLButtonElement>('[data-sp-jw-rank]').forEach((b) =>
     b.addEventListener('click', async () => {
       hub.homeJournalRank = b.dataset.spJwRank as PoolRankFilter;
@@ -513,12 +514,16 @@ export function renderHomeHubGrid(
     } finally {
       savingQuery = false;
     }
-    const pos = homeJwSearch.selectionStart ?? homeJwSearch.value.length;
+    // A queued write may finish after the user moved to the command palette.
+    const keepFocus = document.activeElement === homeJwSearch;
+    const start = homeJwSearch.selectionStart ?? homeJwSearch.value.length;
+    const end = homeJwSearch.selectionEnd ?? start;
     ctx.onRerender();
+    if (!keepFocus) return;
     const nextIn = document.getElementById('sp-jw-instant-q') as HTMLInputElement | null;
     if (nextIn) {
       nextIn.focus();
-      nextIn.setSelectionRange(pos, pos);
+      nextIn.setSelectionRange(start, end);
     }
   });
   host.querySelectorAll<HTMLButtonElement>('[data-sp-jw-grab]').forEach((b) =>
@@ -543,20 +548,17 @@ export function renderHomeHubGrid(
     })
   );
   host.querySelector('#sp-jw-refresh')?.addEventListener('click', async () => {
-    ctx.onToast('Syncing latest ABDC A*/A & Nature/Science Crossref batch into local pool…');
-    const res = await syncAbdcAndNaturePoolInBackground(journalState, { force: true });
+    ctx.onToast('Syncing articles from Crossref and OpenAlex…');
+    const res = await syncAbdcAndNaturePoolInBackground({ ...journalState, ...homeJournalFilters(hub) }, { force: true });
     ctx.onToast(
       res.failed ? describePoolSyncFailure(res) : describePoolSyncSuccess(res)
     );
     ctx.onRerender();
   });
   host.querySelector('#sp-jw-open-tab')?.addEventListener('click', async () => {
-    const filters = {
-      rankFilter: hub.homeJournalRank, activeFieldId: hub.homeJournalField, searchQuery: hub.homeJournalQuery,
-      selectedJournalIssn: '', activeAlertId: '', withinQuery: undefined, withinIssns: undefined,
-      subView: 'stream' as const,
-    };
-    await editJournal('the Home filters', (fresh) => Object.assign(fresh, filters), true);
+    const filters = homeJournalFilters(hub);
+    const ok = await editJournal('the Home filters', (fresh) => Object.assign(fresh, filters), true);
+    if (!ok) ctx.onToast(journalSaveFailure() ?? 'Could not save the Home filters. Retry from Journal Radar.');
     ctx.onOpenJournalsTab?.();
   });
 }

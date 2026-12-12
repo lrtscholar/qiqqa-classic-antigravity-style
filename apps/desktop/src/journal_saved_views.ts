@@ -3,7 +3,7 @@
 import { newId } from './new_id';
 import type { JournalAlertsPersistedState, SavedJournalAlert, SavedPoolView } from './journal_catalog';
 
-const RANKS = ['ALL', 'ABDC A*', 'ABDC A', 'Nature/Science'] as const;
+const RANKS = ['ALL', 'ABDC A*', 'ABDC A', 'Nature/Science', 'Unranked'] as const;
 const STATUSES = ['all', 'unread', 'starred', 'in_library', 'watched_authors'] as const;
 const SORTS = ['published', 'is-referenced-by-count', 'rank', 'relevance'] as const;
 
@@ -19,7 +19,7 @@ export function captureView(st: JournalAlertsPersistedState): SavedPoolView {
     issn: fromPreset ? (al?.issns.length === 1 ? al.issns[0] : '') : st.selectedJournalIssn,
     query: typed || (fromPreset ? scope ?? '' : ''),
     ...(scope && (typed || !fromPreset) ? { withinQuery: scope } : {}),
-    ...(venues && venues.length > 1 ? { withinIssns: [...venues] } : {}),
+    ...(venues?.length && (!fromPreset || venues.length > 1) ? { withinIssns: [...venues] } : {}),
     rankFilter: st.rankFilter,
     statusFilter: st.statusFilter,
     yearMinFilter: st.yearMinFilter,
@@ -126,7 +126,7 @@ export function sanitizeView(raw: unknown, knownFieldIds: readonly string[]): Sa
     issn: str(v.issn).trim(),
     query: str(v.query).trim(),
     ...(withinQuery ? { withinQuery } : {}),
-    ...(withinIssns.length > 1 ? { withinIssns } : {}),
+    ...(withinIssns.length ? { withinIssns } : {}),
     rankFilter: pick(v.rankFilter, RANKS, 'ALL'),
     statusFilter: pick(v.statusFilter, STATUSES, 'all'),
     yearMinFilter: count(v.yearMinFilter),
