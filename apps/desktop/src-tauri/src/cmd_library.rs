@@ -196,11 +196,15 @@ pub(crate) fn read_cas_blob_base64(
 pub(crate) fn get_document_detail(
     state: State<'_, AppState>,
     doc_id: String,
+    annotations_only: Option<bool>,
 ) -> Result<Option<DocumentDetailPayload>, String> {
     let engine = state.engine.lock().map_err(|e| e.to_string())?;
-    engine
-        .get_document_detail(&doc_id)
-        .map_err(|e| e.to_string())
+    if annotations_only == Some(true) {
+        engine.get_document_annotation_detail(&doc_id)
+    } else {
+        engine.get_document_detail(&doc_id)
+    }
+    .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
