@@ -47,6 +47,7 @@ import { hydrateFromNativeDesktop, ingestBrowserFileObjects, setupGlobalDragAndD
 import { registerBrowserAppShell } from './pwa_register';
 import { installWebCaptureHandler } from './main_web_capture';
 import { startBrowserLibrary } from './browser_library';
+import { isTauriRuntime } from './bridge';
 import { syncLibraryModel } from './main_library_model';
 import { configure as configureAttachmentScreens } from './main_attachments';
 import {
@@ -242,7 +243,14 @@ if (isPortalWindowMode()) {
   void hydrateFromNativeDesktop();
   // Fill the card and note mirrors from the vault (the desktop hydrate also adopts older data).
   void syncKnowledgeMirrors();
-  void startBrowserLibrary().then(installWebCaptureHandler).then(() => syncLibraryModel());
+  void startBrowserLibrary().then(installWebCaptureHandler).then(() => syncLibraryModel()).then(() => {
+    if (isTauriRuntime()) return;
+    const location = new URL(window.location.href);
+    if (location.searchParams.get('openCatalog') !== '1') return;
+    location.searchParams.delete('openCatalog');
+    window.history.replaceState(null, '', location);
+    openToolMdiTab('library');
+  });
   registerBrowserAppShell((files) => void ingestBrowserFileObjects(files));
   prefetchSuitesWhenIdle();
   // Index the saved journal pool in idle time, so its first filter is as fast as the rest.

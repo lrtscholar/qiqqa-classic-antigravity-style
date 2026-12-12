@@ -4,6 +4,11 @@ import { setToast, state } from './app_state';
 import { invokeDesktopOrThrow, isTauriRuntime } from './bridge';
 import type { DocRecord, LibraryRecord } from './bridge';
 import { shell } from './app_shell';
+import { catalogKey, catalogLibraries, changeBrowserDirectory } from './browser_catalog';
+import { openBrowserCatalog, userDocs } from './browser_library';
+import { isStoredDoc, saveStoredDocs } from './browser_library_store';
+import { asRecord, saveLocalJson } from './local_store';
+import { newId } from './new_id';
 import type { DocExtraUserMeta } from './qiqqa_widgets';
 import { consumePendingLibraryMount } from './studio_vault';
 import { loadIntranetConfigs, openIntranetLibraryDialog, saveIntranetConfigs } from './synthetic_pdf';
@@ -34,7 +39,7 @@ export function openIntranetSyncAndBundleDialog() {
     state.activeLibraryId,
     (title, desc, syncPath, existingLibId) => void (async () => {
       const cfgs = loadIntranetConfigs();
-      let targetId = existingLibId ?? `intranet-${Date.now()}`;
+      let targetId = existingLibId ?? newId('intranet');
       if (!existingLibId && isTauriRuntime()) {
         // Create the library in the desktop vault first so folder scans have a real library.
         try {
@@ -49,14 +54,22 @@ export function openIntranetSyncAndBundleDialog() {
         }
       }
       if (!existingLibId) {
-        state.libraries.push({
+        const record: LibraryRecord = {
           id: targetId,
           title,
           description: desc || `Imports PDFs from the shared folder ${syncPath}`,
           watch_folders: syncPath ? [{ path: syncPath, auto_tags: ['intranet-sync'], recursive: true }] : [],
           created_at_ms: Date.now(),
-        });
-        state.activeLibraryId = targetId;
+        };
+        if (isTauriRuntime()) {
+          if (!await shell.hydrateFromNativeDesktop(false, targetId) || state.activeLibraryId !== targetId) return;
+        } else {
+          if (!changeBrowserDirectory((dir) => {
+            dir.libraries.push(record);
+            return true;
+          })) return;
+          state.libraries = catalogLibraries();
+        }
       } else {
         const lib = state.libraries.find((l) => l.id === existingLibId);
         if (lib) {
@@ -68,6 +81,15 @@ export function openIntranetSyncAndBundleDialog() {
         }
       }
       const prev = cfgs[targetId];
+      if (!isTauriRuntime() && existingLibId) {
+        const updated = state.libraries.find((l) => l.id === targetId);
+        if (updated && !changeBrowserDirectory((dir) => {
+          const index = dir.libraries.findIndex((l) => l.id === targetId);
+          if (index < 0) return false;
+          dir.libraries[index] = updated;
+          return true;
+        })) return;
+      }
       cfgs[targetId] = {
         libraryId: targetId,
         libraryType: 'intranet',
@@ -76,6 +98,10 @@ export function openIntranetSyncAndBundleDialog() {
       };
       saveIntranetConfigs(cfgs);
       shell.renderApp();
+      if (!existingLibId && !isTauriRuntime()) {
+        await openBrowserCatalog(targetId);
+        return;
+      }
       if (!syncPath) {
         setToast(`Saved library "${title}". Add a sync-point folder to sync it.`);
         return;
@@ -108,8 +134,36 @@ export function openIntranetSyncAndBundleDialog() {
           docs?: DocRecord[];
           docExtras?: Record<string, DocExtraUserMeta>;
         };
-        const newLibId = `bundle-${Date.now()}`;
+        const newLibId = newId('bundle');
         const bTitle = `[Bundle] ${parsed.library?.title || file.name.replace(/\.[^.]+$/, '')}`;
+        if (!isTauriRuntime()) {
+          if (!Array.isArray(parsed.docs) || !parsed.docs.every(isStoredDoc)) {
+            setToast('The bundle contains unreadable document records. Nothing was imported.');
+            return;
+          }
+          const records = userDocs(parsed.docs);
+          const ids = new Set(records.map((d) => d.id));
+          if (ids.size !== records.length) {
+            setToast('The bundle has repeated document identifiers. Nothing was imported.');
+            return;
+          }
+          const extras = Object.fromEntries(Object.entries(asRecord(parsed.docExtras) ?? {}).filter(([id]) => ids.has(id)));
+          const record = { id: newLibId, title: bTitle, description: 'Imported bundle references', watch_folders: [], created_at_ms: Date.now() };
+          try {
+            await saveStoredDocs(records.map((d) => ({ ...d, localPdfBytes: undefined, browserStoredPdf: false })), [], newLibId);
+          } catch (error) {
+            setToast(`Could not store the bundle. ${error instanceof Error ? error.message : String(error)}`);
+            return;
+          }
+          if (!saveLocalJson(catalogKey('folio_qiqqa_doc_extra_v5', newLibId), extras, 'the bundle annotations')) return;
+          if (!changeBrowserDirectory((dir) => {
+            dir.libraries.push(record);
+            return true;
+          })) return;
+          state.libraries = catalogLibraries();
+          await openBrowserCatalog(newLibId);
+          return;
+        }
         state.libraries.push({
           id: newLibId,
           title: bTitle,

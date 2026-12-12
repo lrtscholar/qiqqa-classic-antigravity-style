@@ -4,7 +4,8 @@
 
 import type { AttachmentRecord } from './attachments_core';
 
-const DB_NAME = 'folio-studio-browser-attachments';
+import { catalogKey } from './browser_catalog';
+const DB_NAME = catalogKey('folio-studio-browser-attachments');
 const META = 'meta';
 const FILES = 'files';
 

@@ -25,6 +25,20 @@ export function renderQiqqaReaderTab(container: HTMLElement, tab: DockTab) {
     if (doc.doc_kind.startsWith('epub')) state.readerStateByTab[tab.id].epubChapterIdx = state.readerStateByTab[tab.id].page - 1;
   }
   const rs = state.readerStateByTab[tab.id];
+  if (isTauriRuntime() && state.usingNativeVaultDocs && doc.doc_kind.startsWith('epub') && !doc.epubChapters?.length) {
+    // The reader clamps chapter indices to loaded content. Wait for real chapters,
+    // preserving a jump directly from evidence on the first open.
+    setHtml(container, html`<p role="status">Loading chapters for ${doc.title}…</p>`);
+    const status = container.firstElementChild;
+    const showFailure = () => {
+      if (!status?.isConnected || doc.epubChapters?.length) return;
+      setHtml(container, html`<p role="alert">Could not load chapters for ${doc.title}.</p>
+        <button class="aug-small-btn" data-retry-epub>Retry loading EPUB</button>`);
+      container.querySelector('[data-retry-epub]')!.addEventListener('click', () => shell.renderWorkspace());
+    };
+    void shell.loadNativeDocumentDetail(doc.id).then(showFailure, showFailure);
+    return;
+  }
 
   renderQiqqaReaderView(container, {
     doc,
@@ -37,7 +51,7 @@ export function renderQiqqaReaderTab(container: HTMLElement, tab: DockTab) {
     getExtra: shell.getDocExtra,
 
     onRerender: () => {
-      state.pdfPageByDoc[doc.id] = rs.page;
+      state.pdfPageByDoc[doc.id] = doc.doc_kind.startsWith('epub') ? rs.epubChapterIdx + 1 : rs.page;
       shell.renderWorkspace();
     },
     onMutateDoc: (d, addTags) => void shell.persistDocMutation(d, addTags),

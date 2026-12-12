@@ -2,6 +2,7 @@
 import { setOpenExternalReporter } from './open_external';
 import { escapeHtml } from './html_util';
 import { isTauriRuntime } from './bridge';
+import { browserCatalogId, catalogKey, catalogLibraries } from './browser_catalog';
 import type {
   AudioRecordingItem,
   CanvasBoardEdge,
@@ -74,7 +75,7 @@ export const manualViewState = { activeChapterId: 'ch1', filterQuery: '' };
 
 type StudioTheme = 'qiqqa' | 'parchment' | 'dark';
 
-export const DOC_EXTRAS_STORAGE_KEY = 'folio_qiqqa_doc_extra_v5';
+export const DOC_EXTRAS_STORAGE_KEY = catalogKey('folio_qiqqa_doc_extra_v5');
 
 function loadSavedDocExtras(): Record<string, DocExtraUserMeta> {
   return loadLocalJson(
@@ -253,6 +254,8 @@ export interface AppState {
 // settings were never restored at startup.
 export const QCONFIG_KEY = 'folio_qiqqa_config_v1';
 
+const initialPapers = browserCatalogId === 'default' ? SEED_DOCUMENTS : [];
+const firstPaper = initialPapers[0]?.id ?? '';
 export const state: AppState = {
   tab: 'start',
   dockLayout: createInitialDockLayoutState(),
@@ -260,11 +263,11 @@ export const state: AppState = {
   qConfig: loadQiqqaConfig(),
   startPage: createDefaultStartPageState(),
   readerStateByTab: {},
-  inCiteState: createDefaultInCiteState(SEED_DOCUMENTS[0].id),
-  expeditionState: createDefaultQiqqaExpeditionState(SEED_DOCUMENTS[0].id),
+  inCiteState: createDefaultInCiteState(firstPaper),
+  expeditionState: createDefaultQiqqaExpeditionState(firstPaper),
   brainstormState: createDefaultBrainstormState(),
   pivotState: createDefaultPivotState(),
-  snifferState: createDefaultSnifferState(SEED_DOCUMENTS[0].id),
+  snifferState: createDefaultSnifferState(firstPaper),
   webState: createDefaultWebBrowserState(),
   annReportDocs: [],
   annReportCfg: {
@@ -283,7 +286,7 @@ export const state: AppState = {
 
   theme: 'qiqqa',
   touchMode: false,
-  libraries: [
+  libraries: !isTauriRuntime() ? catalogLibraries() : [
     {
       id: 'default',
       title: 'Research Library',
@@ -292,7 +295,7 @@ export const state: AppState = {
       created_at_ms: Date.now(),
     },
   ],
-  activeLibraryId: 'default',
+  activeLibraryId: browserCatalogId,
   notebooks: [{ id: 'default-notebook', title: 'Research Scratchpad', attached_doc_id: null }],
   activeNotebookId: 'default-notebook',
   activeInkPage: 0,
@@ -302,10 +305,10 @@ export const state: AppState = {
   nativeCatalogLoad: null,
   citationLibraryLoad: null,
 
-  wordDoc: loadSavedWordDoc(SEED_DOCUMENTS),
-  workbook: loadSavedWorkbook(SEED_DOCUMENTS),
+  wordDoc: loadSavedWordDoc(initialPapers),
+  workbook: loadSavedWorkbook(initialPapers),
   splitWorkspace: createDefaultSplitWorkspaceState(
-    SEED_DOCUMENTS,
+    initialPapers,
     [],
     [{ id: 'default-notebook', title: 'Research Scratchpad', attached_doc_id: null }]
   ),
@@ -319,9 +322,9 @@ export const state: AppState = {
 
   libFilters: createDefaultLibraryFilters(),
   showPivot: false,
-  docs: structuredClone(SEED_DOCUMENTS),
-  selectedDocId: SEED_DOCUMENTS[0].id,
-  openTabDocIds: [SEED_DOCUMENTS[0].id],
+  docs: structuredClone(initialPapers),
+  selectedDocId: firstPaper,
+  openTabDocIds: firstPaper ? [firstPaper] : [],
 
   activePortalIdx: 0,
   pdfPageByDoc: {},
@@ -332,7 +335,7 @@ export const state: AppState = {
   readingRulerActive: false,
   columnCrop: false,
   showWritingMargin: true,
-  marginNotes: {
+  marginNotes: !firstPaper ? {} : {
     [SEED_DOCUMENTS[0].id]: [
       'Compare DSR stability curve against SM-2 baseline on 10k-card decks.',
       'Check Eq. (2) decay factor when desired retention R = 0.90.',

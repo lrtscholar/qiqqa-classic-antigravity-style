@@ -2,6 +2,7 @@
 
 import { autoFitTextareas } from './fit_textarea';
 import type { DocRecord } from './bridge';
+import { catalogKey } from './browser_catalog';
 import { icon } from './icons';
 import type { DocExtraUserMeta } from './qiqqa_widgets';
 import { copyTextReporting } from './copy_text';
@@ -69,7 +70,7 @@ export interface SynthesisMatrixPersistedState {
   filterQuery: string;
 }
 
-const MATRIX_STORAGE_KEY = 'folio_synthesis_matrix_v7';
+const MATRIX_STORAGE_KEY = catalogKey('folio_synthesis_matrix_v7');
 
 const DEFAULT_MATRIX_COLUMNS: MatrixColumnDef[] = [
   { id: 'objective', label: 'Objective / Research Question', builtIn: true },

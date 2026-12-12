@@ -6,6 +6,7 @@
 // read only when it is opened, so a large library does not fill memory.
 
 import type { DocRecord } from './bridge';
+import { browserCatalogId, catalogKey } from './browser_catalog';
 
 const DB_NAME = 'folio-studio-browser-library';
 const DB_VERSION = 2;
@@ -24,20 +25,21 @@ interface StoredPurge extends BrowserPurgeCleanup {
 
 export type StoredDoc = Omit<DocRecord, 'localPdfBytes'>;
 
-let dbPromise: Promise<IDBDatabase> | null = null;
+const databases = new Map<string, Promise<IDBDatabase>>();
 
 export function browserStorageAvailable(): boolean {
   return typeof indexedDB !== 'undefined';
 }
 
-function openDb(): Promise<IDBDatabase> {
-  if (dbPromise) return dbPromise;
-  dbPromise = new Promise<IDBDatabase>((resolve, reject) => {
+function openDb(id = browserCatalogId): Promise<IDBDatabase> {
+  const existing = databases.get(id);
+  if (existing) return existing;
+  const dbPromise = new Promise<IDBDatabase>((resolve, reject) => {
     if (!browserStorageAvailable()) {
       reject(new Error('this browser has no IndexedDB storage'));
       return;
     }
-    const req = indexedDB.open(DB_NAME, DB_VERSION);
+    const req = indexedDB.open(catalogKey(DB_NAME, id), DB_VERSION);
     req.onupgradeneeded = () => {
       const db = req.result;
       if (!db.objectStoreNames.contains(DOCS)) db.createObjectStore(DOCS, { keyPath: 'id' });
@@ -48,15 +50,16 @@ function openDb(): Promise<IDBDatabase> {
       const db = req.result;
       db.onversionchange = () => {
         db.close();
-        dbPromise = null;
+        databases.delete(id);
       };
       resolve(db);
     };
     req.onerror = () => reject(req.error ?? new Error('IndexedDB could not be opened'));
     req.onblocked = () => reject(new Error('another Folio Studio tab is upgrading the browser library; close it and reload'));
   });
+  databases.set(id, dbPromise);
   dbPromise.catch(() => {
-    dbPromise = null;
+    databases.delete(id);
   });
   return dbPromise;
 }
@@ -112,9 +115,9 @@ function storeDocument(doc: DocRecord, docs: IDBObjectStore, pdfs: IDBObjectStor
 
 /** Saves the local library snapshot while respecting IDs permanently deleted by another tab. */
 export async function saveStoredDocs(
-  docs: DocRecord[], deletedIds: string[] = [],
+  docs: DocRecord[], deletedIds: string[] = [], catalogId = browserCatalogId,
 ): Promise<{ written: string[]; purged: string[] }> {
-  const db = await openDb();
+  const db = await openDb(catalogId);
   const tx = db.transaction([DOCS, PDFS, PURGES], 'readwrite');
   const docStore = tx.objectStore(DOCS);
   const pdfStore = tx.objectStore(PDFS);

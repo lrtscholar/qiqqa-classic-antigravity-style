@@ -67,6 +67,8 @@ export interface StartPageCtx {
   onSyncLibraries: () => void;
   onEditLibrary: (lib: LibraryRecord) => void;
   onDeleteLibrary: (lib: LibraryRecord) => void;
+  hiddenLibraries?: string[];
+  onRestoreLibraries?: () => void;
   onImportQiqqa: () => void;
   onImportZotero: () => void;
   onAddFiles: () => void;
@@ -385,6 +387,11 @@ export function renderQiqqaStartPage(container: HTMLElement, ctx: StartPageCtx) 
         onClick: () => ctx.onOpenLibraryTab(ctx.activeLibraryId),
       },
       { label: 'Sync Libraries', iconName: 'sync', onClick: ctx.onSyncLibraries },
+      ...(ctx.hiddenLibraries?.length ? [{
+        label: `Show hidden libraries (${ctx.hiddenLibraries.length})`,
+        iconName: 'library' as const,
+        onClick: () => ctx.onRestoreLibraries?.(),
+      }] : []),
       {
         label: 'Create/Join Intranet Library',
         iconName: 'folder',

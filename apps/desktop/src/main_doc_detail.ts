@@ -13,13 +13,28 @@ import {
 } from './bridge';
 import { shell } from './app_shell';
 
-export async function loadNativeDocumentDetail(docId: string) {
+const pendingDetails = new Map<string, Promise<void>>();
+
+export function loadNativeDocumentDetail(docId: string): Promise<void> {
+  const libraryId = state.activeLibraryId;
+  const key = JSON.stringify([libraryId, docId]);
+  const pending = pendingDetails.get(key);
+  if (pending) return pending;
+  const loading = readNativeDetail(libraryId, docId).finally(() => pendingDetails.delete(key));
+  pendingDetails.set(key, loading);
+  return loading;
+}
+
+async function readNativeDetail(libraryId: string, docId: string) {
   const detail = await invokeDesktop<NativeDocDetailPayload>('get_document_detail', { docId });
-  if (!detail) return;
+  if (!detail || libraryId !== state.activeLibraryId) return;
   const doc = state.docs.find((d) => d.id === docId);
   if (!doc) return;
   if (detail.epub_chapters && detail.epub_chapters.length > 0) {
     doc.epubChapters = detail.epub_chapters;
+  } else if (doc.doc_kind.startsWith('epub')) {
+    // Keep the requested chapter and let the open tab offer a retry.
+    return;
   }
   if (detail.annotations && detail.annotations.length > 0) {
     state.marginNotes[docId] = detail.annotations.map(([ann, anc]) =>

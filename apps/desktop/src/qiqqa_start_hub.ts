@@ -18,6 +18,7 @@ import {
 } from './journal_alerts';
 import { escapeHtml } from './qiqqa_widgets';
 import { computeSmartReadingQueue } from './research_power_tools';
+import { isTauriRuntime } from './bridge';
 import { copyTextReporting } from './copy_text';
 import type { StartPageCtx, StartPageState } from './qiqqa_start';
 import {
@@ -294,7 +295,7 @@ export function renderHomeHubGrid(
   );
   host.querySelectorAll<HTMLButtonElement>('[data-lib-ro]').forEach((b) =>
     b.addEventListener('click', () =>
-      ctx.onToast('This library is read-write enabled (SQLite WAL + BLAKE3 CAS).')
+      ctx.onToast(isTauriRuntime() ? 'Desktop library on this device.' : 'Local browser library. Keep a backup before clearing site data.')
     )
   );
   host.querySelectorAll<HTMLButtonElement>('[data-lib-charts]').forEach((b) =>

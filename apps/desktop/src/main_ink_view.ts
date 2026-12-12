@@ -2,6 +2,7 @@
 import { safeUrl } from './html_util';
 import { escapeHtml, setToast, state } from './app_state';
 import type { AppState } from './app_state';
+import { openBrowserCatalog } from './browser_library';
 import { shell } from './app_shell';
 import {
   argbToHex,
@@ -315,9 +316,7 @@ export function renderInkView(container: HTMLElement) {
         const switching = lib !== state.activeLibraryId;
         if (isTauriRuntime()) {
           if (!await shell.hydrateFromNativeDesktop(false, lib) || state.activeLibraryId !== lib) return;
-        } else {
-          state.activeLibraryId = lib;
-        }
+        } else if (switching) return openBrowserCatalog(lib);
         if (switching) setToast(`Switched to library "${state.libraries.find((l) => l.id === lib)?.title ?? lib}"`);
       }
       void loadInkNotebookPage(nb, pg);

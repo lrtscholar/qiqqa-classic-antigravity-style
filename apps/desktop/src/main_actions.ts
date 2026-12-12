@@ -1,5 +1,7 @@
 // Library and document actions behind the shell's buttons and menus: create/import/export, DOI enrichment, annotation reports, flashcards, read-aloud and expeditions.
 import { openReferenceLookup } from './main_metadata_lookup';
+import { changeBrowserDirectory, catalogLibraries } from './browser_catalog';
+import { openBrowserCatalog } from './browser_library';
 import { isDoi, normalizeDoi } from './metadata_resolve_core';
 import { getSelectedDoc, saveWordDocToStorage, saveWorkbookToStorage, setToast, state } from './app_state';
 import {
@@ -69,16 +71,18 @@ export async function handleCreateLibrary(defaultDesc = 'Local Portable Qiqqa Va
     }
   } else {
     const lib: LibraryRecord = {
-      id: `lib-${Date.now()}`,
+      id: newId('lib'),
       title: name.trim(),
       description: defaultDesc,
       watch_folders: [],
       created_at_ms: Date.now(),
     };
-    state.libraries.push(lib);
-    state.activeLibraryId = lib.id;
-    setToast(`Created library "${lib.title}"`);
-    shell.openToolMdiTab('library');
+    if (!changeBrowserDirectory((dir) => {
+      dir.libraries.push(lib);
+      return true;
+    })) return;
+    state.libraries = catalogLibraries();
+    await openBrowserCatalog(lib.id);
   }
 }
 
@@ -127,7 +131,7 @@ export async function handleCreateVanilla() {
     doi: '',
     title: title.trim(),
     authors: authors.split(';').map((x) => x.trim()).filter(Boolean),
-    authors_display: authors.replace(/;\s*/g, ', '),
+    authors_display: authors.split(';').map((author) => author.trim()).filter(Boolean).join('; '),
     venue: '',
     issns: [],
     published_date: year ? String(year) : '',

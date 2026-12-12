@@ -2,6 +2,8 @@
 
 import { setToast, state } from './app_state';
 import { isTauriRuntime } from './bridge';
+import { browserDirectory, catalogLibraries, changeBrowserDirectory } from './browser_catalog';
+import { openBrowserCatalog } from './browser_library';
 import { shell } from './app_shell';
 import { refreshReviewTabFromRust } from './main_study_views';
 import { renderQiqqaStartPage } from './qiqqa_start';
@@ -57,9 +59,7 @@ export function renderQiqqaStartTab(container: HTMLElement) {
     onOpenLibraryTab: async (libId) => {
       if (isTauriRuntime()) {
         if (!await shell.hydrateFromNativeDesktop(false, libId) || state.activeLibraryId !== libId) return;
-      } else {
-        state.activeLibraryId = libId;
-      }
+      } else return openBrowserCatalog(libId);
       shell.openToolMdiTab('library');
     },
     onCreateLocalLibrary: () => void shell.handleCreateLibrary(),
@@ -68,18 +68,37 @@ export function renderQiqqaStartTab(container: HTMLElement) {
     onEditLibrary: (lib) => {
       const next = window.prompt('Rename Library:', lib.title);
       if (next?.trim()) {
+        if (!isTauriRuntime() && !changeBrowserDirectory((dir) => {
+          const item = dir.libraries.find((l) => l.id === lib.id);
+          if (!item) return false;
+          item.title = next.trim();
+          return true;
+        })) return;
         lib.title = next.trim();
         shell.renderApp();
       }
     },
+    hiddenLibraries: isTauriRuntime() ? [] : browserDirectory().hidden,
+    onRestoreLibraries: () => {
+      if (!changeBrowserDirectory((dir) => {
+        dir.hidden = [];
+        return true;
+      })) return;
+      state.libraries = catalogLibraries();
+      shell.renderApp();
+    },
     onDeleteLibrary: (lib) => {
-      if (state.libraries.length <= 1) {
-        setToast('Cannot delete the last remaining library');
+      if (state.libraries.length <= 1 || lib.id === state.activeLibraryId || (!isTauriRuntime() && lib.id === 'default')) {
+        setToast('Keep the active and default libraries visible. Open another library first.');
         return;
       }
+      if (!isTauriRuntime() && !changeBrowserDirectory((dir) => {
+        dir.hidden = [...new Set([...dir.hidden, lib.id])];
+        return true;
+      })) return;
       state.libraries = state.libraries.filter((x) => x.id !== lib.id);
-      state.activeLibraryId = state.libraries[0].id;
       shell.renderApp();
+      setToast(isTauriRuntime() ? 'Hidden until the next library refresh.' : 'Library hidden. Restore it from the Libraries menu.');
     },
     onImportQiqqa: () => void shell.handleImportQiqqa(),
     onImportZotero: () => void shell.handleImportZotero(),

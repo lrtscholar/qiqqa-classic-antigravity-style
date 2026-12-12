@@ -3,6 +3,7 @@
 // can never make a save delete records the browser still holds.
 
 import { setToast, state } from './app_state';
+import { BROWSER_CATALOG_KEY, browserCatalogId, browserCatalogUrl, browserDirectory, catalogKey, catalogLibraries } from './browser_catalog';
 import { shell } from './app_shell';
 import { isTauriRuntime, type DocRecord } from './bridge';
 import {
@@ -29,7 +30,7 @@ let lastErrorAt = 0;
 let askedPersist = false;
 /** Ids this tab has loaded or saved; only these can be deleted by a save from this tab. */
 let knownIds = new Set<string>();
-const channel: BroadcastChannel | null = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('folio-browser-library') : null;
+const channel: BroadcastChannel | null = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel(catalogKey('folio-browser-library')) : null;
 
 export type BrowserLibraryStatus = 'desktop' | 'unavailable' | 'loading' | 'ready' | 'failed';
 let status: BrowserLibraryStatus = isTauriRuntime() ? 'desktop' : 'loading';
@@ -72,6 +73,7 @@ export async function startBrowserLibrary(): Promise<void> {
   try {
     const { docs, skipped } = await loadStoredDocs();
     state.docs = mergeRestoredDocs(state.docs, splitTrashed(docs as DocRecord[]));
+    if (!state.selectedDocId && state.docs.length) state.selectedDocId = state.docs[0].id;
     // Only what the browser actually holds counts as saved: a file dropped while the library was
     // still loading is in state.docs but not stored, so the fingerprint must not include it.
     const storedIds = new Set(docs.map((d) => d.id));
@@ -101,6 +103,16 @@ export async function startBrowserLibrary(): Promise<void> {
     if (document.visibilityState === 'hidden') saveBrowserLibraryIfChanged();
   });
   window.addEventListener('pagehide', () => saveBrowserLibraryIfChanged());
+  window.addEventListener('storage', (event) => {
+    if (event.key !== BROWSER_CATALOG_KEY) return;
+    state.libraries = catalogLibraries();
+    if (state.tab === 'start' && !document.querySelector('.rs-root')) shell.renderWorkspace();
+  });
+  window.addEventListener('pageshow', (event) => {
+    if (!event.persisted) return;
+    state.libraries = catalogLibraries();
+    shell.renderApp();
+  });
   // Another tab saved: take in the records it added and drop the ones it deleted.
   channel?.addEventListener('message', (ev: MessageEvent<{ deleted?: string[] }>) => {
     void refreshFromOtherTab(Array.isArray(ev.data?.deleted) ? ev.data.deleted : []);
@@ -138,6 +150,33 @@ export function saveBrowserLibraryIfChanged(): void {
 }
 
 export type BrowserSaveResult = { saved: true } | { saved: false; reason: string };
+
+/** Switch only after the current catalog has been saved. An outstanding browser
+ * write retains the old database handle throughout the navigation. */
+export async function openBrowserCatalog(id: string): Promise<void> {
+  if (isTauriRuntime()) return;
+  if (id === browserCatalogId) {
+    shell.openToolMdiTab('library');
+    return;
+  }
+  if (saving) await saving;
+  if (!restored) {
+    setToast(`Cannot switch libraries because ${notSavedReason()}.`);
+    return;
+  }
+  if (fingerprint() !== lastFingerprint) {
+    const status = await saveBrowserLibraryNow();
+    if (!status.saved || fingerprint() !== lastFingerprint) {
+      setToast('The library has unsaved changes. Save them before switching.');
+      return;
+    }
+  }
+  if (!browserDirectory().libraries.some((lib) => lib.id === id)) {
+    setToast('This browser could not find that library. Refresh and try again.');
+    return;
+  }
+  window.location.assign(browserCatalogUrl(window.location.href, id));
+}
 
 function notSavedReason(): string {
   if (status === 'unavailable') return 'this browser cannot store data for Folio Studio';

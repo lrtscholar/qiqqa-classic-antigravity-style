@@ -2,6 +2,7 @@
 
 import { saveWordDocToStorage, setToast, state } from './app_state';
 import { isTauriRuntime } from './bridge';
+import { openBrowserCatalog } from './browser_library';
 import { chordLabel } from './ui_customization';
 import { shell } from './app_shell';
 import { persistCanvasToVault } from './main_notes_views';
@@ -38,8 +39,7 @@ export function renderQiqqaInCiteTab(container: HTMLElement) {
       if (isTauriRuntime()) {
         if (!await shell.hydrateFromNativeDesktop(false, libId)) shell.renderWorkspace();
       } else {
-        state.activeLibraryId = libId;
-        shell.renderApp();
+        await openBrowserCatalog(libId);
       }
     },
     onInsertCitationIntoWord: (formatted, keys) =>

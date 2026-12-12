@@ -153,7 +153,7 @@ export function renderHomeHubCardHtml(hc: HubCardRenderCtx, cardId: HomeHubCardI
         ${ctx.libraries
           .map((lib, libIdx) => {
             const isActive = lib.id === ctx.activeLibraryId;
-            const libDocs = isActive ? ctx.docs : libIdx === 0 ? ctx.docs : [];
+            const libDocs = isActive ? ctx.docs : [];
             const pdfCnt = libDocs.filter((d) => d.doc_kind === 'pdf').length;
             const epubCnt = libDocs.filter((d) => d.doc_kind.startsWith('epub')).length;
             const vanCnt = libDocs.filter((d) => d.doc_kind === 'vanilla').length;
@@ -180,15 +180,15 @@ export function renderHomeHubCardHtml(hc: HubCardRenderCtx, cardId: HomeHubCardI
                       <button class="q-hyperlink" data-lib-share="${lib.id}">Share Target</button>
                       <span class="weblib-sep" aria-hidden="true">·</span>
                       <button class="q-hyperlink" data-lib-edit="${lib.id}">Edit</button>
-                      <span class="weblib-sep" aria-hidden="true">·</span>
-                      <button class="q-hyperlink" data-lib-del="${lib.id}">Delete</button>
+                      ${!isActive && lib.id !== 'default' && html`<span class="weblib-sep" aria-hidden="true">·</span>
+                      <button class="q-hyperlink" data-lib-del="${lib.id}">Hide</button>`}
                     </div>
                   </div>
 
                   <div class="is-8f813ee" data-stop-open="1">
                     <button class="aug-tb-btn icon-only" data-lib-ro="${lib.id}" title="Read-only status check">${icon('lock', 15)}</button>
-                    <button class="aug-tb-btn icon-only ${showChart ? 'checked' : ''}" data-lib-charts="${lib.id}" title="Toggle Weekly Activity &amp; Reading Stage breakdown">${icon('chart', 15)}</button>
-                    <button class="aug-tb-btn icon-only ${showCover ? 'checked' : ''}" data-lib-cover="${lib.id}" title="Toggle Smart What-To-Read-Next Queue">${icon('book', 15)}</button>
+                    ${isActive && html`<button class="aug-tb-btn icon-only ${showChart ? 'checked' : ''}" data-lib-charts="${lib.id}" title="Toggle Weekly Activity &amp; Reading Stage breakdown">${icon('chart', 15)}</button>
+                    <button class="aug-tb-btn icon-only ${showCover ? 'checked' : ''}" data-lib-cover="${lib.id}" title="Toggle Smart What-To-Read-Next Queue">${icon('book', 15)}</button>`}
                     ${libIdx === 0 ? renderCardHeaderControls(hc, cardId, idx) : ''}
                   </div>
                 </div>
