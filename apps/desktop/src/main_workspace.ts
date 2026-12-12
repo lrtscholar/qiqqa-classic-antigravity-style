@@ -272,9 +272,10 @@ export function renderWorkspace() {
       if (tab.kind === 'publish' || tab.kind === 'incite') void refreshRustCslBibliography();
       renderWorkspace();
     },
-    onFocusTab: (tab) => {
+    onFocusTab: (tab, cause) => {
       state.tab = tab.kind;
-      if (tab.docId) state.selectedDocId = tab.docId;
+      // A layout refresh alone must not overwrite the last deliberate selection.
+      if (cause === 'interaction' && tab.docId) state.selectedDocId = tab.docId;
     },
     onMoveTab: (tabId, dest) => {
       const t = state.dockLayout.tabs.find((x) => x.id === tabId);
