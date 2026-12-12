@@ -5,6 +5,7 @@ import { newId } from './new_id';
 import { editSavedLocalRecord } from './local_store';
 import { parseResearchData, PROJECTS_KEY } from './research_project';
 import { WRITER_KEY, writingCitations } from './writing_citations';
+import { literalMask, moveCaptures, type Replacement, type TextRange } from './writing_ranges';
 
 export interface KeyChange { docId: string; from: string; to: string }
 type KeyedDoc = { id: string; citekey: string };
@@ -32,13 +33,14 @@ export function unambiguousChanges(before: KeyedDoc[], after: KeyedDoc[], change
   });
 }
 
-export function updateDraftKeys(source: string, replacements: Map<string, string>): string {
+export function updateDraftKeys(source: string, replacements: Map<string, string>, captured?: TextRange[], edits?: Replacement[]): string {
   let result = '';
   let offset = 0;
   let lineStart = -1;
   let lineEnd = -1;
   let quote = false;
-  for (const token of writingCitations(source)) {
+  const prose = literalMask(source, captured);
+  for (const token of writingCitations(source, captured)) {
     if (!token.supported) continue;
     const replacement = replacements.get(token.key.toLowerCase());
     if (!replacement || !WRITER_KEY.test(replacement)) continue;
@@ -46,9 +48,10 @@ export function updateDraftKeys(source: string, replacements: Map<string, string
       lineStart = source.lastIndexOf('\n', token.start) + 1;
       lineEnd = source.indexOf('\n', token.start);
       if (lineEnd < 0) lineEnd = source.length;
-      quote = /^\s*>/.test(source.slice(lineStart, lineEnd));
+      quote = /^\s*>/.test(prose.slice(lineStart, lineEnd));
     }
     if (quote) continue;
+    edits?.push({ start: token.start, end: token.end, replacement: '@' + replacement });
     result += source.slice(offset, token.start) + '@' + replacement;
     offset = token.end;
   }
@@ -64,8 +67,10 @@ export function renameProjectCitations(libraryId: string, verified: KeyChange[])
     const library = parseResearchData(raw)?.libraries.find((lib) => lib.libraryId === libraryId);
     if (!library) return false;
     for (const project of library.projects) {
-      const updated = updateDraftKeys(project.draft, replacements);
+      const edits: Replacement[] = [];
+      const updated = updateDraftKeys(project.draft, replacements, project.draftCaptured, edits);
       if (updated !== project.draft) {
+        if (project.draftCaptured) project.draftCaptured = moveCaptures(project.draft, updated, project.draftCaptured, edits);
         project.draft = updated;
         project.updatedAt = new Date().toISOString();
         count++;

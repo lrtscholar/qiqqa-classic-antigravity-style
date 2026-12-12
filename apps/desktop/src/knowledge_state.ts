@@ -192,7 +192,7 @@ export function failedNoteEdits(): Readonly<NoteEdit>[] {
 }
 
 function editableValue(note: VaultNote, yaml: boolean): string {
-  return yaml ? JSON.stringify([note.body, note.title, note.frontmatter]) : note.body;
+  return JSON.stringify(yaml ? [note.body, note.captured, note.title, note.frontmatter] : [note.body, note.captured]);
 }
 
 /** A remount must inherit the in-flight text and its original comparison base.
@@ -254,6 +254,7 @@ async function commitNoteEdit(edit: NoteEdit, asCopy: boolean): Promise<boolean>
     } else {
       if (!target || editableValue(target, yaml) !== base) return 'conflict';
       target.body = draft.body;
+      target.captured = draft.captured;
       target.updatedAt = draft.updatedAt;
       if (yaml) {
         target.title = draft.title;

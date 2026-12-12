@@ -89,7 +89,7 @@ function insertIntoField(text: string, captured: TextRange[] = [], clips: Clip[]
   const f = lastField;
   if (!f || !f.el.isConnected) return false;
   const el = f.el;
-  if (el.matches('#aos-w-body-ta, [data-wblock]') && !checkWritingSources(clips)) return 'blocked';
+  if (el.matches('#aos-w-body-ta, #aos-w-abs, .rs-writing-editor, [data-wblock]') && !checkWritingSources(clips)) return 'blocked';
   // A note can belong to another library even in this window. Use the
   // explicit note destination to create links with a recorded paper ID.
   if (el.matches('#obs-md-textarea')) text = capturedNoteMarkdown(text);

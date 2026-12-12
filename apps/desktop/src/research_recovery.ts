@@ -7,7 +7,7 @@ import { reportLocalStoreProblem } from './local_store';
 import type { ResearchProject } from './research_project';
 import { openStudioModal } from './ui_modal';
 
-type Draft = Pick<ResearchProject, 'draft' | 'wordTarget'>;
+type Draft = Pick<ResearchProject, 'draft' | 'draftCaptured' | 'wordTarget'>;
 interface Pending { base: ResearchProject; patch: Draft }
 const entries = new Map<string, Pending>();
 let unlisten: (() => void) | undefined;

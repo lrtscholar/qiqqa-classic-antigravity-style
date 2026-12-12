@@ -63,14 +63,14 @@ function problem(action: string, error: unknown) {
   setToast(`Could not ${action}. ${error instanceof Error ? error.message : String(error)}`);
 }
 
-async function sendToNotes(title: string, text: string, libraryId: string, source?: 'draft') {
+async function sendToNotes(title: string, text: string, libraryId: string, source?: 'draft', captured?: import('./writing_ranges').TextRange[]) {
   try {
     const k = await loadSuite('knowledge');
     if (libraryId !== state.activeLibraryId) {
       setToast('The library changed. Return to the project to create the note.');
       return;
     }
-    if (!await k.createResearchNote(title, text, libraryId, source)) {
+    if (!await k.createResearchNote(title, text, libraryId, source, captured)) {
       setToast('Could not save a new note. The original project is unchanged.');
       return;
     }
@@ -96,7 +96,7 @@ async function makeCard(doc: DocRecord, front: string, back: string, evidenceId:
   }
 }
 
-async function offerWriterAppend(markdown: string, libraryId: string, docs: DocRecord[]) {
+async function offerWriterAppend(markdown: string, libraryId: string, docs: DocRecord[], captures?: import('./writing_ranges').TextRange[]) {
   try {
     const office = await loadSuite('office');
     const isCurrent = () => state.activeLibraryId === libraryId && docs === state.docs && researchCatalogStatus() === 'ready';
@@ -139,7 +139,7 @@ async function offerWriterAppend(markdown: string, libraryId: string, docs: DocR
           append.textContent = 'Appending…';
           try {
             await office.appendToWriterProManuscript(docs, markdown, libraryId, {
-              expected: snapshot, isCurrent: () => body.isConnected && isCurrent(),
+              expected: snapshot, captures, isCurrent: () => body.isConnected && isCurrent(),
             });
           } catch (reason) {
             error.textContent = reason instanceof Error ? reason.message : 'Could not save the Writer manuscript. Your project draft is still available.';
@@ -250,8 +250,8 @@ export function renderResearchHome(container: HTMLElement): boolean {
       onNavigate: (next) => { section = next; },
       onOpen: (id, page, quote) => jumpToPaper(libraryId, id, page, quote),
       onTool: openTool, onToast: setToast,
-      onWriter: (text) => void offerWriterAppend(text, libraryId, docs),
-      onNote: (title, text, source) => void sendToNotes(title, text, libraryId, source),
+      onWriter: (text, spans) => void offerWriterAppend(text, libraryId, docs, spans),
+      onNote: (title, text, source, spans) => void sendToNotes(title, text, libraryId, source, spans),
       onCard: (doc, front, back, id) => void makeCard(doc, front, back, id),
       onTable: shell.sendMatrixToIronCalcTab,
       onFocus: async (goal) => {

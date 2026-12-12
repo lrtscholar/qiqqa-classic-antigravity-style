@@ -8,7 +8,7 @@ import { loadSuiteState, saveSuiteState, withKnowledgeWrite } from './knowledge_
 import { showSavedTransfer } from './knowledge_legacy_bridge';
 import type { VaultNote } from './knowledge_types';
 import { capturedNoteMarkdown, literaturePrefix } from './literature_source';
-import type { TextRange } from './writing_ranges';
+import { sliceCaptures, type TextRange } from './writing_ranges';
 import { todayIsoDate, uid } from './knowledge_util';
 
 export interface ClipPaperRef {
@@ -39,23 +39,36 @@ function transfer<T>(stage: () => T | null, cards = false): Promise<T | null> {
  * several papers become a new excerpt-collection note in the inbox.
  */
 export function appendClipsToVault(markdown: string, papers: ClipPaperRef[], clipCount: number, libraryId?: string, captured?: TextRange[]) {
-  const text = capturedNoteMarkdown(markdown, captured);
-  return transfer(() => stageVaultClips(text, papers, clipCount, libraryId));
+  const single = papers.length === 1 && papers[0];
+  const source = single && single.docId && libraryId && (!single.libraryId || single.libraryId === libraryId)
+    ? { docId: single.docId, libraryId, citekey: single.citekey } : undefined;
+  const spans: TextRange[] = [];
+  const text = capturedNoteMarkdown(markdown, captured, source, spans);
+  return transfer(() => stageVaultClips(text, papers, clipCount, libraryId, spans));
 }
 
-function stageVaultClips(markdown: string, papers: ClipPaperRef[], clipCount: number, libraryId?: string) {
+function stageVaultClips(markdown: string, papers: ClipPaperRef[], clipCount: number, libraryId: string | undefined, spans: TextRange[]) {
   const state = loadSuiteState();
   const now = new Date().toISOString();
   const day = todayIsoDate();
   const single = libraryId && papers.length === 1 && papers[0].docId &&
     (!papers[0].libraryId || papers[0].libraryId === libraryId) ? papers[0] : null;
   const section = `## Clipped excerpts — ${day} (${clipCount})\n\n${markdown.trim()}\n`;
+  const keepQuoteOrigins = (note: VaultNote) => {
+    if (!spans.length) return;
+    const start = markdown.length - markdown.trimStart().length;
+    const length = markdown.trim().length;
+    const offset = note.body.length - length - 1;
+    const appended = sliceCaptures(spans, start, start + length).map((s) => ({ ...s, start: offset + s.start }));
+    note.captured = [...(note.captured ?? []), ...appended];
+  };
 
   if (single) {
     const existing = libraryId && single.docId && state.obsidian.notes.find((n) =>
       n.citationLibraryId === libraryId && n.citationSource === 'literature' && n.frontmatter.docId === single.docId);
     if (existing) {
       existing.body += '\n\n' + section;
+      keepQuoteOrigins(existing);
       existing.updatedAt = now;
       state.obsidian.activeNoteId = existing.id;
       return { noteTitle: existing.title, created: false };
@@ -89,6 +102,7 @@ function stageVaultClips(markdown: string, papers: ClipPaperRef[], clipCount: nu
       createdAt: now,
       updatedAt: now,
     };
+    keepQuoteOrigins(note);
     if (!state.obsidian.folders.includes(LIT_FOLDER)) state.obsidian.folders.push(LIT_FOLDER);
     state.obsidian.notes.unshift(note);
     state.obsidian.activeNoteId = note.id;

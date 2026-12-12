@@ -1,6 +1,6 @@
 // One pass over the source, before formatting or injecting metadata. Keep absolute UTF-16
 // offsets so diagnostics, one-key repairs, renames and exports agree with the textarea.
-import { overlaps, verifiedCaptures, type TextRange } from './writing_ranges';
+import { verifiedCaptures, type TextRange } from './writing_ranges';
 export interface WritingCitation {
   key: string;
   /** Includes the @ sign. The end offset is exclusive. */
@@ -21,6 +21,8 @@ export interface WritingPart {
 
 export interface WritingLine {
   raw: string;
+  /** Same offsets as raw. A captured '>' or '*' can never act as Markdown. */
+  syntax: string;
   start: number;
   code?: 'fence' | 'content';
 }
@@ -28,20 +30,33 @@ export interface WritingLine {
 export const WRITER_KEY = /^[A-Za-z0-9_:-]+$/;
 
 /** Fenced and indented code must be recognized before a line is trimmed for display. */
-export function writingLines(markdown: string): WritingLine[] {
+export function writingLines(markdown: string, captured?: TextRange[]): WritingLine[] {
   const lines: WritingLine[] = [];
+  const spans = verifiedCaptures(markdown, captured);
+  let index = 0;
   let fence = '';
   let start = 0;
   for (const source of markdown.split('\n')) {
     const raw = source.replace(/\r$/, '');
-    const trimmed = raw.trim();
+    const end = start + raw.length;
+    while (index < spans.length && spans[index].start + spans[index].text.length <= start) index++;
+    let cursor = start, masked = '';
+    for (let i = index; i < spans.length && spans[i].start < end; i++) {
+      const span = spans[i];
+      const left = Math.max(start, span.start);
+      masked += markdown.slice(cursor, left);
+      cursor = Math.min(end, span.start + span.text.length);
+      masked += 'x'.repeat(cursor - left);
+    }
+    const syntax = masked ? masked + markdown.slice(cursor, end) : raw;
+    const trimmed = syntax.trim();
     let code: WritingLine['code'];
     if (fence) {
       if (trimmed.startsWith(fence) && !trimmed.slice(fence.length).replaceAll(fence[0], '')) {
         code = 'fence';
         fence = '';
       } else code = 'content';
-    } else if (/^(?: {4}| *\t)/.test(raw)) {
+    } else if (/^(?: {4}| *\t)/.test(syntax)) {
       code = 'content';
     } else {
       const marker = trimmed.match(/^(`{3,}|~{3,})/);
@@ -50,7 +65,7 @@ export function writingLines(markdown: string): WritingLine[] {
         code = 'fence';
       }
     }
-    lines.push({ raw, start, code });
+    lines.push({ raw, syntax, start, code });
     start += source.length + 1;
   }
   return lines;
@@ -65,7 +80,7 @@ const INLINE = new RegExp([
   // price. In "$10 [@A] and $20" both dollar signs are prose.
   /\$\$(?<display>[^$\n]+)\$\$|\$(?!\s)(?<math>[^$\n]+)(?<!\s)\$(?!\d)/,
   /(?<link>\]\((?:[^()\r\n]|\([^()\r\n]*\))*\)|\b(?:https?:\/\/|mailto:)\S+)/,
-  /\*\*(?<bold>[^*\n]+)\*\*|\*(?<italic>[^*\n]+)\*/,
+  /\*\*(?!\s)(?<bold>[^*\n]+)(?<!\s)\*\*|\*(?!\s)(?<italic>[^*\n]+)(?<!\s)\*/,
   /\[(?<group>\s*@[A-Za-z0-9_:-]+(?:\s*[,;]\s*@[A-Za-z0-9_:-]+)*\s*)\]/,
   /@(?<key>[^\s[\](),;!?`*"'“”‘’]+)/,
 ].map((pattern) => pattern.source).join('|'), 'gu');
@@ -84,6 +99,22 @@ function atBoundary(raw: string, at: number): boolean {
  * formulas are never reparsed as citations, even when a renderer removes their delimiters. */
 export function writingInlineParts(raw: string, offset = 0, captured?: TextRange[]): WritingPart[] {
   const parts: WritingPart[] = [];
+  // Split first so a source delimiter cannot consume an authored citation or
+  // let surrounding Markdown reformat measured values or quoted examples.
+  if (captured?.length) {
+    let at = offset;
+    for (const span of captured) {
+      if (span.start >= offset + raw.length) break;
+      const left = Math.max(at, span.start);
+      const end = Math.min(offset + raw.length, span.start + span.text.length);
+      if (end <= left) continue;
+      if (left > at) parts.push(...writingInlineParts(raw.slice(at - offset, left - offset), at));
+      parts.push({ kind: 'literal', text: raw.slice(left - offset, end - offset), start: left, end });
+      at = end;
+    }
+    if (at < offset + raw.length) parts.push(...writingInlineParts(raw.slice(at - offset), at));
+    return parts;
+  }
   let cursor = 0;
   function textUntil(end: number) {
     if (end > cursor) parts.push({ kind: 'text', text: raw.slice(cursor, end), start: offset + cursor, end: offset + end });
@@ -120,9 +151,7 @@ export function writingInlineParts(raw: string, offset = 0, captured?: TextRange
       part = { kind: 'citation', text: `@${key}`, start, end, citations: [citation] };
     }
     textUntil(at);
-    if (part.citations && captured && overlaps(captured, start, end)) {
-      parts.push({ kind: 'literal', start, end, text: raw.slice(at, end - offset) });
-    } else parts.push(part);
+    parts.push(part);
     cursor = end - offset;
   }
   textUntil(raw.length);
@@ -132,7 +161,7 @@ export function writingInlineParts(raw: string, offset = 0, captured?: TextRange
 export function writingCitationGroups(markdown: string, captured?: TextRange[]): WritingPart[] {
   const groups: WritingPart[] = [];
   const protectedText = verifiedCaptures(markdown, captured);
-  for (const { raw, start, code } of writingLines(markdown)) {
+  for (const { raw, start, code } of writingLines(markdown, protectedText)) {
     if (code || !raw.includes('@')) continue;
     for (const part of writingInlineParts(raw, start, protectedText)) {
       if (part.citations) groups.push(part);

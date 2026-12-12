@@ -892,7 +892,37 @@ export function formatClips(clips: Clip[], format: PasteFormatId, separator = '\
 export function clipCaptures(clips: Clip[], format: PasteFormatId, body: string, separator = '\n\n') {
   const tags: TextRange[] = [];
   const expected = formatClips(clips, format, separator, tags);
-  return protectExcept(body, expected === body ? tags : []);
+  if (expected !== body) return protectExcept(body, []);
+  const origin = (clip: Clip) => clip.sourceDocId && clip.sourceLibraryId
+    ? { libraryId: clip.sourceLibraryId, docId: clip.sourceDocId, ...(clip.page && { page: clip.page }) }
+    : undefined;
+  if (format === 'plain') {
+    let start = 0;
+    const spans: TextRange[] = [];
+    for (const clip of clips) {
+      const source = origin(clip);
+      if (clip.text) spans.push({ start, text: clip.text, ...(source && { source }) });
+      start += clip.text.length;
+      if (separator && start < body.length) spans.push({ start, text: separator });
+      start += separator.length;
+    }
+    return spans;
+  }
+  // Only these two formatters prefix every nonempty line themselves.
+  // A '>' or '-' at the start of a plain excerpt is part of the research.
+  if (format === 'bulleted' || format === 'obsidian') {
+    const prefix = format === 'bulleted' ? '- ' : '> ';
+    let at = 0;
+    for (const line of body.split('\n')) {
+      if (line.startsWith(prefix)) tags.push({ start: at, text: prefix });
+      at += line.length + 1;
+    }
+    tags.sort((a, b) => a.start - b.start);
+  }
+  const spans = protectExcept(body, tags);
+  const source = clips.length === 1 && origin(clips[0]);
+  if (source) for (const span of spans) span.source = source;
+  return spans;
 }
 
 /** Rows for a spreadsheet paste: header, then Paper, Citekey, Page, Excerpt, Note, Type, Tags. */

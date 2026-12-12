@@ -4,8 +4,10 @@ import { isChapterSource } from './source_metadata';
 import type { DocRecord } from './bridge';
 import { buildCitationKeyLookup } from './citation_keys';
 import { noteSourceUrl } from './reader_clip_events';
+import { attribution } from './literature_source';
 import { countWords } from './submission_desk_core';
 import { WRITER_KEY, writingCitations, writingLines } from './writing_citations';
+import { moveCaptures, overlaps, verifiedCaptures, type TextRange } from './writing_ranges';
 
 export interface WritingEvidence {
   id: string;
@@ -91,7 +93,7 @@ export interface WritingBlock {
 }
 
 /** Keep original textarea offsets even with repeated text, multiline paragraphs and CRLF. */
-export function writingBlocks(markdown: string): WritingBlock[] {
+export function writingBlocks(markdown: string, captured?: TextRange[]): WritingBlock[] {
   const blocks: WritingBlock[] = [];
   let pending: WritingBlock | undefined;
   const flush = () => {
@@ -100,9 +102,9 @@ export function writingBlocks(markdown: string): WritingBlock[] {
     blocks.push(pending);
     pending = undefined;
   };
-  for (const { raw: line, start: offset, code } of writingLines(markdown)) {
+  for (const { raw: line, syntax, start: offset, code } of writingLines(markdown, captured)) {
     const end = offset + line.length;
-    const trimmed = line.trim();
+    const trimmed = syntax.trim();
     if (code === 'content') {
       if (pending?.kind !== 'code') flush();
       if (pending) pending.end = end;
@@ -117,15 +119,15 @@ export function writingBlocks(markdown: string): WritingBlock[] {
     const heading = trimmed.match(/^#{1,6}[ \t]+(.+)$/);
     if (heading) {
       flush();
-      const start = offset + line.length - line.trimStart().length + trimmed.length - heading[1].length;
-      blocks.push({ kind: 'heading', text: heading[1], start, end });
+      const start = offset + line.length - syntax.trimStart().length + trimmed.length - heading[1].length;
+      blocks.push({ kind: 'heading', text: markdown.slice(start, start + heading[1].length), start, end });
       continue;
     }
-    const marker = line.match(/^\s*(?:[-+*]|\d+[.)])\s+/);
-    const quote = line.match(/^\s*>[ \t]?/);
+    const marker = syntax.match(/^\s*(?:[-+*]|\d+[.)])\s+/);
+    const quote = syntax.match(/^\s*>[ \t]?/);
     if (marker || Boolean(quote) !== (pending?.kind === 'quote')) flush();
     if (!pending) {
-      const start = offset + (marker?.[0].length ?? quote?.[0].length ?? line.length - line.trimStart().length);
+      const start = offset + (marker?.[0].length ?? quote?.[0].length ?? line.length - syntax.trimStart().length);
       pending = { kind: marker ? 'item' : quote ? 'quote' : 'paragraph', text: '', start, end };
     } else {
       pending.end = end;
@@ -144,9 +146,9 @@ export interface DraftCitation {
   doc?: DocRecord;
 }
 
-function draftCitations(markdown: string, catalog: WritingCatalog): DraftCitation[] {
+function draftCitations(markdown: string, catalog: WritingCatalog, captured?: TextRange[]): DraftCitation[] {
   const citations: DraftCitation[] = [];
-  for (const { key, start, end, supported } of writingCitations(markdown)) {
+  for (const { key, start, end, supported } of writingCitations(markdown, captured)) {
     const doc = catalog.resolve(key);
     if (!supported) citations.push({ key, start, end, issue: 'Unsupported key' });
     else if (!doc) citations.push({ key, start, end, issue: doc === null ? 'Ambiguous key' : 'Unknown key' });
@@ -178,15 +180,15 @@ export interface DraftParagraph {
   issues: DraftCitation[];
 }
 
-export function analyzeDraft(markdown: string, catalog: WritingCatalog) {
+export function analyzeDraft(markdown: string, catalog: WritingCatalog, captured?: TextRange[]) {
   const paragraphs: DraftParagraph[] = [];
   const citedIds = new Set<string>();
   const mentions = new Map<string, DraftCitation[]>();
   const issues: DraftCitation[] = [];
-  const citations = draftCitations(markdown, catalog);
+  const citations = draftCitations(markdown, catalog, captured);
   let next = 0;
   let heading = '';
-  for (const block of writingBlocks(markdown)) {
+  for (const block of writingBlocks(markdown, captured)) {
     if (block.kind === 'code') continue;
     const sources = new Set<string>();
     const problems: DraftCitation[] = [];
@@ -217,12 +219,22 @@ export function analyzeDraft(markdown: string, catalog: WritingCatalog) {
 
 /** Citation links are added only for an explicit, uniquely resolved key and page or chapter.
  * The editable draft, downloaded Markdown, and Writer use the original citation text. */
-export function markdownForNotes(markdown: string, catalog: WritingCatalog, libraryId?: string): string {
+export function markdownForNotes(markdown: string, catalog: WritingCatalog, libraryId?: string, captured?: TextRange[]): string {
+  return draftForNotes(markdown, catalog, libraryId, captured).text;
+}
+
+export function draftForNotes(markdown: string, catalog: WritingCatalog, libraryId?: string, captured?: TextRange[]) {
   const edits: { start: number; end: number; replacement: string }[] = [];
-  for (const cite of draftCitations(markdown, catalog)) {
+  const ranges = verifiedCaptures(markdown, captured);
+  for (const cite of draftCitations(markdown, catalog, ranges)) {
     if (!cite.doc || markdown[cite.start - 1] !== '[' || markdown[cite.end] !== ']') continue;
+    if (libraryId && markdown[cite.start - 2] === '[' && markdown[cite.end + 1] === ']' &&
+        !overlaps(ranges, cite.start - 2, cite.end + 2)) {
+      edits.push({ start: cite.start - 2, end: cite.end + 2, replacement: attribution(cite.doc.id, libraryId, cite.key) });
+      continue;
+    }
     const locator = writingLocator(markdown.slice(cite.end + 1, cite.end + 32), cite.doc);
-    if (!locator) continue;
+    if (!locator || overlaps(ranges, cite.start - 1, cite.end + 1 + locator.length)) continue;
     const url = noteSourceUrl(cite.doc.id, locator.page, libraryId);
     edits.push({ start: cite.end + 2, end: cite.end + 1 + locator.length, replacement: `[${locator.label}](${url})` });
   }
@@ -232,7 +244,8 @@ export function markdownForNotes(markdown: string, catalog: WritingCatalog, libr
     output += markdown.slice(cursor, edit.start) + edit.replacement;
     cursor = edit.end;
   }
-  return output + markdown.slice(cursor);
+  const text = output + markdown.slice(cursor);
+  return { text, captures: moveCaptures(markdown, text, ranges, edits) };
 }
 
 export function isSourceExcerpt(kind: string): boolean {

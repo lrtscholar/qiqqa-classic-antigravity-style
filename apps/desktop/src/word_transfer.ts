@@ -8,14 +8,18 @@ export function writerToWord(w: WriterState): WordBlockDto[] {
   if (w.title.trim()) blocks.push({ kind: 'heading', level: 1, text: w.title });
   const details = [w.authors, w.affiliation].filter((s) => s?.trim()).join(' · ');
   if (details) blocks.push({ kind: 'paragraph', text: details, captured: [{ start: 0, text: details }] });
-  if (w.abstractText?.trim()) blocks.push({ kind: 'paragraph', text: 'Abstract: ' + w.abstractText });
+  if (w.abstractText?.trim()) {
+    const prefix = 'Abstract: ';
+    const captured = verifiedCaptures(w.abstractText, w.abstractCaptured).map((r) => ({ ...r, start: r.start + prefix.length }));
+    blocks.push({ kind: 'paragraph', text: prefix + w.abstractText, ...(captured.length && { captured }) });
+  }
 
   const protectedText = verifiedCaptures(w.bodyMarkdown, w.captured);
-  for (const { raw, start, code } of writingLines(w.bodyMarkdown)) {
-    if (!raw.trim()) continue;
-    const heading = !code && /^ {0,3}(#{1,6})[ \t]+/.exec(raw);
-    const quote = !code && /^\s*>[ \t]?/.exec(raw);
-    const bullet = !code && /^\s*[-+*][ \t]+/.exec(raw);
+  for (const { raw, syntax, start, code } of writingLines(w.bodyMarkdown, protectedText)) {
+    if (!syntax.trim()) continue;
+    const heading = !code && /^ {0,3}(#{1,6})[ \t]+/.exec(syntax);
+    const quote = !code && /^\s*>[ \t]?/.exec(syntax);
+    const bullet = !code && /^\s*[-+*][ \t]+/.exec(syntax);
     const prefix = heading || quote || bullet;
     const left = prefix ? prefix[0].length : 0;
     const text = raw.slice(left);
@@ -49,14 +53,14 @@ export function clipWordBlocks(md: string, format: string, entries: TextRange[])
     const para = match[0];
     let start = match.index!;
     const lines = para.split('\n');
-    if (lines.every((l) => l.startsWith('- '))) {
+    if (format === 'bulleted' && lines.every((l) => l.startsWith('- '))) {
       for (const line of lines) {
         blocks.push({ kind: 'bullet', ...piece(line.slice(2), start + 2) });
         start += line.length + 1;
       }
-    } else if (lines.every((l) => l.startsWith('>'))) {
+    } else if (format === 'obsidian' && lines.every((l) => l.startsWith('>'))) {
       blocks.push({ kind: 'quote', text: lines.map((l) => l.replace(/^>\s?/, '')).join('\n') });
-    } else if (para.trim() === 'References') blocks.push({ kind: 'heading', level: 3, text: 'References' });
+    } else if (format !== 'plain' && para.trim() === 'References') blocks.push({ kind: 'heading', level: 3, text: 'References' });
     else blocks.push({ kind: 'paragraph', ...piece(para, start) });
   }
   return blocks;

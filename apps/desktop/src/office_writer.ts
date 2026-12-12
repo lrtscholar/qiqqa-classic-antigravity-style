@@ -8,9 +8,9 @@ import { cslEngineAvailable } from './csl_render';
 import { renderWriterBinder } from './office_writer_binder';
 import { writerToWord } from './word_transfer';
 import { appendWriterMarkdown } from './office_clip_target';
-import { replaceWriterBody, snapshotWriterBody } from './writing_ranges';
+import { editCaptures, inputReplacement, portableMarkdown, replaceWriterBody, snapshotWriterBody, watchWritingInput } from './writing_ranges';
 import { renderRrLetterStudio } from './office_writer_rr';
-import { followUntrackedEdit, recordLiveEdit, resolveLiveChange } from './office_writer_track';
+import { followUntrackedEdit, recordLiveEdit, resolveWriterChange } from './office_writer_track';
 import { fmtNum } from './office_math';
 import { SAMPLE_MARK_TEXT, saveState } from './office_state';
 import type {
@@ -68,7 +68,7 @@ export function renderWriterSubSuite(
   const w = state.writer;
   const tplMeta = WRITER_TEMPLATES.find((t) => t.id === w.templateId) ?? WRITER_TEMPLATES[0];
   const diag = analyzeAcademicProse(w.bodyMarkdown);
-  const renderedPreview = renderRichScholarlyMarkdown(w.bodyMarkdown, w.citationStyle, ctx.docs, w.trackedChanges, w.abstractText, w.captured);
+  const renderedPreview = renderRichScholarlyMarkdown(w.bodyMarkdown, w.citationStyle, ctx.docs, w.trackedChanges, w.abstractText, w.captured, w.abstractCaptured);
   const pendingChanges = w.trackedChanges.filter((c) => c.status === 'pending');
   const openComments = w.marginComments.filter((c) => !c.resolved);
   const addressedRr = w.rrRows.filter((r) => r.status === 'Addressed').length;
@@ -281,7 +281,7 @@ export function renderWriterSubSuite(
     let via = '';
     if (w.docxCslStyle && cslEngineAvailable()) {
       try {
-        const clusters = [...citationClustersOf(w.abstractText), ...citationClustersOf(w.bodyMarkdown, w.captured)];
+        const clusters = [...citationClustersOf(w.abstractText, w.abstractCaptured), ...citationClustersOf(w.bodyMarkdown, w.captured)];
         const r = await renderKeyClustersWithCsl(clusters, ctx.docs, ctx.getExtra ?? (() => null), w.docxCslStyle, true);
         const citations = new Map<string, string>();
         clusters.forEach((c, i) => {
@@ -330,7 +330,7 @@ export function renderWriterSubSuite(
         triggerBlobDownload(`${slug}.typ`, `${isSample ? `// ${SAMPLE_MARK_TEXT}\n` : ''}${buildWriterTypst(w, ctx.docs)}`, 'text/plain;charset=utf-8');
         ctx.onToast('Exported Typst (.typ) manuscript');
       } else if (fmt === 'md') {
-        const mdOut = `${isSample ? `> **${SAMPLE_MARK_TEXT}**\n\n` : ''}# ${w.title}\n\n**${w.authors}**  \n*${w.affiliation}*\n\n## Abstract\n${w.abstractText}\n\n**Keywords:** ${w.keywords}\n\n${w.bodyMarkdown}\n`;
+        const mdOut = `${isSample ? `> **${SAMPLE_MARK_TEXT}**\n\n` : ''}# ${w.title}\n\n**${w.authors}**  \n*${w.affiliation}*\n\n## Abstract\n${portableMarkdown(w.abstractText, w.abstractCaptured)}\n\n**Keywords:** ${w.keywords}\n\n${portableMarkdown(w.bodyMarkdown, w.captured)}\n`;
         triggerBlobDownload(`${slug}.md`, mdOut, 'text/markdown;charset=utf-8');
         ctx.onToast('Exported Markdown (.md) manuscript');
       }
@@ -353,7 +353,7 @@ export function renderWriterSubSuite(
       if (wasEmpty && imp.title) w.title = imp.title;
       const added = imp.title && !wasEmpty ? `# ${imp.title}\n\n${imp.markdown}` : imp.markdown;
       const next = wasEmpty ? added : `${w.bodyMarkdown.replace(/\s*$/, '')}\n\n${added}\n`;
-      if (w.trackChangesEnabled) recordLiveEdit(w.trackedChanges, w.bodyMarkdown, next, w.currentAuthor, localYmdHm(), () => uid('tc'));
+      if (w.trackChangesEnabled) recordLiveEdit(w.trackedChanges, w.bodyMarkdown, next, w.currentAuthor, localYmdHm(), () => uid('tc'), w.captured);
       else followUntrackedEdit(w.trackedChanges, w.bodyMarkdown, next);
       replaceWriterBody(w, next);
       if (!w.trackChangesEnabled) snapshotWriterBody(w);
@@ -416,7 +416,7 @@ export function renderWriterSubSuite(
             <label>Authors<br/><input class="is-0466783 aos-input" id="aos-w-authors" value="${w.authors}" /></label>
             <label>Affiliation &amp; Grant Note<br/><input class="is-0466783 aos-input" id="aos-w-affil" value="${w.affiliation}" /></label>
             <label class="is-4ddcfbe">Structured Abstract<br/>
-              <textarea class="is-fdf3e31 aos-textarea" id="aos-w-abs" rows="2">${w.abstractText}</textarea>
+              <textarea class="is-fdf3e31 aos-textarea" id="aos-w-abs" aria-label="Structured abstract" rows="2">${w.abstractText}</textarea>
             </label>
           </div>
           <div class="is-2e00326 aos-muted">${tplMeta.summary}</div>
@@ -620,7 +620,7 @@ export function renderWriterSubSuite(
   /** Replaces the manuscript text, recording tracked changes when Track Changes is on. */
   const setBody = (next: string) => {
     if (w.trackChangesEnabled) {
-      recordLiveEdit(w.trackedChanges, w.bodyMarkdown, next, w.currentAuthor, localYmdHm(), () => uid('tc'));
+      recordLiveEdit(w.trackedChanges, w.bodyMarkdown, next, w.currentAuthor, localYmdHm(), () => uid('tc'), w.captured);
     } else followUntrackedEdit(w.trackedChanges, w.bodyMarkdown, next);
     replaceWriterBody(w, next);
     saveState(state);
@@ -635,7 +635,7 @@ export function renderWriterSubSuite(
 
   bodyTa?.addEventListener('input', (event) => {
     if (w.trackChangesEnabled) {
-      recordLiveEdit(w.trackedChanges, w.bodyMarkdown, bodyTa.value, w.currentAuthor, localYmdHm(), () => uid('tc'));
+      recordLiveEdit(w.trackedChanges, w.bodyMarkdown, bodyTa.value, w.currentAuthor, localYmdHm(), () => uid('tc'), w.captured, inputReplacement(w.bodyMarkdown, bodyTa.value, event));
     } else followUntrackedEdit(w.trackedChanges, w.bodyMarkdown, bodyTa.value);
     replaceWriterBody(w, bodyTa.value, event);
     saveState(state);
@@ -654,6 +654,7 @@ export function renderWriterSubSuite(
     }
   });
   if (bodyTa) {
+    watchWritingInput(bodyTa);
     bodyTa.setSelectionRange(lastEditorSelection.start, lastEditorSelection.end);
   }
 
@@ -685,7 +686,8 @@ export function renderWriterSubSuite(
   bodyTa?.addEventListener('blur', (event) => {
     // A pointer click moves focus before it fires. Rebuilding the toolbar
     // during that transition swallows Retry, Discard and other commands.
-    if (event.relatedTarget instanceof Element && event.relatedTarget.closest('.aos-root button, [data-unsaved-file]')) return;
+    if (document.getElementById('cs-picker') || (event.relatedTarget instanceof Element &&
+      event.relatedTarget.closest('.aos-root button, [data-unsaved-file], .cs-pane, .cs-picker, #aos-w-abs'))) return;
     rerenderAll();
   });
 
@@ -708,8 +710,13 @@ export function renderWriterSubSuite(
   if (absTa) {
     // Grow the abstract box to whole lines of its text (up to 10), so no line is ever cut in half.
     fitTextareaToLines(absTa, 2, 10);
-    absTa.addEventListener('input', () => fitTextareaToLines(absTa, 2, 10));
-    absTa.addEventListener('change', () => { w.abstractText = absTa.value; saveState(state); });
+    watchWritingInput(absTa);
+    absTa.addEventListener('input', (event) => {
+      w.abstractCaptured = editCaptures(w.abstractText, absTa.value, w.abstractCaptured, event);
+      w.abstractText = absTa.value;
+      fitTextareaToLines(absTa, 2, 10);
+      saveState(state);
+    });
   }
   stage.querySelector<HTMLInputElement>('#aos-w-target')?.addEventListener('change', (e) => {
     w.targetWords = Math.max(250, Number((e.target as HTMLInputElement).value) || 8000);
@@ -772,7 +779,7 @@ export function renderWriterSubSuite(
 
   // Track changes actions
   const applyTcDecision = (tc: TrackedChangeItem, decision: 'accept' | 'reject') => {
-    replaceWriterBody(w, resolveLiveChange(w.trackedChanges, tc, decision, w.bodyMarkdown));
+    resolveWriterChange(w, tc, decision);
     if (tc.status !== 'pending' && !tc.sectionHeadings) snapshotWriterBody(w);
   };
   const uncertain = 'Could not locate every edit safely. Unresolved changes remain pending for review.';
