@@ -28,7 +28,7 @@ function graphNode(item: Item, first: boolean) {
   return html`<g class="fks-graph-node" data-gnode-id="${id}" data-kind="${kind}"
       data-x="${item.x}" data-y="${item.y}" data-pinned="${String(pinned)}" data-active="${String(isActive)}"
       data-name="${item.name}" data-degree="${degree}" tabindex="${first ? 0 : -1}" role="button"
-      aria-label="${item.action} · ${count(degree, 'link')}" aria-current="${String(isActive)}">
+      aria-label="${item.action} · ${count(degree, 'link')}" aria-current="${String(kind === 'note' && isActive)}">
     <title>${item.action}</title>
     <circle class="fks-graph-hit" r="14"/>
     <circle class="fks-graph-ring" r="12"/>
@@ -57,7 +57,8 @@ export function renderNoteGraph(
     const paper = kind === 'paper' ? papers.byId(id.slice(6)) : undefined;
     const label = notes.get(id) ?? ((paper && !paper.citekey ? paper.title : '') || node.label);
     const name = paper?.title && paper.citekey ? `${paper.title} · ${label}` : label;
-    const action = kind === 'tag' ? `Filter notes by ${name}` : `Open ${kind} ${name}`;
+    const action = kind === 'tag' ? `Filter notes by ${name}${node.isActive ? ' · active filter' : ''}`
+      : `Open ${kind} ${name}`;
     return { ...node, name, label, action, pinned: !!obs.graphPositions[id], degree: degrees.get(id) ?? 0 };
   }).sort((a, b) => Number(b.isActive && b.kind === 'note') - Number(a.isActive && a.kind === 'note') ||
     b.degree - a.degree);
@@ -406,12 +407,15 @@ export function wireNoteGraph(root: HTMLElement, actions: GraphActions) {
   const find = list.querySelector<HTMLInputElement>('#obs-graph-find')!;
   const matches = list.querySelector<HTMLElement>('#obs-graph-matches')!;
   const alone = list.querySelector<HTMLElement>('.fks-graph-alone');
-  const rows = [...list.querySelectorAll('li')];
+  const rows = [...list.querySelectorAll('li')].map(row => ({
+    row,
+    endpoints: [...row.querySelectorAll('[data-graph-open]')].map(el => el.textContent?.toLowerCase() ?? ''),
+  }));
   find.addEventListener('input', () => {
     const query = find.value.trim().toLowerCase();
     let total = 0;
-    for (const row of rows) {
-      row.hidden = !row.textContent?.toLowerCase().includes(query);
+    for (const { row, endpoints } of rows) {
+      row.hidden = !endpoints.some(text => text.includes(query));
       if (!row.hidden) total++;
     }
     if (alone) alone.hidden = !alone.querySelector('li:not([hidden])');

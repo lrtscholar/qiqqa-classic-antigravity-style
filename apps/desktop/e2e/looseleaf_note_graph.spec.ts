@@ -2,8 +2,8 @@ import type { Page } from '@playwright/test';
 import { audit, boot, expect, expectAccessible, runPaletteAction, test } from './fixtures';
 
 const key = 'folio_knowledge_suites_v1';
-async function graph(page: Page) {
-  await page.addInitScript(key => {
+async function graph(page: Page, unlinked = true) {
+  await page.addInitScript(({ key, unlinked }) => {
     if (localStorage.getItem(key)) return;
     const note = (id: string, title: string, body: string, tags: string[] = []) => ({
       id, title, body, citationLibraryId: 'default', folder: '00 Inbox / Fleeting', pinned: false,
@@ -13,10 +13,10 @@ async function graph(page: Page) {
     localStorage.setItem(key, JSON.stringify({ version: 1, activeSubSuite: 'obsidian', obsidian: {
       activeNoteId: 'a', workspaceMode: 'split', graphHops: '1', notes: [
         note('a', 'Reading log', '[[Beta]] and [the source](folio://doc/doc-fsrs?library=default)', ['Questions']),
-        note('b', 'Beta', '[[Gamma]]'), note('c', 'Gamma', ''), note('d', 'Unlinked', ''),
+        note('b', 'Beta', '[[Gamma]]'), note('c', 'Gamma', ''), ...(unlinked ? [note('d', 'Unlinked', '')] : []),
       ],
     } }));
-  }, key);
+  }, { key, unlinked });
   await boot(page);
   await runPaletteAction(page, 'Open Markdown Research Notes');
   await page.locator('[data-obs-mode=graph]').press('Enter');
@@ -49,6 +49,30 @@ test('Notes graph keeps the active note, link list, scope and paper keyboard act
   expectAccessible(await audit(page), 'Notes link list');
   await paper.press('Enter');
   await expect(page.locator('[data-reader-document-id="doc-fsrs"] #pr-stage')).toBeVisible();
+  expect(pageErrors).toEqual([]);
+});
+
+test('empty Notes graph preserves link search and rapid pinning cannot undo a filter', async ({ page, pageErrors }) => {
+  await graph(page, false);
+  await page.locator('#obs-graph-list-mode').click();
+  const find = page.locator('#obs-graph-find');
+  await find.fill('uses paper');
+  await expect(page.locator('#obs-graph-matches')).toContainText('No matches');
+  await find.fill('Beta');
+  const unlinked = page.locator('#obs-graph-orphans');
+  await unlinked.check();
+  await expect(page.locator('.fks-graph-empty')).toContainText('No unlinked notes');
+  await unlinked.uncheck();
+  await expect(find).toBeVisible();
+  await expect(find).toHaveValue('Beta');
+  await page.locator('#obs-graph-map-mode').click();
+  await page.evaluate(() => {
+    document.querySelector<HTMLInputElement>('#obs-graph-papers')!.click();
+    document.querySelector('[data-gnode-id="note:a"]')!.dispatchEvent(new KeyboardEvent('keydown',
+      { key: 'ArrowRight', shiftKey: true, bubbles: true }));
+  });
+  await expect(page.locator('[data-gnode-id="paper:doc-fsrs"]')).toHaveCount(0);
+  await expect(page.locator('[data-gnode-id="note:a"]')).toHaveAttribute('data-pinned', 'true');
   expect(pageErrors).toEqual([]);
 });
 

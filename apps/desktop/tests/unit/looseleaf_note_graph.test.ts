@@ -33,6 +33,9 @@ test('map and list use the same distinct links, exact IDs, escaped full titles a
   assert.match(out, /data-to="paper:b:2" data-kind="cite"/);
   assert.match(out, /data-graph-open="paper:b:2" aria-label="Open paper Source &lt;study&gt; · @One"/);
   assert.match(out, /data-graph-open="tag:field" aria-label="Filter notes by #Field"/);
+  const filtered = render({ ...obs, activeTagFilter: 'Field' }, docs);
+  assert.equal(filtered.match(/aria-current="true"/g)?.length, 1);
+  assert.match(filtered, /Filter notes by #Field · active filter/);
   assert.equal(out.match(/<line /g)?.length, 3);
   assert.match(out, /No links in this view[\s\S]*data-graph-open="paper:other"/);
   assert.doesNotMatch(render(obs, docs, 'elsewhere'), /data-kind="cite"|uses paper/);
