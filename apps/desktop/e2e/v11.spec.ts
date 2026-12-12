@@ -127,6 +127,15 @@ test('suite backup confirmation starts on Cancel and ignores held Enter', async 
   await page.keyboard.up('Enter');
   await expect(confirmation).toHaveCount(0);
   await expect(opener).toBeFocused();
+
+  // Escape closes the entire vault. A later visit requires a new explicit selection.
+  await opener.click();
+  await expect(cancel).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(vault).toHaveCount(0);
+  await page.keyboard.press('Control+Alt+b');
+  await expect(opener).toBeVisible();
+  await expect(confirmation).toHaveCount(0);
   expect(pageErrors).toEqual([]);
 });
 

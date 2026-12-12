@@ -261,6 +261,7 @@ export function openStudioVaultDialog(ctx: UnifiedBackupCtx) {
   let restoreErrors: string[] = [];
   openStudioModal({
     id: 'studio-vault-modal',
+    onClose: invalidateSuiteBackups,
     title: 'Unified Studio Vault & Backup',
     width: '780px',
     render: (body, handle) => {
