@@ -48,7 +48,7 @@ beforeEach(() => {
   invalidateKnowledgeSuiteCache();
 });
 
-test('failed Zotero note conflict save preserves the local edit for a Keep retry', (t) => {
+test('failed Zotero note conflict save preserves the local edit for a Keep retry', async (t) => {
   const note: VaultNote = {
     id: 'zotero-test-note',
     title: 'A linked note',
@@ -60,14 +60,14 @@ test('failed Zotero note conflict save preserves the local edit for a Keep retry
     updatedAt: '2026-12-10',
     importHash: 'old-import',
   };
-  assert.equal(upsertVaultNotes([note]).saved, true);
+  assert.equal((await upsertVaultNotes([note])).saved, true);
   const incoming = { ...note, body: 'New Zotero body', importHash: 'new-import' };
   const fail = t.mock.method(localStorage, 'setItem', () => { throw new Error('storage is full'); });
-  assert.equal(upsertVaultNotes([incoming], undefined, { [note.id]: true }).saved, false);
+  assert.equal((await upsertVaultNotes([incoming], undefined, { [note.id]: true })).saved, false);
   assert.equal(loadSuiteState().obsidian.notes.find((row) => row.id === note.id)?.body, note.body);
 
   fail.mock.restore();
-  assert.equal(upsertVaultNotes([incoming], undefined, { [note.id]: false }).saved, true);
+  assert.equal((await upsertVaultNotes([incoming], undefined, { [note.id]: false })).saved, true);
   invalidateKnowledgeSuiteCache();
   const retained = loadSuiteState().obsidian.notes.find((row) => row.id === note.id);
   assert.equal(retained?.body, note.body);
@@ -123,9 +123,10 @@ test('quotes go into the open note, or a new note when none is open', async () =
   assert.match(notes[0].body, /A quote[\s\S]*Another/);
 });
 
-test('split-pane notes save into the vault', () => {
-  const saved = saveVaultNoteRecord({ id: '', title: 'Side notes', markdown: 'hello' });
-  saveVaultNoteRecord({ id: saved.id, title: 'Side notes 2', markdown: 'hello again' });
+test('split-pane notes save into the vault', async () => {
+  const saved = await saveVaultNoteRecord({ id: '', title: 'Side notes', markdown: 'hello' });
+  const base = { title: saved.title, markdown: saved.markdown_cache };
+  await saveVaultNoteRecord({ id: saved.id, title: 'Side notes 2', markdown: 'hello again', base });
   assert.deepEqual(vaultNoteRecords(), [{ id: saved.id, title: 'Side notes 2', markdown_cache: 'hello again' }]);
 });
 

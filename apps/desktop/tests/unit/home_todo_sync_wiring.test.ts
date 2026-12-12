@@ -40,6 +40,7 @@ class MemoryStorage {
 
 /** A stand-in Notion suite holding databases in memory. */
 class FakeBoard implements TodoBoardApi {
+  async withKnowledgeWrite<T>(job: () => T): Promise<T> { return job(); }
   dbs = new Map<string, ResearchDatabase>();
   failWrites = false;
   failAfter = Infinity;

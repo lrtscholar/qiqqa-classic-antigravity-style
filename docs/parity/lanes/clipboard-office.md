@@ -1,0 +1,42 @@
+# Clipboard transfers to Word, Writer Pro and Sheet
+
+Release repair for PR #56 on Windows, based on `1a6187c`. The shared locks are in `c6cac2f`, the Office changes and tests in `b255aef` and a comment placement fix in `20764d6`. The release integration also uses the asynchronous rename contract from `0ccaa69`. Independent review is pending.
+
+## Reproduction
+
+Two tabs opened before either edited the Word document. The first exported a passage and added its own text in Word. The second could read the added text from shared storage. Exporting another passage from that tab replaced the first passage and the edit with an older in-memory copy. The original production Chrome reproduction failed at `1a6187c` and passed with the repair.
+
+## What changed
+
+| Area | Status | Implementation |
+| --- | --- | --- |
+| Word, Writer Pro and Sheet rows | Implemented | `main_clip_stack.ts`, `main_actions.ts`, `office_clip_target.ts` and `app_state.ts` read the receiving record inside its writer. Sheet names are allocated there. A transfer verifies the exact saved bytes before it opens the destination or announces success. A refusal keeps clips selected for retry. |
+| Repeated edits, delayed saves and citekey changes | Implemented | `office_store_lock.ts`, `office_file.ts`, `office_documents.ts`, `office_state.ts`, `main_shortcuts.ts` and `main_workspace.ts` compare the displayed version against storage. Other windows' appended Word blocks, manuscript paragraphs and additional sheets survive further typing. Writer exports preserve trailing spaces, line breaks and unrelated Office data. |
+| Draft recovery | Implemented | The editor panes, `academic_office_and_stats_lab.ts`, `office_writer.ts` and `styles/studio.css` offer retry, a single-suite Vault download and confirmed discard. A late desktop calculation cannot replace a newer cell input or detached pane. |
+| Library export menu | Implemented | `main_tab_library.ts`, `office_docx.ts` and `office_xlsx.ts` generate standalone reference and evidence files. The former menu actions reset the open documents to templates. Downloaded spreadsheet fields are literal text. |
+
+Each destination queues edits in window order and uses the existing IndexedDB writer plus Web Locks where available. Receipts contain a digest and time. The receiving files retain their existing storage keys. The release integration wires the same writers into Vault restore and Writer Pro citekey changes. The Sheet formula bar saves typed input before Apply. Apply still recalculates the workbook.
+
+Conflicting edits remain in memory in the current window. A normal close warns while work is pending. A crash or forced close can still lose a draft that never reached storage. On a conflict, download the draft before discarding it. Writer Pro shares a Vault entry with Calc, Slides and PRISMA, so its recovery file includes those sections. An editor that was already open can show its original view until remounted. No change recovers text lost before this repair.
+
+## Verification
+
+- Node 22 typecheck and production Vite passed on Windows. Shell core was 470.13 kB. The license check passed for all 55 shipped npm packages. No new dependencies, syncable storage keys, Rust changes or version changes.
+- All 946 serial unit tests passed at `20764d6`. The eight cases in `tests/unit/clipboard_office.test.ts` cover coalesced writes, conflict and retry handling, legacy documents, invalid records, silent and thrown storage refusal, whitespace, peer edits and the generated Office archives.
+- Production Chrome passed 38/38 checks serially on `127.0.0.1:45778`, with Mateo and Arthur. This includes five existing Writer, Calc, reviewer, meta-analysis and Gioia checks per profile from `e2e/office_review.spec.ts`.
+- `e2e/clipboard_office.spec.ts` covers two-window edits with and without Web Locks and storage events, simultaneous exports, pinned clips, refused transfers, remounts, keyboard recovery, a mocked desktop calculation and both Library downloads.
+- All browser checks use disposable Chrome profiles on localhost with synthetic passages. No system clipboard or user library was used. A native multi-window Office run and platform-specific downloads remain unverified.
+
+## Round six, Office attribution and plain Word text
+
+Finding 4 and the Word portion of finding 5 were reproduced with a foreign capture carrying the active library's document ID and key. In Writer Pro that key credited a local author. A later Sniffer rename also changed the quote, an email address and a longer key. In Word, plain joined values such as `> 5 mg/L` and `- 3.15` lost the signs.
+
+- Word and Writer Pro now distinguish quoted text from the source label generated for it. A label stays linked only while its library, unique document and unique key agree. Editing the label retires its old link. Edits around it, appends from other windows and confirmed key changes preserve the link. Plain joined text reaches Word as a paragraph with its original characters and line breaks.
+- The same rules apply to the Stack pane and picker, Writer preview, installed styles, DOCX, FODT, Typst, Markdown, LaTeX, Writer to Word, Word's CSL preview and InCite's used-paper filter. Native Word saves containing protected text format only verified citations on a detached copy. The draft keeps the original tags. A note or memo caret that cannot retain source scope directs unverified citation-like content to the Obsidian note or Notion row action. Ordinary prose can still be inserted.
+- Older documents without saved origins cannot identify the original library of an ordinary unquoted, typed key. Quoted passages remain literal. An invalid range or changed tag falls back to text. This round did not attempt to reconstruct provenance lost in earlier versions.
+
+### Focused verification
+
+Node 22 typecheck and the production build passed on Windows. Shell core was 479.63 kB. All 93 serial checks passed across `office_clip_citations`, `clipboard_office`, `office_v2_parity`, `research_bus_core`, `clip_stack_core`, `vite_layers`, `html_safety`, `desktop_calls` and `fix_round1_f3`. The 13 new cases include a same-text replacement during a peer append, a reused key and real archive inspection.
+
+Production Chrome passed 10/10 serial checks across the two profiles, including both reruns after using the overflow menu for InCite, on `127.0.0.1:45786` with Mateo and Arthur. `e2e/office_clip_citations.spec.ts` checks the Sniffer workflow, exact saved text after reload, downloads, caret handling and the native save payload. Profiles and papers were synthetic. The system clipboard was stubbed. Desktop IPC for Word save was simulated, so this run did not verify a native DOCX file on disk.
