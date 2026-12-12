@@ -156,6 +156,7 @@ export function renderQiqqaReaderTab(container: HTMLElement, tab: DockTab) {
     onSendTableToExcel: (d, lines) =>
       shell.sendMatrixToIronCalcTab(`Table Snapshot (@${d.citekey})`, lines),
     onSendToObsidianLitNote: (d) => {
+      const libraryId = state.activeLibraryId;
       const hls = (shell.getDocExtra(d).highlights ?? []).map((h) => ({
         page: h.page,
         text: h.text,
@@ -163,7 +164,8 @@ export function renderQiqqaReaderTab(container: HTMLElement, tab: DockTab) {
         comment: h.comment,
       }));
       void withSuite('knowledge', (k) => {
-        const created = k.createOrUpdateLiteratureNoteForDoc(d, hls);
+        if (state.activeLibraryId !== libraryId) return;
+        const created = k.createOrUpdateLiteratureNoteForDoc(d, hls, { libraryId });
         recordResearchActivityPulse(2);
         shell.openKnowledgeSuiteNow('obsidian', 'top-right');
         setToast(`Synced "${created.title}" into Obsidian Vault (${hls.length} highlights).`);

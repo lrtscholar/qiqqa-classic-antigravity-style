@@ -1,0 +1,87 @@
+// Quick Word is editable from several panes. Keep one document instance per
+// library. The legacy, unqualified file is a read-only import, never live data.
+import type { DocRecord, WordDocumentModelDto } from './bridge';
+import { asRecord, preserveUnreadable, readLocal, reportLocalStoreProblem, saveLocalJson } from './local_store';
+import { createDefaultWordDocument } from './office_models';
+import { LEGACY_WORD_KEY, wordLibraryKey } from './studio_vault_core';
+
+type WordFile = {
+  doc: WordDocumentModelDto;
+  raw: string | null;
+  resolved: boolean;
+  invalid?: boolean;
+};
+
+function parse(raw: string, libraryId?: string): WordFile | null {
+  try {
+    const data = asRecord(JSON.parse(raw));
+    if (!data || data.libraryId !== libraryId || typeof data.title !== 'string' || !Array.isArray(data.blocks)) return null;
+    for (const block of data.blocks) {
+      const value = asRecord(block);
+      if (!value) return null;
+      if (value.kind === 'table') {
+        if (!Array.isArray(value.rows) || !value.rows.every((row) => Array.isArray(row) && row.every((cell) => typeof cell === 'string'))) return null;
+      } else if (!['paragraph', 'heading', 'bullet', 'quote'].includes(String(value.kind)) || typeof value.text !== 'string') return null;
+    }
+    return { doc: { title: data.title, blocks: data.blocks }, raw, resolved: data.resolvedLegacy === true };
+  } catch {
+    return null;
+  }
+}
+
+export function wordFiles() {
+  const files = new Map<string, WordFile>();
+  function open(libraryId: string, docs: DocRecord[]): WordFile {
+    const file = files.get(libraryId);
+    if (file) return file;
+    const key = wordLibraryKey(libraryId);
+    const raw = readLocal(key);
+    const saved = raw === null ? null : parse(raw, libraryId);
+    if (raw !== null && !saved) preserveUnreadable(key, 'the Quick Word document');
+    const next = saved ?? { doc: createDefaultWordDocument(docs), raw, resolved: false, invalid: raw !== null };
+    files.set(libraryId, next);
+    return next;
+  }
+
+  function save(libraryId: string, doc: WordDocumentModelDto, resolved?: boolean): boolean {
+    const key = wordLibraryKey(libraryId);
+    const file = files.get(libraryId);
+    if (!file || file.invalid || file.raw !== readLocal(key)) {
+      reportLocalStoreProblem('The saved Quick Word file changed or cannot be read. Copy your edits before reopening it.');
+      return false;
+    }
+    const data = { ...doc, libraryId, resolvedLegacy: resolved ?? file.resolved };
+    if (!saveLocalJson(key, data, 'the Word document')) return false;
+    files.set(libraryId, { doc, raw: JSON.stringify(data), resolved: data.resolvedLegacy });
+    return true;
+  }
+
+  function previous(libraryId: string, docs: DocRecord[]) {
+    const file = open(libraryId, docs);
+    if (file.resolved || file.invalid) return null;
+    const raw = readLocal(LEGACY_WORD_KEY);
+    if (raw === null) return null;
+    const older = parse(raw);
+    if (!older) {
+      preserveUnreadable(LEGACY_WORD_KEY, 'the previous Quick Word document');
+      return null;
+    }
+    const append = file.raw !== null;
+    return {
+      title: older.doc.title,
+      excerpt: older.doc.blocks.find((block) => block.kind === 'paragraph')?.text.slice(0, 450) ?? '',
+      append,
+      choose(copy: boolean): boolean {
+        if (files.get(libraryId) !== file || raw !== readLocal(LEGACY_WORD_KEY)) return false;
+        // A citation may already have arrived from InCite or another pane.
+        // Keep it, even if the user has not opened the full editor yet.
+        const doc = !copy ? file.doc : !append ? older.doc : {
+          ...file.doc,
+          blocks: [...file.doc.blocks, { kind: 'heading' as const, level: 1, text: older.doc.title }, ...older.doc.blocks],
+        };
+        return save(libraryId, doc, true);
+      },
+    };
+  }
+  return { open, save, previous };
+}

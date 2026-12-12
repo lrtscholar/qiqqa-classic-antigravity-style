@@ -24,22 +24,16 @@ import {
 } from './main_suite_openers';
 import { quickCopyNow } from './main_cite';
 
-export function rewriteCitekeyInMemory(from: string, to: string): number {
-  const re = new RegExp(`@${from.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![A-Za-z0-9_:-])`, 'g');
-  let count = 0;
-  const swap = (t: string) =>
-    t.replace(re, () => {
-      count += 1;
-      return `@${to}`;
-    });
-  state.manuscriptBody = swap(state.manuscriptBody);
-  const before = count;
-  for (const b of state.wordDoc.blocks) {
-    if (b.kind === 'table') b.rows = b.rows.map((r) => r.map(swap));
-    else b.text = swap(b.text);
-  }
-  if (count > before) saveWordDocToStorage(state.wordDoc);
-  return count;
+import { renameWordCitations, rewriteCitekeyInText } from './research_bus_core';
+
+export function rewriteCitekeyInMemory(from: string, to: string, libraryId: string): number {
+  if (libraryId !== state.activeLibraryId) return 0;
+  const manuscript = rewriteCitekeyInText(state.manuscriptBody, from, to);
+  if (manuscript.count) state.manuscriptBody = manuscript.text;
+  const copy = structuredClone(state.wordDoc);
+  const edits = renameWordCitations(copy, from, to);
+  if (!edits || !saveWordDocToStorage(copy)) return manuscript.count;
+  return manuscript.count + edits;
 }
 
 function runShortcutAction(action: ShortcutActionId, isTyping: boolean): boolean {

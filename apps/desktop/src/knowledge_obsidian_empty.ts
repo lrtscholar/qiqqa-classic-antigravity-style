@@ -81,7 +81,7 @@ export function renderObsidianEmptyVault(
   host.querySelector<HTMLSelectElement>('#obs-empty-lit')?.addEventListener('change', (ev) => {
     const doc = ctx.docs.find((d) => d.id === (ev.target as HTMLSelectElement).value);
     if (!doc) return;
-    createOrUpdateLiteratureNoteForDoc(doc, ctx.getDocHighlights?.(doc.id) ?? []);
+    createOrUpdateLiteratureNoteForDoc(doc, ctx.getDocHighlights?.(doc.id) ?? [], { libraryId: ctx.libraryId });
     obs.workspaceMode = 'split';
     rerender();
   });

@@ -70,7 +70,7 @@ function mountWriter(host: HTMLElement, studio: Studio, key: string) {
       studio.project = { ...studio.project, ...patch };
       return true;
     },
-    onWriter: options.onWriter, onNote: (md) => options.onNote(`${project.title} — Draft`, md),
+    onWriter: options.onWriter, onNote: (md) => options.onNote(`${project.title} — Draft`, md, 'draft'),
     onOpen: options.onOpen, onEvidence: () => studio.navigate('evidence'),
     onIdeas: () => studio.navigate('ideas'), onToast: options.onToast,
   });

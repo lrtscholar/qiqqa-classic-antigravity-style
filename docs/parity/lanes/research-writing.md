@@ -43,3 +43,23 @@ EPUB locations are displayed as chapters in evidence, new citations, plans, prev
 - Node 22 passed the TypeScript check, the production Vite build, and 82 focused unit tests, including `tests/unit/research_writing_handoff.test.ts`.
 - `e2e/research_writing.spec.ts` and `e2e/office_review.spec.ts` passed all 30 cases on `mateo-novice`, `samira-night-stylus` and `arthur-low-vision` in the production browser build. The complete ten-persona run belongs to CI.
 - The serial unit run passed 951 of 952 checks in this lane. The remaining Vite layer check requires registration of `writing_citations` in the integration branch's shared `vite.config.ts`. Two journal performance checks exceeded their timing budgets during concurrent browser tests and passed on the serial rerun.
+
+## Round 2 repairs
+
+The second review found three blockers and three major issues on `2f4a6fe`. The writing branch handles findings 1, 2, 4, 5 and 6. The integration branch handles concurrent project saves in finding 3. A fresh review is still needed.
+
+| Finding | Changes | Regression checks |
+| --- | --- | --- |
+| 1. Library ownership | `office_state.ts` and `office_word_state.ts` store Office and Quick Word documents under separate keys for every library, including the default. `main_workspace.ts` checks the current library and offers an explicit copy or separate start for unassigned files. The originals stay intact. Submission Desk takes its snapshot from the same Office loader. Publish drafts, compiled output and bibliographies are separate in memory. | Two libraries with identical keys, real Word XML, switching libraries and back in Chrome, read-only previews, stale versions, default and native UUID backup and restore. |
+| 2. Citation edits | `research_bus.ts` edits only identified stores. `research_bus_core.ts` follows real citation tokens in this library’s manuscripts, slides, linked draft notes and manually edited cells. Literature metadata needs the matching document. Evidence snapshots, older unassigned notes, copied abstracts, code, quotations and recovery files stay intact. `main_shortcuts.ts` follows the same rules for Quick Word and Publish. | Actual Note and Writer handoffs, a duplicate ID in another library, a renamed key with different capitalization, clipboard excerpts, escaped mentions, email addresses, examples, links and LaTeX citations. |
+| 4. Currency | `research_writing_core.ts` escapes captured dollar signs. `writing_citations.ts` and prose diagnostics distinguish typed prices from math. | Two prices and two source citations on one line, generated and typed. Both citations reach Notes, preview and the exported Word document. |
+| 5. References | `office_writer_core.ts` and `office_docx.ts` number the abstract before the body, reusing a number for repeated sources. Writer preview now renders the abstract. LaTeX and Typst also collect its references. | IEEE preview and unzipped Word XML, an unclosed abstract fence, repeated keys and mixed case. |
+| 6. Missing EPUB | `research_writing.ts` and `research_writing_core.ts` use the saved chapter locator if the original book has gone. | Evidence card, insert control, excerpt and plan retain “ch. 7”. |
+
+The main regression files are `tests/unit/research_writing_scope.test.ts`, `tests/unit/research_writing_handoff.test.ts` and `e2e/research_writing.spec.ts`. The clipboard browser test now normalizes Windows CRLF to LF before checking the exact text, bullets and line breaks.
+
+### Round 2 verification
+
+- Node 22.24.0 passed all 991 desktop unit tests with zero skips, including 112 targeted checks. TypeScript, Vite production build and the license check passed. The shell core is 440.19 kB and all 55 shipped npm packages passed the permissive license gate.
+- The production build passed 63 distinct browser cases across `mateo-novice`, `samira-night-stylus` and `arthur-low-vision`. The set covers Writing, Office and review, Clipboard Stack, Submission Desk, Research Sync and vault restore. The initial run had 60 passes and three Windows line-ending failures. All 15 clipboard cases passed when rerun after correcting the test helper. The final nested LaTeX argument check passed in the full unit run.
+- No native Tauri window or live institutional library was used. The full ten-persona run and the new independent review remain integration checks.

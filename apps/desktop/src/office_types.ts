@@ -4,6 +4,9 @@ import type { DocRecord } from './bridge';
 export type OfficeStatsSubSuite = 'writer' | 'calc' | 'slides' | 'prisma_stats';
 
 export interface AcademicOfficeStatsCtx {
+  libraryId: string;
+  libraryTitle: string;
+  isCurrent: () => boolean;
   docs: DocRecord[];
   onOpenDoc: (docId: string, page?: number) => void;
   onExportToMainWord?: (blocks: { heading?: string; body: string }[]) => void;
@@ -350,6 +353,8 @@ export interface PrismaStatsState {
 }
 
 export interface OfficeStatsPersistedState {
+  /** Absent only on legacy data and unsaved templates. */
+  libraryId?: string;
   version: number;
   activeSubSuite: OfficeStatsSubSuite;
   writer: WriterState;

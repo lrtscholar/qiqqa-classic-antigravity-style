@@ -198,7 +198,7 @@ function evidenceCard(item: WritingEvidence, catalog: WritingCatalog): SafeHtml 
   const excerpt = isSourceExcerpt(item.kind);
   const label = excerpt ? 'Insert excerpt' : 'Insert note';
   const origin = doc?.title || item.title || item.kind || 'Saved evidence';
-  const location = writingLocation(doc, item.page);
+  const location = writingLocation(doc, item.page, item.locator);
   return html`<li class="rs-writing-card">
     <div class="rs-writing-origin">${item.kind || 'Note'} · ${STANCE_LABELS[item.stance]}${sampleLabel(item.docId)}${item.checked === false ? ' · Needs checking' : ''}</div>
     ${item.claim && html`<strong>${item.claim}</strong>`}

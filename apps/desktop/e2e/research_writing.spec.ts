@@ -9,6 +9,10 @@ test('Writing labels sample references and can undo insertion, repair and a plan
       evidence: [{
         id: 'saved', docId: 'doc-epub-book', kind: 'Sample reading note', text: 'A reading note for this test.',
         claim: 'Example', title: '', interpretation: '', page: 2, stance: 'context', checked: false, createdAt: '',
+      }, {
+        id: 'gone', docId: 'removed-book', kind: 'Reading note', text: 'Check against the original.',
+        claim: 'Check source', title: 'Missing book', interpretation: '', page: 7, locator: 'chapter',
+        stance: 'context', checked: false, createdAt: '',
       }],
     };
     localStorage.setItem('folio_research_projects_v1', JSON.stringify({ version: 1, libraries: [{
@@ -58,9 +62,12 @@ test('Writing labels sample references and can undo insertion, repair and a plan
 
   await root.locator('[data-rw-rail="evidence"]').click();
   await expect(root.locator('[data-rw-open="doc-epub-book"]')).toHaveAccessibleName(/Open ch\. 2/);
-  await expect(root.locator('[data-rw-insert]')).toHaveAccessibleName(/ch\. 2/);
+  await expect(root.locator('[data-rw-insert="saved"]')).toHaveAccessibleName(/ch\. 2/);
+  await expect(root.locator('[data-rw-insert="gone"]')).toHaveAccessibleName(/ch\. 7/);
+  await expect(root.locator('.rs-writing-source').filter({ hasText: 'Missing book' })).toContainText('ch. 7');
   await root.locator('[data-rw-plan]').click();
   await expect(root.locator('.rs-writing-plan-preview [data-rw-page="2"]')).toHaveText('[@ahrens2022smart] (ch. 2)');
+  await expect(root.locator('.rs-writing-plan-preview')).toContainText('Missing book · ch. 7');
   await root.locator('[data-rw-append]').click();
   await expect(editor).toHaveValue(/## Example/);
   await expect(editor).toHaveValue(/\[@ahrens2022smart\] \(ch\. 2\)/);
@@ -72,7 +79,7 @@ test('Writing labels sample references and can undo insertion, repair and a plan
   await expect(undo).toBeHidden();
 
   // Later typing is never overwritten by restoring a stale insertion snapshot.
-  await root.locator('[data-rw-insert]').click();
+  await root.locator('[data-rw-insert="saved"]').click();
   await expect(undo).toBeVisible();
   await editor.fill('Later edits  ');
   await expect(undo).toBeHidden();
@@ -85,9 +92,10 @@ test('Writing labels sample references and can undo insertion, repair and a plan
 test('Sending a project draft to Writer preserves Markdown and numbers only real citations', async ({ page, pageErrors }) => {
   const prior = 'Previous manuscript  \n\n\n';
   await page.addInitScript((bodyMarkdown) => {
-    localStorage.setItem('folio_office_stats_lab_v1', JSON.stringify({
-      version: 1, sampleContent: true, activeSubSuite: 'writer',
+    localStorage.setItem('folio_office_stats_lab_v1:default', JSON.stringify({
+      libraryId: 'default', version: 1, sampleContent: true, activeSubSuite: 'writer',
       writer: { title: 'Existing manuscript', mode: 'manuscript', bodyMarkdown, citationStyle: 'ieee',
+        abstractText: 'Abstract source [@ahrens2022smart].',
         trackedChanges: [], marginComments: [] },
     }));
   }, prior);
@@ -103,11 +111,92 @@ test('Sending a project draft to Writer preserves Markdown and numbers only real
   await expect(page.locator('#aos-w-body-ta')).toHaveValue(prior + markdown);
   await page.locator('[data-wmode="preview"]').click();
   const body = page.locator('.aos-paper-columns');
-  await expect(body).toContainText('Sources [1] [2] and [1, 2].');
+  await expect(page.getByText('Abstract source [1].', { exact: false }).first()).toBeVisible();
+  await expect(body).toContainText('Sources [2] [3] and [2, 3].');
   await expect(body).toContainText('Contact team@ye2022stochastic.org or type @ye2022stochastic.');
   await expect(body).toContainText('@indentedCode');
   await expect(body).toContainText('[@example]');
   await expect(body).not.toContainText('Reference not found');
-  await expect(body).not.toContainText('[3]');
+  await expect(body).not.toContainText('[4]');
+  expect(pageErrors).toEqual([]);
+});
+
+test('older Writer and Quick Word files need a deliberate library choice and stay intact', async ({ page, pageErrors }) => {
+  const previous = {
+    office: JSON.stringify({ version: 1, sampleContent: false, activeSubSuite: 'writer',
+      writer: { title: 'Earlier manuscript', mode: 'manuscript', bodyMarkdown: 'Earlier [@ye2022stochastic].' } }),
+    word: JSON.stringify({ title: 'Earlier Word document', blocks: [{ kind: 'paragraph', text: 'Earlier Word text.' }] }),
+  };
+  await page.addInitScript(({ office, word }) => {
+    localStorage.setItem('folio_office_stats_lab_v1', office);
+    localStorage.setItem('folio_word_doc_v8', word);
+  }, previous);
+  await boot(page);
+  await runPaletteAction(page, 'Writer Pro');
+  await expect(page.locator('[data-office-copy]')).toBeVisible();
+  await expect(page.locator('#aos-w-body-ta')).toHaveCount(0);
+  await expect(page.locator('.aos-card').filter({ hasText: 'Earlier manuscript' })).toContainText('Earlier [@ye2022stochastic].');
+  expectAccessible(await audit(page), 'Office library choice');
+  await page.locator('[data-office-copy]').click();
+  await expect(page.locator('#aos-w-body-ta')).toHaveValue('Earlier [@ye2022stochastic].');
+  await runPaletteAction(page, 'Open Built-In Word');
+  await expect(page.locator('[data-word-copy]')).toBeVisible();
+  expectAccessible(await audit(page), 'Quick Word library choice');
+  await page.locator('[data-word-copy]').click();
+  await expect(page.locator('[data-wact="doc-title"]')).toHaveValue('Earlier Word document');
+  const stored = await page.evaluate(() => ({
+    office: localStorage.getItem('folio_office_stats_lab_v1'),
+    word: localStorage.getItem('folio_word_doc_v8'),
+    scoped: ['folio_office_stats_lab_v1:default', 'folio_word_doc_v8:default'].map((key) =>
+      JSON.parse(localStorage.getItem(key) ?? '{}').libraryId),
+  }));
+  expect(stored).toEqual({ ...previous, scoped: ['default', 'default'] });
+  expect(pageErrors).toEqual([]);
+});
+
+test('Writer and Quick Word show only the documents owned by the open library', async ({ page, pageErrors }) => {
+  await page.addInitScript(() => {
+    const libraries = [{ id: 'default', title: 'Original library' }, { id: 'lib-second', title: 'Other library' }];
+    localStorage.setItem('folio_browser_catalogs_v1', JSON.stringify({ hidden: [], libraries: libraries.map((lib) =>
+      ({ ...lib, created_at_ms: 1, description: '', watch_folders: [] })) }));
+    for (const { id, title } of libraries) {
+      const key = 'folio_office_stats_lab_v1:' + id;
+      if (localStorage.getItem(key)) continue;
+      localStorage.setItem(key, JSON.stringify({ version: 1, sampleContent: false, libraryId: id,
+        activeSubSuite: 'writer', writer: { title, bodyMarkdown: title + ' [@ye2022stochastic].',
+          abstractText: '', mode: 'manuscript', citationStyle: 'ieee', trackedChanges: [], marginComments: [] } }));
+      localStorage.setItem('folio_word_doc_v8:' + id, JSON.stringify({ libraryId: id, title, blocks: [] }));
+    }
+  });
+  await boot(page);
+  await runPaletteAction(page, 'Writer Pro');
+  const editor = page.locator('#aos-w-body-ta');
+  await expect(editor).toHaveValue('Original library [@ye2022stochastic].');
+  await editor.fill('Revised original [@ye2022stochastic].');
+  await runPaletteAction(page, 'Open Built-In Word');
+  await expect(page.locator('[data-wact="doc-title"]')).toHaveValue('Original library');
+  await page.goto('/?folioLibrary=lib-second');
+  await expect(page.locator('.qiqqa-statusbar')).toBeVisible();
+  await runPaletteAction(page, 'Writer Pro');
+  await expect(editor).toHaveValue('Other library [@ye2022stochastic].');
+  await runPaletteAction(page, 'Open Built-In Word');
+  await expect(page.locator('[data-wact="doc-title"]')).toHaveValue('Other library');
+  await boot(page);
+  await runPaletteAction(page, 'Writer Pro');
+  await expect(editor).toHaveValue('Revised original [@ye2022stochastic].');
+  expect(pageErrors).toEqual([]);
+});
+
+test('Save to Notes transfers a linked draft with its originating library and leaves author text intact', async ({ page, pageErrors }) => {
+  await boot(page);
+  await runPaletteAction(page, 'Research Studio · Project draft');
+  const draft = 'From [@ye2022stochastic] (p. 7). Contact x@Old. `[@Old]` remains literal.';
+  await page.getByLabel('Project draft').fill(draft);
+  await page.locator('[data-rw-note]').click();
+  await expect.poll(() => page.evaluate(() => {
+    const data = JSON.parse(localStorage.getItem('folio_knowledge_suites_v1') ?? '{}');
+    const note = data.obsidian?.notes?.[0];
+    return [note?.citationLibraryId, note?.citationSource, note?.body];
+  })).toEqual(['default', 'draft', expect.stringMatching(/folio:\/\/doc\/[^)]+\?page=7\).*Contact x@Old\. `\[@Old\]` remains literal\./)]);
   expect(pageErrors).toEqual([]);
 });

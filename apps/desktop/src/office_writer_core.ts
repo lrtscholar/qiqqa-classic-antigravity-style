@@ -14,7 +14,7 @@ import type { PersonName } from './citation_format';
 import type { CitationStyleId, TrackedChangeItem, WriterState, WriterTemplateId } from './office_types';
 import { escapeHtml, escapeXml } from './office_util';
 import { html as safeHtml, rawHtml, type SafeHtml } from './html_util';
-import { countWords as countWordsShared } from './submission_desk_core';
+import { countWords as countWordsShared, proseWithMathLabels } from './submission_desk_core';
 import { doiUrl } from './doi_url';
 import { WRITER_KEY, writingCitationGroups, writingCitations, writingInlineParts, writingLines } from './writing_citations';
 
@@ -316,12 +316,13 @@ export function extractCitedKeysInOrder(text: string): string[] {
 }
 
 /** Source spellings share a reference number when they identify the same paper. */
-export function writerReferenceOrder(text: string, docs: DocRecord[]): { entries: ResolvedBibEntry[]; order: Map<string, number> } {
+export function writerReferenceOrder(text: string, docs: DocRecord[], abstract = ''): { entries: ResolvedBibEntry[]; order: Map<string, number> } {
   const lookup = buildCitationKeyLookup(docs, true);
   const byDoc = new Map<string, number>();
   const order = new Map<string, number>();
   const entries: ResolvedBibEntry[] = [];
-  for (const key of extractCitedKeysInOrder(text)) {
+  // Parse fields separately. An unfinished fence in an abstract cannot swallow the body.
+  for (const key of new Set([...extractCitedKeysInOrder(abstract), ...extractCitedKeysInOrder(text)])) {
     const match = lookup(key);
     const docId = match.doc?.id;
     const existingNumber = docId === undefined ? undefined : byDoc.get(docId);
@@ -433,9 +434,10 @@ export function renderRichScholarlyMarkdown(
   md: string,
   style: CitationStyleId,
   docs: DocRecord[],
-  trackedChanges: TrackedChangeItem[]
-): { bodyHtml: string; referencesHtml: string; orderedEntries: ResolvedBibEntry[] } {
-  const { entries: orderedEntries, order: orderMap } = writerReferenceOrder(md, docs);
+  trackedChanges: TrackedChangeItem[],
+  abstractText = ''
+): { abstractHtml: SafeHtml; bodyHtml: string; referencesHtml: string; orderedEntries: ResolvedBibEntry[] } {
+  const { entries: orderedEntries, order: orderMap } = writerReferenceOrder(md, docs, abstractText);
   const numbered = orderedEntries.slice();
   if (style === 'apa7' || style === 'amj' || style === 'chicago' || style === 'harvard') {
     orderedEntries.sort((a, b) => a.authors.localeCompare(b.authors));
@@ -443,8 +445,8 @@ export function renderRichScholarlyMarkdown(
 
   // Assemble trusted pieces once. A second pass over the resulting HTML could mistake
   // an imported author name for a key or decorate part of an HTML attribute as a change.
-  function formatLineInline(rawLine: string): SafeHtml {
-    const changes = trackedChanges.filter((tc) => tc.status === 'pending' && tc.text.length >= 4);
+  function formatLineInline(rawLine: string, track = true): SafeHtml {
+    const changes = track ? trackedChanges.filter((tc) => tc.status === 'pending' && tc.text.length >= 4) : [];
     function prose(text: string): SafeHtml {
       const output: (string | SafeHtml)[] = [];
       let from = 0;
@@ -516,7 +518,9 @@ export function renderRichScholarlyMarkdown(
           )
           .join('');
 
-  return { bodyHtml: outBlocks.join('\n'), referencesHtml, orderedEntries };
+  const abstractHtml = safeHtml`${writingLines(abstractText).map(({ raw, code }, i) => safeHtml`${i > 0 && safeHtml`<br>`}${
+    code === 'fence' ? '' : code ? safeHtml`<code>${raw}</code>` : formatLineInline(raw, false)}`)}`;
+  return { abstractHtml, bodyHtml: outBlocks.join('\n'), referencesHtml, orderedEntries };
 }
 
 // --- Academic Style, Readability, Passive Voice & Hedging Diagnostics ---
@@ -551,9 +555,8 @@ const HEDGING_LEXICON: readonly { term: string; re: RegExp; advice: string }[] =
 ];
 
 export function analyzeAcademicProse(markdown: string): ProseDiagnostics {
-  const stripped = markdown
-    .replace(/\$\$[\s\S]*?\$\$/g, ' equation ')
-    .replace(/\$[^$\n]+\$/g, ' formula ')
+  const prose = proseWithMathLabels(markdown);
+  const stripped = prose
     .replace(/^#+\s+/gm, '')
     .replace(/\[@[A-Za-z0-9_;:\s@-]+\]/g, '');
   const wordTokens = stripped.match(/[A-Za-z0-9'-]+/g) ?? [];
@@ -563,9 +566,7 @@ export function analyzeAcademicProse(markdown: string): ProseDiagnostics {
   const pagesEst = Math.max(1, Math.ceil(words / 250));
 
   // Headings, list markers and blank lines end a sentence; headings are not prose and are skipped.
-  const rawSentences = markdown
-    .replace(/\$\$[\s\S]*?\$\$/g, ' equation ')
-    .replace(/\$[^$\n]+\$/g, ' formula ')
+  const rawSentences = prose
     .replace(/^#+\s+.*$/gm, '\n')
     .replace(/^\s*(?:[-*+]|\d+\.)\s+/gm, '\n')
     .replace(/\[@[A-Za-z0-9_;:\s@-]+\]/g, '')
@@ -627,7 +628,7 @@ export function renderSentenceSparklineSvg(counts: number[]): string {
 
 // --- Multi-Format Exporters (.fodt, .doc/.html, .tex, .typ, .md & R&R Letter) ---
 export function buildWriterFodtXml(w: WriterState, docs: DocRecord[]): string {
-  const rendered = renderRichScholarlyMarkdown(w.bodyMarkdown, w.citationStyle, docs, w.trackedChanges);
+  const rendered = renderRichScholarlyMarkdown(w.bodyMarkdown, w.citationStyle, docs, w.trackedChanges, w.abstractText);
   const paraBlocks = w.bodyMarkdown
     .split('\n')
     .filter((l) => l.trim().length > 0)
@@ -688,7 +689,7 @@ export function buildWriterFodtXml(w: WriterState, docs: DocRecord[]): string {
 
 export function buildWriterLatex(w: WriterState, docs: DocRecord[]): string {
   const tpl = WRITER_TEMPLATES.find((t) => t.id === w.templateId) ?? WRITER_TEMPLATES[0];
-  const keys = extractCitedKeysInOrder(w.bodyMarkdown);
+  const keys = [...new Set([...extractCitedKeysInOrder(w.abstractText), ...extractCitedKeysInOrder(w.bodyMarkdown)])];
   const lookup = buildCitationKeyLookup(docs, true);
   const byKey = new Map(keys.map((key) => {
     const entry = bibliographyEntryForKey(key, lookup(key));
@@ -699,15 +700,18 @@ export function buildWriterLatex(w: WriterState, docs: DocRecord[]): string {
   const entries = [...new Map([...byKey.values()].map((entry) => [entry.citekey, entry])).values()];
   // Replace only source citation clusters. Names inside code, addresses and escaped
   // mentions must remain ordinary text when the author exports to LaTeX.
-  let marked = '';
-  let cursor = 0;
-  for (const group of writingCitationGroups(w.bodyMarkdown)) {
-    if (!group.citations?.every((cite) => cite.supported)) continue;
-    const names = [...new Set(group.citations.map((cite) => byKey.get(cite.key)!.citekey))];
-    marked += w.bodyMarkdown.slice(cursor, group.start) + `\\cite{${names.join(',')}}`;
-    cursor = group.end;
+  function markCitations(text: string): string {
+    let marked = '';
+    let cursor = 0;
+    for (const group of writingCitationGroups(text)) {
+      if (!group.citations?.every((cite) => cite.supported)) continue;
+      const names = [...new Set(group.citations.map((cite) => byKey.get(cite.key)!.citekey))];
+      marked += text.slice(cursor, group.start) + `\\cite{${names.join(',')}}`;
+      cursor = group.end;
+    }
+    return marked + text.slice(cursor);
   }
-  const texBody = (marked + w.bodyMarkdown.slice(cursor))
+  const texBody = markCitations(w.bodyMarkdown)
     .replace(/^# (.+)$/gm, '\\section{$1}')
     .replace(/^## (.+)$/gm, '\\subsection{$1}')
     .replace(/^### (.+)$/gm, '\\subsubsection{$1}')
@@ -726,7 +730,7 @@ export function buildWriterLatex(w: WriterState, docs: DocRecord[]): string {
 \\begin{document}
 \\maketitle
 \\begin{abstract}
-${w.abstractText}
+${markCitations(w.abstractText)}
 \\end{abstract}
 \\noindent\\textbf{Keywords:} ${w.keywords}
 
@@ -740,8 +744,7 @@ ${bibItems}
 }
 
 export function buildWriterTypst(w: WriterState, docs: DocRecord[]): string {
-  const keys = extractCitedKeysInOrder(w.bodyMarkdown);
-  const entries = keys.map((k) => resolveCitekeyEntry(k, docs));
+  const { entries } = writerReferenceOrder(w.bodyMarkdown, docs, w.abstractText);
   const typBody = w.bodyMarkdown
     .replace(/^# (.+)$/gm, '= $1')
     .replace(/^## (.+)$/gm, '== $1')

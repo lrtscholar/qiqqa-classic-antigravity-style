@@ -23,12 +23,13 @@ import { doiUrl } from './doi_url';
 
 export async function refreshRustCslBibliography() {
   if (!isTauriRuntime() || state.docs.length === 0) return;
+  const libraryId = state.activeLibraryId;
   const res = await invokeDesktop<[string[], string[]]>('render_library_csl_preview', {
-    libraryId: state.activeLibraryId,
+    libraryId,
     citekeys: state.docs.slice(0, 10).map((d) => d.citekey),
     numeric: state.cslStyle === 'ieee' || state.cslStyle === 'nature',
   });
-  if (res && res[1].length > 0) {
+  if (res && res[1].length > 0 && state.activeLibraryId === libraryId) {
     state.rustCslBibLines = res[1];
     if (state.tab === 'publish') shell.renderWorkspace();
   }
@@ -183,6 +184,7 @@ export function renderPublishView(container: HTMLElement) {
   });
 
   document.getElementById('btn-compile-typst')?.addEventListener('click', async () => {
+    const libraryId = state.activeLibraryId;
     state.publishFormat = 'typst';
     state.typstCompileError = null;
     if (isTauriRuntime()) {
@@ -192,9 +194,11 @@ export function renderPublishView(container: HTMLElement) {
           libraryId: state.activeLibraryId,
           typstSource: buildFullTypstDocument(),
         });
+        if (libraryId !== state.activeLibraryId) return;
         state.compiledTypst = res;
         setToast(`Compiled ${res.page_count} page${res.page_count === 1 ? '' : 's'}. Click Export PDF to save.`);
       } catch (err) {
+        if (libraryId !== state.activeLibraryId) return;
         state.typstCompileError = String(err);
         setToast(`Typst compile error: ${String(err)}`);
       }
@@ -205,7 +209,8 @@ export function renderPublishView(container: HTMLElement) {
   });
 
   document.getElementById('btn-export-typst-pdf')?.addEventListener('click', async () => {
-    if (!state.compiledTypst) return;
+    const compiled = state.compiledTypst;
+    if (!compiled) return;
     if (isTauriRuntime()) {
       const outPath = await pickNativeSavePath({
         title: 'Save Compiled Typst PDF',
@@ -215,7 +220,7 @@ export function renderPublishView(container: HTMLElement) {
       if (!outPath) return;
       const written = await desktopStep<number>(
         'write_base64_file',
-        { outputPath: outPath, bytesBase64: state.compiledTypst.pdf_base64 },
+        { outputPath: outPath, bytesBase64: compiled.pdf_base64 },
         'save the PDF',
         setToast
       );
@@ -224,7 +229,7 @@ export function renderPublishView(container: HTMLElement) {
     } else {
       triggerBrowserDownload(
         'manuscript.pdf',
-        base64ToBytes(state.compiledTypst.pdf_base64),
+        base64ToBytes(compiled.pdf_base64),
         'application/pdf'
       );
     }

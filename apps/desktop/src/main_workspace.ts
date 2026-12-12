@@ -37,7 +37,7 @@ import {
   renderQiqqaReaderTab,
   renderQiqqaStartTab,
 } from './main_qiqqa_tabs';
-import { manualViewState, saveWordDocToStorage, saveWorkbookToStorage, setToast, state } from './app_state';
+import { manualViewState, previousWordDocument, saveWordDocToStorage, saveWorkbookToStorage, setToast, state } from './app_state';
 import { renderInkView } from './main_ink_view';
 import { renderBrainstormTabView } from './main_notes_views';
 import { buildNamedLayoutMenuEntries, buildPaletteActions } from './main_palette';
@@ -84,6 +84,7 @@ import { setPendingEvidence } from './reader_evidence';
 import { doiUrl } from './doi_url';
 
 function renderSplitStudioView(container: HTMLElement) {
+  const libraryId = state.activeLibraryId;
   mountSplitWorkspace(container, {
     libraryId: state.activeLibraryId,
     theme: state.theme === 'dark' ? 'dark' : 'light',
@@ -96,6 +97,7 @@ function renderSplitStudioView(container: HTMLElement) {
     citationNet: state.liveCitationNet,
     wsState: state.splitWorkspace,
     onWordChange: (next) => {
+      if (state.activeLibraryId !== libraryId) return;
       state.wordDoc = next;
       saveWordDocToStorage(state.wordDoc);
     },
@@ -115,11 +117,41 @@ function renderSplitStudioView(container: HTMLElement) {
 }
 
 export function renderWordTabView(container: HTMLElement) {
+  const libraryId = state.activeLibraryId;
+  const previous = previousWordDocument();
+  if (previous) {
+    const library = state.libraries.find((lib) => lib.id === libraryId)?.title ?? 'this library';
+    setHtml(container, html`<div class="office-pane-shell"><div class="word-paper-scroll">
+      <section class="word-paper-page">
+        <h2>Choose your Quick Word document for ${library}</h2>
+        <p>The previous document has no library label. Copy it here if this library contains its sources.
+          The original stays intact. ${previous.append ? 'A copy will be added to the end of your current document.' : ''}</p>
+        <strong>${previous.title || 'Untitled document'}</strong>
+        <blockquote>${previous.excerpt || 'No text excerpt'}</blockquote>
+        <div class="office-toolbar">
+          <button class="btn btn-primary" type="button" data-word-copy>${previous.append ? 'Append a copy' : 'Copy previous document here'}</button>
+          <button class="btn" type="button" data-word-new>${previous.append ? 'Keep current document' : 'Start separately'}</button>
+        </div>
+        <p data-word-choice-error role="alert"></p>
+      </section>
+    </div></div>`);
+    const choose = (copy: boolean) => {
+      if (state.activeLibraryId !== libraryId || !previous.choose(copy)) {
+        container.querySelector('[data-word-choice-error]')!.textContent = 'The document changed or could not be saved. Reopen Quick Word to try again.';
+        return;
+      }
+      renderWordTabView(container);
+    };
+    container.querySelector('[data-word-copy]')!.addEventListener('click', () => choose(true));
+    container.querySelector('[data-word-new]')!.addEventListener('click', () => choose(false));
+    return;
+  }
   mountWordEditorPane(container, {
     libraryId: state.activeLibraryId,
     docs: state.docs,
     docModel: state.wordDoc,
     onChange: (next) => {
+      if (state.activeLibraryId !== libraryId) return;
       state.wordDoc = next;
       saveWordDocToStorage(state.wordDoc);
     },
@@ -145,6 +177,7 @@ function renderKnowledgeSuite(container: HTMLElement, sub: KnowledgeSubSuite | u
     container,
     {
       docs: state.docs,
+      libraryId: state.activeLibraryId,
       getDocHighlights: (docId) => {
         const d = state.docs.find((x) => x.id === docId);
         if (!d) return [];
@@ -590,21 +623,28 @@ function renderPaneByDockTab(container: HTMLElement, tab: DockTab) {
     }
     case 'office_stats': {
       const sub = takePendingOfficeSub();
+      const libraryId = state.activeLibraryId;
+      const docs = state.docs;
       mountSuite(container, 'office', (om) => om.renderAcademicOfficeAndStatsLabTab(
         container,
         {
-          docs: state.docs,
+          libraryId,
+          libraryTitle: state.libraries.find((lib) => lib.id === libraryId)?.title ?? 'Current library',
+          isCurrent: () => state.activeLibraryId === libraryId && state.docs === docs && container.isConnected,
+          docs,
           onOpenDoc: (docId, page) => openDocInReader(docId, page),
           onExportToMainWord: (blocks) => {
+            if (libraryId !== state.activeLibraryId || state.docs !== docs) return;
+            const copy = structuredClone(state.wordDoc);
             for (const b of blocks) {
               if (b.heading) {
-                state.wordDoc.blocks.push({ kind: 'heading', level: 2, text: b.heading });
+                copy.blocks.push({ kind: 'heading', level: 2, text: b.heading });
               }
               if (b.body) {
-                state.wordDoc.blocks.push({ kind: 'paragraph', text: b.body });
+                copy.blocks.push({ kind: 'paragraph', text: b.body });
               }
             }
-            saveWordDocToStorage(state.wordDoc);
+            if (!saveWordDocToStorage(copy)) return;
             recordResearchActivityPulse(2);
             openToolMdiTab('word', 'Word (.docx)', 'word', 'top-right');
             setToast('Exported Academic Writer Pro manuscript blocks into Main Word (.docx).');
@@ -678,19 +718,21 @@ export function mountLazyV11Tab(container: HTMLElement, kind: 'open_discovery' |
         onLookupIncomplete: () => void lookupDetailsForIncompleteRecords(),
       });
     } else {
+      const libraryId = state.activeLibraryId;
+      const docs = state.docs;
       const [m, writerProFallback] = await Promise.all([
         import('./submission_desk'),
-        withSuite('office', (o) => o.getWriterProSnapshot(state.docs)).catch((err: unknown) => {
+        withSuite('office', (o) => o.getWriterProSnapshot(docs, libraryId)).catch((err: unknown) => {
           setToast(
             `Submission Desk could not load your Writer Pro manuscripts (${err instanceof Error ? err.message : String(err)}), so it checks Quick Word and the manuscript tab only.`
           );
           return null;
         }),
       ]);
-      if (container.dataset.v11Mount !== String(token)) return;
+      if (container.dataset.v11Mount !== String(token) || state.activeLibraryId !== libraryId || state.docs !== docs) return;
       m.renderSubmissionDeskTab(container, {
         writerProFallback,
-        docs: state.docs,
+        docs,
         quickWordText: () =>
           state.wordDoc.blocks
             .map((b) => (b.kind === 'table' ? b.rows.map((r) => r.join(' ')).join('\n') : b.text))

@@ -21,7 +21,8 @@
 import { renderCalcSubSuite } from './office_calc';
 import { renderSlidesSubSuite, stopRehearsalTimer } from './office_impress';
 import { renderPrismaStatsSubSuite } from './office_prisma';
-import { createDefaultState, loadState, saveState, setCurrentSampleContent } from './office_state';
+import { chooseOfficeFile, createDefaultState, loadState, previousOfficeFile, saveState, setCurrentSampleContent } from './office_state';
+import { html, setHtml } from './html_util';
 import { ensureOfficeStatsStyles } from './office_styles';
 import { escapeHtml } from './office_util';
 import { renderWriterSubSuite } from './office_writer';
@@ -49,7 +50,42 @@ export function renderAcademicOfficeAndStatsLabTab(
   initialSubSuite?: OfficeStatsSubSuite
 ): void {
   ensureOfficeStatsStyles();
-  const state = loadState(ctx.docs);
+  if (!ctx.isCurrent()) return;
+  let state: ReturnType<typeof loadState>;
+  try {
+    const previous = previousOfficeFile(ctx.libraryId);
+    if (previous) {
+      setHtml(container, html`<div class="aos-root"><section class="aos-body">
+        <div class="aos-card">
+          <h2>Choose your Office file for ${ctx.libraryTitle}</h2>
+          <p>Your earlier Office file has no library label. Copy it here if this library contains its sources.
+            The original stays intact. This choice covers Writer, Calc, Slides and the review lab.</p>
+          <strong>${previous.title || 'Untitled manuscript'}</strong>
+          <blockquote>${previous.excerpt || 'Empty manuscript'}</blockquote>
+          <div class="aos-suite-tabs">
+            <button type="button" class="aos-btn aos-btn-primary" data-office-copy>Copy previous file here</button>
+            <button type="button" class="aos-btn" data-office-new>Start separately with sample data</button>
+          </div>
+          <p data-office-choice-error role="alert"></p>
+        </div>
+      </section></div>`);
+      const choose = (copy: boolean) => {
+        if (!ctx.isCurrent() || !chooseOfficeFile(ctx.docs, ctx.libraryId, previous.raw, copy)) {
+          container.querySelector('[data-office-choice-error]')!.textContent =
+            'The library or file changed, or the copy could not be saved. Reopen Office to review it again.';
+          return;
+        }
+        renderAcademicOfficeAndStatsLabTab(container, ctx, initialSubSuite);
+      };
+      container.querySelector('[data-office-copy]')!.addEventListener('click', () => choose(true));
+      container.querySelector('[data-office-new]')!.addEventListener('click', () => choose(false));
+      return;
+    }
+    state = loadState(ctx.docs, ctx.libraryId);
+  } catch (error) {
+    setHtml(container, html`<p role="alert">${error instanceof Error ? error.message : 'Could not open the Office file.'}</p>`);
+    return;
+  }
   setCurrentSampleContent(state.sampleContent);
   if (initialSubSuite) {
     state.activeSubSuite = initialSubSuite;
@@ -60,6 +96,7 @@ export function renderAcademicOfficeAndStatsLabTab(
   let catalogQuery = '';
 
   const renderShell = () => {
+    if (!ctx.isCurrent() || state.libraryId !== ctx.libraryId) return;
     if (state.activeSubSuite !== 'slides') {
       stopRehearsalTimer();
     }

@@ -14,6 +14,7 @@ export interface WritingEvidence {
   text: string;
   kind: string;
   page?: number;
+  locator?: 'page' | 'chapter';
   interpretation: string;
   stance: 'supports' | 'challenges' | 'context' | 'method';
   claim: string;
@@ -59,9 +60,10 @@ export function citationProblem(doc: DocRecord | undefined, catalog: WritingCata
   return null;
 }
 
-export function writingLocation(doc: DocRecord | undefined, page?: number): string {
+export function writingLocation(doc: DocRecord | undefined, page?: number, saved?: 'page' | 'chapter'): string {
   if (!page || !Number.isSafeInteger(page) || page < 1) return '';
-  return `${doc?.doc_kind?.startsWith('epub') ? 'ch.' : 'p.'} ${page}`;
+  const chapter = doc ? doc.doc_kind?.startsWith('epub') : saved === 'chapter';
+  return `${chapter ? 'ch.' : 'p.'} ${page}`;
 }
 
 /** Earlier drafts used p. for both formats. Show their EPUB location as a chapter while
@@ -238,14 +240,14 @@ export function isSourceExcerpt(kind: string): boolean {
 
 // A passage copied from a PDF or imported note is content, never raw Markdown instructions.
 function singleLine(value: string): string {
-  return value.trim().replace(/[\r\n]+/g, ' ').replace(/[\\`*_[\]<>]|(?<![\p{L}\p{N}])@/gu, '\\$&');
+  return value.trim().replace(/[\r\n]+/g, ' ').replace(/[\\`*_[\]<>$]|(?<![\p{L}\p{N}])@/gu, '\\$&');
 }
 
 export function evidenceMarkdown(item: WritingEvidence, catalog: WritingCatalog): string {
   const doc = catalog.byId.get(item.docId);
   const cite = writingCitation(doc, catalog, item.page);
   const title = singleLine(doc?.title || item.title || '');
-  const page = writingLocation(doc, item.page);
+  const page = writingLocation(doc, item.page, item.locator);
   const citation = cite || `(${['Check source', title, page].filter(Boolean).join(' · ')})`;
   const text = singleLine(item.text);
   const source = isSourceExcerpt(item.kind) ? `“${text}”` : `${singleLine(item.kind) || 'Note'} · ${text}`;
