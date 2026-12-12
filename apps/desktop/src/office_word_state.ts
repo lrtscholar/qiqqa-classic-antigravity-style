@@ -29,7 +29,8 @@ function parse(raw: string, libraryId?: string): WordFile | null {
         if (!Array.isArray(value.rows) || !value.rows.every((row) => Array.isArray(row) && row.every((cell) => typeof cell === 'string'))) return null;
       } else if (!['paragraph', 'heading', 'bullet', 'quote'].includes(String(value.kind)) || typeof value.text !== 'string') return null;
     }
-    return { doc: { title: data.title, blocks: data.blocks }, raw, resolved: data.resolvedLegacy === true };
+    const style = typeof data.numeric === 'boolean' ? { numeric: data.numeric } : {};
+    return { doc: { title: data.title, blocks: data.blocks, ...style }, raw, resolved: data.resolvedLegacy === true };
   } catch {
     return null;
   }

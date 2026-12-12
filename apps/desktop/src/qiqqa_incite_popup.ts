@@ -5,7 +5,7 @@
 import { type DocRecord } from './bridge';
 import { icon } from './icons';
 import { html, setHtml } from './html_util';
-import { formatClusterPreview } from './qiqqa_incite_state';
+import { formatClusterPreview, keepClusterLabel } from './qiqqa_incite_state';
 import { clampSelection, inciteHits, moveSelection, tabTarget } from './qiqqa_incite_popup_core';
 import { cslStyleChoices, renderKeyClustersWithCsl, type CslStyleChoice } from './cite_csl_bridge';
 import { citeIdOf } from './csl_items_core';
@@ -17,7 +17,7 @@ let sessionStyle: string | null = null;
 export function openPopupInCiteModal(
   docs: DocRecord[],
   cslStyle: 'apa' | 'ieee' | 'chicago' | 'nature',
-  onCite: (formatted: string, citekeys: string[], keepLabel?: boolean) => void,
+  onCite: (formatted: string, citekeys: string[], options?: true | ReturnType<typeof keepClusterLabel>) => void,
   getExtra: (d: DocRecord) => DocExtraUserMeta | null = () => null,
   /** The shortcut that opens the popup in the current keymap ('' when none), for the title. */
   shortcut = '',
@@ -87,24 +87,10 @@ export function openPopupInCiteModal(
       if (backdrop.isConnected) renderModal();
       return;
     }
-    const formatted = formatClusterPreview(
-      [
-        {
-          docId: d.id,
-          citekey: d.citekey,
-          locatorType: 'page',
-          locatorValue: '',
-          prefix: '',
-          suffix: '',
-          suppressAuthor: false,
-        },
-      ],
-      docs,
-      cslStyle,
-      separateAuthor, preceding
-    );
+    const items = [{ docId: d.id, citekey: d.citekey, locatorType: 'page', locatorValue: '', prefix: '', suffix: '', suppressAuthor: false }];
+    const formatted = formatClusterPreview(items, docs, cslStyle, separateAuthor, preceding);
     // onCite inserts and copies the citation, and reports whether the copy worked.
-    onCite(formatted, [d.citekey], separateAuthor);
+    onCite(formatted, [d.citekey], keepClusterLabel(items, separateAuthor));
     closePopup();
   };
 

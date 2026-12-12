@@ -8,6 +8,22 @@ type ClipboardLike = { writeText(text: string): Promise<void> } | undefined;
 
 export type CopyResult = { ok: true } | { ok: false; error: string };
 
+/** During a user copy event the plain text remains available to other apps.
+ * A random, opaque token lets a local editor identify its own last selection
+ * without putting library ids or private citation data on the clipboard. */
+export function copySelectionWithToken(event: ClipboardEvent, text: string, type: string, token: string) {
+  if (!event.isTrusted || !event.clipboardData || event.defaultPrevented) return false;
+  try {
+    event.clipboardData.setData('text/plain', text);
+    event.clipboardData.setData(type, token);
+    event.preventDefault();
+    return true;
+  } catch {
+    // A platform that rejects custom formats can still copy the selection natively.
+    return false;
+  }
+}
+
 function defaultClipboard(): ClipboardLike {
   return typeof navigator !== 'undefined' ? navigator.clipboard : undefined;
 }

@@ -1,6 +1,7 @@
 // InCite state, CSL locator types, author short forms and citation cluster previews.
 
 import type { DocRecord } from './bridge';
+import type { WordCluster } from './writing_ranges';
 import type { DocumentMetadataPanelState } from './qiqqa_widgets';
 
 // ============================================================================
@@ -107,8 +108,10 @@ export function formatSingleAuthorShort(authorsDisplay: string): string {
   return `${surname} et al.`;
 }
 
-export function keepClusterLabel(items: CitationClusterItem[], narrative: boolean): boolean {
-  return narrative || items.some((item) => !!(item.locatorValue || item.prefix || item.suffix || item.suppressAuthor));
+export function keepClusterLabel(items: CitationClusterItem[], narrative: boolean): WordCluster | false {
+  if (!narrative && !items.some((item) => item.locatorValue || item.prefix || item.suffix || item.suppressAuthor)) return false;
+  return { narrative, items: items.map(({ locatorType, locatorValue, prefix, suffix, suppressAuthor }) =>
+    ({ locatorType, locatorValue, prefix, suffix, suppressAuthor })) };
 }
 
 export function formatClusterPreview(

@@ -2,19 +2,21 @@
 // here, before those origins disappear in the Rust WordDocumentModel.
 import type { DocRecord, WordBlockDto, WordDocumentModelDto } from './bridge';
 import { writingInlineParts, writingLines, WRITER_KEY } from './writing_citations';
-import { overlaps, quotedText, verifiedCaptures, type TextRange } from './writing_ranges';
+import { overlaps, quotedText, verifiedCaptures, type TextRange, type WordCluster } from './writing_ranges';
 
 export interface WordCitationSpan extends TextRange {
   block: number;
   keys: string[];
   docIds: string[];
   keepLabel?: string;
+  cluster?: WordCluster;
 }
 interface Site extends TextRange {
   kind: 'author' | 'generated' | 'placeholder';
   keys: string[];
   docIds?: string[];
   keepLabel?: string;
+  cluster?: WordCluster;
 }
 export interface WordCitationPlan {
   cited: DocRecord[];
@@ -53,15 +55,25 @@ function candidates(block: WordBlockDto, placeholders: boolean) {
     }
   }
   const generated: Site[] = [];
+  const byStart = new Map(hits.map((hit) => [hit.start, hit]));
   if (Array.isArray(block.formatted)) for (const ref of block.formatted) {
     if (!Number.isSafeInteger(ref?.start) || ref.start < 0 || typeof ref.text !== 'string' ||
         !ref.text || !body.startsWith(ref.text, ref.start) || !Array.isArray(ref.keys) || !ref.keys.length ||
         ref.keys.some((name) => typeof name !== 'string' || !WRITER_KEY.test(name))) continue;
+    if (ref.markerOnly) {
+      // A pinned bare or grouped marker must still parse at its exact location.
+      // Quoting or escaping it suppresses formatting without discarding its id.
+      const hit = byStart.get(ref.start);
+      if (hit?.text === ref.text && hit.keys.length === ref.keys.length &&
+          hit.keys.every((name, index) => name === ref.keys[index])) hit.docIds = ref.docIds;
+      continue;
+    }
     const tokens = ref.keys.map((name) => `[@${name}]`).join(' ');
     if (ref.text !== tokens && !ref.text.endsWith(' ' + tokens)) continue;
     if (!overlaps(frozen, ref.start, ref.start + ref.text.length)) {
-      const label = ref.text.slice(0, -tokens.length).trimEnd();
+      const label = ref.text === tokens ? '' : ref.text.slice(0, -tokens.length - 1);
       generated.push({ kind: 'generated', start: ref.start, text: ref.text, keys: ref.keys, docIds: ref.docIds,
+        ...(ref.cluster && { cluster: ref.cluster }),
         ...(ref.keepLabel && label && { keepLabel: label }) });
     }
     // Never treat the markers in an old generated cluster as a second, new
@@ -75,7 +87,46 @@ function candidates(block: WordBlockDto, placeholders: boolean) {
 /** Imported files have no stable Folio IDs. Save every recognized spelling,
  * including a bare key, as literal text until the user opts into matching. */
 export function importedCitationRanges(block: WordBlockDto): TextRange[] {
-  return candidates(block, true).map(({ start, text }) => ({ start, text }));
+  if (block.kind === 'table' || block.kind === 'quote') return [];
+  // Scan spellings independently of the Markdown lexer. Removing an external
+  // quotation mark, escape, code fence or URL prefix must not opt into matching.
+  const marker = /\[[ \t]*@[A-Za-z0-9_:-]+(?:[ \t]*[,;][ \t]*@[A-Za-z0-9_:-]+)*[ \t]*\]|\{@?[A-Za-z0-9_:-]+\}|@[A-Za-z0-9_:-]+/g;
+  return Array.from(block.text.matchAll(marker), (match) => ({ start: match.index!, text: match[0] }));
+}
+
+/** Persist the document ids at the point of matching. The next opening of a
+ * draft must not silently bind an old key to a different paper. */
+export function pinWordReferences(model: WordDocumentModelDto, library: DocRecord[] | ReturnType<typeof wordSourceIndex>) {
+  const byKey = Array.isArray(library) ? wordSourceIndex(library) : library;
+  for (const block of model.blocks) {
+    if (block.formatted !== undefined && !Array.isArray(block.formatted)) continue;
+    for (const site of candidates(block, false)) {
+      if (site.kind !== 'author' || site.docIds) continue;
+      const ids = site.keys.map((key) => byKey.get(key.toLowerCase())?.id);
+      if (!ids.every((id): id is string => !!id)) continue;
+      (block.formatted ??= []).push({ start: site.start, text: site.text, keys: site.keys, docIds: ids, markerOnly: true });
+    }
+  }
+}
+
+/** Make an editable exchange copy. Only verified generated clusters own a
+ * display label. Untracked text, even a neighboring "[1]", is author prose. */
+export function wordMarkerCopy(model: WordDocumentModelDto) {
+  const stripped = wordWithoutList(model);
+  // With no remaining markers the list cannot be rebuilt by the recipient.
+  const copy = structuredClone(stripped && stripped !== model && stripped.blocks.some((b) => candidates(b, false).length)
+    ? stripped : model);
+  for (const block of copy.blocks) {
+    if (block.kind === 'table' || block.kind === 'quote') continue;
+    for (const site of candidates(block, false).reverse()) {
+      if (site.kind !== 'generated') continue;
+      const markers = '[' + site.keys.map((key) => '@' + key).join('; ') + ']';
+      block.text = block.text.slice(0, site.start) + markers + block.text.slice(site.start + site.text.length);
+    }
+    delete block.formatted;
+    delete block.captured;
+  }
+  return copy;
 }
 
 export function canFormatWordReference(block: WordBlockDto, start: number, text: string) {
