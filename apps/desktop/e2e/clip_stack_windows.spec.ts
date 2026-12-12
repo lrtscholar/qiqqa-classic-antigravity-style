@@ -42,7 +42,7 @@ async function pane(p: Page) {
 }
 
 async function idle(p: Page) {
-  await expect.poll(() => p.evaluate(() => sessionStorage.getItem('folio_clip_pending'))).toBeNull();
+  await expect.poll(() => p.evaluate(() => Object.keys(localStorage).filter((key) => key.startsWith('folio_clip_pending/')).length)).toBe(0);
 }
 
 for (const missed of [false, true]) {

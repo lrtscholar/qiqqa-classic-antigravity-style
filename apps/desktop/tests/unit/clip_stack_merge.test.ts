@@ -6,7 +6,13 @@ import {
 } from '../../src/clip_stack_core';
 import { mergeClipEdits } from '../../src/clip_stack_merge';
 import { stableHash } from '../../src/import_merge_core';
-import { restoredRevisions } from '../../src/studio_vault_core';
+import { isSyncableSuiteKey, restoredRevisions } from '../../src/studio_vault_core';
+import { PENDING_CLIP_PREFIX, CLIP_STACK_KEY } from '../../src/clip_stack_store';
+
+test('a recovery copy stays on this device while the saved clip stack belongs to the vault', () => {
+  assert.equal(isSyncableSuiteKey(CLIP_STACK_KEY), true);
+  assert.equal(isSyncableSuiteKey(PENDING_CLIP_PREFIX + 'clip-d886076c-78c3-4469-ad04-5d5f04682abc'), false);
+});
 
 function add(s: ClipStackState, id: string) {
   return addClip(s, { text: 'Shared words', sourceDocId: 'same-id', sourceLibraryId: id }, 50, id).state;
@@ -66,4 +72,24 @@ test('a restore gates the same clip writer, including deletion, without a receip
   assert.deepEqual(restoredRevisions({ folio_clip_stack_v1: raw }, {}), [
     { name: 'folio-clip-stack', before: stableHash(raw), after: stableHash(null) },
   ]);
+});
+
+test('a recapture fills a missing comment and keeps distinct notes, crops and pages through undo', () => {
+  const passage = { text: 'Paired words', sourceDocId: 'same', page: 7 };
+  const plain = addClip(createClipStackState(), passage, 0, 'a').state;
+  const note = { ...passage, note: 'method', imageDataUrl: 'data:image/png;base64,QUJD' };
+  const noted = addClip(plain, note, 1, 'b');
+  assert.equal(noted.duplicate, true);
+  assert.equal(noted.clip?.id, 'a');
+  assert.equal(noted.clip?.note, 'method');
+  assert.equal(noted.clip?.imageDataUrl, note.imageDataUrl);
+  const empty = removeClips(noted.state, ['a']);
+  for (const other of [{ note: 'result' }, { page: 8 }, { pageEnd: 8 }, { imageDataUrl: 'data:image/png;base64,REVG' }]) {
+    const input = { ...note, ...other };
+    assert.equal(addClip(noted.state, input, 2, 'c').duplicate, false);
+    const recaptured = addClip(empty, input, 2, 'c').state;
+    const undone = revertClipChange(recaptured, diffClipChange(noted.state, empty));
+    assert.equal(undone.state.clips.length, 2);
+    assert.deepEqual(ids(undone.state).sort(), ['a', 'c']);
+  }
 });
