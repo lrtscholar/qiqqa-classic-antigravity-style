@@ -97,13 +97,13 @@ for (const mode of ['complete', 'partial tag', 'queue review', 'confirmed head',
       await expect.poll(async () => (await stack(sender)).collectionMode).toBe(true);
     }
     await prepareTransfer(sender, 'obsidian');
-    await select(sender, foreign);
     const clips = (await stack(sender)).clips;
     if (mode === 'queue review') {
       await sender.evaluate(() => {
         navigator.clipboard.writeText = async () => { throw new DOMException('Denied', 'NotAllowedError'); };
       });
       await sender.locator('#cs-queue').click();
+      await expect(sender.locator('#status-toast')).toContainText('Could not copy');
       await expect(sender.locator('#cs-q-retry')).toBeVisible();
       await sender.locator('#cs-format').selectOption('plain');
       await expect.poll(async () => (await stack(sender)).format).toBe('plain');
@@ -111,7 +111,8 @@ for (const mode of ['complete', 'partial tag', 'queue review', 'confirmed head',
     } else if (mode === 'confirmed head') {
       await sender.locator('#cs-queue').click();
       await expect.poll(async () => (await stack(sender)).queue?.receipt?.confirmed).toBe(true);
-    }
+      await select(sender, foreign);
+    } else await select(sender, foreign);
     const result = await nativeCopy(sender, mode === 'queue review' ? queued : preview, mode === 'partial tag' ? label : '');
     expect(result.prevented).toBe(true);
     expect(result.text).toBe(result.intended);
@@ -125,6 +126,18 @@ for (const mode of ['complete', 'partial tag', 'queue review', 'confirmed head',
     expect(JSON.parse(receipts[0][1]).sources).toHaveLength(mode === 'partial tag' ? 0 : 1);
     if (mode === 'confirmed head' || mode === 'queue review') {
       await expect.poll(async () => (await stack(sender)).queue?.receipt?.confirmed).toBe(false);
+    }
+    if (mode === 'confirmed head') {
+      // Even successful insertion of identical bytes must not advance.
+      await sender.evaluate(async (text) => {
+        await navigator.clipboard.writeText(text);
+        const target = document.createElement('textarea');
+        target.id = 'ordinary-field';
+        document.body.appendChild(target);
+      }, result.text);
+      await pasteHead(sender, '#ordinary-field');
+      await expect(sender.locator('#ordinary-field')).toHaveValue(result.text);
+      await expect(sender.locator('#cs-q-retry')).toBeVisible();
     }
     await checkPrivate(page, sender, result.text);
     expect((await stack(page)).clips).toEqual(clips);
