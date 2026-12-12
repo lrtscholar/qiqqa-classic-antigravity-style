@@ -528,7 +528,13 @@ test('concurrent edits to the same record keep the saved version and warn the st
   await showTagEditor(page);
   await addTag(page, remoteTag);
   await expect.poll(() => tagsOnDisk(page)).toEqual(['imported', remoteTag]);
+  await tab.clock.install();
   await addTag(tab, 'local-draft-tag');
+  await expect(tab.locator('#status-toast')).toContainText('Another tab changed the same paper');
+  expect(await canClose(tab)).toBe(false);
+  // Flush the research graph's delayed notification. It must not claim that
+  // the rejected tag synced or hide the explanation of how to recover it.
+  await tab.clock.fastForward(1500);
   await expect(tab.locator('#status-toast')).toContainText('Another tab changed the same paper');
   await expect(tab.locator('[data-rm-tag="local-draft-tag"]')).toBeVisible();
   expect(await tagsOnDisk(tab)).toEqual(['imported', remoteTag]);

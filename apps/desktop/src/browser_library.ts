@@ -36,6 +36,14 @@ const CHECK_EVERY_MS = 5000;
 let restored = false;
 let saving: Promise<void> | null = null;
 let lastErrorAt = 0;
+let lastSaveError = '';
+let catalogWriting = false;
+let onCatalogSaved: (() => void) | undefined;
+
+/** A late sync summary must not mask a save conflict or publish a rejected edit. */
+export function catalogWriteBlocked(): boolean {
+  return catalogWriting || !!lastSaveError;
+}
 let askedPersist = false;
 /** Versions actually read or committed by this tab. A pending edit never advances its baseline. */
 let baseline = new Map<string, string>();
@@ -71,7 +79,8 @@ function splitTrashed(docs: DocRecord[]): DocRecord[] {
   return docs.filter((d) => typeof d.trashed_at_ms !== 'number');
 }
 
-export async function startBrowserLibrary(): Promise<void> {
+export async function startBrowserLibrary(afterCatalogSave?: () => void): Promise<void> {
+  onCatalogSaved = afterCatalogSave;
   docExtraStore.onNoteProtectionChanged = () => {
     protectDetails();
     if (isTauriRuntime()) void protectDesktopNotes();
@@ -180,7 +189,7 @@ function guardDetails(event: BeforeUnloadEvent) {
 
 function protectDetails(unsaved = unsavedDetails) {
   unsavedDetails = unsaved;
-  if (unsaved || pendingDetails.size || docExtraStore.hasPendingNotes) window.addEventListener('beforeunload', guardDetails);
+  if (unsaved || pendingDetails.size || docExtraStore.hasPendingNotes || catalogWriteBlocked()) window.addEventListener('beforeunload', guardDetails);
   else window.removeEventListener('beforeunload', guardDetails);
 }
 
@@ -378,7 +387,16 @@ function refreshFromOtherTab(deleted: string[]): Promise<void> {
 /** Saves when the records differ from the last save (cheap enough to call after any change). */
 export function saveBrowserLibraryIfChanged(): void {
   if (!restored) return;
-  if (saving || !hasStoredChanges(persistedDocs(), baseline)) return;
+  if (saving) return;
+  if (!hasStoredChanges(persistedDocs(), baseline)) {
+    // A user can undo an edit locally after a failed save.
+    if (lastSaveError) {
+      lastSaveError = '';
+      protectDetails();
+      onCatalogSaved?.();
+    }
+    return;
+  }
   void saveBrowserLibraryNow();
 }
 
@@ -506,6 +524,11 @@ export function saveBrowserLibraryNow(): Promise<BrowserSaveResult> {
   const current = new Set(docs.map((d) => d.id));
   const deleted = idsDeletedByThisTab(baseline.keys(), current);
   const pending = changedStoredDocs(docs, baseline);
+  const protect = !!(pending.length || deleted.length || lastSaveError);
+  if (protect) {
+    catalogWriting = true;
+    protectDetails();
+  }
   const run: Promise<BrowserSaveResult> = saveStoredDocs(pending, deleted, browserCatalogId, baseline)
     .then(async ({ written, purged }): Promise<BrowserSaveResult> => {
       // Acknowledge the snapshot, never a newer edit made while IndexedDB was writing it.
@@ -534,19 +557,26 @@ export function saveBrowserLibraryNow(): Promise<BrowserSaveResult> {
         const kept = await requestPersistentStorage();
         if (!kept) setToast('Saved in this browser. The browser may clear site data when space runs low, so export a backup now and then.');
       }
+      lastSaveError = '';
       return { saved: true };
     })
     .catch((err: unknown): BrowserSaveResult => {
       const reason = err instanceof Error ? err.message : String(err);
       const now = Date.now();
-      if (now - lastErrorAt > 30000) {
+      if (lastSaveError !== reason || now - lastErrorAt > 30000) {
         lastErrorAt = now;
         setToast(`Could not save your library in this browser (${reason}). Your changes are still open in this tab.`);
       }
+      if (protect) lastSaveError = reason;
       return { saved: false, reason };
     })
     .finally(() => {
       saving = null;
+      if (protect) {
+        catalogWriting = false;
+        protectDetails();
+        if (!lastSaveError) onCatalogSaved?.();
+      }
     });
   saving = run.then(() => undefined);
   return run;
