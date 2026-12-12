@@ -62,6 +62,7 @@ export interface ResearchLibrary {
 
 export interface ResearchData {
   version: 1;
+  revision?: string;
   libraries: ResearchLibrary[];
 }
 
@@ -186,7 +187,7 @@ function saveLibrary(data: ResearchData, library: ResearchLibrary): boolean {
     reportLocalStoreProblem('Could not save this research project. Check the project title, sources and word target.');
     return false;
   }
-  return saveLocalJson(PROJECTS_KEY, { version: 1, libraries }, 'your Research Studio projects');
+  return saveLocalJson(PROJECTS_KEY, { version: 1, revision: newId('rev'), libraries }, 'your Research Studio projects');
 }
 
 export function addProject(libraryId: string, project: ResearchProject): boolean {

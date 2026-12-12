@@ -561,7 +561,7 @@ export function renderInkView(container: HTMLElement) {
     const text = await recognizeSelection(strokes, setToast);
     const md = selectionNoteMarkdown(strokes, lassoSource(), text);
     // Notes live in the vault only, so the selection goes in once, as a fleeting note.
-    shell.appendQuickCaptureToVaultLazy(md, 'fleeting_note');
+    if (!await shell.appendQuickCaptureToVaultLazy(md, 'fleeting_note')) return;
     setToast(`Sent ${strokes.length} stroke(s) to Notes${text ? ' with recognised text' : ''}`);
   });
   document.getElementById('btn-lasso-nudge')?.addEventListener('click', () => {

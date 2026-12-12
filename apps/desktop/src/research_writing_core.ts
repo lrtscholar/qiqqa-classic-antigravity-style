@@ -1,5 +1,6 @@
 // Project writing uses the same word counter as Writer and Submission Desk. Source identity
 // is always checked across the active library, including papers outside the current project.
+import { isChapterSource } from './source_metadata';
 import type { DocRecord } from './bridge';
 import { buildCitationKeyLookup } from './citation_keys';
 import { readerProvenanceUrl } from './reader_clip_events';
@@ -62,7 +63,7 @@ export function citationProblem(doc: DocRecord | undefined, catalog: WritingCata
 
 export function writingLocation(doc: DocRecord | undefined, page?: number, saved?: 'page' | 'chapter'): string {
   if (!page || !Number.isSafeInteger(page) || page < 1) return '';
-  const chapter = doc ? doc.doc_kind?.startsWith('epub') : saved === 'chapter';
+  const chapter = doc ? isChapterSource(doc) : saved === 'chapter';
   return `${chapter ? 'ch.' : 'p.'} ${page}`;
 }
 
@@ -70,7 +71,7 @@ export function writingLocation(doc: DocRecord | undefined, page?: number, saved
  * preserving the draft. Never interpret a manuscript's chapter reference as a PDF page. */
 export function writingLocator(source: string, doc: DocRecord) {
   const match = source.match(/^ \((p|ch)\. ([1-9]\d*)\)/);
-  if (!match || (match[1] === 'ch' && !doc.doc_kind?.startsWith('epub'))) return null;
+  if (!match || (match[1] === 'ch' && !isChapterSource(doc))) return null;
   const page = Number(match[2]);
   const label = writingLocation(doc, page);
   return label ? { page, label, length: match[0].length } : null;

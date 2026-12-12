@@ -63,8 +63,8 @@ function mountMatches(host: HTMLElement, studio: Studio, atlas: Atlas, filter: A
     list.querySelectorAll<HTMLElement>('[data-result]').forEach((el, i) => {
       const doc = docs[i];
       el.querySelector('[data-paper-details]')!.addEventListener('click', () => studio.navigate('papers', doc.id));
-      el.querySelector('[data-add-paper]')?.addEventListener('click', () => {
-        if (!studio.save({ paperIds: projectPapers(studio.project.paperIds, [doc.id], true) })) return;
+      el.querySelector('[data-add-paper]')?.addEventListener('click', async () => {
+        if (!await studio.save({ paperIds: projectPapers(studio.project.paperIds, [doc.id], true) })) return;
         inProject.add(doc.id);
         studio.options.onToast('Added this paper to the project.');
         render();

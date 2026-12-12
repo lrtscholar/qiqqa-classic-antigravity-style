@@ -2,14 +2,15 @@ import assert from 'node:assert/strict';
 import { beforeEach, test } from 'node:test';
 import { localYmd } from '../../src/date_local';
 import {
-  FOCUS_RUN_KEY, FOCUS_SESSIONS_KEY, finishIfDue, focusWeek, idleTimer, initialFocusSessions,
-  loadFocusRun, loadFocusSessions, millisecondsLeft, sameFocusRun, saveFocusRun, saveFocusSessions,
+  FOCUS_PREFERENCES_KEY, FOCUS_RUN_KEY, FOCUS_SESSIONS_KEY, finishIfDue, focusWeek, idleTimer, initialFocusSessions,
+  loadFocusRun, loadFocusSessions, millisecondsLeft, sameFocusRun, saveFocusRun, saveFocusPreferences,
   startOrPause,
 } from '../../src/focus_clock';
 import { MUSIC_SAMPLE_RATE, renderFocusMusic } from '../../src/focus_music';
 import {
   FOCUS_GOAL_KEY, FOCUS_PROD_KEY, FOCUS_SCRATCHPAD_KEY, loadFocusProductivityState,
-  parkDistraction, recordResearchActivityPulse, render365DayContributionHeatmapHtml, saveFocusText,
+  parkDistraction, readScratchpad, recordResearchActivityPulse, render365DayContributionHeatmapHtml,
+  saveFocusIntention, saveScratchpadDraft,
 } from '../../src/focus_productivity';
 import { getFocusSoundscapeState, setFocusSoundscape, setFocusSoundscapeVolume, stopFocusSoundscape } from '../../src/focus_soundscape';
 import { onLocalStoreChange, onLocalStoreProblem, resetLocalStoreForTests } from '../../src/local_store';
@@ -22,12 +23,14 @@ let data: Map<string, string>;
 let messages: string[];
 let failWriteTo: string;
 let failReadFrom: string;
+let beforeWrite: ((key: string) => void) | undefined;
 
 beforeEach(() => {
   data = new Map();
   messages = [];
   failWriteTo = '';
   failReadFrom = '';
+  beforeWrite = undefined;
   resetLocalStoreForTests();
   onLocalStoreProblem((message) => messages.push(message));
   Object.defineProperty(globalThis, 'localStorage', {
@@ -39,6 +42,7 @@ beforeEach(() => {
       },
       setItem: (key: string, value: string) => {
         if (failWriteTo === key) throw new DOMException('full', 'QuotaExceededError');
+        beforeWrite?.(key);
         data.set(key, value);
       },
     },
@@ -52,13 +56,103 @@ test('focus starts empty, preserves genuine legacy totals exactly once, and hono
   }));
   assert.equal(imported.focusMinutes, 50);
   assert.deepEqual(imported.days[date], { minutes: 65, count: 3 });
-  assert.equal(saveFocusSessions({ ...imported, focusMinutes: 72, volume: 0, dailyTarget: 0 }), true);
+  data.set(FOCUS_SESSIONS_KEY, JSON.stringify(imported));
+  assert.equal(saveFocusPreferences({ focusMinutes: 72, volume: 0, dailyTarget: 0 }), true);
   const saved = loadFocusSessions(() => { throw new Error('legacy totals would be double counted'); });
   assert.equal(saved.volume, 0);
   assert.equal(saved.dailyTarget, 0);
   assert.equal(millisecondsLeft(idleTimer(), saved, start), 72 * 60_000);
   assert.equal(millisecondsLeft(idleTimer('break'), saved, start), 5 * 60_000);
 });
+
+for (const key of [FOCUS_SESSIONS_KEY, FOCUS_PREFERENCES_KEY]) {
+  test(`a failed read of ${key} cannot reset a muted volume or erase the last readable totals`, () => {
+    const initial = initialFocusSessions();
+    initial.days[date] = { minutes: 50, count: 2 };
+    if (key === FOCUS_SESSIONS_KEY) initial.volume = 0;
+    else saveFocusPreferences({ volume: 0 });
+    data.set(FOCUS_SESSIONS_KEY, JSON.stringify(initial));
+    const shown = loadFocusSessions();
+    failReadFrom = key;
+    const next = loadFocusSessions(undefined, shown);
+    assert.equal(next.volume, 0);
+    assert.deepEqual(next.days[date], { minutes: 50, count: 2 });
+    if (key === FOCUS_PREFERENCES_KEY) {
+      const run = startOrPause(idleTimer(), next, start);
+      saveFocusRun(run);
+      assert.equal(finishIfDue(run, start + 25 * 60_000).status, 'completed');
+      assert.equal(loadFocusSessions(undefined, next).days[date].minutes, 75);
+    } else {
+      assert.equal(saveFocusPreferences({ dailyTarget: 90 }), true);
+      assert.equal(loadFocusSessions(undefined, next).dailyTarget, 90);
+    }
+  });
+}
+
+for (const interrupted of ['preference', 'completion']) {
+  test(`overlapping ${interrupted} commit cannot erase settings, totals or activity points`, () => {
+    const run = startOrPause(idleTimer(), initialFocusSessions(), start);
+    saveFocusRun(run);
+    const due = start + 25 * 60_000;
+    const savePreference = () => saveFocusPreferences({ volume: 0, dailyTarget: 45 });
+    const complete = () => finishIfDue(run, due).status === 'completed';
+    const key = interrupted === 'preference' ? FOCUS_PREFERENCES_KEY : FOCUS_SESSIONS_KEY;
+    let nested = false;
+    beforeWrite = (writing) => {
+      if (writing !== key) return;
+      beforeWrite = undefined;
+      nested = interrupted === 'preference' ? complete() : savePreference();
+    };
+    assert.equal(interrupted === 'preference' ? savePreference() : complete(), true);
+    assert.equal(nested, true);
+    const settings = loadFocusSessions();
+    assert.equal(settings.volume, 0);
+    assert.equal(settings.dailyTarget, 45);
+    assert.equal(settings.days[date].minutes, 25);
+    assert.equal(settings.days[date].count, 1);
+    assert.equal(loadFocusProductivityState().dailyActivityByYmd[date], 3);
+    assert.deepEqual(loadFocusRun(), idleTimer('break'));
+    assert.deepEqual(JSON.parse(data.get(FOCUS_PREFERENCES_KEY)!), { volume: 0, dailyTarget: 45 });
+  });
+}
+
+for (const key of ['folio_home_hub_v10', 'folio_home_hub_v7']) {
+  test(`an unreadable ${key} defers migration without hiding history or losing the due session`, () => {
+    if (key === 'folio_home_hub_v10') {
+      data.set('folio_home_hub_v7', JSON.stringify({
+        focusDateYmd: date, focusMinutesLoggedToday: 10, focusSessionsCompleted: 1,
+      }));
+    }
+    const raw = JSON.stringify({
+      focusDateYmd: date, focusMinutesLoggedToday: 50, focusSessionsCompleted: 2, focusPresetMinutes: 50,
+    });
+    data.set(key, raw);
+    failReadFrom = key;
+    const unavailable = loadHomeHubState();
+    assert.equal(unavailable.focusHistoryUnavailable, true);
+    assert.equal(saveHomeHubState({ ...unavailable, quoteIdx: 3 }), false);
+    assert.deepEqual(loadFocusSessions(loadHomeHubState).days, {});
+    assert.equal(saveFocusPreferences({ volume: 0.2 }), true);
+    assert.equal(data.has(FOCUS_SESSIONS_KEY), false);
+    const run = startOrPause(idleTimer(), initialFocusSessions(), start);
+    saveFocusRun(run);
+    const due = start + 25 * 60_000;
+    assert.equal(finishIfDue(run, due, loadHomeHubState).status, 'unsaved');
+    assert.deepEqual(loadFocusRun(), run);
+    assert.equal(data.get(key), raw);
+    assert.equal(data.has(FOCUS_SESSIONS_KEY), false);
+    failReadFrom = '';
+    resetLocalStoreForTests();
+    assert.deepEqual(loadFocusSessions(loadHomeHubState).days[date], { minutes: 50, count: 2 });
+    assert.equal(finishIfDue(loadFocusRun(), due, loadHomeHubState).status, 'completed');
+    const migrated = loadFocusSessions(loadHomeHubState);
+    assert.equal(migrated.days[date].minutes, 75);
+    assert.equal(migrated.days[date].count, 3);
+    assert.equal(migrated.focusMinutes, 50);
+    assert.equal(migrated.volume, 0.2);
+    assert.equal(loadFocusProductivityState().dailyActivityByYmd[date], 3);
+  });
+}
 
 test('late callbacks, pauses, restarts and changed preferences preserve the actual countdown', () => {
   const st = initialFocusSessions();
@@ -106,7 +200,7 @@ test('missing and invalid legacy dates remain outside daily totals, including af
       assert.deepEqual(migrated.days, {});
       assert.ok(focusWeek(migrated).every((day) => day.value === 0));
     }
-    saveFocusSessions(loadFocusSessions(loadHomeHubState));
+    data.set(FOCUS_SESSIONS_KEY, JSON.stringify(loadFocusSessions(loadHomeHubState)));
     assert.deepEqual(loadFocusSessions().undated, { minutes: 50, count: 2 });
     assert.deepEqual(loadFocusProductivityState().dailyActivityByYmd, {});
   }
@@ -187,7 +281,7 @@ test('a retry in a different time zone still recognizes the original completion'
   const st = initialFocusSessions();
   const run = startOrPause(idleTimer(), st, start);
   st.days['2026-12-11'] = { minutes: 25, count: 1, lastId: run.session!.id };
-  saveFocusSessions(st);
+  data.set(FOCUS_SESSIONS_KEY, JSON.stringify(st));
   saveFocusRun(run);
   const done = finishIfDue(run, start + 30 * 60_000);
   assert.equal(done.status, 'completed');
@@ -205,8 +299,8 @@ test('an unreadable productivity key protects the original goal, scratchpad and 
   saveFocusRun(run);
   assert.equal(finishIfDue(run, start + 25 * 60_000).status, 'completed');
   recordResearchActivityPulse(2, date);
-  assert.equal(saveFocusText('sprintIntention', 'Changed'), false);
-  assert.equal(saveFocusText('quickScratchpad', 'New draft'), false);
+  assert.equal(saveFocusIntention('Finish paragraph', 'Changed').status, 'unsaved');
+  assert.equal(saveScratchpadDraft('Exact working text', 'New draft').status, 'unsaved');
   assert.equal(data.get(FOCUS_PROD_KEY), original);
   assert.ok(messages.some((m) => m.includes('read unavailable') && m.includes('left untouched')));
   failReadFrom = '';
@@ -221,9 +315,45 @@ test('a read error on either live text field blocks writes even if setItem would
     const original = JSON.stringify('Preserve this text');
     data.set(key, original);
     failReadFrom = key;
-    assert.equal(saveFocusText(field, 'Different text'), false);
+    if (field === 'sprintIntention') assert.equal(saveFocusIntention('Preserve this text', 'Different text').status, 'unsaved');
+    else assert.equal(saveScratchpadDraft('Preserve this text', 'Different text').status, 'unsaved');
     assert.equal(data.get(key), original);
   }
+});
+
+test('failed and stale goal edits keep their original base until an explicit resolution', () => {
+  data.set(FOCUS_PROD_KEY, JSON.stringify({ sprintIntention: 'Initial goal' }));
+  failWriteTo = FOCUS_GOAL_KEY;
+  assert.equal(saveFocusIntention('Initial goal', 'Draft').status, 'unsaved');
+  failWriteTo = '';
+  assert.equal(saveFocusIntention('Initial goal', 'Second').status, 'saved');
+  assert.deepEqual(saveFocusIntention('Initial goal', 'Draft!'), { status: 'conflict', current: 'Second' });
+  assert.equal(saveFocusIntention('Second', 'Third').status, 'saved');
+  assert.deepEqual(saveFocusIntention('Second', 'Draft!'), { status: 'conflict', current: 'Third' });
+  assert.deepEqual(saveFocusIntention('Second', 'Second'), { status: 'conflict', current: 'Third' });
+  assert.equal(loadFocusProductivityState().sprintIntention, 'Third');
+  assert.equal(saveFocusIntention('Third', 'Third · Draft!').status, 'saved');
+  assert.equal(loadFocusProductivityState().sprintIntention, 'Third · Draft!');
+  assert.equal(saveFocusIntention('Third · Draft!', '').status, 'saved');
+  assert.deepEqual(saveFocusIntention('Third · Draft!', 'Fourth'), { status: 'conflict', current: '' });
+});
+
+test('a stale scratchpad draft and a stale resolution never overwrite a newer saved version', () => {
+  data.set(FOCUS_PROD_KEY, JSON.stringify({ quickScratchpad: 'base' }));
+  failWriteTo = FOCUS_SCRATCHPAD_KEY;
+  assert.equal(saveScratchpadDraft('base', 'A').status, 'unsaved');
+  failWriteTo = '';
+  assert.equal(saveScratchpadDraft('base', 'B').status, 'saved');
+  assert.deepEqual(saveScratchpadDraft('base', 'A'), { status: 'conflict', current: 'B' });
+  assert.equal(readScratchpad(), 'B');
+  assert.equal(saveScratchpadDraft('B', 'C').status, 'saved');
+  assert.deepEqual(saveScratchpadDraft('B', 'B\n\nA'), { status: 'conflict', current: 'C' });
+  assert.equal(readScratchpad(), 'C');
+  assert.equal(saveScratchpadDraft('C', 'C\n\nA').status, 'saved');
+  assert.equal(readScratchpad(), 'C\n\nA');
+  assert.equal(saveScratchpadDraft('C\n\nA', '').status, 'saved');
+  assert.deepEqual(saveScratchpadDraft('C\n\nA', 'A'), { status: 'conflict', current: '' });
+  assert.equal(readScratchpad(), '');
 });
 
 test('a failed or interrupted activity-store write cannot lose or duplicate focus points', () => {
@@ -231,7 +361,7 @@ test('a failed or interrupted activity-store write cannot lose or duplicate focu
   data.set(FOCUS_PROD_KEY, original);
   const old = initialFocusSessions();
   old.days[date] = { minutes: 40, count: 2, lastId: 'old-id' };
-  saveFocusSessions(old);
+  data.set(FOCUS_SESSIONS_KEY, JSON.stringify(old));
   assert.equal(loadFocusProductivityState().dailyActivityByYmd[date], 8);
   failWriteTo = FOCUS_PROD_KEY;
   const due = start + 25 * 60_000;
@@ -259,8 +389,8 @@ test('two pre-completion snapshots and interleaved text edits yield one durable 
   const b = loadFocusRun();
   const stop = onLocalStoreChange((key) => {
     if (key === FOCUS_SESSIONS_KEY) {
-      saveFocusText('sprintIntention', 'Test the mechanism');
-      saveFocusText('quickScratchpad', 'New draft');
+      saveFocusIntention('Legacy goal', 'Test the mechanism');
+      saveScratchpadDraft('Legacy draft', 'New draft');
     }
   });
   const due = start + 25 * 60_000;
@@ -273,8 +403,8 @@ test('two pre-completion snapshots and interleaved text edits yield one durable 
   assert.deepEqual(loaded.dailyActivityByYmd, { [date]: 3 });
   assert.equal(loadFocusSessions().days[date].minutes, 25);
   assert.equal(loadFocusSessions().days[date].count, 1);
-  saveFocusText('quickScratchpad', '');
-  saveFocusText('sprintIntention', '');
+  saveScratchpadDraft('New draft', '');
+  saveFocusIntention('Test the mechanism', '');
   assert.equal(loadFocusProductivityState().quickScratchpad, '');
   assert.equal(loadFocusProductivityState().sprintIntention, '');
 });

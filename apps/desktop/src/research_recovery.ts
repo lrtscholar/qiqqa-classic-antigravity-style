@@ -12,6 +12,7 @@ interface Pending { base: ResearchProject; patch: Draft }
 const entries = new Map<string, Pending>();
 let unlisten: (() => void) | undefined;
 let registering = false;
+let protectTimer: ReturnType<typeof setTimeout> | undefined;
 
 export function pendingDraft(key: string): Pending | undefined {
   return entries.get(key);
@@ -55,13 +56,21 @@ async function protectDesktop() {
 export function keepDraft(key: string, base: ResearchProject, patch: Draft): void {
   entries.set(key, { base: entries.get(key)?.base ?? base, patch });
   window.addEventListener('beforeunload', guardClose);
-  void protectDesktop();
+  // Fast saves should not create a native listener for every keystroke.
+  if (isTauriRuntime() && !protectTimer && !unlisten) {
+    protectTimer = setTimeout(() => {
+      protectTimer = undefined;
+      if (entries.size) void protectDesktop();
+    }, 120);
+  }
 }
 
 export function clearDraft(key: string): void {
   entries.delete(key);
   if (entries.size) return;
   window.removeEventListener('beforeunload', guardClose);
+  clearTimeout(protectTimer);
+  protectTimer = undefined;
   unlisten?.();
   unlisten = undefined;
 }

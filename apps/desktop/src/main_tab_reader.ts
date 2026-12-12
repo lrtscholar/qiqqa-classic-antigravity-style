@@ -61,8 +61,8 @@ export function renderQiqqaReaderTab(container: HTMLElement, tab: DockTab) {
       initialDocId: d.id,
       initialSource: selection ? { ...selection, docId: d.id, kind: 'Direct quote' } : undefined,
     }),
-    onClipToNote: (d, passage, loc) => {
-      shell.appendQuickCaptureToVaultLazy(`> [!evidence] Excerpt from [[@${d.citekey}]] (${loc})\n> "${passage}"`, 'fleeting_note');
+    onClipToNote: async (d, passage, loc) => {
+      if (!await shell.appendQuickCaptureToVaultLazy(`> [!evidence] Excerpt from [[@${d.citekey}]] (${loc})\n> "${passage}"`, 'fleeting_note')) return;
       recordResearchActivityPulse(1);
       setToast(`Clipped the excerpt with a [[@${d.citekey}]] link into a new note in 00 Inbox / Fleeting.`);
       shell.openToolMdiTab('notes', undefined, 'notes', 'top-right');
@@ -185,8 +185,8 @@ export function renderQiqqaReaderTab(container: HTMLElement, tab: DockTab) {
         setToast(`Created ${newCards.length} flashcard${newCards.length === 1 ? '' : 's'} from @${d.citekey}.`);
       });
     },
-    onCreateNoteFromMarkdown: (d, md) => {
-      shell.appendQuickCaptureToVaultLazy(md, 'fleeting_note');
+    onCreateNoteFromMarkdown: async (d, md) => {
+      if (!await shell.appendQuickCaptureToVaultLazy(md, 'fleeting_note')) return;
       recordResearchActivityPulse(1);
       setToast(`Added the annotations with [[@${d.citekey}]] links to a new note in 00 Inbox / Fleeting.`);
       shell.openToolMdiTab('notes', undefined, 'notes', 'top-right');

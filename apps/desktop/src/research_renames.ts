@@ -1,6 +1,7 @@
 // Project source text, interpretations, review answers and ideas are never inputs
 // to a global search-and-replace. Only citations in the owning library's drafts
 // follow a document's key, and only when its identity is certain at both ends.
+import { newId } from './new_id';
 import { editSavedLocalRecord } from './local_store';
 import { parseResearchData, PROJECTS_KEY } from './research_project';
 import { WRITER_KEY, writingCitations } from './writing_citations';
@@ -70,6 +71,7 @@ export function renameProjectCitations(libraryId: string, verified: KeyChange[])
         count++;
       }
     }
+    if (count) raw.revision = newId('rev');
     return count > 0;
   });
   return ok ? count : 0;

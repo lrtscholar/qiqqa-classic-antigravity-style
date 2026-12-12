@@ -162,7 +162,7 @@ function jumpToPaper(libraryId: string, id: string, page?: number, quote?: strin
   }
   if (page && quote && doc.doc_kind === 'pdf') setPendingEvidence(id, page, quote);
   else clearPendingEvidence(id);
-  shell.openDocInReader(id, page);
+  shell.openDocInReader(id, doc.doc_kind === 'vanilla' ? undefined : page);
 }
 
 /** Do not compute a chart or allow a write against the startup page of a larger library. */
@@ -235,9 +235,9 @@ export function renderResearchHome(container: HTMLElement): boolean {
       onNote: (title, text, source) => void sendToNotes(title, text, libraryId, source),
       onCard: (doc, front, back, id) => void makeCard(doc, front, back, id),
       onTable: shell.sendMatrixToIronCalcTab,
-      onFocus: (goal) => {
-        if (!setFocusGoal(goal)) {
-          setToast('Could not save your focus goal.');
+      onFocus: async (goal) => {
+        if (!await setFocusGoal(goal)) {
+          setToast('Goal not saved. Check the Focus panel for a pending edit.');
           return false;
         }
         return true;

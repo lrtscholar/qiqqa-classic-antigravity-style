@@ -13,6 +13,7 @@ import {
   selectProject, type ResearchSection,
 } from './research_project';
 import { formError, paperTitle, plural, type ResearchStudioOptions, type Studio } from './research_shared';
+import { projectWrite } from './research_store_lock';
 import { clearDraft, keepDraft, openDraftRecovery, pendingCount, pendingDraft } from './research_recovery';
 import { mountResearchWriting } from './research_writing';
 
@@ -40,11 +41,13 @@ function mountWriter(host: HTMLElement, studio: Studio, key: string) {
     </aside><div data-workspace></div>`);
   const recovery = host.querySelector<HTMLElement>('[data-recovery]')!;
   recovery.hidden = !saved;
-  recovery.querySelector('[data-clone]')!.addEventListener('click', () => {
+  recovery.querySelector('[data-clone]')!.addEventListener('click', async () => {
     const entry = pendingDraft(key);
     if (!entry || !options.isCurrent()) return;
     const copy = createResearchProject(`${project.title.slice(0, 108)} (recovery)`);
-    if (!addProject(options.libraryId, { ...entry.base, ...entry.patch, id: copy.id, title: copy.title, archived: false })) {
+    const ok = await projectWrite(() => pendingDraft(key) === entry && addProject(options.libraryId,
+      { ...entry.base, ...entry.patch, id: copy.id, title: copy.title, archived: false }), false);
+    if (!ok || pendingDraft(key) !== entry) {
       options.onToast('Could not create a recovery project. Download your draft before closing this window.');
       return;
     }
@@ -55,20 +58,28 @@ function mountWriter(host: HTMLElement, studio: Studio, key: string) {
     projectId: key, title: project.title, question: project.question,
     draft: saved?.patch.draft ?? project.draft, wordTarget: saved?.patch.wordTarget ?? project.wordTarget,
     docs: options.docs, paperIds: project.paperIds, evidence: project.evidence, savePending: !!saved,
-    onSave: (draft, wordTarget) => {
+    onSave: async (draft, wordTarget) => {
       const patch = { draft, wordTarget };
       const base = pendingDraft(key)?.base ?? studio.project;
-      const result = options.isCurrent() && patchProject(options.libraryId, base, patch);
-      recovery.hidden = !!result && result.ok;
-      if (!result || !result.ok) {
-        keepDraft(key, base, patch);
-        refreshDraftNotice(host);
-        return false;
-      }
-      clearDraft(key);
+      const current = options.isCurrent();
+      keepDraft(key, base, patch);
+      const saved = current && await projectWrite(() => {
+        // Rapid typing can outrun a busy writer in another tab. Only the latest
+        // edit gets to compare and write. The original conflict base is retained.
+        if (pendingDraft(key)?.patch !== patch) return false;
+        const result = patchProject(options.libraryId, base, patch);
+        if (!result.ok) return false;
+        clearDraft(key);
+        studio.project = { ...studio.project, ...patch, updatedAt: result.project.updatedAt };
+        return true;
+      }, false);
+      recovery.hidden = !pendingDraft(key);
       refreshDraftNotice(host);
-      studio.project = { ...studio.project, ...patch };
-      return true;
+      if (!saved && pendingDraft(key)?.patch === patch && !host.isConnected) {
+        options.onToast('Your draft is unsaved. Reopen Writing to recover it.');
+        options.onRefresh();
+      }
+      return saved;
     },
     onWriter: options.onWriter, onNote: (md) => options.onNote(`${project.title} — Draft`, md, 'draft'),
     onOpen: options.onOpen, onEvidence: () => studio.navigate('evidence'),
@@ -90,8 +101,8 @@ function confirmPapers(studio: Studio, incoming: string[]): void {
       <ul>${ids.slice(0, 5).map((id) => html`<li>${paperTitle(byId.get(id)!)}</li>`)}</ul>
       ${ids.length > 5 && html`<p>Plus ${plural(ids.length - 5, 'other paper')}.</p>`}
       <small>Your library and collections stay as they are.</small>`,
-    submit: (_data, form) => {
-      const ok = studio.save({ paperIds: projectPapers(project.paperIds, ids, true) });
+    submit: async (_data, form) => {
+      const ok = await studio.save({ paperIds: projectPapers(project.paperIds, ids, true) });
       if (!ok) formError(form, 'Could not add these papers to the project.');
       return ok;
     },
@@ -126,16 +137,17 @@ export function mountResearchStudio(container: HTMLElement, options: ResearchStu
     const studio: Studio = {
       options, project, layout, byId, paperDocs: papers,
       hasPendingDraft: () => !!pendingDraft(key),
-      save: (patch) => {
+      save: async (patch) => {
         if (!options.isCurrent()) {
           options.onToast('The library changed. Reopen Research Studio to continue.');
           return false;
         }
-        if (!!pendingDraft(key) && ('draft' in patch || 'wordTarget' in patch)) {
+        if (pendingDraft(key) && ('draft' in patch || 'wordTarget' in patch)) {
           options.onToast('Open Writing and save the pending draft before appending to it.');
           return false;
         }
-        const result = patchProject(libraryId, studio.project, patch);
+        const base = studio.project;
+        const result = await projectWrite(() => patchProject(libraryId, base, patch), { ok: false, conflict: false });
         if (!result.ok) return false;
         // Retain the rendered version of other fields for optimistic concurrency checks.
         studio.project = { ...studio.project, ...patch, updatedAt: result.project.updatedAt };
@@ -155,8 +167,8 @@ export function mountResearchStudio(container: HTMLElement, options: ResearchStu
       capture: (source, existing, claim) => evidenceEditor(studio, source, existing, claim),
       idea: (input, existing) => ideaEditor(studio, input, existing),
       addTask: (text, ids) => taskEditor(studio, text, ids),
-      focus: (goal) => {
-        if (!options.onFocus(goal)) return;
+      focus: async (goal) => {
+        if (!options.isCurrent() || !await options.onFocus(goal) || !body.isConnected || !options.isCurrent()) return;
         focusOnOpen = true;
         studio.navigate('overview');
       },
@@ -197,8 +209,9 @@ export function mountResearchStudio(container: HTMLElement, options: ResearchStu
     refreshDraftNotice(body);
     container.querySelector('[data-unsaved]')!.addEventListener('click', openDraftRecovery);
     const chooser = container.querySelector<HTMLSelectElement>('[data-project]')!;
-    chooser.addEventListener('change', () => {
-      if (options.isCurrent() && selectProject(libraryId, chooser.value)) studio.navigate('overview');
+    chooser.addEventListener('change', async () => {
+      const id = chooser.value;
+      if (options.isCurrent() && await projectWrite(() => selectProject(libraryId, id), false)) studio.navigate('overview');
       else chooser.value = project.id;
     });
     container.querySelector('[data-new-project]')!.addEventListener('click', () => projectEditor(studio, true));
@@ -223,7 +236,7 @@ export function mountResearchStudio(container: HTMLElement, options: ResearchStu
           paperIds: [...project.paperIds], question: project.question, initialDocId: docId,
           onOpen: options.onOpen, onCapture: studio.capture, onToast: options.onToast,
           onCompareMatrix: () => options.onTool('matrix'), onOpenLibrary: () => options.onTool('library'),
-          onTogglePaper: (id, include) => byId.has(id) && studio.save({
+          onTogglePaper: async (id, include) => byId.has(id) && studio.save({
             paperIds: projectPapers(studio.project.paperIds, [id], include),
           }),
           onFocus: (id) => {

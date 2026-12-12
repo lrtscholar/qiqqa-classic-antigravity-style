@@ -562,8 +562,8 @@ function renderPaneByDockTab(container: HTMLElement, tab: DockTab) {
           setPendingEvidence(docId, page, quote);
           openDocInReader(docId, page);
         },
-        onSendToNotes: (markdown, title) => {
-          appendQuickCaptureToVaultLazy(`# ${title}\n\n${markdown}`, 'fleeting_note');
+        onSendToNotes: async (markdown, title) => {
+          if (!await appendQuickCaptureToVaultLazy(`# ${title}\n\n${markdown}`, 'fleeting_note')) return;
           recordResearchActivityPulse(2);
           setToast(`Added "${title}" to your notes.`);
         },

@@ -1,12 +1,13 @@
 // One device-local clock. Only preferences and completed sessions travel in a Studio Vault backup.
 import { localYmd } from './date_local';
-import { asRecord, loadLocalJson, saveLocalJson } from './local_store';
+import { asRecord, isLocalStoreLocked, loadLocalJson, saveLocalJson } from './local_store';
 import { newId } from './new_id';
 import { lastSevenDaysActivity } from './weekly_activity';
 import { FOCUS_SOUNDS, type FocusTrack } from './focus_soundscape';
 
 export const FOCUS_RUN_KEY = 'folio_focus_run_v1';
 export const FOCUS_SESSIONS_KEY = 'folio_focus_sessions_v1';
+export const FOCUS_PREFERENCES_KEY = 'folio_focus_preferences_v1';
 export const FOCUS_LIMITS = { focusMinutes: 180, breakMinutes: 60, dailyTarget: 720 } as const;
 
 export type FocusPhase = 'focus' | 'break';
@@ -29,7 +30,7 @@ export interface FocusDay {
   lastId?: string;
 }
 
-export interface FocusSessions {
+export interface FocusPreferences {
   focusMinutes: number;
   breakMinutes: number;
   /** Zero hides the daily target. */
@@ -37,11 +38,15 @@ export interface FocusSessions {
   sound: FocusTrack;
   volume: number;
   stopAtEnd: boolean;
+}
+
+export interface FocusSessions extends FocusPreferences {
   days: Record<string, FocusDay>;
   undated?: Pick<FocusDay, 'minutes' | 'count'>;
 }
 
 interface LegacyFocus {
+  focusHistoryUnavailable?: true;
   focusDateYmd?: string;
   focusMinutesLoggedToday: number;
   focusSessionsCompleted: number;
@@ -84,15 +89,40 @@ export function initialFocusSessions(legacy?: LegacyFocus): FocusSessions {
   };
 }
 
+/** Only explicit edits belong here. A volume change cannot migrate missing Home data. */
+function parsePreferences(value: unknown): Partial<FocusPreferences> | null {
+  const st = asRecord(value);
+  if (!st) return null;
+  const prefs: Partial<FocusPreferences> = {};
+  for (const key of ['focusMinutes', 'breakMinutes', 'dailyTarget'] as const) {
+    const n = st[key];
+    if (n === undefined) continue;
+    if (!integerIn(n, key === 'dailyTarget' ? 0 : 1, FOCUS_LIMITS[key])) return null;
+    prefs[key] = n;
+  }
+  if (st.sound !== undefined) {
+    const track = FOCUS_SOUNDS.find((s) => s.id === st.sound);
+    if (!track) return null;
+    prefs.sound = track.id;
+  }
+  if (st.volume !== undefined) {
+    if (typeof st.volume !== 'number' || !Number.isFinite(st.volume) || st.volume < 0 || st.volume > 1) return null;
+    prefs.volume = st.volume;
+  }
+  if (st.stopAtEnd !== undefined) {
+    if (typeof st.stopAtEnd !== 'boolean') return null;
+    prefs.stopAtEnd = st.stopAtEnd;
+  }
+  return prefs;
+}
+
 function parseSessions(value: unknown): FocusSessions | null {
   const st = asRecord(value);
   const days = asRecord(st?.days);
-  if (!st || !days || !integerIn(st.focusMinutes, 1, FOCUS_LIMITS.focusMinutes)
-    || !integerIn(st.breakMinutes, 1, FOCUS_LIMITS.breakMinutes)
-    || !integerIn(st.dailyTarget, 0, FOCUS_LIMITS.dailyTarget)
-    || !FOCUS_SOUNDS.some((s) => s.id === st.sound)
-    || typeof st.volume !== 'number' || !Number.isFinite(st.volume) || st.volume < 0 || st.volume > 1
-    || typeof st.stopAtEnd !== 'boolean') return null;
+  const prefs = parsePreferences(st);
+  if (!st || !days || !prefs || prefs.focusMinutes === undefined || prefs.breakMinutes === undefined
+    || prefs.dailyTarget === undefined || prefs.volume === undefined || prefs.sound === undefined
+    || prefs.stopAtEnd === undefined) return null;
   if (st.undated !== undefined) {
     const totals = asRecord(st.undated);
     if (!totals || !integerIn(totals.minutes, 0) || !integerIn(totals.count, 0)) return null;
@@ -118,12 +148,34 @@ function parseRun(value: unknown): FocusRun | null {
   return value as FocusRun;
 }
 
-export function loadFocusSessions(legacy?: () => LegacyFocus): FocusSessions {
-  return loadLocalJson(FOCUS_SESSIONS_KEY, 'focus settings and daily totals', parseSessions, () => initialFocusSessions(legacy?.()));
+/** Only completion writes history. Previously stored settings are the immutable baseline for
+ * people upgrading from an older version. A failed read never seeds an empty history. */
+function readHistory(legacy?: () => LegacyFocus): FocusSessions | null {
+  const history = loadLocalJson<FocusSessions | null>(FOCUS_SESSIONS_KEY, 'focus history', parseSessions, () => null);
+  if (history) return history;
+  if (isLocalStoreLocked(FOCUS_SESSIONS_KEY)) return null;
+  const source = legacy?.();
+  return source?.focusHistoryUnavailable ? null : initialFocusSessions(source);
 }
 
-export function saveFocusSessions(st: FocusSessions): boolean {
-  return saveLocalJson(FOCUS_SESSIONS_KEY, st, 'focus settings and daily totals');
+function readPreferences(): Partial<FocusPreferences> {
+  return loadLocalJson(FOCUS_PREFERENCES_KEY, 'focus preferences', parsePreferences, () => ({}));
+}
+
+/** A failed read during playback must not unmute an older saved volume or reset visible totals.
+ * Keep the last readable value for display only. Migration and credit use fresh history above. */
+export function loadFocusSessions(legacy?: () => LegacyFocus, previous?: FocusSessions): FocusSessions {
+  const history = readHistory(legacy) ?? previous ?? initialFocusSessions();
+  const prefs = readPreferences();
+  if (previous && isLocalStoreLocked(FOCUS_PREFERENCES_KEY)) {
+    return { ...previous, days: history.days, undated: history.undated };
+  }
+  return { ...history, ...prefs };
+}
+
+export function saveFocusPreferences(edits: Partial<FocusPreferences>): boolean {
+  const prefs = parsePreferences({ ...readPreferences(), ...edits });
+  return !!prefs && saveLocalJson(FOCUS_PREFERENCES_KEY, prefs, 'focus preferences');
 }
 
 export function loadFocusRun(): FocusRun {
@@ -191,7 +243,8 @@ export function finishIfDue(
   if (!session || session.endsAt === null || session.endsAt > now) return { status: 'pending' };
   if (!sameFocusRun(run, loadFocusRun())) return { status: 'pending' };
   if (run.phase === 'focus') {
-    const st = loadFocusSessions(legacy);
+    const st = readHistory(legacy);
+    if (!st) return { status: 'unsaved' };
     // A delayed callback (overnight sleep, tab throttling) belongs to the day of the deadline.
     const date = localYmd(new Date(session.endsAt));
     const previous = st.days[date];
@@ -203,7 +256,8 @@ export function finishIfDue(
         priorActivityCount: previous?.priorActivityCount ?? previous?.count ?? 0,
         lastId: session.id,
       };
-      if (!saveFocusSessions({ ...st, days: { ...st.days, [date]: day } })) return { status: 'unsaved' };
+      const history = { ...st, days: { ...st.days, [date]: day } };
+      if (!saveLocalJson(FOCUS_SESSIONS_KEY, history, 'focus history')) return { status: 'unsaved' };
     }
   }
   if (!sameFocusRun(run, loadFocusRun())) return { status: 'pending' };
