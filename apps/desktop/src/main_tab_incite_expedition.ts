@@ -13,7 +13,6 @@ import { persistCanvasToVault } from './main_notes_views';
 import { refreshRustCslBibliography } from './main_publish_view';
 import { renderQiqqaExpeditionView } from './qiqqa_discovery_modules';
 import {
-  openAnnotationReportOptionsModal,
   openPopupInCiteModal,
   renderQiqqaInCiteView,
 } from './qiqqa_incite_sniffer_config';
@@ -100,16 +99,7 @@ export function renderQiqqaInCiteTab(container: HTMLElement) {
     onMutateDoc: (doc, addTags) => void shell.persistDocMutation(doc, addTags),
     onOpenSniffer: (doc) => shell.openSnifferForDoc(doc),
     onAutoFindBibtex: (doc) => void shell.handleEnrichDoi(doc),
-    onOpenAnnotationReport: (doc) =>
-      openAnnotationReportOptionsModal(
-        [doc],
-        (filtered, cfg) => {
-          state.annReportDocs = filtered;
-          state.annReportCfg = cfg;
-          shell.openToolMdiTab('annreport', 'Annotation Report', 'report');
-        },
-        shell.getDocExtra
-      ),
+    onOpenAnnotationReport: (doc) => void shell.handleGenerateAnnotationReport([doc]),
     onToast: setToast,
   });
 }
@@ -136,12 +126,7 @@ export function renderQiqqaExpeditionTab(container: HTMLElement) {
     onOpenDocTab: (docId, page) => shell.openDocInReader(docId, page),
     onOpenSniffer: (doc) => shell.openSnifferForDoc(doc),
     onAutoFindBibtex: (doc) => void shell.handleEnrichDoi(doc),
-    onOpenAnnotationReport: (doc) =>
-      openAnnotationReportOptionsModal([doc], (filtered, cfg) => {
-        state.annReportDocs = filtered;
-        state.annReportCfg = cfg;
-        shell.openToolMdiTab('annreport', 'Annotation Report', 'report');
-      }),
+    onOpenAnnotationReport: (doc) => void shell.handleGenerateAnnotationReport([doc]),
     onShowTopicInBrainstorm: (_idx, label, docs) => {
       const hubId = `exp-hub-${Date.now()}`;
       state.canvasNodes.push({

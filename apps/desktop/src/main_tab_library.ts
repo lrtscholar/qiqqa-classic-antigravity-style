@@ -13,7 +13,6 @@ import { isSampleDoc } from './sample_library';
 import { loadCitePrefs, loadCslLibrary } from './csl_style_store';
 import { renderCitations } from './csl_render';
 import { openAutoTagBlackWhiteListModal } from './qiqqa_discovery_modules';
-import { openAnnotationReportOptionsModal } from './qiqqa_incite_sniffer_config';
 import { renderQiqqaLibraryScreen } from './qiqqa_library';
 import { libraryModelActions, trashCount } from './main_library_model';
 import { copyTextReporting } from './copy_text';
@@ -136,16 +135,7 @@ export function renderQiqqaLibraryTab(container: HTMLElement) {
     onDeleteLibrary: () =>
       setToast('Use Home (F1) -> Library Banner -> Delete to remove non-active libraries'),
     onOpenSniffer: (doc) => shell.openSnifferForDoc(doc ?? getSelectedDoc()),
-    onOpenAnnotationReportModal: (docs) =>
-      openAnnotationReportOptionsModal(
-        docs,
-        (filtered, cfg) => {
-          state.annReportDocs = filtered;
-          state.annReportCfg = cfg;
-          shell.openToolMdiTab('annreport', 'Annotation Report', 'report');
-        },
-        shell.getDocExtra
-      ),
+    onOpenAnnotationReportModal: (docs) => void shell.handleGenerateAnnotationReport(docs),
     onOpenExpedition: (doc) => {
       if (doc) state.expeditionState.selectedDocId = doc.id;
       void shell.refreshExpeditionFromRust(state.expeditionState.numThemes);
@@ -214,16 +204,7 @@ export function renderQiqqaLibraryTab(container: HTMLElement) {
       onOpenInAnotherTab: (doc) => shell.cloneDocTab(doc.id, 'top-left'),
       onOpenSplitRight: (doc) => shell.openDocInReader(doc.id, undefined, 'top-right'),
       onOpenFloating: (doc) => void shell.popOutDocFloating(doc, 1),
-      onViewAnnotations: (doc) =>
-        openAnnotationReportOptionsModal(
-          [doc],
-          (filtered, cfg) => {
-            state.annReportDocs = filtered;
-            state.annReportCfg = cfg;
-            shell.openToolMdiTab('annreport', 'Annotation Report', 'report');
-          },
-          shell.getDocExtra
-        ),
+      onViewAnnotations: (doc) => void shell.handleGenerateAnnotationReport([doc]),
       onExploreBrainstorm: (doc) => {
         shell.dropDocsIntoBrainstorm([doc]);
         shell.openToolMdiTab('canvas', 'Brainstorm', 'brainstorm');

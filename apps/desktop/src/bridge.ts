@@ -160,6 +160,7 @@ export interface SynthesizedAudioResult {
 export interface NativeDocumentDto {
   id: string;
   library_id: string;
+  deleted_hlc?: string | null;
   doc_kind: 'pdf' | 'epub_reflow' | 'epub_fixed' | 'vanilla' | 'vanilla_reference';
   content_blake3: string | null;
   page_or_spine_cnt: number;
@@ -417,8 +418,11 @@ export interface NativeDocDetailPayload {
   document: NativeDocumentDto;
   tags: [string, string, number][];
   annotations: [
-    { id: string; body_md: string; color_argb: number },
-    { id: string; quote: { exact: string } | null; locator: Record<string, unknown> }
+    { id: string; body_md: string; color_argb: number; library_id?: string; anchor_id?: string;
+      ann_kind?: string; tags?: string[]; suppress_in_report?: boolean; deleted_hlc?: string | null;
+      created_at_ms?: number; modified_at_ms?: number },
+    { id: string; quote: { exact: string } | null; locator: Record<string, unknown>;
+      library_id?: string; target_id?: string; deleted_hlc?: string | null }
   ][];
   portals: { id: string; label: string; target_anchor_id: string }[];
   portal_targets?: { id: string; library_id: string; target_id: string; quote: { exact: string } | null;

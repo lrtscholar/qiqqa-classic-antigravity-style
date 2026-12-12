@@ -10,7 +10,7 @@ import { openResearchStudio } from './main_research';
 import { changeReaderAnnotations } from './main_reader_annotations';
 import { activePdfId, pdfRevision } from './pdf_file_details';
 import type { DockTab } from './qiqqa_dock_layout';
-import { openAnnotationReportOptionsModal, openSpeedReadModal } from './qiqqa_incite_sniffer_config';
+import { openSpeedReadModal } from './qiqqa_incite_sniffer_config';
 import { createDefaultPdfReaderTabState, renderQiqqaReaderView } from './qiqqa_reader';
 import { withSuite } from './suite_loader';
 import { lookupIdentifier } from './identifier_lookup_ui';
@@ -162,16 +162,7 @@ export function renderQiqqaReaderTab(container: HTMLElement, tab: DockTab) {
       shell.dropDocsIntoBrainstorm([d]);
       shell.openToolMdiTab('canvas', 'Brainstorm', 'brainstorm');
     },
-    onOpenAnnotationReport: (d) =>
-      openAnnotationReportOptionsModal(
-        [d],
-        (filtered, cfg) => {
-          state.annReportDocs = filtered;
-          state.annReportCfg = cfg;
-          shell.openToolMdiTab('annreport', 'Annotation Report', 'report');
-        },
-        shell.getDocExtra
-      ),
+    onOpenAnnotationReport: (d) => void shell.handleGenerateAnnotationReport([d]),
     onCloneDocTab: (d) => shell.cloneDocTab(d.id, 'top-right'),
     onOpenSameDocRefsSplit: (d) => void shell.handleOpenDocRefsSplit(d.id),
     onSplitWithTool: (target) => {

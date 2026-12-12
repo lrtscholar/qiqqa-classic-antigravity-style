@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { DocExtraUserMeta } from '../../src/qiqqa_doc_extra.ts';
+import type { DocRecord, NativeDocDetailPayload } from '../../src/bridge.ts';
 import {
   addUserOutlineEntry,
   annotationDeepLink,
@@ -23,7 +24,7 @@ import {
 import { buildResearchSnapshot, parseProvenanceUrl } from '../../src/research_bus_core.ts';
 import { epubHighlightRuns } from '../../src/epub_reader.ts';
 import {
-  canRetryHighlight, changeMarginNotes, nativeMarginNotes, readerHighlightRef, stageAnnotationChange, updatedHighlightRefs,
+  canRetryHighlight, changeMarginNotes, mergeReportHighlights, nativeMarginNotes, readerHighlightRef, stageAnnotationChange, updatedHighlightRefs,
 } from '../../src/reader_annotation_changes.ts';
 
 function sampleExtra(): DocExtraUserMeta {
@@ -75,6 +76,70 @@ test('retry is scoped to rejected marks on the original file and research receiv
   assert.equal(eligible(), false);
   delete mark.nativeDraft;
   assert.equal(snapshot().h1.text, mark.text);
+});
+
+const reportDoc = { id: 'paper', doc_kind: 'pdf', content_blake3: 'a'.repeat(64) } as DocRecord;
+function nativeRow(id: string): NativeDocDetailPayload['annotations'][number] {
+  return [
+    { id, library_id: 'lib', anchor_id: 'anchor-' + id, modified_at_ms: 3,
+      tags: ['peer'], body_md: 'Synced note', color_argb: 0xffee7722 },
+    { id: 'anchor-' + id, library_id: 'lib', target_id: 'paper', quote: { exact: 'Same passage' },
+      locator: { kind: 'pdf_region', page: 5, content_blake3: reportDoc.content_blake3 } },
+  ];
+}
+
+test('report merges matching native IDs, preserving equal quotes, Reader details and differing comments', () => {
+  const local = sampleExtra().highlights![0];
+  local.nativeAnnotation = { id: 'one', anchor_id: 'anchor-one', modified_at_ms: 1 };
+  const mixed = mergeReportHighlights('lib', reportDoc, [local, local], [nativeRow('one'), nativeRow('two'), nativeRow('two')]);
+  assert.equal(mixed.length, 2);
+  assert.deepEqual(mixed.map((row) => [row.nativeAnnotation?.id, row.text, row.page]),
+    [['one', 'Same passage', 5], ['two', 'Same passage', 5]]);
+  assert.deepEqual(mixed[0].tags, ['trust', 'peer']);
+  assert.equal(mixed[0].comment, 'central claim');
+  assert.equal(mixed[0].libraryComment, 'Synced note');
+  assert.deepEqual(mixed[0].rects, local.rects);
+  assert.equal(mixed[0].nativeAnnotation?.modified_at_ms, 3);
+  assert.equal(mixed[1].comment, 'Synced note');
+  assert.equal(mixed[1].color, '#ee7722');
+  assert.equal(local.page, 2);
+});
+
+test('unconfirmed writes do not hide or adopt matching vault rows and rejected pages are excluded', () => {
+  const drafts = (['pending', 'failed', 'unknown'] as const).map((status) => ({
+    ...sampleExtra().highlights![0], text: 'Same passage', page: 5,
+    nativeDraft: { status, libraryId: 'lib', docId: 'paper', contentBlake3: 'a'.repeat(64) },
+  }));
+  const rows = mergeReportHighlights('lib', reportDoc, drafts, [nativeRow('saved')]);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].id, 'saved');
+  assert.deepEqual(rows[0].tags, ['peer']);
+  assert.deepEqual(mergeReportHighlights('lib', reportDoc, drafts, []), []);
+  assert.ok(drafts.every((mark) => mark.nativeDraft && !mark.nativeAnnotation));
+});
+
+test('wrong owner, wrong primary, tombstones and report suppression cannot leak through local overlays', () => {
+  const local = sampleExtra().highlights![0];
+  local.nativeAnnotation = { id: 'one', anchor_id: 'anchor-one', modified_at_ms: 3 };
+  const [mark, anchor] = nativeRow('one');
+  const invalid: NativeDocDetailPayload['annotations'] = [
+    [{ ...mark, suppress_in_report: true }, anchor], [{ ...mark, deleted_hlc: 'dead' }, anchor],
+    [{ ...mark, library_id: 'wrong' }, anchor], [{ ...mark, anchor_id: 'wrong' }, anchor],
+    [mark, { ...anchor, library_id: 'wrong' }], [mark, { ...anchor, target_id: 'wrong' }],
+    [mark, { ...anchor, deleted_hlc: 'dead' }],
+    [mark, { ...anchor, locator: { ...anchor.locator, page: 0 } }],
+    [mark, { ...anchor, locator: { ...anchor.locator, content_blake3: 'b'.repeat(64) } }],
+  ];
+  for (const row of invalid) assert.deepEqual(mergeReportHighlights('lib', reportDoc, [local], [row]), []);
+});
+
+test('native EPUB reports retain the CFI and convert the zero-based spine to a chapter', () => {
+  const row = nativeRow('book');
+  const cfi = 'epubcfi(/6/6!/4/4,/1:7,/1:18)';
+  row[1].locator = { kind: 'epub_cfi', spine_idx: 2, cfi };
+  assert.deepEqual(mergeReportHighlights('lib', reportDoc, [], [row]), []);
+  const [book] = mergeReportHighlights('lib', { ...reportDoc, doc_kind: 'epub_reflow' }, [], [row]);
+  assert.deepEqual([book.page, book.cfi, book.epubSpineIndex], [3, cfi, 2]);
 });
 
 test('staging a mixed erase or undo leaves live annotations intact until persistence succeeds', () => {

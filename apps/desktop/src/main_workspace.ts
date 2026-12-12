@@ -428,8 +428,8 @@ function renderPaneByDockTab(container: HTMLElement, tab: DockTab) {
         getDocExtra,
         (docId, page) => openDocInReader(docId, page),
         (text, expired) => void saveAnnotationFile(text, 'md', () => expired() || libraryId !== state.activeLibraryId),
-        (report) => void saveWordCopy(report, libraryId, () =>
-          !container.isConnected || state.activeLibraryId !== libraryId || !container.querySelector('#rep-word'), setToast),
+        (report, expired) => void saveWordCopy(report, libraryId, () =>
+          expired() || state.activeLibraryId !== libraryId, setToast),
         setToast
       );
       break;

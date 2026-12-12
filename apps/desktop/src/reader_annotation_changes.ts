@@ -1,5 +1,6 @@
 import type { DocExtraUserMeta, PdfHighlightItem, ReaderHighlightRef } from './qiqqa_doc_extra';
 import { deleteAnnotationsWithUndo, undoAnnotationDeletion, type AnnotationDeletion } from './reader_annot_core';
+import { argbToHex, type DocRecord, type NativeDocDetailPayload } from './bridge';
 
 /** Never splice live annotations while waiting for a native erase or a
  * browser storage lock. A concurrent mark or note must survive the commit. */
@@ -72,4 +73,89 @@ export function changeMarginNotes(notes: string[] = [], marks: PdfHighlightItem[
   });
   noteIds.set(next, keys);
   return next;
+}
+
+type NativeRow = NativeDocDetailPayload['annotations'][number];
+
+/** Unlike a margin preview, a report retains the complete text and structural locator.
+ * These rows are read-only. Never insert them into the Reader's editable overlay. */
+export type ReportHighlight = Omit<PdfHighlightItem, 'createdAt' | 'nativeAnnotation'> & {
+  createdAt?: string;
+  nativeAnnotation?: Omit<ReaderHighlightRef, 'modified_at_ms'> & { modified_at_ms?: number };
+  nativeLocator?: NativeRow[1]['locator'];
+  libraryComment?: string;
+};
+
+export interface AnnotationReportSource {
+  highlights: ReadonlyMap<DocRecord, ReportHighlight[]>;
+  native: boolean;
+  expired: () => boolean;
+}
+
+export function currentAnnotationLocation(libraryId: string, doc: DocRecord, [ann, anchor]: NativeRow) {
+  if (!ann.id || !anchor.id || ann.deleted_hlc || anchor.deleted_hlc ||
+      (ann.library_id !== undefined && ann.library_id !== libraryId) ||
+      (anchor.library_id !== undefined && anchor.library_id !== libraryId) ||
+      (anchor.target_id !== undefined && anchor.target_id !== doc.id) ||
+      (ann.anchor_id !== undefined && ann.anchor_id !== anchor.id)) return;
+  const loc = anchor.locator;
+  if (doc.doc_kind === 'pdf' && (loc?.kind === 'pdf_region' || loc?.kind === 'pdf_rect') &&
+      doc.content_blake3 && loc.content_blake3 === doc.content_blake3 &&
+      typeof loc.page === 'number' && Number.isSafeInteger(loc.page) && loc.page > 0) {
+    return { page: loc.page };
+  }
+  if (doc.doc_kind.startsWith('epub') && loc?.kind === 'epub_cfi' &&
+      typeof loc.spine_idx === 'number' && Number.isSafeInteger(loc.spine_idx) && loc.spine_idx >= 0 &&
+      typeof loc.cfi === 'string' && loc.cfi) {
+    return { page: loc.spine_idx + 1, epubSpineIndex: loc.spine_idx, cfi: loc.cfi };
+  }
+}
+
+/** Keep equal passages with different identities. A rejected or unconfirmed
+ * overlay can never hide (or claim) a saved annotation from the vault. */
+export function mergeReportHighlights(
+  libraryId: string, doc: DocRecord, local: PdfHighlightItem[], rows: NativeRow[] = []
+): ReportHighlight[] {
+  const saved = new Map<string, ReportHighlight>();
+  const known = new Set<string>();
+  for (const row of rows) {
+    const [ann, anchor] = row;
+    known.add(ann.id);
+    const location = currentAnnotationLocation(libraryId, doc, row);
+    if (!location || ann.suppress_in_report) continue;
+    saved.set(ann.id, {
+      id: ann.id, ...location, nativeLocator: anchor.locator,
+      nativeAnnotation: { id: ann.id, anchor_id: anchor.id, modified_at_ms: ann.modified_at_ms },
+      rects: [], color: argbToHex(ann.color_argb),
+      semanticLabel: ann.ann_kind === 'note' ? 'Note' : ann.ann_kind === 'margin_box' ? 'Margin note' : 'Highlight',
+      text: anchor.quote?.exact ?? '', comment: ann.body_md, tags: ann.tags ?? [],
+    });
+  }
+  const result: ReportHighlight[] = [];
+  const seen = new Set<string>();
+  for (const mark of local) {
+    if (mark.nativeDraft) continue;
+    const ref = mark.nativeAnnotation;
+    if (!ref) {
+      result.push(mark);
+      continue;
+    }
+    if (seen.has(ref.id)) continue;
+    const vault = saved.get(ref.id);
+    if (!vault) {
+      // A hidden or wrong-file native row must not reappear via its overlay.
+      if (!known.has(ref.id)) result.push(mark);
+    } else if (vault.nativeAnnotation?.anchor_id === ref.anchor_id) {
+      saved.delete(ref.id);
+      result.push({
+        ...mark, ...vault, id: mark.id, rects: mark.rects,
+        color: mark.color, semanticLabel: mark.semanticLabel || vault.semanticLabel,
+        tags: [...new Set([...mark.tags, ...vault.tags])],
+        text: vault.text || mark.text, comment: mark.comment || vault.comment,
+        libraryComment: mark.comment && vault.comment && mark.comment !== vault.comment ? vault.comment : undefined,
+      });
+    }
+    seen.add(ref.id);
+  }
+  return result.concat([...saved.values()]);
 }
