@@ -2,7 +2,7 @@
 
 import type { DocRecord } from './bridge';
 import type { JournalAlertsPersistedState } from './journal_catalog';
-import { filterDownloadedPoolSync, libraryFacts } from './journal_pool_filter';
+import { filterDownloadedPoolSync, journalList, libraryFacts } from './journal_pool_filter';
 import { watchlistNewCounts } from './journal_radar';
 import { sanitizeView } from './journal_saved_views';
 
@@ -17,11 +17,13 @@ import { sanitizeView } from './journal_saved_views';
 export function presetNewCounter(
   fieldIds: readonly string[]
 ): (st: JournalAlertsPersistedState, docs: DocRecord[], since: number) => Record<string, number> {
-  let memo: { key: string; pool: unknown; lib: unknown; counts: Record<string, number> } | null = null;
+  let memo: { key: string; activity: ReturnType<typeof journalList>[]; pool: unknown; lib: unknown; counts: Record<string, number> } | null = null;
   return (st, docs, since) => {
-    const key = JSON.stringify([since, st.savedAlerts, st.dismissedDois, st.readDois, st.starredDois, st.watchedAuthors]);
+    const key = JSON.stringify([since, st.savedAlerts]);
+    const activity = [st.dismissedDois, st.readDois, st.starredDois, st.watchedAuthors].map(journalList);
     const lib = libraryFacts(docs);
-    if (memo && memo.key === key && memo.pool === st.localPool && memo.lib === lib) return memo.counts;
+    if (memo && memo.key === key && memo.pool === st.localPool && memo.lib === lib
+        && activity.every((list, index) => list === memo?.activity[index])) return memo.counts;
     const counts = watchlistNewCounts(
       st,
       (id) => {
@@ -51,7 +53,7 @@ export function presetNewCounter(
       },
       since
     );
-    memo = { key, pool: st.localPool, lib, counts };
+    memo = { key, activity, pool: st.localPool, lib, counts };
     return counts;
   };
 }
