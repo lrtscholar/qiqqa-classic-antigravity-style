@@ -209,6 +209,8 @@ export function restoredRevisions(before: Entries, after: Entries): RestoreRevis
     const textLock = focus.get(key);
     if (textLock) {
       changes.push({ name: textLock, before: textRevision(previous), after: textRevision(next) });
+    } else if (key === 'folio_journal_alerts_v10') {
+      changes.push({ name: 'folio-journal-pool', before: recordRevision(previous), after: recordRevision(next), hash: true });
     } else if (ownedKey(key, DETAILS_KEY)) {
       changes.push({
         name: 'folio-document-details' + key.slice(DETAILS_KEY.length),

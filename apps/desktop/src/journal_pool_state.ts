@@ -1,6 +1,10 @@
 // Journal Watch local article pool: persisted state, merging fetched works and parsing Crossref payloads.
 
-import { onLocalStoreChange, preserveUnreadable, readLocal, saveLocalJson } from './local_store';
+import {
+  isLocalStoreLocked, onLocalStoreChange, preserveUnreadable, readLocal, reportLocalStoreProblem, saveLocal, saveLocalJson,
+} from './local_store';
+import { localRevisionWrite, recordRevision } from './local_revision_lock';
+import { newId } from './new_id';
 import {
   type JournalAlertsPersistedState,
   type JournalWorkItemDto,
@@ -9,7 +13,7 @@ import {
   type ResearchFieldId,
 } from './journal_catalog';
 import { doiUrl } from './doi_url';
-import { sanitizeSavedAlerts, sanitizeView } from './journal_saved_views';
+import { applyView, presetInUse, sanitizeSavedAlerts, sanitizeView } from './journal_saved_views';
 
 /**
  * v1.1.0: the pool starts empty and is filled only with real records from Crossref (desktop: the
@@ -22,7 +26,7 @@ function isSyntheticSeedItem(it: JournalWorkItemDto): boolean {
   return (it as { syncSource?: string }).syncSource === 'seed-pool';
 }
 
-/** Most articles kept in the local pool (the relevance sort packs positions below 65,536). */
+/** Rolling sync target. A larger restored pool keeps its capacity (packed positions are 16-bit). */
 export const MAX_POOL_ITEMS = 1200;
 
 const JOURNAL_STORAGE_KEY = 'folio_journal_alerts_v10';
@@ -41,7 +45,7 @@ const LEGACY_FIELD_MAP: Record<string, ResearchFieldId> = {
 export function normalizeFieldId(fid: string | undefined): ResearchFieldId | 'ALL_FIELDS' | 'saved_alerts' {
   if (!fid || fid === 'ALL_FIELDS') return 'ALL_FIELDS';
   if (fid === 'saved_alerts') return 'saved_alerts';
-  if (LEGACY_FIELD_MAP[fid]) return LEGACY_FIELD_MAP[fid];
+  if (Object.hasOwn(LEGACY_FIELD_MAP, fid)) return LEGACY_FIELD_MAP[fid];
   if (RESEARCH_FIELDS.some((f) => f.id === fid)) return fid as ResearchFieldId;
   return 'ALL_FIELDS';
 }
@@ -51,14 +55,15 @@ export function normalizeFieldId(fid: string | undefined): ResearchFieldId | 'AL
  * nothing was missing, so a sync keeps unchanged articles (and their cached search text).
  */
 export function enrichPoolItem(it: JournalWorkItemDto): JournalWorkItemDto {
-  if (it.rank && it.fieldId && it.downloadedAtMs != null && it.syncSource) return it;
+  if (it.rank && it.fieldId && it.downloadedAtMs != null) return it;
   const matched = lookupCatalogJournal(it.issns ?? [], it.venue);
   return {
     ...it,
     rank: it.rank ?? matched?.rank ?? 'ABDC A*',
     fieldId: it.fieldId ?? matched?.fieldId ?? 'abdc_mgmt',
     downloadedAtMs: it.downloadedAtMs ?? Date.now(),
-    syncSource: it.syncSource ?? 'seed-pool',
+    // A missing source in an old file is not proof of an illustrative seed.
+    syncSource: it.syncSource,
   };
 }
 
@@ -105,10 +110,19 @@ export function mergeWorksIntoLocalPool(
       a.published_date || String(a.year ?? '')
     )
   );
-  return { merged: merged.slice(0, MAX_POOL_ITEMS), addedCount };
+  const limit = Math.max(MAX_POOL_ITEMS, existingPool.length);
+  if (merged.length <= limit) return { merged, addedCount };
+  // Report only arrivals retained in the rolling window.
+  const kept = merged.slice(0, limit);
+  const existing = new Set(existingPool.map((it) => it.doi.trim().toLowerCase()));
+  return { merged: kept, addedCount: kept.filter((it) => !existing.has(it.doi.trim().toLowerCase())).length };
 }
 
-function loadSavedJournalState(): JournalAlertsPersistedState {
+function cleanList(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string' && !!v) : [];
+}
+
+function loadSavedJournalState(current: string | null): JournalAlertsPersistedState {
   const def: JournalAlertsPersistedState = {
     activeFieldId: 'ALL_FIELDS',
     selectedJournalIssn: '',
@@ -133,7 +147,6 @@ function loadSavedJournalState(): JournalAlertsPersistedState {
     cachedFeeds: {},
   };
 
-  const current = readLocal(JOURNAL_STORAGE_KEY);
   const sourceKey = current !== null ? JOURNAL_STORAGE_KEY : LEGACY_JOURNAL_STORAGE_KEY;
   try {
     const raw = current ?? readLocal(LEGACY_JOURNAL_STORAGE_KEY);
@@ -163,6 +176,8 @@ function loadSavedJournalState(): JournalAlertsPersistedState {
       {
         issn: parsed.selectedJournalIssn,
         query: parsed.searchQuery,
+        withinQuery: parsed.withinQuery,
+        withinIssns: parsed.withinIssns,
         rankFilter: parsed.rankFilter,
         statusFilter: parsed.statusFilter,
         yearMinFilter: parsed.yearMinFilter,
@@ -171,12 +186,15 @@ function loadSavedJournalState(): JournalAlertsPersistedState {
       },
       []
     );
-    return {
+    const st: JournalAlertsPersistedState = {
       ...def,
       ...parsed,
       // An older build could keep a venue under a preset, where it narrowed the list unseen.
       selectedJournalIssn: normalizeFieldId(parsed.activeFieldId as string | undefined) === 'saved_alerts' ? '' : f.issn,
       searchQuery: f.query,
+      withinQuery: f.withinQuery,
+      withinIssns: f.withinIssns,
+      queryVersion: typeof parsed.queryVersion === 'string' ? parsed.queryVersion : undefined,
       rankFilter: f.rankFilter,
       statusFilter: f.statusFilter,
       yearMinFilter: f.yearMinFilter,
@@ -185,15 +203,22 @@ function loadSavedJournalState(): JournalAlertsPersistedState {
       activeFieldId: normalizeFieldId(parsed.activeFieldId as string | undefined),
       subscribedFieldIds: subIds.length > 0 ? Array.from(new Set(subIds)) : def.subscribedFieldIds,
       savedAlerts: sanitizeSavedAlerts(parsed.savedAlerts, RESEARCH_FIELDS.map((f) => f.id)) ?? def.savedAlerts,
-      watchedAuthors: Array.isArray(parsed.watchedAuthors)
-        ? parsed.watchedAuthors
-        : def.watchedAuthors,
-      readDois: Array.isArray(parsed.readDois) ? parsed.readDois.slice(-3000) : [],
-      starredDois: Array.isArray(parsed.starredDois) ? parsed.starredDois.slice(-1000) : [],
-      dismissedDois: Array.isArray(parsed.dismissedDois) ? parsed.dismissedDois.slice(-1000) : [],
+      watchedAuthors: cleanList(parsed.watchedAuthors),
+      readDois: cleanList(parsed.readDois),
+      starredDois: cleanList(parsed.starredDois),
+      dismissedDois: cleanList(parsed.dismissedDois),
       localPool: merged,
       cachedFeeds: parsed.cachedFeeds ?? {},
     };
+    // A legacy stale preset id can resolve to a saved view. Apply the entire view
+    // before marking it current, instead of silently treating it as an empty keyword.
+    const preset = presetInUse(st);
+    if (preset?.kind === 'view' && preset.view) {
+      applyView(st, preset.view, RESEARCH_FIELDS.map((f) => f.id));
+      st.activeAlertId = preset.id;
+      st.queryVersion = st.revision ?? preset.id;
+    }
+    return st;
   } catch {
     // Keep the unreadable watch list and saved articles before the defaults can be saved over them.
     preserveUnreadable(sourceKey, 'journal watch list and saved articles');
@@ -201,97 +226,249 @@ function loadSavedJournalState(): JournalAlertsPersistedState {
   }
 }
 
-/** The search box's text, saved on its own: tiny, so typing never rewrites the ~2.7 MB pool. */
+/** Search text is tiny device-local state. A preset or reset writes a new queryVersion
+ * with the main record. An older typing timer can then never reopen the old query,
+ * and a failed main write cannot publish half the filter state on the other key. */
 const JOURNAL_QUERY_KEY = 'folio_journal_query_v1';
+type Query = { q: string; version?: string };
+let typing: { query: Query; timer: ReturnType<typeof setTimeout> } | null = null;
+let draft: Query | null = null;
 
-/** The query saved after the last typing pause, or null when none was saved on its own. */
-function savedQuery(): string | null {
+function savedQuery(st: JournalAlertsPersistedState): string {
   const raw = readLocal(JOURNAL_QUERY_KEY);
-  if (raw === null) return null;
-  try {
-    const v = JSON.parse(raw) as { q?: unknown };
-    return typeof v?.q === 'string' ? v.q : null;
-  } catch {
-    return null; // an unreadable query only loses the search text; the full state still has one
+  if (raw !== null) {
+    try {
+      const value = JSON.parse(raw) as Query;
+      if (typeof value?.q === 'string' && value.version === st.queryVersion) return value.q;
+    } catch {
+      // An unreadable device-local query falls back to the full record.
+    }
   }
+  return st.searchQuery;
 }
 
-function saveQueryNow(query: string): void {
-  saveLocalJson(JOURNAL_QUERY_KEY, { q: query }, 'the journal search text');
-}
-
-export function loadJournalAlertsState(): JournalAlertsPersistedState {
-  const st = loadSavedJournalState();
-  const q = savedQuery();
-  if (q !== null) st.searchQuery = q;
-  return st;
-}
-
-let pendingQuery: { query: string; timer: ReturnType<typeof setTimeout> } | null = null;
-
-export function saveJournalAlertsState(st: JournalAlertsPersistedState) {
-  if (pendingQuery) {
-    clearTimeout(pendingQuery.timer);
-    pendingQuery = null;
-  }
-  saveLocalJson(JOURNAL_STORAGE_KEY, st, 'the journal watch list and saved articles');
-  saveQueryNow(st.searchQuery);
-}
-
-/**
- * Saves the search text after typing pauses, on its own key (a few bytes, not the whole pool).
- * A later full save, `flushJournalAlertsSave`, leaving the page or hiding the tab writes it at once.
- */
-export function saveJournalQuerySoon(st: JournalAlertsPersistedState, delayMs = 600): void {
-  if (pendingQuery) clearTimeout(pendingQuery.timer);
-  pendingQuery = { query: st.searchQuery, timer: setTimeout(() => flushJournalAlertsSave(), delayMs) };
-}
-
-export function flushJournalAlertsSave(): void {
-  if (!pendingQuery) return;
-  clearTimeout(pendingQuery.timer);
-  const { query } = pendingQuery;
-  pendingQuery = null;
-  saveQueryNow(query);
-}
-
-if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
-  window.addEventListener('pagehide', flushJournalAlertsSave);
-}
-if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
-  // A hidden tab may be closed or discarded without a pagehide; save what was typed first.
-  document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'hidden') flushJournalAlertsSave();
-  });
-}
-
-/** Bumped whenever the saved journal state changes, in this tab or another. */
 let savedGeneration = 0;
+let record: { raw: string | null; state: JournalAlertsPersistedState; revision?: string } | null = null;
 let peeked: { generation: number; state: JournalAlertsPersistedState } | null = null;
 
-onLocalStoreChange((key) => {
-  if (key === JOURNAL_STORAGE_KEY || key === LEGACY_JOURNAL_STORAGE_KEY) savedGeneration++;
-});
-if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
-  window.addEventListener('storage', (e) => {
-    if (e.key === null || e.key === JOURNAL_STORAGE_KEY || e.key === LEGACY_JOURNAL_STORAGE_KEY) savedGeneration++;
-  });
+/** Always compare the actual saved bytes inside the lock, even before a storage event arrives.
+ * Equal bytes let filters and Home keep the warmed article array across edits. */
+function readRecord() {
+  const raw = readLocal(JOURNAL_STORAGE_KEY);
+  if (!record || record.raw !== raw || raw === null) {
+    record = { raw, state: loadSavedJournalState(raw), revision: recordRevision(raw) };
+  }
+  return record;
 }
 
-/** Changes whenever the saved journal state changes; lets read-only views cache what they derive from it. */
 export function journalSavedGeneration(): number {
   return savedGeneration;
 }
 
-/**
- * The saved journal state, parsed once per change. Read-only: views that edit the state (the
- * journal view) must call `loadJournalAlertsState` for their own copy.
- */
+/** Read-only. No parsing or duplicate pool when Home repeatedly checks its counters. */
 export function peekJournalAlertsState(): Readonly<JournalAlertsPersistedState> {
   if (!peeked || peeked.generation !== savedGeneration) {
-    peeked = { generation: savedGeneration, state: loadJournalAlertsState() };
+    const st = readRecord().state;
+    peeked = { generation: savedGeneration, state: { ...st, searchQuery: savedQuery(st) } };
   }
   return peeked.state;
+}
+
+/** Article objects and preset definitions are immutable. Edits get private lists. */
+export function loadJournalAlertsState(): JournalAlertsPersistedState {
+  const st = readRecord().state;
+  return {
+    ...st,
+    searchQuery: savedQuery(st),
+    subscribedFieldIds: [...st.subscribedFieldIds],
+    savedAlerts: [...st.savedAlerts],
+    watchedAuthors: [...st.watchedAuthors],
+    readDois: [...st.readDois],
+    starredDois: [...st.starredDois],
+    dismissedDois: [...st.dismissedDois],
+    cachedFeeds: { ...st.cachedFeeds },
+  };
+}
+
+export function journalStateForEditing(): JournalAlertsPersistedState {
+  const st = loadJournalAlertsState();
+  if (draft && draft.version === st.queryVersion) st.searchQuery = draft.q;
+  return st;
+}
+
+type Update = 'articles' | 'query' | 'retry';
+const watchers = new Set<(kind: Update) => void>();
+
+/** Mounted panels reload after a durable edit, including in another window. */
+export function onJournalUpdate(fn: (kind: Update) => void): () => void {
+  watchers.add(fn);
+  return () => watchers.delete(fn);
+}
+
+function publish(kind: Update): void {
+  for (const fn of watchers) {
+    try { fn(kind); }
+    catch (error) { reportLocalStoreProblem(`Could not refresh Journal Radar. ${String(error)}`); }
+  }
+}
+
+function invalidate(key: string | null) {
+  if (key === null || key === JOURNAL_STORAGE_KEY || key === LEGACY_JOURNAL_STORAGE_KEY) {
+    savedGeneration++;
+    if (key !== JOURNAL_STORAGE_KEY) record = null;
+    return 'articles';
+  }
+  if (key === JOURNAL_QUERY_KEY) {
+    peeked = null;
+    return 'query';
+  }
+}
+onLocalStoreChange(invalidate);
+
+export type JournalEdit = (fresh: JournalAlertsPersistedState) => void;
+type Operation =
+  | { query: Query }
+  | { edit: JournalEdit; replaceQuery: boolean; label: string; typed?: Query };
+
+const failed: Operation[] = [];
+let writer: Promise<boolean> | null = null;
+
+export function journalSaveFailure(): string | null {
+  const first = failed[0];
+  if (!first) return null;
+  const what = 'edit' in first ? first.label : 'the search text';
+  return `Could not save ${what}. Keep this window open and retry after freeing space or allowing storage.`;
+}
+
+function commit(op: Operation): boolean {
+  const st = loadJournalAlertsState();
+  if (isLocalStoreLocked(JOURNAL_STORAGE_KEY) ||
+      (record?.raw === null && isLocalStoreLocked(LEGACY_JOURNAL_STORAGE_KEY))) return false;
+  if ('query' in op) {
+    const { query } = op;
+    if (query.version === st.queryVersion &&
+        !saveLocalJson(JOURNAL_QUERY_KEY, query, 'the journal search text')) return false;
+    if (draft === query) draft = null;
+    return true;
+  }
+  // A full save shortly after typing must survive an immediate reload, even if
+  // the device-only timer has not fired. Never fold text from an older scope.
+  const folded = op.typed && op.typed.version === st.queryVersion ? op.typed : null;
+  if (folded) st.searchQuery = folded.q;
+  const previousQuery = st.searchQuery;
+  const previousPreset = st.activeFieldId === 'saved_alerts' ? st.activeAlertId : '';
+  op.edit(st);
+  st.revision = newId('journal');
+  const reset = op.replaceQuery || st.searchQuery !== previousQuery ||
+    (st.activeFieldId === 'saved_alerts' && st.activeAlertId !== previousPreset);
+  if (reset || folded) st.queryVersion = st.revision;
+  const raw = JSON.stringify(st);
+  if (!saveLocal(JOURNAL_STORAGE_KEY, raw, 'the journal watch list and saved articles')) return false;
+  record = { raw, state: st, revision: st.revision };
+  if (draft && folded && !reset && draft !== folded && draft.version === folded.version) {
+    // More text arrived while waiting for the writer. Keep its newer timer.
+    draft.version = st.queryVersion;
+  } else if (draft && draft.version !== st.queryVersion) {
+    if (typing) clearTimeout(typing.timer);
+    typing = null;
+    draft = null;
+  }
+  return true;
+}
+
+/** Same writer for Home, the docked tab, sync responses and delayed searches.
+ * No network or UI side effects inside the callback, so a rejected edit can be retried. */
+async function write(op: Operation): Promise<boolean> {
+  try {
+    // Node's storage fixture has no other windows. A browser without IndexedDB fails closed.
+    if (typeof window === 'undefined' && typeof indexedDB === 'undefined') return commit(op);
+    return await localRevisionWrite({
+      name: 'folio-journal-pool', subject: 'Journal Radar',
+      currentRevision: () => readRecord().revision,
+    }, () => commit(op), false);
+  } catch (error) {
+    reportLocalStoreProblem(`Could not save Journal Radar. ${String(error)}`);
+    return false;
+  }
+}
+
+function protectEdits(event: BeforeUnloadEvent) {
+  if (!writer && !failed.length) return;
+  event.preventDefault();
+  event.returnValue = true;
+}
+
+/** Preserve click order even in WebViews without Web Locks. Stop at the first failed operation.
+ * A retry replays only the remaining intentions, each on the latest durable state. */
+function enqueue(op?: Operation): Promise<boolean> {
+  const start = async (): Promise<boolean> => {
+    if (op) {
+      if (failed.length || !await write(op)) {
+        // Repeated typing while storage is blocked needs just the latest text.
+        const previous = failed.at(-1);
+        if ('query' in op && previous && 'query' in previous) failed.pop();
+        failed.push(op);
+        publish('retry');
+        return false;
+      }
+      if ('edit' in op) publish('articles');
+      return true;
+    }
+    while (failed.length) {
+      if (!await write(failed[0])) {
+        publish('retry');
+        return false;
+      }
+      failed.shift();
+    }
+    publish('articles');
+    return true;
+  };
+  if (!writer && typeof window !== 'undefined') window.addEventListener('beforeunload', protectEdits);
+  const next = writer ? writer.then(start) : start();
+  writer = next;
+  void next.finally(() => {
+    if (writer !== next) return;
+    writer = null;
+    if (!failed.length && typeof window !== 'undefined') window.removeEventListener('beforeunload', protectEdits);
+  });
+  return next;
+}
+
+export function editJournal(label: string, edit: JournalEdit, replaceQuery = false): Promise<boolean> {
+  return enqueue({ label, edit, replaceQuery, typed: typing?.query });
+}
+
+export function retryJournalSave(): Promise<boolean> {
+  return enqueue();
+}
+
+/** Save the search after typing pauses without serializing the pool. */
+export function saveJournalQuerySoon(st: JournalAlertsPersistedState, delayMs = 600): void {
+  if (typing) clearTimeout(typing.timer);
+  draft = { q: st.searchQuery, version: st.queryVersion };
+  typing = { query: draft, timer: setTimeout(() => void flushJournalAlertsSave(), delayMs) };
+}
+
+export function flushJournalAlertsSave(): Promise<boolean> {
+  if (!typing) return writer ?? Promise.resolve(!failed.length);
+  clearTimeout(typing.timer);
+  const { query } = typing;
+  typing = null;
+  return enqueue({ query });
+}
+
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  window.addEventListener('pagehide', () => void flushJournalAlertsSave());
+  window.addEventListener('storage', (e) => {
+    const kind = invalidate(e.key);
+    if (kind) publish(kind);
+  });
+}
+if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') void flushJournalAlertsSave();
+  });
 }
 
 function cleanCrossrefTextTs(raw: string, stripAbstractPrefix = false): string {
@@ -424,23 +601,4 @@ export function poolBibtex(citekey: string, title: string, authors: string[], ye
     `  doi = {${doi}}`,
   ].filter(Boolean);
   return `@article{${citekey},\n${fields.join(',\n')}\n}`;
-}
-
-/**
- * A copy of the cached saved state that a view may change and save. Lists are copied; the article
- * pool is shared because nothing changes it in place (journal_pool_perf.test.ts scans for that).
- */
-export function journalStateForEditing(): JournalAlertsPersistedState {
-  const st = peekJournalAlertsState();
-  return {
-    ...st,
-    searchQuery: savedQuery() ?? st.searchQuery,
-    subscribedFieldIds: [...st.subscribedFieldIds],
-    savedAlerts: [...st.savedAlerts],
-    watchedAuthors: [...st.watchedAuthors],
-    readDois: [...st.readDois],
-    starredDois: [...st.starredDois],
-    dismissedDois: [...st.dismissedDois],
-    cachedFeeds: { ...st.cachedFeeds },
-  };
 }

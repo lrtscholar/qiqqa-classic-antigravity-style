@@ -461,12 +461,16 @@ function renderPaneByDockTab(container: HTMLElement, tab: DockTab) {
       renderJournalAlertsTab(container, {
         docs: state.docs,
         ezProxyPrefix: state.qConfig.ezProxyPrefix,
-        onAddWorkToLibrary: (work) => void importCrossrefJournalWork(work),
+        onAddWorkToLibrary: (work) => importCrossrefJournalWork(work),
         onAddWorksToLibrary: (works) => importJournalWorksInTurn(works),
         onAddByIdentifier: (identifier) => addReferenceByIdentifier(identifier),
         onOpenExistingDoc: (docId) => openDocInReader(docId),
         onToast: setToast,
-        onBadgeChanged: () => renderWorkspace(),
+        onBadgeChanged: () => {
+          // Refresh a visible Home preview without destroying the focused Journal Radar pane.
+          const home = document.querySelector<HTMLElement>('[data-dtl-content]:has(#sp-btn-journals)');
+          if (home) renderQiqqaStartTab(home);
+        },
       });
       break;
     case 'matrix':

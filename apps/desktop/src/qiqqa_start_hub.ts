@@ -8,7 +8,8 @@ import { newId } from './new_id';
 import { loadFocusProductivityState } from './home_library_reader_pro';
 import {
   loadJournalAlertsState,
-  saveJournalAlertsState,
+  editJournal,
+  journalSaveFailure,
   describePoolSyncFailure,
   describePoolSyncSuccess,
   syncAbdcAndNaturePoolInBackground,
@@ -521,14 +522,15 @@ export function renderHomeHubGrid(
     }
   });
   host.querySelectorAll<HTMLButtonElement>('[data-sp-jw-grab]').forEach((b) =>
-    b.addEventListener('click', () => {
+    b.addEventListener('click', async () => {
       const item = journalState.localPool.find((x) => x.doi === b.dataset.spJwGrab);
       if (!item) return;
-      if (!journalState.readDois.includes(item.doi.toLowerCase())) {
-        journalState.readDois.push(item.doi.toLowerCase());
-        saveJournalAlertsState(journalState);
-      }
       ctx.onAddJournalWorkToLibrary?.(item);
+      const doi = item.doi.toLowerCase();
+      const ok = await editJournal('the read status', (fresh) => {
+        if (!fresh.readDois.includes(doi)) fresh.readDois.push(doi);
+      });
+      if (!ok) ctx.onToast(`${journalSaveFailure()} Open Journal Radar to retry.`);
       ctx.onRerender();
     })
   );
@@ -548,12 +550,13 @@ export function renderHomeHubGrid(
     );
     ctx.onRerender();
   });
-  host.querySelector('#sp-jw-open-tab')?.addEventListener('click', () => {
-    journalState.rankFilter = hub.homeJournalRank;
-    journalState.activeFieldId = hub.homeJournalField;
-    journalState.searchQuery = hub.homeJournalQuery;
-    journalState.selectedJournalIssn = '';
-    saveJournalAlertsState(journalState);
+  host.querySelector('#sp-jw-open-tab')?.addEventListener('click', async () => {
+    const filters = {
+      rankFilter: hub.homeJournalRank, activeFieldId: hub.homeJournalField, searchQuery: hub.homeJournalQuery,
+      selectedJournalIssn: '', activeAlertId: '', withinQuery: undefined, withinIssns: undefined,
+      subView: 'stream' as const,
+    };
+    await editJournal('the Home filters', (fresh) => Object.assign(fresh, filters), true);
     ctx.onOpenJournalsTab?.();
   });
 }

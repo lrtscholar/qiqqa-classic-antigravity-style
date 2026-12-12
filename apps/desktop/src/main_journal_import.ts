@@ -2,6 +2,7 @@
 // is the open-access PDF (if the card has one) downloaded and attached, so a slow or failed
 // download never loses the record, and a second click while it runs never adds it twice.
 
+import { keepJournalFocus } from './journal_triage';
 import { saveBrowserLibraryNow } from './browser_library';
 import { newId } from './new_id';
 import { escapeHtml, setToast, state } from './app_state';
@@ -75,7 +76,7 @@ async function addNew(work: JournalWorkItemDto, doi: string | null, opts: { quie
       report
     );
     if (!made.ok) {
-      shell.renderApp();
+      keepJournalFocus(() => shell.renderApp());
       return { ...out, reason: made.error };
     }
     id = made.value.id;
@@ -116,7 +117,7 @@ async function addNew(work: JournalWorkItemDto, doi: string | null, opts: { quie
     if (!custom.some((c) => c.key === 'url')) custom.push({ key: 'url', value: oaUrl });
     shell.saveDocExtrasToStorage();
   }
-  if (!opts.quiet) shell.renderApp();
+  if (!opts.quiet) keepJournalFocus(() => shell.renderApp());
 
   // 2. The open-access PDF, attached to the saved record.
   let pdfNote = '';
@@ -145,7 +146,7 @@ async function addNew(work: JournalWorkItemDto, doi: string | null, opts: { quie
       `Added "${short(work.title)}" (@${work.citekey}) to the library${browserNote}${pdfNote}` +
         (missing ? `. Missing: ${missing}; add them in the reference details.` : '.')
     );
-    shell.renderApp();
+    keepJournalFocus(() => shell.renderApp());
   }
   return out;
 }
@@ -189,6 +190,6 @@ export async function importJournalWorksInTurn(works: JournalWorkItemDto[]): Pro
     (i, w) => setToast(`Adding ${i + 1} of ${works.length}: "${short(w.title)}"…`)
   );
   setToast(describeBatch(results));
-  shell.renderApp();
+  keepJournalFocus(() => shell.renderApp());
   return results;
 }
