@@ -273,12 +273,12 @@ export function renderHomeHubCardHtml(hc: HubCardRenderCtx, cardId: HomeHubCardI
           <datalist id="sp-citekey-dl">
             ${ctx.docs.map((d) => html`<option value="Read @${d.citekey} — ${d.title.slice(0, 36)}"></option>`)}
           </datalist>
-          <select id="sp-todo-prio" class="is-888a8bb">
+          <select id="sp-todo-prio" aria-label="Task priority" class="is-888a8bb">
             <option value="high">High</option>
             <option value="medium" selected>Medium</option>
             <option value="low">Low</option>
           </select>
-          <select id="sp-todo-ms" class="is-888a8bb">
+          <select id="sp-todo-ms" aria-label="Task milestone" class="is-888a8bb">
             <option value="Literature Review">Lit Review</option>
             <option value="Methodology">Methodology</option>
             <option value="Experiments">Experiments</option>

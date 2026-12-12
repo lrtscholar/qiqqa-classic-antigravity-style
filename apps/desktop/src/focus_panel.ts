@@ -369,24 +369,35 @@ function bindPanel(panel: HTMLElement, onToast: Toast): void {
   });
   bindGoal(panel);
   const form = panel.querySelector<HTMLFormElement>('[data-ff-settings]')!;
+  let inputVersion = 0;
   form.addEventListener('input', (event) => {
-    if (event.target instanceof HTMLInputElement) event.target.dataset.dirty = '1';
+    if (event.target instanceof HTMLInputElement) event.target.dataset.dirty = String(++inputVersion);
   });
   form.addEventListener('submit', (event) => {
     event.preventDefault();
     // A second window may have changed unrelated settings while this form was open.
     const edits: Partial<FocusPreferences> = {};
-    const dirty = form.querySelectorAll<HTMLInputElement>('input[data-dirty]');
-    for (const input of dirty) {
+    const dirty = [...form.querySelectorAll<HTMLInputElement>('input[data-dirty]')]
+      .map((input) => ({ input, version: input.dataset.dirty }));
+    const origin = document.activeElement;
+    for (const { input } of dirty) {
       const key = input.name;
       if (key === 'stopAtEnd') edits.stopAtEnd = input.checked;
       else if (key === 'focusMinutes' || key === 'breakMinutes' || key === 'dailyTarget') edits[key] = input.valueAsNumber;
     }
     changePreferences(edits, () => {
-      dirty.forEach((input) => { delete input.dataset.dirty; });
+      // Waiting on a different window can outlast the next keystroke.
+      // Clear only submitted versions and leave newer settings visible.
+      for (const { input, version } of dirty) {
+        if (input.dataset.dirty === version) delete input.dataset.dirty;
+      }
+      if (!form.isConnected || form.querySelector('input[data-dirty]')) return;
       const details = form.closest('details')!;
+      const focused = document.activeElement;
+      if (focused !== origin && form.contains(focused)) return;
+      const returnFocus = details.contains(focused);
       details.open = false;
-      details.querySelector('summary')?.focus();
+      if (returnFocus) details.querySelector('summary')?.focus({ preventScroll: true });
     });
   });
   const track = panel.querySelector<HTMLSelectElement>('[data-ff-track]')!;

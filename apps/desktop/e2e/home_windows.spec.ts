@@ -1,5 +1,6 @@
 import type { Page } from '@playwright/test';
-import { boot, expect, test } from './fixtures';
+import { audit, boot, expect, expectAccessible, test } from './fixtures';
+import { mockNativeHydration, observeNativeClose } from './native_library_fixture';
 
 async function otherHome(first: Page, errors: string[]) {
   const second = await first.context().newPage();
@@ -225,5 +226,111 @@ test('the newest journal search wins when Home is queued behind a shared writer'
   await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('folio_home_hub_v10') ?? '{}').homeJournalQuery))
     .toBe('strategic management');
   await expect(term).toHaveValue('strategic management');
+  expect(pageErrors).toEqual([]);
+});
+
+const unloadBlocked = (page: Page) => page.evaluate(() => {
+  const event = new Event('beforeunload', { cancelable: true });
+  window.dispatchEvent(event);
+  return event.defaultPrevented;
+});
+
+test('failed task and parked thought survive shuffle with their choices until each retry succeeds', async ({ page, pageErrors }) => {
+  await boot(page);
+  const task = page.locator('#sp-todo-in');
+  const priority = page.locator('#sp-todo-prio');
+  const milestone = page.locator('#sp-todo-ms');
+  const park = page.locator('#sp-park-in');
+  const taskText = 'Re-read the case selection rationale';
+  const thought = 'Collect interview protocols for the next visit';
+  await denyKey(page, 'folio_home_hub_v10');
+  await task.fill(taskText);
+  await priority.selectOption('high');
+  await milestone.selectOption('Methodology');
+  await task.press('Enter');
+  await expect(page.locator('#sp-todo-add')).toBeEnabled();
+  await expect(page.locator('#status-toast')).toContainText(/storage|space|save/i);
+  await allow(page);
+  await denyKey(page, 'folio_focus_productivity_v10');
+  await park.fill(thought);
+  await park.press('Enter');
+  await expect(page.locator('#sp-park-add')).toBeEnabled();
+  await allow(page);
+  await shuffle(page);
+  await expect(task).toHaveValue(taskText);
+  await expect(priority).toHaveValue('high');
+  await expect(milestone).toHaveValue('Methodology');
+  await expect(park).toHaveValue(thought);
+  expect(await tasks(page)).toEqual([]);
+  expect(await unloadBlocked(page)).toBe(true);
+  await task.press('Enter');
+  await expect(task).toHaveValue('');
+  await expect(park).toHaveValue(thought);
+  expect(await unloadBlocked(page)).toBe(true);
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('folio_home_hub_v10')!).todos))
+    .toEqual([expect.objectContaining({ text: taskText, priority: 'high', milestone: 'Methodology' })]);
+  await park.press('Enter');
+  await expect(park).toHaveValue('');
+  expect(await unloadBlocked(page)).toBe(false);
+  await page.reload();
+  await expect(page.locator('[data-todo-del]')).toHaveCount(1);
+  await expect(page.locator('[data-park-clear]')).toHaveCount(1);
+  await expect(task).toHaveValue('');
+  await expect(park).toHaveValue('');
+  expect(pageErrors).toEqual([]);
+});
+
+test('a blocked Home save keeps the next draft and cannot create duplicate tasks', async ({ page, pageErrors }) => {
+  await boot(page);
+  const task = page.locator('#sp-todo-in');
+  await page.evaluate(() => new Promise<void>((resolve, reject) => {
+    void navigator.locks.request('folio-home-knowledge-writes', () => new Promise<void>((release) => {
+      window.addEventListener('release-home', () => release(), { once: true });
+      resolve();
+    })).catch(reject);
+  }));
+  await task.fill('Check the sampling frame');
+  await task.press('Enter');
+  await expect(page.locator('#sp-todo-add')).toBeDisabled();
+  await task.press('Enter');
+  await task.fill('Check alternative explanations');
+  await page.locator('#sp-todo-ms').selectOption('Manuscript Draft');
+  await page.evaluate(() => window.dispatchEvent(new Event('release-home')));
+  await expect(page.locator('#sp-todo-add')).toBeEnabled();
+  await expect(task).toHaveValue('Check alternative explanations');
+  await expect(page.locator('#sp-todo-ms')).toHaveValue('Manuscript Draft');
+  await expect(page.locator('[data-todo-del]')).toHaveCount(1);
+  await task.press('Enter');
+  await expect(task).toHaveValue('');
+  expect((await tasks(page)).map((row) => row.text).sort()).toEqual(['Check alternative explanations', 'Check the sampling frame']);
+  expect(pageErrors).toEqual([]);
+});
+
+test('a native close shows unsaved Home text and allows keeping or clearing it explicitly', async ({ page, pageErrors }) => {
+  await mockNativeHydration(page);
+  await boot(page);
+  const { listening, request, destroyed } = await observeNativeClose(page);
+  const task = page.locator('#sp-todo-in');
+  const park = page.locator('#sp-park-in');
+  await task.fill('Audit method assumptions');
+  await park.fill('Who could disagree with this argument?');
+  await expect.poll(listening).toBe(true);
+  await request();
+  const modal = page.getByRole('dialog', { name: 'Unsaved text on Home' });
+  await expect(modal).toBeVisible();
+  await expect(modal.getByLabel('Research task')).toHaveValue('Audit method assumptions');
+  await expect(modal.getByLabel('Parked thought')).toHaveValue('Who could disagree with this argument?');
+  expectAccessible(await audit(page), 'Unsaved Home text before closing');
+  await modal.getByRole('button', { name: 'Keep editing' }).click();
+  expect(await destroyed()).toBe(false);
+  await expect(task).toHaveValue('Audit method assumptions');
+  await expect(park).toHaveValue('Who could disagree with this argument?');
+  await request();
+  await modal.getByRole('button', { name: 'Discard unsaved Home text' }).click();
+  await expect.poll(listening).toBe(false);
+  await expect(task).toHaveValue('');
+  await expect(park).toHaveValue('');
+  expect(await destroyed()).toBe(false);
+  expect(await tasks(page)).toEqual([]);
   expect(pageErrors).toEqual([]);
 });

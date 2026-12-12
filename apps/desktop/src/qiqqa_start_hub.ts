@@ -1,5 +1,6 @@
 // Modular 12-column Home Hub grid: card rendering, Focus Sprint timer and card wiring.
 
+import { bindHomeDraft } from './home_quick_drafts';
 import { openExternal } from './open_external';
 import { localYmd } from './date_local';
 import { newId } from './new_id';
@@ -333,25 +334,11 @@ export function renderHomeHubGrid(
   );
 
   // Distraction Parking Lot bindings
-  let parking = false;
-  const parkNow = async () => {
-    const inp = host.querySelector<HTMLInputElement>('#sp-park-in');
-    if (!inp || parking) return;
-    const thought = inp.value;
-    parking = true;
-    inp.readOnly = true;
-    const parked = await parkDistraction(thought);
-    parking = false;
-    inp.readOnly = false;
-    if (!parked || !inp.isConnected || inp.value !== thought) return;
+  bindHomeDraft(host, 'park', async ({ text }) => {
+    if (!await parkDistraction(text)) return false;
     parkUndo = null;
-    ctx.onRerender();
-    window.requestAnimationFrame(() => document.querySelector<HTMLInputElement>('#sp-park-in')?.focus());
-  };
-  host.querySelector('#sp-park-add')?.addEventListener('click', parkNow);
-  host.querySelector<HTMLInputElement>('#sp-park-in')?.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' && !e.isComposing) void parkNow();
-  });
+    return true;
+  }, ctx.onRerender);
   host.querySelectorAll<HTMLButtonElement>('[data-park-clear]').forEach((b) =>
     b.addEventListener('click', async () => {
       const index = focusProd.distractionPark.findIndex((x) => x.id === b.dataset.parkClear);
@@ -441,42 +428,19 @@ export function renderHomeHubGrid(
   );
 
   // To-Do List & Milestone bindings
-  let adding = false;
-  const addTodoNow = async () => {
-    const inp = host.querySelector<HTMLInputElement>('#sp-todo-in');
-    const txt = inp?.value.trim() || '';
-    if (!txt || adding) return;
-    const prio = (host.querySelector<HTMLSelectElement>('#sp-todo-prio')?.value ?? 'medium') as
-      | 'high'
-      | 'medium'
-      | 'low';
-    const ms = host.querySelector<HTMLSelectElement>('#sp-todo-ms')?.value ?? 'Literature Review';
+  bindHomeDraft(host, 'todo', async ({ text, priority, milestone }) => {
+    const txt = text.trim();
     const linked = Array.from(txt.matchAll(/@([a-zA-Z0-9_-]+)/g)).map((m) => m[1]);
     const current = loadHomeHubState();
     current.todos.unshift({
-      id: newId('td'),
-      text: txt,
-      done: false,
-      priority: prio,
-      milestone: ms,
-      dueDate: '',
-      linkedCitekeys: linked,
-      createdAt: localYmd(),
+      id: newId('td'), text: txt, done: false, priority, milestone,
+      dueDate: '', linkedCitekeys: linked, createdAt: localYmd(),
     });
-    adding = true;
-    const saved = await persistHomeChanges(current);
-    adding = false;
-    if (!saved) return;
+    if (!await persistHomeChanges(current)) return false;
+    if (current.todoSync.enabled) scheduleTodoSync();
     await recordResearchActivityPulse(1);
-    if (hub.todoSync.enabled) scheduleTodoSync();
-    if (!host.isConnected) return;
-    if (inp?.value.trim() === txt) ctx.onRerender();
-    else ctx.onToast('Added the task. Your next draft is still here.');
-  };
-  host.querySelector('#sp-todo-add')?.addEventListener('click', addTodoNow);
-  host.querySelector<HTMLInputElement>('#sp-todo-in')?.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') addTodoNow();
-  });
+    return true;
+  }, ctx.onRerender);
   host.querySelectorAll<HTMLButtonElement>('[data-todo-flt]').forEach((b) =>
     b.addEventListener('click', async () => {
       hub.todoFilter = b.dataset.todoFlt as HomeHubPersistedState['todoFilter'];

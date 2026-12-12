@@ -645,3 +645,44 @@ test('Quick Capture in the knowledge suite retains failed notes, board tasks and
   }
   expect(pageErrors).toEqual([]);
 });
+
+test('a late settings save leaves the volume slider focused and preserves newer form edits', async ({ page, pageErrors }) => {
+  await boot(page);
+  const panel = page.locator('[data-hub-card="quotes"]');
+  const detail = panel.locator('.ff-settings');
+  const volume = panel.getByRole('slider', { name: 'Sound volume' });
+  const minutes = panel.getByLabel('Focus (min)');
+  const save = panel.getByRole('button', { name: 'Save settings' });
+  const hold = () => page.evaluate(() => new Promise<void>((resolve, reject) => {
+    void navigator.locks.request('folio-focus-timer', () => new Promise<void>((release) => {
+      window.addEventListener('release-focus-save', () => release(), { once: true });
+      resolve();
+    })).catch(reject);
+  }));
+  const release = () => page.evaluate(() => window.dispatchEvent(new Event('release-focus-save')));
+  const persisted = () => page.evaluate(() => JSON.parse(localStorage.getItem('folio_focus_preferences_v1') ?? '{}'));
+  await detail.locator('summary').click();
+  await minutes.fill('11');
+  await hold();
+  await save.click();
+  await volume.focus();
+  await release();
+  await expect(detail).not.toHaveAttribute('open');
+  await expect(volume).toBeFocused();
+  await page.keyboard.press('Home');
+  await expect(volume).toHaveValue('0');
+  await expect.poll(persisted).toMatchObject({ volume: 0, focusMinutes: 11 });
+
+  await detail.locator('summary').click();
+  await minutes.fill('17');
+  await hold();
+  await save.click();
+  await minutes.fill('19');
+  await release();
+  await expect.poll(persisted).toMatchObject({ focusMinutes: 17 });
+  await expect(minutes).toBeVisible();
+  await expect(minutes).toHaveValue('19');
+  await save.click();
+  await expect.poll(persisted).toMatchObject({ volume: 0, focusMinutes: 19 });
+  expect(pageErrors).toEqual([]);
+});
