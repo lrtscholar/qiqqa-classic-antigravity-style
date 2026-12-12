@@ -25,3 +25,14 @@ The same-origin writer uses an IndexedDB transaction and Web Locks where support
 - Concurrent local runs hit existing Journal Radar performance limits during parallel builds. The original timing thresholds are unchanged.
 - All 913 unit tests passed with one Node 22 test worker. The Journal Radar 95th percentile was 4.5 ms. Longest slice was 6.6 ms. First keystrokes after opening and syncing took 0.035 ms and 0.032 ms.
 - A fresh independent review and the full CI matrix are required before release approval.
+
+## First review repairs through `1b5c635`
+
+The [first independent review](judge-clipboard-recovery-r1.md) reproduced five blockers and four majors. Its lowest score was 5.5 for data safety. A new independent pass is required.
+
+- `clip_stack_restore.ts`, `studio_vault*.ts` and the backup tests now protect writes made during failed restore. A differing backup is preserved when the local stack already exists. A stale startup snapshot cannot silently replace local captures.
+- `clip_stack_capture.ts` validates locators and image envelopes. The list, core and view preserve distinct sources and multiline notes. References and filters distinguish identical paper IDs in different libraries. Undo reconciles pages and annotation identities.
+- `clip_stack_settings.ts` applies a device-local pause before waiting for a writer. The switch shows a retry action on failure, including after restarting. A private pause is excluded from the vault. An immediate paste can advance a newly started queue.
+- `main_tab_reader.ts`, `qiqqa_reader.ts` and `research_bus.ts` confine delayed flashes to the intended paper and primary pane and respect reduced motion.
+
+TypeScript, Vite (450.68 kB shell core), npm license checks (55 packages) and 919/919 unit tests passed locally. Production Chrome passed 68/68 cases across Mateo and Arthur in `clipboard`, `clipboard_candidate`, `clipboard_conflicts`, `clipboard_recovery`, `reader_v2` and `v11`. These include an interrupted mocked desktop restore, cross-window edits, a second page with the same number, tag-only edits and a refused setting write followed by a reload. No active user library or native two-window test was used.
