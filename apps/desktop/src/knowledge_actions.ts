@@ -13,7 +13,8 @@ import {
   saveSuiteState,
   withKnowledgeWrite,
 } from './knowledge_state';
-import type { AnkiCardExtraMeta, DbCellValue, ResearchDatabase, VaultNote } from './knowledge_types';
+import type { AnkiCardExtraMeta, DbCellValue, DbRowRecord, ResearchDatabase, VaultNote } from './knowledge_types';
+import { blockedInsert } from './knowledge_db_wip';
 import { offsetIsoDate, todayIsoDate, uid, DEFAULT_ANKI_DECK } from './knowledge_util';
 import { mergeDatabaseInPlace } from './notion_db_merge';
 import { RESEARCH_TODOS_DB_ID, rowFromTodo } from './home_todo_sync';
@@ -351,6 +352,7 @@ export function appendQuickCaptureToVault(
   kind: 'fleeting_note' | 'kanban_task' | 'anki_card',
   homeTask?: ResearchTodoItem,
   displayedBoardId?: string,
+  onBlocked?: (message: string) => void,
 ): boolean {
   const trimmed = text.trim();
   if (!trimmed) return false;
@@ -401,8 +403,9 @@ export function appendQuickCaptureToVault(
       : state.notion.databases.find((d) => d.id === (requested ?? state.notion.activeDbId))
         ?? (requested ? undefined : state.notion.databases[0]);
     if (!targetDb) return false;
+    let row: DbRowRecord;
     if (homeTask && targetDb.id === RESEARCH_TODOS_DB_ID) {
-      targetDb.rows.unshift(rowFromTodo(homeTask, nowIso));
+      row = rowFromTodo(homeTask, nowIso);
     } else {
       const statusProp = targetDb.properties.find((p) => p.type === 'status');
       const prioProp = targetDb.properties.find((p) => p.type === 'priority');
@@ -411,14 +414,20 @@ export function appendQuickCaptureToVault(
       if (statusProp) cells[statusProp.id] = statusProp.options?.[0] ?? 'Todo';
       if (prioProp) cells[prioProp.id] = 'High';
       if (dateProp) cells[dateProp.id] = offsetIsoDate(7);
-      targetDb.rows.unshift({
+      row = {
         id: homeTask?.id ?? uid('dbrow'),
         cells,
         notesMd: `Quick-captured task on ${todayIsoDate()}.`,
         checklist: [],
         createdAt: nowIso,
-      });
+      };
     }
+    const blocked = blockedInsert(targetDb, row);
+    if (blocked) {
+      (onBlocked ?? reportLocalStoreProblem)(`${targetDb.name} · ${blocked}`);
+      return false;
+    }
+    targetDb.rows.unshift(row);
     const previous = state.notion.pendingHomeRows;
     if (homeTask && pending) rememberBoardTask(state.notion, pending, homeTask, targetDb.id, targetDb.rows[0]);
     undo = () => {

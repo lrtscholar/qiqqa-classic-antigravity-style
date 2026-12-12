@@ -284,6 +284,10 @@
   background: var(--q-light);
 }
 #qcm-insert-cite { max-width: min(100%, 210px); padding: 3px 6px; font: inherit; }
+#qcm-board { min-width: 0; max-width: 100%; flex: 1 1 215px; padding: 3px 6px; font: inherit; }
+#qcm-board-note:empty, #qcm-board-retry[hidden] { display: none; }
+#qcm-board-retry { min-height: 28px; }
+#qcm-board-note, #qcm-to-todo, #qcm-result { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 #qcm-editor { min-height: min(30vh, 210px); line-height: 1.5; }
 .ff-draft-conflict p { margin: 0; }
 .ff-draft-conflict label { font-weight: 600; }

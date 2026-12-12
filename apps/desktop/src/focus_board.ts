@@ -3,10 +3,42 @@
 import { stableHash } from './import_merge_core';
 import { KNOWLEDGE_KEY } from './knowledge_store_lock';
 import type { DbRowRecord, NotionSuiteState } from './knowledge_types';
-import { isLocalStoreLocked, readLocal } from './local_store';
+import { isLocalStoreLocked, readLocal, removeLocal, saveLocalJson } from './local_store';
 import type { ResearchTodoItem } from './qiqqa_start_hub_state';
 
-/** Only call these readers inside the shared Home/Knowledge writer. */
+export const STARTER_BOARD = { id: 'db-publications', name: 'Publication & R&R Pipeline' };
+export const SCRATCH_BOARD_KEY = 'folio_focus_scratchpad_board_v1';
+const choiceLabel = 'the scratchpad board selection';
+
+/** Keep only the board ID and a fingerprint. Never attach a previous
+ * selection to different text restored from a vault or another window. */
+export function scratchBoardId(text: string): string | undefined {
+  if (!text.trim()) return;
+  const raw = readLocal(SCRATCH_BOARD_KEY, undefined, choiceLabel);
+  if (isLocalStoreLocked(SCRATCH_BOARD_KEY)) return '';
+  if (raw === null) return;
+  try {
+    const stored = JSON.parse(raw);
+    if (typeof stored?.id !== 'string' || typeof stored?.fingerprint !== 'string') return '';
+    return stored.fingerprint === stableHash(text) ? stored.id : undefined;
+  } catch { return ''; }
+}
+
+/** Call only under the scratchpad writer after confirming the text. */
+export function saveScratchBoard(text: string, id: string): boolean {
+  if (!text.trim()) return removeLocal(SCRATCH_BOARD_KEY, choiceLabel);
+  return saveLocalJson(SCRATCH_BOARD_KEY, { id, fingerprint: stableHash(text) }, choiceLabel);
+}
+
+/** Display only. Mutations read the destinations again under the shared writer. */
+export function captureBoardOptions() {
+  const state = readCaptureBoard();
+  const boards = state === undefined ? [STARTER_BOARD]
+    : (state?.databases ?? []).map(({ id, name }) => ({ id, name }));
+  const active = boards.find((board) => board.id === state?.activeDbId) ?? boards[0];
+  return { boards, active };
+}
+
 export function readCaptureBoard(): NotionSuiteState | null | undefined {
   const raw = readLocal(KNOWLEDGE_KEY, undefined, 'the knowledge suite');
   if (isLocalStoreLocked(KNOWLEDGE_KEY)) return null;
@@ -14,12 +46,15 @@ export function readCaptureBoard(): NotionSuiteState | null | undefined {
   try {
     const board = JSON.parse(raw)?.notion;
     if (!Array.isArray(board?.databases) || board.databases.some((db: unknown) =>
-      !Array.isArray((db as { rows?: unknown[] } | null)?.rows))) return null;
+      !Array.isArray((db as { rows?: unknown[] } | null)?.rows)
+      || typeof (db as ResearchBoard).id !== 'string' || typeof (db as ResearchBoard).name !== 'string')) return null;
     return board;
   } catch {
     return null;
   }
 }
+
+type ResearchBoard = NotionSuiteState['databases'][number];
 
 export function pendingBoardTasks(): Map<string, ResearchTodoItem> | null {
   const key = 'folio_home_hub_v10';
@@ -34,7 +69,7 @@ export function pendingBoardTasks(): Map<string, ResearchTodoItem> | null {
 }
 
 export function inspectBoardTask(board: NotionSuiteState | undefined, task: ResearchTodoItem): 'copy' | 'saved' | 'conflict' {
-  if (!board) return task.quickCaptureBoardId ? 'conflict' : 'copy';
+  if (!board) return task.quickCaptureBoardId && task.quickCaptureBoardId !== STARTER_BOARD.id ? 'conflict' : 'copy';
   const receipt = board.pendingHomeRows?.[task.id];
   const expectedId = receipt?.databaseId ?? task.quickCaptureBoardId;
   if (expectedId && !board.databases.some((db) => db.id === expectedId)) return 'conflict';

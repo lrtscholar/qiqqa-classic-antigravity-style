@@ -315,8 +315,9 @@ export function renderAnkiCenterHtml({
                   .join('')}
                 <button class="fks-btn fks-btn-xs" id="ank-occ-add-box">+ Mask Box</button>
               </div>
-              <input class="fks-input" id="ank-occ-prompt" value="Identify the highlighted masked component in the diagram:" placeholder="Prompt / Title" />
+              <input class="fks-input" id="ank-occ-prompt" aria-label="Occlusion prompt" value="Identify the highlighted masked component in the diagram:" placeholder="Prompt / Title" />
               <div class="is-b5c9733">
+                <button class="fks-btn" id="ank-occ-discard">Discard draft</button>
                 <button class="fks-btn fks-btn-primary" id="ank-occ-save">Create ${ankiUi.creatorOcclusionMasks.length} Occlusion Card(s)</button>
               </div>
             </div>`
@@ -338,19 +339,20 @@ export function renderAnkiCenterHtml({
                   ? `<div class="is-13313b1">
                       <span class="is-e3ec02a">Cloze Text (select phrase &amp; click Wrap Cloze):</span>
                       <div class="is-31a824a">
-                        <input class="is-0bfcf3f fks-input" id="ank-cloze-hint" placeholder="Optional hint" />
+                        <input class="is-0bfcf3f fks-input" id="ank-cloze-hint" aria-label="Cloze hint" placeholder="Optional hint" />
                         <button class="fks-btn fks-btn-xs fks-btn-primary" id="ank-wrap-cloze-btn">[Wrap Cloze {{c1::…}}]</button>
                       </div>
                     </div>`
                   : `<div class="is-e3ec02a">${anki.creatorKind === 'bidirectional' ? 'Concept / Term (Side A — generates A→B and B→A):' : 'Front (Question / Equation Prompt):'}</div>`
               }
-              <textarea class="fks-textarea" id="ank-new-front" rows="3" placeholder="${anki.creatorKind === 'cloze' ? 'The Gauss-Markov theorem establishes that OLS is {{c1::BLUE::optimality}} under spherical errors.' : 'Enter prompt with Markdown or $KaTeX$ math…'}"></textarea>
+              <textarea class="fks-textarea" id="ank-new-front" aria-label="Card front" rows="3" placeholder="${anki.creatorKind === 'cloze' ? 'The Gauss-Markov theorem establishes that OLS is {{c1::BLUE::optimality}} under spherical errors.' : 'Enter prompt with Markdown or $KaTeX$ math…'}"></textarea>
 
               <div class="is-e3ec02a">${anki.creatorKind === 'cloze' ? 'Back Extra / Commentary:' : anki.creatorKind === 'bidirectional' ? 'Definition / Counterpart (Side B):' : 'Back (Answer & Proof):'}</div>
-              <textarea class="fks-textarea" id="ank-new-back" rows="3" placeholder="Supporting explanation, citation, or $$display equation$$…"></textarea>
+              <textarea class="fks-textarea" id="ank-new-back" aria-label="Card back" rows="3" placeholder="Supporting explanation, citation, or $$display equation$$…"></textarea>
 
               <div style="display:flex;justify-content:${anki.creatorKind === 'cloze' ? 'flex-end' : 'space-between'};align-items:center;gap:8px;">
                 ${anki.creatorKind === 'cloze' ? '' : `<label class="fks-check-row"><input type="checkbox" id="ank-new-typeans" /> Type the answer when studying</label>`}
+                <button class="fks-btn" id="ank-discard-card">Discard draft</button>
                 <button class="fks-btn fks-btn-primary" id="ank-save-card-btn">
                   ${anki.creatorKind === 'bidirectional' ? '+ Add Forward & Reverse Cards (2)' : '+ Add Card to Deck'}
                 </button>

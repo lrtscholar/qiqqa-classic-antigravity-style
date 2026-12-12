@@ -3,9 +3,10 @@
 import { cellDisplayText, exportDbToCsv, exportDbToMarkdownTable, parseRfc4180Csv } from './knowledge_db_engine';
 import {
   bindKnowledgeField, hasPendingBoardEdit, loadSuiteState, refreshActiveMountUnlessEditing,
-  persistSuiteView, saveSuiteState, withKnowledgeWrite,
+  persistSuiteView, refreshAfterEntry, saveSuiteState, withKnowledgeWrite,
 } from './knowledge_state';
 import { openAddPropertyModal } from './knowledge_notion_props';
+import { additionForms } from './knowledge_insert_drafts';
 import type {
   DbCellValue,
   DbRowRecord,
@@ -18,10 +19,9 @@ import type {
 import { triggerTextDownload, uid } from './knowledge_util';
 
 // Keep a rejected step available even if a transfer refreshes its drawer.
-const stepDrafts = new Map<string, string>();
-const addingStep = new Set<string>();
+const stepForms = additionForms<string>('step');
 
-function wireChecklist(host: HTMLElement, dbId: string, rowId: string, ctx: KnowledgeSuiteCtx): void {
+function wireChecklist(host: HTMLElement, dbId: string, rowId: string, name: string, ctx: KnowledgeSuiteCtx): void {
   const key = JSON.stringify([dbId, rowId]);
   const save = async (edit: (row: DbRowRecord) => boolean) => {
     const result = await withKnowledgeWrite(() => {
@@ -39,29 +39,29 @@ function wireChecklist(host: HTMLElement, dbId: string, rowId: string, ctx: Know
   const input = host.querySelector<HTMLInputElement>('#not-peek-new-chk');
   const add = host.querySelector<HTMLButtonElement>('#not-peek-add-chk');
   if (input && add) {
-    input.value = stepDrafts.get(key) ?? '';
-    input.addEventListener('input', () => {
-      if (input.value) stepDrafts.set(key, input.value);
-      else stepDrafts.delete(key);
-    });
-    add.addEventListener('click', async () => {
-      const draft = stepDrafts.get(key);
-      if (!draft?.trim() || addingStep.has(key)) return;
-      addingStep.add(key);
-      add.disabled = true;
-      const saved = await save((row) => {
-        row.checklist.push({ id: uid('chk'), text: draft.trim(), done: false });
+    const form = stepForms(key, {
+      populate: (text) => { input.value = text; },
+      reset: () => { input.value = ''; },
+      summarize: (text) => `${name}\n${text}`,
+      save: (text) => save((row) => {
+        row.checklist.push({ id: uid('chk'), text: text.trim(), done: false });
         return true;
-      });
-      addingStep.delete(key);
-      add.disabled = false;
-      if (!saved) return;
-      if (draft === stepDrafts.get(key)) {
-        stepDrafts.delete(key);
-        input.value = '';
-      }
-      refreshActiveMountUnlessEditing();
+      }),
+      confirmed: () => refreshAfterEntry(input),
     });
+    input.addEventListener('input', () => form.edit(input.value.trim() ? input.value : undefined));
+    const submit = async () => {
+      if (!input.value.trim() || add.disabled) return;
+      add.disabled = true;
+      try { await form.save(); } finally { add.disabled = false; }
+    };
+    input.addEventListener('keydown', (event) => {
+      if (event.key !== 'Enter' || event.isComposing) return;
+      event.preventDefault();
+      void submit();
+    });
+    add.addEventListener('click', submit);
+    host.querySelector('#not-peek-discard-chk')?.addEventListener('click', form.discard);
   }
 
   host.querySelectorAll<HTMLInputElement>('[data-peek-chk]').forEach((checkbox) => {
@@ -128,7 +128,7 @@ export function wireNotionPeekDrawer({
   });
 
   if (peekRow) {
-    wireChecklist(host, db.id, peekRow.id, ctx);
+    wireChecklist(host, db.id, peekRow.id, `${db.name} · ${peekRow.cells.title || 'Untitled row'}`, ctx);
     const peekTitle = host.querySelector<HTMLInputElement>('#not-peek-title');
     if (peekTitle) bindKnowledgeField(peekTitle, db.id, peekRow.id, 'title');
 
@@ -152,7 +152,7 @@ export function wireNotionPeekDrawer({
 }
 
 function promoteBoardRow(dbId: string, rowId: string): string | null {
-  if (hasPendingBoardEdit(dbId, rowId) || stepDrafts.get(JSON.stringify([dbId, rowId]))?.trim()) return null;
+  if (hasPendingBoardEdit(dbId, rowId)) return null;
   const state = loadSuiteState();
   const db = state.notion.databases.find((item) => item.id === dbId);
   const peekRow = db?.rows.find((item) => item.id === rowId);

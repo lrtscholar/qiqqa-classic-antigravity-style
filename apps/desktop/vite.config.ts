@@ -50,7 +50,7 @@ export default defineConfig({
               'studio_vault_core', 'office_word_state',
               'adv_search_core', 'library_merge_flow', 'auto_export_core', 'bib_lint_fixes_core', 'cayw_core', 'connector_hints', 'connector_proxies', 'connector_receiver_core', 'csl_formats', 'csl_items_core', 'csl_style_core', 'feed_core', 'file_rename_plan', 'fulltext_core', 'library_collections', 'library_import_core', 'library_marks', 'library_tree_keys', 'library_model_prefs', 'library_trash', 'local_api_core', 'manuscript_scan_core', 'openurl_core', 'preprint_upgrade_core', 'quick_copy_drag', 'reader_zotero_palette', 'snapshot_anchor', 'zotero_import_core', 'zotero_layout_core',
               'research_power_tools', 'home_library_reader_pro', 'suite_catalogs',
-              'knowledge_store_lock', 'focus_board',
+              'knowledge_store_lock', 'focus_board', 'knowledge_db_wip',
               'matrix_store', 'matrix_authorship', 'matrix_highlights',
               'synthesis_matrix', 'matrix_column_fill', 'citation_refs_core', 'citation_refs', 'cpu_lab_model', 'cpu_lab_state', 'cpu_lab_prompts', 'discourse_ledger', 'bib_linter', 'reading_queue',
               'focus_soundscape', 'focus_productivity', 'focus_draft_guard', 'quick_capture', 'library_pro', 'reader_pro_inspector', 'feature_atlas',

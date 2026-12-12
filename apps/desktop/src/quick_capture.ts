@@ -3,6 +3,8 @@
 import type { DocRecord } from './bridge';
 import { copyTextReporting } from './copy_text';
 import { localYmd } from './date_local';
+import { captureBoardOptions, pendingBoardTasks, saveScratchBoard, scratchBoardId, STARTER_BOARD } from './focus_board';
+import { KNOWLEDGE_KEY } from './knowledge_store_lock';
 import { protectDraft } from './focus_draft_guard';
 import { readScratchpad, saveScratchpadDraft, withFocusTextLock, type FocusTextWrite } from './focus_productivity';
 import { html, setHtml } from './html_util';
@@ -15,6 +17,8 @@ interface ScratchpadDraft {
 }
 
 let pendingDraft: ScratchpadDraft | undefined;
+let scratchBoard: { id: string; name: string; text: string } | undefined;
+let failedBoard: { id: string; text: string } | undefined;
 let notifyEditor: ((result: FocusTextWrite) => void) | undefined;
 let sending = false;
 interface MissedCredit {
@@ -34,9 +38,9 @@ const missedCredits = new Set<MissedCredit>();
 let refreshActions: (() => void) | undefined;
 
 export type CaptureTaskResult =
-  | { status: 'saved' | 'home-failed' | 'home-changed' | 'home-only' }
+  | { status: 'saved' | 'home-failed' | 'home-changed' | 'home-only' | 'board-missing' }
   | { status: 'activity-failed'; taskId: string; day: string }
-  | { status: 'board-failed' | 'confirmation-failed' | 'board-changed'; taskId: string };
+  | { status: 'board-failed' | 'confirmation-failed' | 'board-changed'; taskId: string; reason?: string };
 
 function setSending(active: boolean): void {
   sending = active;
@@ -44,7 +48,7 @@ function setSending(active: boolean): void {
 }
 
 /** Keep the user's original draft even if a requested conflict resolution cannot be committed. */
-function submitDraft(draft: ScratchpadDraft, expected = draft.base, text = draft.text): void {
+function submitDraft(draft: ScratchpadDraft, expected = draft.base, text = draft.text, useSaved = false): void {
   pendingDraft = draft;
   protectDraft('scratchpad', {
     text: draft.text,
@@ -53,10 +57,16 @@ function submitDraft(draft: ScratchpadDraft, expected = draft.base, text = draft
   const finish = (result: FocusTextWrite) => {
     if (pendingDraft !== draft) return;
     if (result.status === 'saved') {
+      if (useSaved) scratchBoard = undefined;
+      else if (scratchBoard) {
+        const { id } = scratchBoard;
+        failedBoard = saveScratchBoard(text, id) ? undefined : { id, text };
+      }
       pendingDraft = undefined;
       protectDraft('scratchpad', undefined);
     }
     notifyEditor?.(result);
+    refreshActions?.();
   };
   const commit = () => {
     // A later keystroke or an explicit discard supersedes a queued write.
@@ -78,7 +88,7 @@ export function openGlobalQuickCaptureModal(opts: {
   taskStorageKey: string;
   pendingTaskActivity: () => TaskCredit[];
   retryTaskActivity: (id: string) => Promise<boolean>;
-  onAddTodo: (taskText: string, retryId?: string, confirmationOnly?: boolean) => Promise<CaptureTaskResult>;
+  onAddTodo: (taskText: string, retryId?: string, confirmationOnly?: boolean, boardId?: string) => Promise<CaptureTaskResult>;
   onKeepHomeOnly: (id: string, text: string) => Promise<'saved' | 'changed' | 'failed'>;
   onToast: (msg: string) => void;
 }) {
@@ -88,7 +98,10 @@ export function openGlobalQuickCaptureModal(opts: {
     return;
   }
   const taskUpdate = (event: StorageEvent) => {
-    if (event.key === opts.taskStorageKey) refreshActions?.();
+    if (event.key === KNOWLEDGE_KEY || event.key === opts.taskStorageKey || !event.key) {
+      refreshBoards();
+      refreshActions?.();
+    }
   };
   const { root: wrap, close } = openStudioModal({
     id: 'folio-quick-capture-modal',
@@ -110,6 +123,12 @@ export function openGlobalQuickCaptureModal(opts: {
           </select>
         </div>
         <textarea id="qcm-editor" aria-label="Quick research scratchpad" placeholder="What would you like to follow up?"></textarea>
+        <div class="ff-scratch-row">
+          <label for="qcm-board">Task board</label>
+          <select id="qcm-board" aria-describedby="qcm-board-note"></select>
+          <span id="qcm-board-note" role="status"></span>
+          <button class="aug-small-btn" id="qcm-board-retry" hidden>Retry board selection</button>
+        </div>
         <div id="qcm-result" role="status" hidden></div>
         <div id="qcm-transfer" hidden>
           <button class="aug-small-btn" id="qcm-keep-home">Keep Home only</button>
@@ -169,6 +188,7 @@ export function openGlobalQuickCaptureModal(opts: {
   const adopt = (text: string) => {
     base = text;
     reviewed = undefined;
+    if (!scratchBoard) selected = savedTarget(text);
     if (ed.value !== text) {
       ed.value = text;
       resetDestinations();
@@ -200,7 +220,7 @@ export function openGlobalQuickCaptureModal(opts: {
   conflict.querySelector('#qcm-append')!.addEventListener('click', () => resolve(true));
   conflict.querySelector('#qcm-use-draft')!.addEventListener('click', () => resolve(false));
   conflict.querySelector('#qcm-use-saved')!.addEventListener('click', () => {
-    if (reviewed !== undefined) submitDraft({ base, text: ed.value }, reviewed, reviewed);
+    if (reviewed !== undefined) submitDraft({ base, text: ed.value }, reviewed, reviewed, true);
   });
   updateWc();
   if (pendingDraft && stored !== null && stored !== base && stored !== ed.value) showOtherVersion(stored);
@@ -240,14 +260,56 @@ export function openGlobalQuickCaptureModal(opts: {
   const transfer = wrap.querySelector<HTMLElement>('#qcm-transfer')!;
   const keep = wrap.querySelector<HTMLButtonElement>('#qcm-keep-home')!;
   const retryHost = wrap.querySelector<HTMLElement>('#qcm-credits')!;
-  const addLabel = toTask.textContent;
+  const boardPicker = wrap.querySelector<HTMLSelectElement>('#qcm-board')!;
+  const boardNote = wrap.querySelector<HTMLElement>('#qcm-board-note')!;
+  const boardRetry = wrap.querySelector<HTMLButtonElement>('#qcm-board-retry')!;
+  const initial = captureBoardOptions();
+  const savedTarget = (text: string) => {
+    const id = scratchBoardId(text);
+    return id === undefined ? initial.active : { id, name: '' };
+  };
+  let selected = scratchBoard?.text === ed.value && ed.value ? scratchBoard : savedTarget(ed.value);
+  let boards = initial.boards;
+  let pending = pendingBoardTasks();
   const sendLabel = toNote.textContent;
   let tasks: TaskCredit[] = [];
   let retryTask: { line: string; id: string; confirmationOnly: boolean } | undefined;
+  let pendingChoice: { line: string; id: string } | undefined;
   const taskCreditFailed = 'Task saved on Home and on the board. Retry activity only to add the missing point.';
   const noteCreditFailed = 'Note saved. Activity could not be recorded. Retry to add the points without sending another note.';
   const taskLine = () => retryTask?.line || ed.value.slice(ed.selectionStart, ed.selectionEnd).trim()
     || ed.value.split('\n').map((l) => l.replace(/^[-*#\s]+/, '').trim()).find(Boolean) || '';
+
+  function refreshBoards() {
+    boards = captureBoardOptions().boards;
+    pending = pendingBoardTasks();
+    setHtml(boardPicker, html`<option value="" disabled>Choose a board…</option>
+      ${boards.map((board) => html`<option value="${board.id}">${board.name}</option>`)}`);
+  }
+  refreshBoards();
+  const saveSelection = async () => {
+    if (pendingDraft || !selected || !ed.value.trim()) return;
+    const id = selected.id;
+    const text = ed.value;
+    let saved = false;
+    await withFocusTextLock('quickScratchpad', () => {
+      if (scratchBoard?.id === id && scratchBoard.text === text && readScratchpad() === text) {
+        saved = saveScratchBoard(text, id);
+      }
+    });
+    if (scratchBoard?.id !== id || scratchBoard.text !== text) return;
+    failedBoard = saved ? undefined : { text, id };
+    refreshActions?.();
+  };
+  boardRetry.addEventListener('click', () => void saveSelection());
+  boardPicker.addEventListener('change', () => {
+    const board = boards.find((item) => item.id === boardPicker.value);
+    if (!board || sending || retryTask) return;
+    selected = board;
+    feedback.hidden = true;
+    updateLabels();
+    void saveSelection();
+  });
 
   const updateLabels = () => {
     const credits = Array.from(missedCredits);
@@ -255,11 +317,29 @@ export function openGlobalQuickCaptureModal(opts: {
     const taskSent = tasks.some((c) => c.action === 'capture' && c.text === taskLine());
     toNote.disabled = sending || noteSent;
     keep.disabled = sending;
-    transfer.hidden = !retryTask;
-    toTask.disabled = sending || taskSent;
+    const original = [...(pending?.values() ?? [])].find((task) => task.text === taskLine());
+    // A durable Home copy can outlive the dialog and this window. Let the
+    // user keep it local without first attempting another board write.
+    pendingChoice = original && { line: original.text, id: original.id };
+    transfer.hidden = !retryTask && !pendingChoice;
+    const id = original ? original.quickCaptureBoardId || STARTER_BOARD.id : selected?.id;
+    const target = boards.find((board) => board.id === id);
+    if (!original && target) selected = target;
+    scratchBoard = selected && { ...selected, text: ed.value };
+    boardPicker.value = target?.id ?? '';
+    boardPicker.disabled = sending || !!retryTask || !!original || !boards.length;
+    boardRetry.hidden = !target || !!original || !!retryTask || failedBoard?.id !== id || failedBoard?.text !== ed.value;
+    boardRetry.disabled = sending || !!pendingDraft;
+    boardNote.textContent = !target
+      ? original || retryTask ? 'The original board is unavailable. Keep the task on Home or retry after restoring the board.'
+        : boards.length ? 'The selected board is unavailable. Choose another board.' : 'Open Knowledge to check your boards.'
+      : original || retryTask ? `Saved on Home · Original board · ${target.name}`
+        : boardRetry.hidden ? '' : 'Board choice kept in this window only. Check your saved text and storage.';
+    toTask.disabled = sending || taskSent || (!target && !retryTask && !original);
     toNote.textContent = noteSent ? 'Note already saved' : sendLabel;
-    toTask.textContent = taskSent ? 'Task already saved' : !retryTask ? addLabel
-      : retryTask.confirmationOnly ? 'Retry confirmation' : 'Retry board copy';
+    toTask.textContent = taskSent ? 'Task already saved'
+      : retryTask ? retryTask.confirmationOnly ? 'Retry confirmation' : 'Retry board copy'
+        : original ? 'Retry board transfer' : `Add to Home and ${target?.name ?? 'board'}`;
   };
   function resetDestinations() {
     retryTask = undefined;
@@ -308,12 +388,13 @@ export function openGlobalQuickCaptureModal(opts: {
   window.addEventListener('storage', taskUpdate);
 
   keep.addEventListener('click', () => {
-    const pending = retryTask;
-    if (!pending) return;
+    const current = retryTask ?? pendingChoice;
+    if (!current) return;
     void deliver(async () => {
-      const result = await opts.onKeepHomeOnly(pending.id, pending.line);
+      const result = await opts.onKeepHomeOnly(current.id, current.line);
+      refreshBoards();
       if (result === 'failed') return report('Could not update Home. Check storage and retry.');
-      if (retryTask === pending) retryTask = undefined;
+      if (retryTask === current) retryTask = undefined;
       if (result === 'changed') return report('This task changed elsewhere. Check Home before retrying.');
       report('Kept on Home only. Use Resume sync on Home to include this task in Research To-Dos.');
     });
@@ -324,26 +405,32 @@ export function openGlobalQuickCaptureModal(opts: {
     if (!line) return report('Enter a task or select some text first.');
     if (toTask.disabled) return;
     const draft = ed.value;
+    const boardId = boardPicker.value;
+    const originalId = retryTask?.id ?? pendingChoice?.id;
+    const boardName = boards.find((board) => board.id === boardId)?.name ?? 'original board';
     void deliver(async () => {
-      const result = await opts.onAddTodo(line, retryTask?.id, retryTask?.confirmationOnly);
+      const result = await opts.onAddTodo(line, originalId, retryTask?.confirmationOnly, boardId || undefined);
+      refreshBoards();
+      if (result.status === 'board-missing') return report('The selected board was removed. Choose another board and retry.');
       if (result.status === 'activity-failed') {
         retryTask = undefined;
-        return report(taskCreditFailed);
+        return report(`${taskCreditFailed} Board · ${boardName}`);
       }
       if (result.status === 'board-failed' || result.status === 'confirmation-failed' || result.status === 'board-changed') {
         if (ed.value === draft) {
           retryTask = { line, id: result.taskId, confirmationOnly: result.status !== 'board-failed' };
         }
         if (result.status === 'board-changed') return report('The original board row changed or was removed. No new row was added.');
+        if (result.reason) return report(`Task saved on Home. ${result.reason} Retry the board copy when ready.`);
         return report(result.status === 'board-failed'
-          ? 'Task saved on Home. The board copy failed. Retry to copy only the missing row.'
-          : 'Task saved on Home and on the board. Retry to confirm the same task.');
+          ? `Task saved on Home. The board copy failed. Retry to copy only the missing row to ${boardName}.`
+          : `Task saved on Home and on the board. Retry to confirm the same task on ${boardName}.`);
       }
       if (result.status === 'home-failed') return report('Task not saved on Home. Check storage and retry.');
       retryTask = undefined;
       if (result.status === 'home-changed') return report('The Home task changed. Check Home and the board before adding it again.');
       if (result.status === 'home-only') return report('This task is Home only. Use Resume sync on Home to include it in Research To-Dos.');
-      report(`Added to Home and the board. “${line.slice(0, 48)}”`);
+      report(`Added to Home and the board “${boardName}”. “${line.slice(0, 48)}”`);
     });
   });
 

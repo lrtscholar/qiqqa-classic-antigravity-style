@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { buildDatabaseFromTemplate, buildStarterNotionState } from '../../src/knowledge_db_templates';
+import { buildCustomDatabase, buildDatabaseFromTemplate, buildStarterNotionState } from '../../src/knowledge_db_templates';
 import { computeRollup, removeDbProperty, setRelationLinks, unlinkDeletedRow } from '../../src/knowledge_db_relations';
 import { applyDbFiltersAndSorts, cellDisplayText, evaluateDbFormula, evaluateRollup } from '../../src/knowledge_db_engine';
 import { setRelationUniverse } from '../../src/knowledge_db_relations';
@@ -13,6 +13,10 @@ test('starter databases are empty templates, including an IRB protocol template'
   const st = buildStarterNotionState();
   assert.ok(st.databases.length >= 6);
   for (const db of st.databases) assert.equal(db.rows.length, 0, `${db.name} ships no rows`);
+  const custom = buildCustomDatabase('  My sources  ');
+  assert.equal(custom.name, 'My sources');
+  assert.ok(custom.properties.some((prop) => prop.type === 'title'));
+  assert.deepEqual(custom.rows, []);
   const irb = st.databases.find((d) => /IRB/.test(d.name));
   assert.ok(irb, 'IRB template exists');
   assert.ok(irb!.properties.some((p) => p.id === 'expires' && p.type === 'date'));

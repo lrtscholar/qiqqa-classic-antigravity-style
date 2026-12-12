@@ -288,6 +288,7 @@ export function renderHomeHubCardHtml(hc: HubCardRenderCtx, cardId: HomeHubCardI
           </select>
           <button class="aug-small-btn primary" id="sp-todo-add">+ Add</button>
         </div>
+        <div id="sp-todo-recovery" aria-live="polite"></div>
 
         <!-- Filter Pills -->
         <div class="is-dfbc28f">

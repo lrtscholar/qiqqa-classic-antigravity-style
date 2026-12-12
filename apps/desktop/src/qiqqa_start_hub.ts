@@ -51,6 +51,7 @@ import {
   forgetRemovedTodo,
   resolveTodoConflict,
   restoreRemovedTodo,
+  restoreSeparateTask,
   runTodoSync,
   scheduleTodoSync,
   showTodoBoard,
@@ -385,15 +386,25 @@ export function renderHomeHubGrid(
   host.querySelector('#sp-todo-board')?.addEventListener('click', () => {
     void showTodoBoard(() => ctx.onOpenKnowledgeSuiteTab?.('notion'));
   });
+  host.querySelectorAll<HTMLButtonElement>('[data-restore-separate]').forEach((button) =>
+    button.addEventListener('click', async () => {
+      if (await restoreSeparateTask(button.dataset.restoreSeparate!)) await runTodoSync({ enable: true });
+      else ctx.onToast('Could not restore this task separately. Check the latest copy before trying again.');
+      ctx.onRerender();
+    })
+  );
   host.querySelectorAll<HTMLButtonElement>('[data-todo-restore]').forEach((b) =>
     b.addEventListener('click', async () => {
       try {
         const r = await restoreRemovedTodo(b.dataset.todoRestore!);
         ctx.onToast(
           r === 'ok'
-            ? 'Restored.'
+            ? loadHomeHubState().todoSync.tombstones.some((copy) => copy.id === b.dataset.todoRestore && copy.pendingRestore)
+              ? 'Restored on Home. The full board row is saved until sync resumes.' : 'Restored.'
             : r === 'missing'
               ? 'That removed copy is no longer in the list (it was restored or forgotten already).'
+              : r === 'limited'
+                ? 'The board column is full. Free space there or stop sync to restore on Home now.'
               : r === 'diverged'
                 ? 'Restore stopped half-way: the board has the item back but Home could not be saved. Press Sync now to finish.'
                 : 'Could not restore that item: a save failed, so nothing was changed.'

@@ -178,10 +178,10 @@ function paintTime(now: number): void {
     const phase = run.phase === 'focus' ? 'Focus' : 'Break';
     const prefix = run.session?.endsAt === null ? 'Paused' : phase;
     const sound = (localVolume ?? settings.volume) === 0 ? 'Sound muted' : 'Sound on';
-    const next = run.session ? `${prefix} ${text}` : sound;
+    const next = retryCompletion ? `${phase} · Retry save` : run.session ? `${prefix} ${text}` : sound;
     if (button.textContent !== next) button.textContent = next;
     // Only refit for a width change, never on every tick. The shell owns the hidden property.
-    const widthKey = run.session ? `${prefix}-${text.length}` : playing ? sound : 'idle';
+    const widthKey = retryCompletion ? next : run.session ? `${prefix}-${text.length}` : playing ? sound : 'idle';
     if (host.dataset.ffStatus !== widthKey) {
       host.dataset.ffStatus = widthKey;
       refitStatus.get(host)?.();
@@ -266,17 +266,24 @@ function refresh(): void {
   schedule();
 }
 
-async function locked(action: () => void, completion = false): Promise<void> {
-  if (!await withFocusTimerWrite(action) && completion) retryCompletion = true;
+async function locked(action: () => void): Promise<void> {
+  await withFocusTimerWrite(action);
   refresh();
 }
 
 async function settle(): Promise<void> {
+  if (savingCompletion) return;
+  const expired = run;
+  // The audio graph belongs to this window. A stalled or denied writer must
+  // never extend playback beyond the deadline this window just observed.
+  if (run.session?.endsAt && run.session.endsAt <= Date.now() && settings.stopAtEnd) {
+    silence();
+    document.querySelectorAll<HTMLElement>('[data-ff-root]').forEach(paintPanel);
+  }
   savingCompletion = true;
-  await locked(() => {
+  const accepted = await withFocusTimerWrite(() => {
     const actual = loadFocusRun();
-    const st = loadFocusSessions(loadHomeHubState, settings);
-    if (actual.session?.endsAt && actual.session.endsAt <= Date.now() && st.stopAtEnd) silence();
+    if (!sameFocusRun(expired, actual)) return;
     const result = finishIfDue(actual, Date.now(), loadHomeHubState);
     retryCompletion = result.status === 'unsaved';
     if (result.status === 'completed') {
@@ -284,8 +291,10 @@ async function settle(): Promise<void> {
         ? `Completed ${result.minutes} minute${result.minutes === 1 ? '' : 's'} of focus. Start a break when ready.`
         : 'Break complete. Ready to focus again.');
     }
-  }, true);
+  });
+  if (!accepted && sameFocusRun(expired, run)) retryCompletion = true;
   savingCompletion = false;
+  refresh();
 }
 
 function changeTimer(action: 'toggle' | 'reset' | 'break' | 'focus', duration?: number): void {

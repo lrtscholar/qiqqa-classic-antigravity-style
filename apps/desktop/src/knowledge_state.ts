@@ -1,13 +1,15 @@
 // Loading and saving the knowledge suites' state in localStorage, with recovery of unreadable data.
 import { createDefaultState } from './knowledge_seed';
+import { readableCollections } from './knowledge_snapshot';
 import { applyKnowledgeChanges } from './knowledge_changes';
+import { hasStepDraft } from './knowledge_insert_drafts';
 import { purgeUntouchedSamples } from './knowledge_sample_purge';
 import { KNOWLEDGE_KEY, knowledgeRevision, withHomeKnowledgeWrite } from './knowledge_store_lock';
 import { isLocalStoreLocked, preserveUnreadable, readLocal, reportLocalStoreProblem, saveLocal } from './local_store';
 import { nativeSaveWarning } from './native_close';
 import { newId } from './new_id';
 import { mergeDatabaseInPlace } from './notion_db_merge';
-import { wipBlockedMessage, wipBlocks } from './knowledge_db_wip';
+import { blockedMoves, wipBlockedMessage, wipBlocks } from './knowledge_db_wip';
 import type { DbCellValue, DbPropertyDef, KnowledgeSuiteCtx, PersistedKnowledgeSuitesState, ResearchDatabase, VaultNote } from './knowledge_types';
 
 export const STORAGE_KEY = KNOWLEDGE_KEY;
@@ -40,14 +42,14 @@ function readSuiteState(): PersistedKnowledgeSuitesState | null {
   try {
     const raw = readLocal(STORAGE_KEY, undefined, 'Obsidian, Notion and Anki data');
     if (isLocalStoreLocked(STORAGE_KEY)) return null;
-    if (!raw) {
+    if (raw === null) {
       // Not saved here: an empty default written before the desktop vault has loaded could replace
       // the vault's copy. It is saved with the user's first change.
       snapshots.set(fallback, raw);
       return fallback;
     }
     const parsed = JSON.parse(raw) as Partial<PersistedKnowledgeSuitesState>;
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('Invalid knowledge data.');
+    if (!readableCollections(parsed)) throw new Error('Invalid knowledge data.');
     const merged: PersistedKnowledgeSuitesState = {
       version: 1,
       activeSubSuite:
@@ -147,9 +149,18 @@ export async function persistSuiteView(view: PersistedKnowledgeSuitesState): Pro
   try {
     const saved = await withKnowledgeWrite(() => {
       const current = loadSuiteState();
+      const databases = new Map(current.notion.databases.map((db) => [db.id, db]));
       if (!applyKnowledgeChanges(JSON.parse(before), JSON.parse(after), current)) {
         reportLocalStoreProblem('Another window changed the same knowledge item. Your change was not saved. Review the latest version and retry.');
         return false;
+      }
+      for (const db of current.notion.databases) {
+        const original = databases.get(db.id);
+        const blocked = original && blockedMoves(original, db);
+        if (blocked) {
+          reportLocalStoreProblem(blocked);
+          return false;
+        }
       }
       return saveSuiteState(current);
     }, false);
@@ -465,7 +476,8 @@ export function failedFieldEdits(): Readonly<FieldEdit>[] {
 }
 
 export function hasPendingBoardEdit(dbId: string, rowId: string): boolean {
-  return Array.from(fieldEdits.values()).some(({ editor }) => editor.dbId === dbId && editor.recordId === rowId);
+  return hasStepDraft(dbId, rowId)
+    || Array.from(fieldEdits.values()).some(({ editor }) => editor.dbId === dbId && editor.recordId === rowId);
 }
 
 export async function commitFieldEdit(edit: FieldEdit, choice: FieldChoice = 'retry'): Promise<boolean> {
@@ -588,6 +600,15 @@ export function refreshActiveMountIfConnected(): void {
   if (activeMount && activeMount.container.isConnected) {
     activeMount.render(activeMount.container, activeMount.ctx);
   }
+}
+
+/** After Enter, an acknowledged addition leaves an empty input focused.
+ * Show the new item immediately without interrupting a newer draft. */
+export function refreshAfterEntry(input: HTMLInputElement): void {
+  if (document.activeElement !== input || input.value) return refreshActiveMountUnlessEditing();
+  clearDeferred();
+  refreshActiveMountIfConnected();
+  document.getElementById(input.id)?.focus({ preventScroll: true });
 }
 
 /**

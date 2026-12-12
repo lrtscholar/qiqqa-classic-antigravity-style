@@ -14,7 +14,8 @@ import type {
   PersistedKnowledgeSuitesState,
   ResearchDatabase,
 } from './knowledge_types';
-import { currentMonthIso, offsetIsoDate, todayIsoDate, uid } from './knowledge_util';
+import { currentMonthIso, todayIsoDate, uid } from './knowledge_util';
+import { buildCustomDatabase } from './knowledge_db_templates';
 
 export function wireNotionDbAndQueryControls({
   ctx,
@@ -45,54 +46,8 @@ export function wireNotionDbAndQueryControls({
   host.querySelector('#not-new-db')?.addEventListener('click', async () => {
     const name = window.prompt('New Custom Research Database Name:', 'Dataset & Replication Registry');
     if (!name?.trim()) return;
-    const customDb: ResearchDatabase = {
-      id: uid('customdb'),
-      name: name.trim(),
-      icon: '🗂️',
-      description: 'Custom relational research database with typed schema, formulas, and 6 synchronized views.',
-      properties: [
-        { id: 'title', name: 'Title', type: 'title', aggregation: 'count' },
-        { id: 'status', name: 'Status', type: 'status', options: ['Backlog', 'In Progress', 'Review', 'Done'], aggregation: 'none' },
-        { id: 'priority', name: 'Priority', type: 'priority', options: ['Critical', 'High', 'Medium', 'Low'], aggregation: 'none' },
-        { id: 'start_date', name: 'Start Date', type: 'date', aggregation: 'min' },
-        { id: 'deadline', name: 'Deadline', type: 'date', aggregation: 'min' },
-        { id: 'score', name: 'Score', type: 'number', aggregation: 'avg' },
-        { id: 'verified', name: 'Verified', type: 'checkbox', aggregation: 'percent_done' },
-        { id: 'rating', name: 'Rating', type: 'rating', aggregation: 'avg' },
-        { id: 'paper_rel', name: 'Linked @Paper', type: 'paper_relation', aggregation: 'none' },
-        { id: 'days_left', name: 'Days Left', type: 'formula', formulaExpr: 'daysUntil(Deadline)', aggregation: 'min' },
-      ],
-      rows: [
-        {
-          id: uid('dbrow'),
-          cells: {
-            title: 'Initial Scholarly Milestone',
-            status: 'In Progress',
-            priority: 'High',
-            start_date: todayIsoDate(),
-            deadline: offsetIsoDate(14),
-            score: 90,
-            verified: false,
-            rating: 4,
-            paper_rel: '',
-          },
-          notesMd: 'Created in custom relational database.',
-          checklist: [{ id: uid('chk'), text: 'Define evaluation criteria', done: false }],
-          createdAt: new Date().toISOString(),
-        },
-      ],
-      activeView: 'table',
-      groupByPropId: 'status',
-      calendarDatePropId: 'deadline',
-      ganttStartPropId: 'start_date',
-      ganttEndPropId: 'deadline',
-      ganttScale: 'months',
-      calendarMonthIso: currentMonthIso(),
-      filterCombine: 'and',
-      filters: [],
-      sorts: [],
-      searchQuery: '',
-    };
+    const customDb = buildCustomDatabase(name);
+    notState.peekRowId = null;
     notState.databases.push(customDb);
     notState.activeDbId = customDb.id;
     if (!await persistSuiteView(state)) return;
@@ -279,12 +234,26 @@ export function wireNotionCellEditors({
     input.addEventListener('blur', () => { if (draft) save(); });
   });
 
-  host.querySelectorAll<HTMLElement>('[data-db-star]').forEach((star) => {
-    const [rowId, property, rating] = (star.dataset.dbStar ?? '').split('::');
-    const view = open(rowId, property);
+  const ratings = new Map<string, NonNullable<ReturnType<typeof open>>>();
+  const groups = [...host.querySelectorAll<HTMLElement>('[data-rating-row]')];
+  groups.forEach((group) => {
+    const { ratingRow: rowId, ratingProp: property } = group.dataset;
+    if (!rowId || !property) return;
+    const key = JSON.stringify([rowId, property]);
+    const view = ratings.get(key) ?? open(rowId, property);
     if (!view) return;
-    star.addEventListener('click', () => {
-      void commitFieldEdit(stageFieldEdit(view.editor, rating));
+    ratings.set(key, view);
+    group.querySelectorAll<HTMLInputElement>('[data-db-star]').forEach((star) => {
+      if (view.draft !== undefined) star.checked = star.value === view.draft;
+      star.addEventListener('change', () => {
+        if (!star.checked) return;
+        for (const other of groups) {
+          if (other !== group && other.dataset.ratingRow === rowId && other.dataset.ratingProp === property) {
+            other.querySelectorAll<HTMLInputElement>('[data-db-star]').forEach((item) => item.checked = item.value === star.value);
+          }
+        }
+        void commitFieldEdit(stageFieldEdit(view.editor, star.value));
+      });
     });
   });
 

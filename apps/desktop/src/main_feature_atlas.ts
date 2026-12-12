@@ -153,9 +153,10 @@ export async function appendQuickCaptureToVaultLazy(
   text: string,
   kind: Parameters<typeof import('./knowledge_productivity_suites').appendQuickCaptureToVault>[1],
   homeTask?: ResearchTodoItem,
+  onBlocked?: (message: string) => void,
 ): Promise<boolean> {
   try {
-    const saved = await withSuite('knowledge', (k) => k.appendQuickCaptureToVault(text, kind, homeTask));
+    const saved = await withSuite('knowledge', (k) => k.appendQuickCaptureToVault(text, kind, homeTask, undefined, onBlocked));
     if (!saved) setToast('Quick Capture could not save to the knowledge suite.');
     return saved;
   } catch (error) {
@@ -177,11 +178,13 @@ export function openQuickCaptureNow() {
       if (state.tab === 'start') shell.renderWorkspace();
       return result;
     },
-    onAddTodo: async (taskText, retryId, confirmationOnly) => {
+    onAddTodo: async (taskText, retryId, confirmationOnly, boardId) => {
+      let reason = '';
       const result = await captureHomeTask(taskText, (task) =>
-        appendQuickCaptureToVaultLazy(task.text, 'kanban_task', task), retryId, confirmationOnly);
+        appendQuickCaptureToVaultLazy(task.text, 'kanban_task', task, (message) => { reason = message; }),
+        retryId, confirmationOnly, boardId);
       if (result.status !== 'home-failed' && state.tab === 'start') shell.renderWorkspace();
-      return result;
+      return reason && result.status === 'board-failed' ? { ...result, reason } : result;
     },
     onToast: setToast,
   });

@@ -51,6 +51,10 @@ function ownedOfficeKey(base: string, libraryId: string): string {
 const DEVICE_LOCAL_KEYS = new Set<string>([
   // A running clock has a single device owner. Completed daily totals travel with the vault.
   'folio_focus_run_v1',
+  // A Knowledge restore must not overwrite this device's own recovery copy.
+  'folio_knowledge_before_restore_v1',
+  // A local destination preference is meaningful only for this device's current draft.
+  'folio_focus_scratchpad_board_v1',
   // This is a directory of IndexedDB catalogs available only on this device.
   'folio_browser_catalogs_v1',
   'folio_palette_mru_v7',

@@ -6,7 +6,10 @@ import { onLocalStoreChange } from './local_store';
 import { withHomeKnowledgeWrite } from './knowledge_store_lock';
 import { localYmd } from './date_local';
 import { stableHash } from './import_merge_core';
+import { newId } from './new_id';
+import { blockedMoves } from './knowledge_db_wip';
 import {
+  applyFieldsToRow,
   applyFieldsToTodo,
   boardIsUsable,
   buildResearchTodosDatabase,
@@ -21,6 +24,7 @@ import {
   todoFields,
   todoFromRow,
   type TodoSyncFields,
+  type TodoTombstone,
 } from './home_todo_sync';
 import type { ResearchDatabase } from './knowledge_types';
 import { loadHomeHubState, persistHomeChanges, saveHomeHubState, type HomeHubPersistedState } from './qiqqa_start_hub_state';
@@ -84,8 +88,15 @@ export function setTodoBoardLoaderForTests(fn: () => Promise<TodoBoardApi>): voi
  * this pass created is removed again), so neither side runs ahead of the other. 'diverged' means
  * that put-back failed too, so the board kept this pass's changes while Home did not.
  */
-type CommitResult = 'ok' | 'failed' | 'diverged';
+type CommitResult = 'ok' | 'failed' | 'diverged' | 'limited';
 function commit(hub: HomeHubPersistedState, board: TodoBoardApi, before: ResearchDatabase | null, next: ResearchDatabase | null): CommitResult {
+  if (next && before) {
+    const blocked = blockedMoves(before, next);
+    if (blocked) {
+      hooks?.toast(blocked);
+      return 'limited';
+    }
+  }
   if (next && !board.writeNotionDatabase(next)) return 'failed';
   if (saveHomeHubState(hub)) return 'ok';
   if (!next) return 'failed';
@@ -107,7 +118,7 @@ export interface TaskSyncReview {
   rowHash: string;
 }
 
-type ResumeResult = 'disabled' | 'stale' | 'unavailable' | 'ok' | 'failed' | 'diverged';
+type ResumeResult = 'disabled' | 'stale' | 'unavailable' | CommitResult;
 
 /** Read once for the review dialog and again for the explicit decision. An
  * existing row is the source for shared fields. Its memo and other fields
@@ -152,6 +163,52 @@ function pause(reason: string): void {
   saveHomeHubState(hub);
   hooks?.toast(reason);
   if (hooks?.isShown()) hooks.rerender();
+}
+
+/** Recreate custom columns when the original board was deleted. Never
+ * replace a definition on a surviving board. */
+function recoverColumns(db: ResearchDatabase, copy: TodoTombstone): void {
+  for (const prop of copy.customProperties ?? []) {
+    if (!db.properties.some((column) => column.id === prop.id)) db.properties.push(prop);
+  }
+}
+
+/** A crash after the board write can leave an identical row awaiting
+ * acknowledgment. A different row is someone else's work. */
+function resumeRestores(hub: HomeHubPersistedState, db: ResearchDatabase): boolean {
+  for (const copy of hub.todoSync.tombstones) {
+    if (!copy.pendingRestore || !copy.row) continue;
+    const task = hub.todos.find((item) => item.id === copy.id);
+    if (!task) return false;
+    const fields = todoFields(task);
+    const row = stableHash(rowFields(copy.row)) === stableHash(fields) ? copy.row : applyFieldsToRow(copy.row, fields);
+    const existing = db.rows.find((item) => item.id === copy.id);
+    if (existing && stableHash(existing) !== stableHash(row) && stableHash(existing) !== stableHash(copy.row)) {
+      copy.restoreConflict = true;
+      hub.todoSync.enabled = false;
+      hub.todoSync.pausedReason = `“${task.text}” has a different board row. Restore as a separate task to keep both versions.`;
+      if (saveHomeHubState(hub)) hooks?.toast(hub.todoSync.pausedReason);
+      if (hooks?.isShown()) hooks.rerender();
+      return false;
+    }
+    if (!existing) db.rows.push(row);
+    recoverColumns(db, copy);
+  }
+  hub.todoSync.tombstones = hub.todoSync.tombstones.filter((copy) => !copy.pendingRestore);
+  return true;
+}
+
+export function restoreSeparateTask(id: string): Promise<boolean> {
+  return withHomeKnowledgeWrite(() => {
+    const hub = loadHomeHubState();
+    const copy = hub.todoSync.tombstones.find((item) => item.id === id);
+    const task = hub.todos.find((item) => item.id === id);
+    if (!copy?.pendingRestore || !copy.restoreConflict || !copy.row || !task) return false;
+    task.id = copy.id = copy.row.id = newId('td');
+    delete copy.restoreConflict;
+    hub.todoSync.pausedReason = '';
+    return saveHomeHubState(hub);
+  }, false);
 }
 
 /** One sync pass. `enable` switches sync on first and creates the board if it is missing. */
@@ -200,13 +257,22 @@ function syncNow(board: TodoBoardApi, opts: { enable?: boolean }) {
     return;
   }
   const db = before ? (JSON.parse(JSON.stringify(before)) as ResearchDatabase) : buildResearchTodosDatabase();
+  const pending = hub.todoSync.tombstones.some((copy) => copy.pendingRestore);
+  if (pending && !resumeRestores(hub, db)) return;
   // Agreed values from an earlier board no longer apply to a new, empty one.
   const state = before ? hub.todoSync : { ...hub.todoSync, base: {} };
   const res = syncTodosWithBoard(hub.todos, db.rows, { ...state, enabled: true });
+  for (const copy of res.state.tombstones) {
+    if (!copy.row || state.tombstones.includes(copy)) continue;
+    const shared = rowFields(copy.row);
+    const extra = db.properties.filter((prop) => !Object.hasOwn(shared, prop.id) && Object.hasOwn(copy.row!.cells, prop.id));
+    if (extra.length) copy.customProperties = extra;
+  }
   hub.todos = res.todos;
   hub.todoSync = res.state;
   db.rows = res.rows;
-  const saved = commit(hub, board, before, res.boardChanged || !before ? db : null);
+  const saved = commit(hub, board, before, pending || res.boardChanged || !before ? db : null);
+  if (saved === 'limited') return;
   if (saved !== 'ok') {
     hooks?.toast(commitFailureMessage(saved));
     return;
@@ -219,15 +285,19 @@ function syncNow(board: TodoBoardApi, opts: { enable?: boolean }) {
   } else if (msg) {
     hooks?.toast(msg);
   }
-  if ((res.homeChanged || res.boardChanged || opts.enable) && hooks?.isShown()) hooks.rerender();
+  if ((pending || res.homeChanged || res.boardChanged || opts.enable) && hooks?.isShown()) hooks.rerender();
 }
 
 /** Switches sync off; nothing on either side is removed. */
 export function stopTodoSync(): Promise<boolean> {
-  const hub = loadHomeHubState();
-  hub.todoSync.enabled = false;
-  hub.todoSync.pausedReason = '';
-  return persistHomeChanges(hub);
+  // A queued sync may be confirming a deletion and its recovery copy.
+  // Change only the switch on the version that actually won that write.
+  return withHomeKnowledgeWrite(() => {
+    const hub = loadHomeHubState();
+    hub.todoSync.enabled = false;
+    hub.todoSync.pausedReason = '';
+    return saveHomeHubState(hub);
+  }, false);
 }
 
 /** Opens the board in the Notion suite. */
@@ -242,9 +312,14 @@ export async function showTodoBoard(open: () => void): Promise<void> {
  * sides get it back; otherwise (sync paused, board gone) it comes back as a Home to-do only and no
  * board is created.
  */
-export type RestoreResult = 'ok' | 'missing' | 'save' | 'diverged';
+export type RestoreResult = 'ok' | 'missing' | 'save' | 'diverged' | 'limited';
 
 export async function restoreRemovedTodo(id: string): Promise<RestoreResult> {
+  if (!loadHomeHubState().todoSync.enabled) {
+    // A local restore needs no board module or readable Knowledge store.
+    const local = await withHomeKnowledgeWrite(() => restoreNow(id), 'save');
+    if (local !== 'sync') return local;
+  }
   const board = await loadBoard();
   const write = board.withKnowledgeWrite ?? withHomeKnowledgeWrite;
   const saved = await write<RestoreResult | 'sync'>(() => restoreNow(id, board), 'save');
@@ -253,23 +328,28 @@ export async function restoreRemovedTodo(id: string): Promise<RestoreResult> {
   return 'ok';
 }
 
-function restoreNow(id: string, board: TodoBoardApi): RestoreResult | 'sync' {
+function restoreNow(id: string, board?: TodoBoardApi): RestoreResult | 'sync' {
   const hub = loadHomeHubState();
-  const before = board.readNotionDatabase(RESEARCH_TODOS_DB_ID);
-  const useBoard = hub.todoSync.enabled && !!before;
+  if (!board && hub.todoSync.enabled) return 'sync';
+  const copy = hub.todoSync.tombstones.find((item) => item.id === id);
+  if (!copy || copy.pendingRestore) return 'missing';
+  const before = board?.readNotionDatabase(RESEARCH_TODOS_DB_ID) ?? null;
+  const useBoard = hub.todoSync.enabled && !!before && boardIsUsable(before) && !before.rows.some((r) => r.id === id);
   const rows = useBoard ? before!.rows : [];
   const res = restoreTombstone(hub.todos, rows, hub.todoSync, id);
   if (!res) return 'missing';
   hub.todoSync = res.state;
-  if (!useBoard) {
+  if (!useBoard || !board) {
     const today = localYmd();
-    hub.todos = [...res.rows.map((r) => todoFromRow(r, today)), ...res.todos];
+    if (copy.row) hub.todoSync.tombstones.unshift({ ...copy, pendingRestore: true });
+    hub.todos = [...res.rows.filter((r) => !res.todos.some((task) => task.id === r.id)).map((r) => todoFromRow(r, today)), ...res.todos];
     return saveHomeHubState(hub) ? 'ok' : 'save';
   }
   hub.todos = res.todos;
   const db = { ...(JSON.parse(JSON.stringify(before)) as ResearchDatabase), rows: res.rows };
+  recoverColumns(db, copy);
   const saved = commit(hub, board, before, db);
-  if (saved !== 'ok') return saved === 'diverged' ? 'diverged' : 'save';
+  if (saved !== 'ok') return saved === 'failed' ? 'save' : saved;
   return 'sync';
 }
 
@@ -288,6 +368,6 @@ export async function resolveTodoConflict(id: string, field: keyof TodoSyncField
 /** Forgets one removed item for good (the user asked to). */
 export function forgetRemovedTodo(id: string): Promise<boolean> {
   const hub = loadHomeHubState();
-  hub.todoSync.tombstones = hub.todoSync.tombstones.filter((t) => t.id !== id);
+  hub.todoSync.tombstones = hub.todoSync.tombstones.filter((t) => t.pendingRestore || t.id !== id);
   return persistHomeChanges(hub);
 }
