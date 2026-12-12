@@ -106,8 +106,14 @@ export function toggleSection(p: ZoteroLayoutPrefs, id: ItemPaneSectionId, open?
 // Sorting
 // ---------------------------------------------------------------------------------------------
 
-export function zoteroSortKey(field: ZoteroSortField, d: DocRecord, ex: DocExtraUserMeta): string | number {
+export type ZoteroPrimarySort = ZoteroSortField | 'year' | 'attachment';
+
+export function zoteroSortKey(field: ZoteroPrimarySort, d: DocRecord, ex: DocExtraUserMeta): string | number {
   switch (field) {
+    case 'year':
+      return d.year ?? 0;
+    case 'attachment':
+      return d.doc_kind === 'vanilla' ? 0 : 1;
     case 'title':
       return d.title.toLowerCase();
     case 'author':
@@ -135,7 +141,7 @@ function cmpKeys(a: string | number, b: string | number): number {
  */
 export function withSecondarySort<T extends { doc: DocRecord }>(
   rows: T[],
-  primary: ZoteroSortField | null,
+  primary: ZoteroPrimarySort | null,
   secondary: ZoteroSortField | '',
   getExtra: (d: DocRecord) => DocExtraUserMeta
 ): T[] {

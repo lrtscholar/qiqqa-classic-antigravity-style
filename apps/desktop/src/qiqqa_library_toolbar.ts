@@ -176,7 +176,6 @@ export function wireLibraryExploreAndExportMenus({
     ]);
   });
 
-  container.querySelector('#lc-btn-refs')?.addEventListener('click', ctx.onFindReferences);
   container.querySelector('#lc-btn-dups')?.addEventListener('click', ctx.onOpenDuplicateChecker);
 
   const btnExport = container.querySelector<HTMLElement>('#lc-btn-export');

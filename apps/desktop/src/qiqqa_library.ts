@@ -31,7 +31,7 @@ import {
   showLibraryIndexHoverPopup,
   wireFilterExplorerEvents,
 } from './qiqqa_library_explorer';
-import { applyLibraryFilters, type FilterExplorerTab, type LibraryFilterState } from './qiqqa_library_filters';
+import { applyLibraryFilters, type FilterExplorerTab, type LibraryFilterState, type QiqqaSortField } from './qiqqa_library_filters';
 import { renderLibraryScreenFrame, renderLibraryCatalogHtml } from './qiqqa_library_layout';
 import { wireLibraryAddAndSyncMenus, wireLibraryExploreAndExportMenus } from './qiqqa_library_toolbar';
 import { loadLibraryViewPrefs } from './library_view_prefs';
@@ -62,7 +62,8 @@ import { advancedContext, advancedPredicate, openAdvancedSearchDialog } from './
 import { compileToQuery, describeGroup, newGroup, normalizeGroup, parseQueryToGroup } from './adv_search_core';
 import { decorateFullTextRows, mountQuickSearchStatus, quickSearchOptions, scheduleQuickSearch, wireQuickSearch } from './quick_search_ui';
 import { withFullTextDocuments } from './fulltext_search';
-import { isZoteroLayout } from './zotero_layout_core';
+import { isZoteroLayout, loadZoteroLayoutPrefs, withSecondarySort, type ZoteroPrimarySort } from './zotero_layout_core';
+import { rerenderLibraryTable } from './library_interactions';
 import { mountZoteroItemPane, renderZoteroLibraryFrame, type ZoteroFrameOpts } from './zotero_layout_ui';
 
 export interface QiqqaLibraryCtx {
@@ -72,6 +73,8 @@ export interface QiqqaLibraryCtx {
   catalogLoad?: 'loading' | 'ready' | 'error' | null;
   onRetryCatalog?: () => void;
   selectedDocId: string;
+  /** Look up a paper again at action time in the library which owns this pane. */
+  resolveDocument: (id: string) => DocRecord | null;
   searchQuery: string;
   filters: LibraryFilterState;
   themes: ExpeditionThemeDto[] | undefined;
@@ -100,14 +103,14 @@ export interface QiqqaLibraryCtx {
   onOpenSyncDetails: () => void;
   onEditLibrary: () => void;
   onDeleteLibrary: () => void;
-  onOpenSniffer: (doc?: DocRecord) => void;
+  onOpenSniffer: (doc: DocRecord) => void;
   onOpenAnnotationReportModal: (docs: DocRecord[]) => void;
   onOpenExpedition: (doc?: DocRecord) => void;
   onOpenBrainstorm: (docs?: DocRecord[]) => void;
   onOpenPivot: () => void;
   onOpenCitationGraph: () => void;
   onOpenSystematicReview: () => void;
-  onFindReferences: () => void;
+  onFindReferences: (doc: DocRecord) => void;
   onOpenDuplicateChecker: () => void;
   onExportBibtex: () => void;
   onExportRis: () => void;
@@ -139,7 +142,7 @@ export interface QiqqaLibraryCtx {
   onExportRenamedFiles: (items: { doc: DocRecord; fileName: string }[]) => void;
   onRefreshAutoTags: () => void;
   onOpenAutoTagListsModal: () => void;
-  onAttachFileToVanilla: (doc: DocRecord) => void;
+  onAttachFileToVanilla: (doc: DocRecord, stillCurrent?: () => boolean) => void;
   onAutoFindBibtex: (doc: DocRecord) => void;
   onToast: (msg: string) => void;
   /** Opens the item at the library's OpenURL resolver (Library lookup). */
@@ -152,6 +155,11 @@ export interface QiqqaLibraryCtx {
   /** Papers in the trash (for the collections pane count). */
   trashCount: number;
 }
+
+const ZOTERO_PRIMARY: Partial<Record<QiqqaSortField, ZoteroPrimarySort>> = {
+  title: 'title', author: 'author', date: 'date', year: 'year', added: 'added',
+  modified: 'modified', itemtype: 'itemtype', venue: 'venue', attachment: 'attachment',
+};
 
 export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibraryCtx) {
   const f = ctx.filters;
@@ -190,13 +198,23 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
   const advCtx = advancedContext(ctx.getExtra, lm.notesCount);
   const advPred = advancedPredicate(f.advanced, advCtx);
   if (advPred) rows = rows.filter(({ doc }) => advPred(doc));
+  // The table, arrow keys, Quick Look, Shift ranges and exports all use this order.
+  const zotero = isZoteroLayout();
+  if (zotero) {
+    rows = withSecondarySort(rows, ZOTERO_PRIMARY[f.sortField] ?? null, loadZoteroLayoutPrefs().secondarySort, ctx.getExtra);
+  }
   const filteredDocs = rows.map((r) => r.doc);
-  const sel = inTrash ? null :
-    filteredDocs.find((d) => d.id === ctx.selectedDocId) ??
-    ctx.allDocs.find((d) => d.id === ctx.selectedDocId) ??
-    filteredDocs[0] ??
-    null;
+  const sel = filteredDocs.find((d) => d.id === ctx.selectedDocId) ?? filteredDocs[0] ?? null;
+  let currentSelDoc = sel;
+  const currentDoc = () => currentSelDoc && container.isConnected && f.scope?.kind !== 'trash'
+    ? ctx.resolveDocument(currentSelDoc.id) : null;
 
+  // A treegrid selection belongs to its visible rows. In particular, an
+  // empty collection or Trash must never inherit an actionable range.
+  if (f.checkedDocIds.length && (zotero || !rows.length)) {
+    const visible = new Set(filteredDocs.map((d) => d.id));
+    f.checkedDocIds = f.checkedDocIds.filter((id) => visible.has(id));
+  }
   const checkedSet = new Set(inTrash ? [] : f.checkedDocIds);
   const checkedDocs = ctx.allDocs.filter((d) => checkedSet.has(d.id));
 
@@ -234,9 +252,8 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
     'preview',
   ];
   // The optional Zotero-familiar layout draws its own panes; the wiring below is shared.
-  const zotero = isZoteroLayout();
   const zoteroOpts: ZoteroFrameOpts = {
-    ctx, f, rows, sel, checkedSet, setScope, lm, filteredDocs,
+    ctx, f, rows, currentDoc, checkedSet, setScope, lm, filteredDocs,
     duplicateCount,
     mountTrash: (host) => mountTrashView(host, lm, setScope),
   };
@@ -375,16 +392,19 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
         onOpenSniffer: (d) => ctx.onOpenSniffer(d),
         onAutoFindBibtex: (d) => ctx.onAutoFindBibtex(d),
         onOpenAnnotationReport: (d) => ctx.onOpenAnnotationReportModal([d]),
-        onAttachFileToVanilla: ctx.onAttachFileToVanilla,
+        onAttachFileToVanilla: (doc) => ctx.onAttachFileToVanilla(doc, () => {
+          const live = currentDoc();
+          return live?.id === doc.id && live.doc_kind === 'vanilla';
+        }),
         onOpenDocAtPage: (id, p) => ctx.onOpenDocTab(id, p),
         onToast: ctx.onToast,
       });
     }
   }
 
-  let currentSelDoc: DocRecord | null = sel;
   const selectRowInPlace = (id: string) => {
-    const doc = ctx.allDocs.find((x) => x.id === id) ?? null;
+    const doc = filteredDocs.find((x) => x.id === id);
+    if (!doc || !container.isConnected) return;
     currentSelDoc = doc;
     f.metaPanel.previewPage = 1;
     container.querySelectorAll<HTMLElement>('[data-cat-id]').forEach((el) => {
@@ -489,8 +509,14 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
   container.querySelector('#lc-btn-cpu-ai')?.addEventListener('click', () => ctx.onOpenCpuAiTab?.());
   wireLibraryAddAndSyncMenus({ container, ctx, openBibExchangeNow });
 
-  container.querySelector('#lc-btn-sniffer')?.addEventListener('click', () => ctx.onOpenSniffer(currentSelDoc ?? undefined));
-  container.querySelector('#lc-banner-sniffer')?.addEventListener('click', () => ctx.onOpenSniffer(currentSelDoc ?? undefined));
+  const forCurrentPaper = (action: (doc: DocRecord) => void) => () => {
+    const doc = currentDoc();
+    if (doc) action(doc);
+    else ctx.onToast('Select one paper in this view.');
+  };
+  container.querySelector('#lc-btn-sniffer')?.addEventListener('click', forCurrentPaper(ctx.onOpenSniffer));
+  container.querySelector('#lc-banner-sniffer')?.addEventListener('click', forCurrentPaper(ctx.onOpenSniffer));
+  container.querySelector('#lc-btn-refs')?.addEventListener('click', forCurrentPaper(ctx.onFindReferences));
   container.querySelector('#lc-btn-matrix')?.addEventListener('click', () => ctx.onOpenSynthesisMatrix?.());
   container.querySelector('#lc-btn-linter')?.addEventListener('click', () => ctx.onOpenBibLinter?.());
   if (inTrash) {
@@ -794,7 +820,7 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
     }
     if (container.querySelector('table[data-lib-window]')) {
       f.tableWindow = null;
-      ctx.onRerender();
+      rerenderLibraryTable(container, ctx.onRerender);
     }
   }
 
@@ -812,11 +838,12 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
     list.addEventListener('scroll', () => {
       cancelAnimationFrame(raf);
       raf = requestAnimationFrame(() => {
+        if (!list.isConnected) return;
         const headH = table.tHead?.offsetHeight ?? 0;
         const next = windowStartForScroll(Math.max(0, list.scrollTop - headH), Math.ceil(list.clientHeight / rowH), rowH, { start, end }, total);
         if (next === null || next === start) return;
         f.tableWindow = { start: next, scrollTop: list.scrollTop, total };
-        ctx.onRerender();
+        rerenderLibraryTable(container, ctx.onRerender);
       });
     });
   }
@@ -846,7 +873,7 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
     f,
     filteredDocs,
     checkedDocs,
-    currentSel: () => currentSelDoc,
+    currentSel: currentDoc,
     selectRow: (id) => {
       selectRowInPlace(id);
       revealRow(id);
@@ -880,10 +907,12 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
       moveSelection(e.key === 'ArrowDown' ? 1 : -1);
       return;
     }
-    if (e.key === 'Enter' && currentSelDoc) {
+    if (e.key === 'Enter') {
+      const doc = currentDoc();
+      if (!doc) return;
       e.preventDefault();
       removeHoverPopup();
-      ctx.onOpenDocTab(currentSelDoc.id);
+      ctx.onOpenDocTab(doc.id);
     }
   });
 }

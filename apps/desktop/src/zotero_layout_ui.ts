@@ -23,6 +23,7 @@ import { loadLibraryViewPrefs } from './library_view_prefs';
 import { newId } from './new_id';
 import { openExternal } from './open_external';
 import type { QiqqaLibraryCtx } from './qiqqa_library';
+import { rerenderLibraryTable } from './library_interactions';
 import type { LibraryFilterState, QiqqaSortField } from './qiqqa_library_filters';
 import { openPopupMenuAt, type PopupMenuEntry } from './qiqqa_widgets_core';
 import { withSuite } from './suite_loader';
@@ -41,7 +42,6 @@ import {
   toggleExpanded,
   toggleSection,
   updateZoteroLayoutPrefs,
-  withSecondarySort,
   type ItemPaneSectionId,
   type LinkedNote,
   type ZoteroSortField,
@@ -51,7 +51,8 @@ export interface ZoteroFrameOpts {
   ctx: QiqqaLibraryCtx;
   f: LibraryFilterState;
   rows: { doc: DocRecord; score: number; origIdx: number }[];
-  sel: DocRecord | null;
+  /** Resolves the current visible row, including changes made without a render. */
+  currentDoc: () => DocRecord | null;
   checkedSet: Set<string>;
   setScope: (s: LibraryScope) => void;
   lm: LibraryModelActions;
@@ -65,19 +66,31 @@ export interface ZoteroFrameOpts {
 let tagFilter = '';
 const TAG_LIMIT = 400;
 
-const PRIMARY_OF: Partial<Record<QiqqaSortField, ZoteroSortField>> = { title: 'title', author: 'author', date: 'date', year: 'date', added: 'added', modified: 'modified', itemtype: 'itemtype', venue: 'venue' };
+function selectedPaper(o: ZoteroFrameOpts): DocRecord | null {
+  return o.f.checkedDocIds.length >= 2 ? null : o.currentDoc();
+}
+
+function attachToSelection(o: ZoteroFrameOpts, expectedId?: string) {
+  const doc = selectedPaper(o);
+  if (!doc || doc.doc_kind !== 'vanilla' || (expectedId && doc.id !== expectedId)) {
+    return o.ctx.onToast('Select one reference without a file.');
+  }
+  const id = doc.id;
+  o.ctx.onAttachFileToVanilla(doc, () => {
+    const live = selectedPaper(o);
+    return live?.id === id && live.doc_kind === 'vanilla';
+  });
+}
 
 function toolbarHtml(o: ZoteroFrameOpts): SafeHtml {
-  const { ctx, sel } = o;
-  const canAttach = !!sel && sel.doc_kind === 'vanilla';
+  const { ctx } = o;
   const mode = currentQuickSearchMode();
   return html`
     <div class="zl-toolbar" role="toolbar" aria-label="Library toolbar">
       <button type="button" class="zl-tb" id="zl-new-item" aria-haspopup="menu" title="New item: a reference, PDFs or an import">${icon('plus', 15)}<span>New item ▾</span></button>
       <button type="button" class="zl-tb" id="zl-add-id" title="Add item by identifier (DOI, ISBN, PubMed ID, arXiv ID)" aria-label="Add item by identifier">${icon('wizard', 15)}</button>
       <button type="button" class="zl-tb" id="zl-new-note" aria-haspopup="menu" title="New note">${icon('notes', 15)}<span>New note ▾</span></button>
-      <button type="button" class="zl-tb" id="zl-attach" ${canAttach ? '' : 'disabled'}
-        title="${canAttach ? 'Attach a PDF or EPUB to the selected item' : 'Select an item without a file to attach a PDF or EPUB'}">${icon('paperclip', 15)}<span>Add attachment</span></button>
+      <button type="button" class="zl-tb" id="zl-attach" disabled>${icon('paperclip', 15)}<span>Add attachment</span></button>
       <button type="button" class="zl-tb" id="zl-sync" title="Sync the library">${icon('sync', 15)}<span>Sync</span></button>
       <button type="button" class="zl-tb" id="zl-folio-tools" aria-haspopup="menu" title="Every other Folio library tool">${icon('sparkles', 15)}<span>Folio tools ▾</span></button>
       <span class="zl-spacer"></span>
@@ -132,11 +145,12 @@ function childIcon(kind: string): SafeHtml {
   return icon(kind === 'attachment' ? 'paperclip' : kind === 'note' ? 'notes' : 'highlighter', 14);
 }
 
-function itemsHtml(o: ZoteroFrameOpts, notes: Map<string, LinkedNote[]>, rows: ZoteroFrameOpts['rows']): SafeHtml {
-  const { ctx, f } = o;
+function itemsHtml(o: ZoteroFrameOpts, notes: Map<string, LinkedNote[]>): SafeHtml {
+  const { ctx, f, rows } = o;
+  const selectedId = o.currentDoc()?.id;
   const prefs = loadZoteroLayoutPrefs();
   const expanded = new Set(prefs.expanded);
-  const selIdx = rows.findIndex((r) => r.doc.id === o.sel?.id);
+  const selIdx = rows.findIndex((r) => r.doc.id === selectedId);
   const win = tableWindow(rows.length, selIdx, f.tableWindow?.total === rows.length ? f.tableWindow.start : null);
   const cols: { id: QiqqaSortField; label: string; short?: SafeHtml }[] = [
     { id: 'title', label: 'Title' },
@@ -155,7 +169,7 @@ function itemsHtml(o: ZoteroFrameOpts, notes: Map<string, LinkedNote[]>, rows: Z
     const dn = notes.get(d.id) ?? [];
     const kids = hasChildRows(d, dn);
     const open = kids && expanded.has(d.id);
-    const sel = d.id === o.sel?.id;
+    const sel = d.id === selectedId;
     body.push(html`<tr role="row" class="q-cat-item zl-row ${sel ? 'selected' : ''} ${o.checkedSet.has(d.id) ? 'zl-checked' : ''}" data-cat-id="${d.id}" aria-level="1"
         aria-selected="${String(sel || o.checkedSet.has(d.id))}" ${kids ? rawHtml(`aria-expanded="${open}"`) : ''} aria-rowindex="${win.start + i + 2}">
       <td role="gridcell" class="zl-td zl-td-title">
@@ -216,8 +230,6 @@ function itemsHtml(o: ZoteroFrameOpts, notes: Map<string, LinkedNote[]>, rows: Z
 /** Writes the Zotero-familiar library screen into `container` and wires its own controls. */
 export function renderZoteroLibraryFrame(container: HTMLElement, o: ZoteroFrameOpts) {
   const notes = loadLinkedNotesIndex();
-  const primary = PRIMARY_OF[o.f.sortField] ?? null;
-  const rows = withSecondarySort(o.rows, primary, loadZoteroLayoutPrefs().secondarySort, o.ctx.getExtra);
   const trash = o.f.scope?.kind === 'trash';
   setHtml(container, html`
     <div class="zl-root" data-zotero-layout="on">
@@ -227,7 +239,7 @@ export function renderZoteroLibraryFrame(container: HTMLElement, o: ZoteroFrameO
           <div class="zl-tree lm-tree-host" id="lm-tree-host">${renderLibraryTreeHtml({ scope: o.f.scope, docs: o.ctx.allDocs, trashCount: o.ctx.trashCount, duplicateCount: o.duplicateCount })}</div>
           ${tagSelectorHtml(o)}
         </aside>
-        <div class="zl-center" id="lc-catalog-zone" tabindex="0" aria-label="Items pane">${trash ? html`<div id="zl-trash-host" class="zl-trash-host"></div>` : itemsHtml(o, notes, rows)}</div>
+        <div class="zl-center" id="lc-catalog-zone" tabindex="0" aria-label="Items pane">${trash ? html`<div id="zl-trash-host" class="zl-trash-host"></div>` : itemsHtml(o, notes)}</div>
         <aside class="zl-right" aria-label="Item pane"><div id="zl-item-pane" class="zl-item-pane"></div></aside>
       </div>
     </div>`);
@@ -250,16 +262,16 @@ export function renderZoteroLibraryFrame(container: HTMLElement, o: ZoteroFrameO
   wireToolbar(container, o);
   wireTagSelector(container, o);
   wireItems(container, o);
-  mountZoteroItemPane(container, o.sel, o);
+  mountZoteroItemPane(container, o.currentDoc(), o);
 }
 
 function wireToolbar(container: HTMLElement, o: ZoteroFrameOpts) {
   const { ctx } = o;
-  const below = (id: string, items: PopupMenuEntry[]) => {
+  const below = (id: string, items: PopupMenuEntry[] | (() => PopupMenuEntry[])) => {
     const b = container.querySelector<HTMLElement>(id);
     b?.addEventListener('click', () => {
       const r = b.getBoundingClientRect();
-      openPopupMenuAt(r.left, r.bottom + 2, items);
+      openPopupMenuAt(r.left, r.bottom + 2, typeof items === 'function' ? items() : items);
     });
   };
   below('#zl-new-item', [
@@ -272,14 +284,14 @@ function wireToolbar(container: HTMLElement, o: ZoteroFrameOpts) {
     { label: 'Import from another reference manager…', iconName: 'import', onClick: ctx.onImportThirdParty },
   ]);
   container.querySelector('#zl-add-id')?.addEventListener('click', () => ctx.onLookupIdentifier(null));
-  const sel = o.sel;
-  below('#zl-new-note', [
-    ...(sel ? [{ label: `New child note on "${sel.title.slice(0, 40)}"`, onClick: () => void newNote(sel, ctx) }] : []),
-    { label: 'New standalone note', onClick: () => void newNote(null, ctx) },
-  ]);
-  container.querySelector('#zl-attach')?.addEventListener('click', () => {
-    if (sel && sel.doc_kind === 'vanilla') ctx.onAttachFileToVanilla(sel);
+  below('#zl-new-note', () => {
+    const doc = selectedPaper(o);
+    return [
+      ...(doc ? [{ label: `New child note on "${doc.title.slice(0, 40)}"`, onClick: () => void newNote(doc, o) }] : []),
+      { label: 'New standalone note', onClick: () => void newNote(null, o) },
+    ];
   });
+  container.querySelector('#zl-attach')?.addEventListener('click', () => attachToSelection(o));
   container.querySelector('#zl-sync')?.addEventListener('click', ctx.onSyncLibrary);
   const docs = () => {
     if (o.f.scope?.kind === 'trash') return [];
@@ -287,12 +299,17 @@ function wireToolbar(container: HTMLElement, o: ZoteroFrameOpts) {
     return checked.length ? checked : o.filteredDocs;
   };
   const opt = (label: string, fn: (() => void) | undefined): PopupMenuEntry[] => (fn ? [{ label, onClick: fn }] : []);
+  const forCurrentPaper = (action: (doc: DocRecord) => void) => () => {
+    const doc = selectedPaper(o);
+    if (doc) action(doc);
+    else ctx.onToast('Select one paper in this view.');
+  };
   below('#zl-folio-tools', [
     { kind: 'header', label: 'Find and check' },
     { label: 'Advanced search…', onClick: () => container.querySelector<HTMLButtonElement>('#lc-adv-search')?.click() },
-    { label: 'BibTeX Sniffer…', onClick: () => ctx.onOpenSniffer(sel ?? undefined) },
+    { label: 'BibTeX Sniffer…', onClick: forCurrentPaper(ctx.onOpenSniffer) },
     { label: 'Find duplicates', onClick: ctx.onOpenDuplicateChecker },
-    { label: 'Find references between papers', onClick: ctx.onFindReferences },
+    { label: 'Find references between papers', onClick: forCurrentPaper(ctx.onFindReferences) },
     ...opt('Lint the bibliography and citekeys', ctx.onOpenBibLinter),
     { kind: 'header', label: 'Explore' },
     ...opt('3D Shelf and Citation Galaxy', ctx.onOpenShelf3dTab),
@@ -320,7 +337,18 @@ function wireToolbar(container: HTMLElement, o: ZoteroFrameOpts) {
   ]);
 }
 
-async function newNote(doc: DocRecord | null, ctx: QiqqaLibraryCtx) {
+async function newNote(doc: DocRecord | null, o: ZoteroFrameOpts) {
+  const { ctx } = o;
+  // The suite and the vault write lock can each take time. Never switch the
+  // parent silently if selection, library or citation data changes meanwhile.
+  const source = doc && { id: doc.id, title: doc.title, citekey: doc.citekey };
+  const stillCurrent = () => {
+    if (!source) return true;
+    const live = selectedPaper(o);
+    return live?.id === source.id && live.citekey === source.citekey && live.title === source.title;
+  };
+  const changed = () => ctx.onToast('The selected paper changed. Select it again before adding a note.');
+  if (!stillCurrent()) return changed();
   const id = newId('note');
   const now = new Date().toISOString();
   const title = doc ? `Note on ${doc.title.slice(0, 60)}` : 'New note';
@@ -334,7 +362,8 @@ async function newNote(doc: DocRecord | null, ctx: QiqqaLibraryCtx) {
     createdAt: now,
     updatedAt: now,
   };
-  const result = await withSuite('knowledge', (k) => k.upsertVaultNotes([note], id));
+  const result = await withSuite('knowledge', (k) => k.upsertVaultNotes([note], id, undefined, stillCurrent));
+  if (!result.saved && !stillCurrent()) return changed();
   if (!result.saved) return ctx.onToast('The note was not saved. Check storage and retry.');
   if (ctx.onOpenKnowledgeSuiteTab) ctx.onOpenKnowledgeSuiteTab('obsidian');
   else ctx.onToast(`Created "${title}" in the notes vault.`);
@@ -395,16 +424,17 @@ function wireItems(container: HTMLElement, o: ZoteroFrameOpts) {
         f.sortAsc = k === 'title' || k === 'author';
       }
       f.tableWindow = null;
-      ctx.onRerender();
+      rerenderLibraryTable(container, ctx.onRerender, b);
     })
   );
   container.querySelector<HTMLSelectElement>('#zl-secondary')?.addEventListener('change', (e) => {
     updateZoteroLayoutPrefs({ secondarySort: (e.target as HTMLSelectElement).value as ZoteroSortField | '' });
-    ctx.onRerender();
+    f.tableWindow = null;
+    rerenderLibraryTable(container, ctx.onRerender);
   });
   const toggle = (id: string, open?: boolean) => {
     updateZoteroLayoutPrefs(toggleExpanded(loadZoteroLayoutPrefs(), id, open));
-    ctx.onRerender();
+    rerenderLibraryTable(container, ctx.onRerender);
   };
   container.querySelectorAll<HTMLButtonElement>('[data-zl-toggle]').forEach((b) =>
     b.addEventListener('click', (e) => {
@@ -423,18 +453,20 @@ function wireItems(container: HTMLElement, o: ZoteroFrameOpts) {
   );
   // Zotero's keys on the items list: + / - open or close every item, → / ← the selected one.
   container.querySelector<HTMLElement>('#lc-catalog-zone')?.addEventListener('keydown', (e) => {
-    const tag = (e.target as HTMLElement | null)?.tagName;
-    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.target instanceof Element && e.target.closest('input, textarea, select, a[href], [contenteditable="true"]')) return;
     if (e.key === '+' || e.key === '-') {
       e.preventDefault();
       const notes = loadLinkedNotesIndex();
       const ids = o.filteredDocs.filter((d) => hasChildRows(d, notes.get(d.id) ?? [])).map((d) => d.id);
       const p = loadZoteroLayoutPrefs();
       updateZoteroLayoutPrefs({ expanded: e.key === '+' ? Array.from(new Set([...p.expanded, ...ids])) : p.expanded.filter((id) => !ids.includes(id)) });
-      ctx.onRerender();
-    } else if ((e.key === 'ArrowRight' || e.key === 'ArrowLeft') && ctx.selectedDocId) {
+      rerenderLibraryTable(container, ctx.onRerender);
+    } else if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+      const doc = o.currentDoc();
+      if (!doc || !hasChildRows(doc, loadLinkedNotesIndex().get(doc.id) ?? [])) return;
       e.preventDefault();
-      toggle(ctx.selectedDocId, e.key === 'ArrowRight');
+      toggle(doc.id, e.key === 'ArrowRight');
     }
   });
 }
@@ -485,6 +517,11 @@ export function mountZoteroItemPane(container: HTMLElement, doc: DocRecord | nul
   const { ctx, lm } = o;
   container.querySelectorAll<HTMLElement>('tr[data-cat-id]').forEach((tr) => tr.setAttribute('aria-selected', String(tr.dataset.catId === doc?.id || o.f.checkedDocIds.includes(tr.dataset.catId!))));
   const checked = ctx.allDocs.filter((d) => o.f.checkedDocIds.includes(d.id));
+  const attach = container.querySelector<HTMLButtonElement>('#zl-attach');
+  if (attach) {
+    attach.disabled = selectedPaper(o)?.doc_kind !== 'vanilla';
+    attach.title = attach.disabled ? 'Select one item without a file to attach a PDF or EPUB' : 'Attach a PDF or EPUB to the selected item';
+  }
   if (checked.length >= 2) {
     setHtml(host, html`<div class="zl-pane-empty"><p><strong>${checked.length} items selected</strong></p>
       <button type="button" class="zl-tb" id="zl-multi-col">Add to collection…</button>
@@ -560,8 +597,8 @@ export function mountZoteroItemPane(container: HTMLElement, doc: DocRecord | nul
   host.querySelectorAll<HTMLButtonElement>('[data-zl-doi]').forEach((b) => b.addEventListener('click', () => void openExternal(doiUrl(b.dataset.zlDoi!))));
   host.querySelectorAll<HTMLButtonElement>('[data-zl-url]').forEach((b) => b.addEventListener('click', () => void openExternal(b.dataset.zlUrl!)));
   on('#zl-open-file', () => ctx.onOpenDocTab(doc.id));
-  on('#zl-pane-attach', () => ctx.onAttachFileToVanilla(doc));
-  on('#zl-pane-note', () => void newNote(doc, ctx));
+  on('#zl-pane-attach', () => attachToSelection(o, doc.id));
+  on('#zl-pane-note', () => void newNote(doc, o));
   host.querySelectorAll<HTMLButtonElement>('[data-zl-note]').forEach((b) => b.addEventListener('click', () => void openNote(b.dataset.zlNote!, ctx)));
   host.querySelector('[data-zl-scope]')?.addEventListener('click', () => o.setScope({ kind: 'library' }));
   host.querySelectorAll<HTMLButtonElement>('[data-zl-col]').forEach((b) => b.addEventListener('click', () => o.setScope({ kind: 'collection', id: b.dataset.zlCol! })));

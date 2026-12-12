@@ -90,6 +90,17 @@ test('table view: columns, density, header sort and accessible markup', async ({
   await expect(page.locator('th[data-lib-col="year"]')).not.toHaveAttribute('aria-sort', first ?? 'none');
   await expect(page.locator('td.q-lib-td-doi', { hasText: '10.1287/orsc.1050.0133' })).toBeVisible();
   expectAccessible(await audit(page), 'Library table view');
+  // Sort with a keyboard from the right edge. A detached button cannot keep focus by itself.
+  const list = page.locator('#lc-listview');
+  const pages = table.locator('[data-lib-sort="pages"]');
+  await list.evaluate((el) => { el.scrollLeft = el.scrollWidth; });
+  await pages.focus();
+  const left = await list.evaluate((el) => el.scrollLeft);
+  await page.keyboard.press('Enter');
+  await expect(table.locator('[data-lib-col="pages"]')).not.toHaveAttribute('aria-sort', 'none');
+  await expect(pages).toBeFocused();
+  await expect.poll(() => list.evaluate((el) => el.scrollLeft)).toBeCloseTo(left, 0);
+  await expect(pages).toBeInViewport();
   // The choice persists across a reload.
   await page.reload();
   await expect(page.locator('#dtl-root')).toBeVisible();
@@ -319,9 +330,17 @@ test('table view renders a window of rows for a large library and follows the sc
   const rendered = await table.locator('tr.q-lib-row').count();
   expect(rendered).toBeLessThanOrEqual(240);
   expect(Number(await table.getAttribute('aria-rowcount'))).toBeGreaterThanOrEqual(1201);
-  await page.locator('#lc-listview').evaluate((el) => (el.scrollTop = el.scrollHeight));
+  const list = page.locator('#lc-listview');
+  const pages = table.locator('[data-lib-sort="pages"]');
+  await list.evaluate((el) => { el.scrollLeft = el.scrollWidth; });
+  await pages.focus();
+  const left = await list.evaluate((el) => el.scrollLeft);
+  await list.evaluate((el) => { el.scrollTop = el.scrollHeight; });
   await expect(page.locator('tr.q-lib-row').last()).toHaveAttribute('aria-rowindex', String(Number(await table.getAttribute('aria-rowcount'))));
   expect(await page.locator('tr.q-lib-row').count()).toBeLessThanOrEqual(240);
+  await expect(pages).toBeFocused();
+  await expect.poll(() => list.evaluate((el) => el.scrollLeft)).toBeCloseTo(left, 0);
+  await expect(pages).toBeInViewport();
   expect(pageErrors).toEqual([]);
 });
 

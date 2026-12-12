@@ -149,7 +149,7 @@ export async function handleCreateVanilla() {
   });
 }
 
-export async function attachPdfOrEpubToVanilla(doc: DocRecord) {
+export async function attachPdfOrEpubToVanilla(doc: DocRecord, stillCurrent?: () => boolean) {
   if (!isTauriRuntime()) {
     setToast('In-place Vanilla Reference PDF/EPUB attachment runs natively in Tauri Desktop');
     return;
@@ -160,6 +160,10 @@ export async function attachPdfOrEpubToVanilla(doc: DocRecord) {
     extensions: ['pdf', 'epub'],
   });
   if (!files || files.length === 0) return;
+  if (stillCurrent && !stillCurrent()) {
+    setToast('The selected reference changed. Select it again before attaching a file.');
+    return;
+  }
   const upgraded = await desktopStep<NativeDocumentDto>(
     'attach_file_to_vanilla',
     { docId: doc.id, filePath: files[0] },

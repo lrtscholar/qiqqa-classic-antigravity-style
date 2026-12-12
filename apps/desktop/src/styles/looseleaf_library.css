@@ -408,11 +408,16 @@
   color: var(--ll-text);
 }
 [data-ll-style="1"] .lm-tree-head {
+  flex-wrap: wrap;
   border-block-end: 1px solid var(--ll-rule-red);
   padding-block: 3px 6px;
   margin-bottom: 3px;
 }
-[data-ll-style="1"] .lm-fold {
+[data-ll-style="1"] .lm-tree-head .lm-new { margin-inline-start: auto; }
+[data-ll-style="1"] .lm-tree-head .lm-fold {
+  flex: 1 1 max-content;
+  min-width: 0;
+  overflow-wrap: anywhere;
   font-weight: 700;
   font-size: max(13px, calc(14px * var(--q-fs)));
   color: var(--ll-text);
@@ -529,6 +534,10 @@
   font-variant-numeric: tabular-nums;
   line-height: 1.35;
 }
+/* Leave room for both the date and its direction at enlarged text sizes. */
+[data-ll-style="1"] .zl-table { min-width: max(394px, 25em); }
+[data-ll-style="1"] .zl-th-date { width: max(14%, 4.6em); }
+[data-ll-style="1"] .zl-th-attachment { width: max(44px, 3em); }
 [data-ll-style="1"] :is(.q-lib-table, .zl-table) thead th {
   background-color: var(--ll-graph);
   color: var(--ll-text);

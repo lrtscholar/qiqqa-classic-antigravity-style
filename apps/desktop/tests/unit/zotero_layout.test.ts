@@ -61,6 +61,20 @@ test('secondary sort orders ties of the primary field only', () => {
   assert.equal(withSecondarySort(rows, 'author', '', () => extra()), rows);
 });
 
+test('secondary sort distinguishes whole years and attachment groups without reordering other groups', () => {
+  const rows = [
+    doc('a', { authors_display: 'Zulu', year: 2025, doc_kind: 'pdf' }),
+    doc('b', { authors_display: 'Beta', year: 2025, doc_kind: 'epub_reflow' }),
+    doc('c', { authors_display: 'Alpha', year: 2024, doc_kind: 'pdf' }),
+    doc('d', { authors_display: 'Able', year: 2023, doc_kind: 'vanilla' }),
+  ].map((d) => ({ doc: d }));
+  const by = (primary: 'year' | 'attachment') =>
+    withSecondarySort(rows, primary, 'author', () => extra()).map((r) => r.doc.id);
+  assert.deepEqual(by('year'), ['b', 'a', 'c', 'd']);
+  assert.deepEqual(by('attachment'), ['c', 'b', 'a', 'd']);
+  assert.deepEqual(rows.map((r) => r.doc.id), ['a', 'b', 'c', 'd']);
+});
+
 test('tag selector: coloured first, filter, automatic tags toggle', () => {
   const docs = [doc('1', { tags: ['theory', 'method'], auto_tags: ['learning'] }), doc('2', { tags: ['theory'] })];
   const m = tagSelectorModel({ docs, colored: [{ name: 'to-read', color: '#d93025' }, { name: 'theory', color: '#1a73e8' }], showAutomatic: true, filter: '', selected: ['theory'], selectedAuto: [] });
