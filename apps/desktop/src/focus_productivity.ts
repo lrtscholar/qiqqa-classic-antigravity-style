@@ -94,8 +94,24 @@ function loadProductivitySource(): FocusProductivityPersisted {
   }
 }
 
-function saveProductivitySource(st: FocusProductivityPersisted): boolean {
-  return saveLocalJson(FOCUS_PROD_KEY, st, 'the focus and sprint data');
+/** Activity and the parking lot share a record. Load and edit it inside one
+ * transaction, independently of the clock, goal and scratchpad. */
+async function withProductivityWrite<T>(edit: (st: FocusProductivityPersisted) => T, failure: T): Promise<T> {
+  const commit = () => {
+    const st = loadProductivitySource();
+    if (isLocalStoreLocked(FOCUS_PROD_KEY)) return failure;
+    const result = edit(st);
+    if (result === failure) return failure;
+    return saveLocalJson(FOCUS_PROD_KEY, st, 'the focus and sprint data') ? result : failure;
+  };
+  if (typeof window === 'undefined' && typeof indexedDB === 'undefined') return commit();
+  return localRevisionWrite({
+    name: 'folio-focus-activity', subject: 'research activity',
+    currentRevision: () => {
+      const raw = readLocal(FOCUS_PROD_KEY, undefined, 'research activity');
+      return raw === null ? undefined : `${raw.length}-${textHash(raw)}`;
+    },
+  }, commit, failure);
 }
 
 function readTextEntry(field: FocusTextField): string | null {
@@ -176,36 +192,42 @@ export function loadFocusProductivityState(): FocusProductivityPersisted {
   return st;
 }
 
-export function recordResearchActivityPulse(points = 1, today = localYmd()) {
-  const st = loadProductivitySource();
-  st.dailyActivityByYmd[today] = (st.dailyActivityByYmd[today] ?? 0) + points;
-  saveProductivitySource(st);
+export function recordResearchActivityPulse(points = 1, today = localYmd()): Promise<boolean> {
+  return withProductivityWrite((st) => {
+    const previous = st.dailyActivityByYmd[today];
+    const total = (Number.isSafeInteger(previous) && previous >= 0 ? previous : 0) + points;
+    if (!Number.isSafeInteger(points) || points <= 0 || !Number.isSafeInteger(total)) return false;
+    st.dailyActivityByYmd[today] = total;
+    return true;
+  }, false);
 }
 
 /** Parks a distracting thought so the sprint can go on; returns false for blank text. */
-export function parkDistraction(text: string): boolean {
+export async function parkDistraction(text: string): Promise<boolean> {
   const clean = text.trim().replace(/\s+/g, ' ');
   if (!clean) return false;
-  const st = loadProductivitySource();
-  st.distractionPark.unshift({ id: newId('dp'), text: clean.slice(0, 500), createdAt: localYmd() });
-  return saveProductivitySource(st);
+  return withProductivityWrite((st) => {
+    st.distractionPark.unshift({ id: newId('dp'), text: clean.slice(0, 500), createdAt: localYmd() });
+    return true;
+  }, false);
 }
 
 /** Takes one parked thought out of the lot and returns it (for undo or "make it a to-do"). */
-export function unparkDistraction(id: string): ParkedDistraction | null {
-  const st = loadProductivitySource();
-  const idx = st.distractionPark.findIndex((x) => x.id === id);
-  if (idx < 0) return null;
-  const [item] = st.distractionPark.splice(idx, 1);
-  return saveProductivitySource(st) ? item : null;
+export function unparkDistraction(id: string): Promise<ParkedDistraction | null> {
+  return withProductivityWrite((st) => {
+    const idx = st.distractionPark.findIndex((x) => x.id === id);
+    return idx < 0 ? null : st.distractionPark.splice(idx, 1)[0];
+  }, null);
 }
 
 /** Puts a removed thought back where it was (undo). */
-export function restoreParkedDistraction(item: ParkedDistraction, index = 0): void {
-  const st = loadProductivitySource();
-  if (st.distractionPark.some((x) => x.id === item.id)) return;
-  st.distractionPark.splice(Math.max(0, Math.min(index, st.distractionPark.length)), 0, item);
-  saveProductivitySource(st);
+export function restoreParkedDistraction(item: ParkedDistraction, index = 0): Promise<boolean> {
+  return withProductivityWrite((st) => {
+    if (!st.distractionPark.some((x) => x.id === item.id)) {
+      st.distractionPark.splice(Math.max(0, Math.min(index, st.distractionPark.length)), 0, item);
+    }
+    return true;
+  }, false);
 }
 
 const HEAT_BG = [

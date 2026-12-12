@@ -329,32 +329,36 @@ export function renderHomeHubGrid(
   );
 
   // Distraction Parking Lot bindings
-  const parkNow = () => {
+  const parkNow = async () => {
     const inp = host.querySelector<HTMLInputElement>('#sp-park-in');
-    if (!inp || !parkDistraction(inp.value)) return;
+    if (!inp || inp.readOnly) return;
+    inp.readOnly = true;
+    const saved = await parkDistraction(inp.value);
+    inp.readOnly = false;
+    if (!saved) return;
     parkUndo = null;
     ctx.onRerender();
     window.requestAnimationFrame(() => document.querySelector<HTMLInputElement>('#sp-park-in')?.focus());
   };
   host.querySelector('#sp-park-add')?.addEventListener('click', parkNow);
   host.querySelector<HTMLInputElement>('#sp-park-in')?.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') parkNow();
+    if (e.key === 'Enter' && !e.isComposing) void parkNow();
   });
   host.querySelectorAll<HTMLButtonElement>('[data-park-clear]').forEach((b) =>
-    b.addEventListener('click', () => {
+    b.addEventListener('click', async () => {
       const index = focusProd.distractionPark.findIndex((x) => x.id === b.dataset.parkClear);
-      const item = unparkDistraction(b.dataset.parkClear!);
+      const item = await unparkDistraction(b.dataset.parkClear!);
       if (item) parkUndo = { item, index };
       ctx.onRerender();
     })
   );
-  host.querySelector('#sp-park-undo')?.addEventListener('click', () => {
-    if (parkUndo) restoreParkedDistraction(parkUndo.item, parkUndo.index);
+  host.querySelector('#sp-park-undo')?.addEventListener('click', async () => {
+    if (parkUndo && !await restoreParkedDistraction(parkUndo.item, parkUndo.index)) return;
     parkUndo = null;
     ctx.onRerender();
   });
   host.querySelectorAll<HTMLButtonElement>('[data-park-todo]').forEach((b) =>
-    b.addEventListener('click', () => {
+    b.addEventListener('click', async () => {
       const item = focusProd.distractionPark.find((x) => x.id === b.dataset.parkTodo);
       if (!item) return;
       hub.todos.unshift({
@@ -369,9 +373,9 @@ export function renderHomeHubGrid(
       });
       // Save the to-do first, so a failed save never loses the parked thought.
       if (!saveHomeHubState(hub)) return;
-      unparkDistraction(item.id);
+      const removed = await unparkDistraction(item.id);
       parkUndo = null;
-      ctx.onToast(`Moved to your to-dos: ${item.text}`);
+      ctx.onToast(removed ? `Moved to your to-dos: ${item.text}` : 'Task saved. Check the parking lot before adding it again.');
       ctx.onRerender();
     })
   );

@@ -7,17 +7,26 @@
 // Shared pieces: knowledge_types/state/seed/util/styles/markdown/db_engine/actions.
 // ============================================================================
 
-import { appendQuickCaptureToVault, getKnowledgeSuiteSummaryMetrics } from './knowledge_actions';
+import { captureKnowledgeItem, getKnowledgeSuiteSummaryMetrics } from './knowledge_actions';
+import { createResearchNote as insertResearchNote, addCardsToStudio as insertCards } from './knowledge_legacy_bridge';
 import { renderAnkiSubSuite } from './knowledge_anki';
 import { renderNotionSubSuite } from './knowledge_notion';
 import { renderObsidianSubSuite } from './knowledge_obsidian';
 import {
   STORAGE_KEY,
+  failedNoteEdits,
   invalidateKnowledgeSuiteCache,
   loadSuiteState,
+  refreshActiveMountUnlessEditing,
+  retryNoteEdit,
   saveSuiteState,
   setActiveMount,
+  watchNoteRecovery,
+  withKnowledgeWrite,
 } from './knowledge_state';
+import { html, setHtml } from './html_util';
+import { withHomeKnowledgeWrite } from './knowledge_store_lock';
+import { newId } from './new_id';
 import { ensureKnowledgeSuiteStyles } from './knowledge_styles';
 import type { KnowledgeSubSuite, KnowledgeSuiteCtx, PersistedKnowledgeSuitesState } from './knowledge_types';
 import { escapeHtml, todayIsoDate, triggerTextDownload } from './knowledge_util';
@@ -25,11 +34,11 @@ import { KNOWLEDGE_SUITE_FEATURE_CATALOG } from './suite_catalogs';
 
 // FSRS-6 scheduling lives in fsrs6_core.ts (pure, unit-tested) and is shared with the main flashcard view.
 export { fsrs6OptimalIntervalDays, fsrs6Retrievability } from './fsrs6_core';
-export { invalidateKnowledgeSuiteCache } from './knowledge_state';
+export { invalidateKnowledgeSuiteCache, withKnowledgeWrite } from './knowledge_state';
 export { sendPaperBriefToNotion } from './knowledge_brief_notion';
 export type { PaperBriefForNotion } from './knowledge_brief_notion';
 export {
-  appendQuickCaptureToVault,
+  captureKnowledgeItem as appendQuickCaptureToVault,
   autoGenerateAnkiDeckFromDocHighlights,
   createOrUpdateLiteratureNoteForDoc,
   getKnowledgeSuiteSummaryMetrics,
@@ -42,12 +51,10 @@ export {
 } from './knowledge_actions';
 export {
   BRAINSTORM_CANVAS_ID,
-  addCardsToStudio,
   adoptLegacyBrainstorm,
   adoptLegacyCards,
   adoptLegacyNotes,
   appendToActiveVaultNote,
-  createResearchNote,
   pendingLegacyCardIds,
   loadBrainstormBoard,
   saveBrainstormBoard,
@@ -58,6 +65,17 @@ export {
 export { addClipClozeCards, appendClipsToNotionRow, appendClipsToVault, listNotionRowTargets } from './knowledge_clip_targets';
 import { saveLocalJson } from './local_store';
 export type { KnowledgeSubSuite, KnowledgeSuiteCtx, DocHighlightSnippet } from './knowledge_types';
+
+/** All public inserts share the same transaction as the local capture bar and Notes renames. */
+export function createResearchNote(...args: Parameters<typeof insertResearchNote>): Promise<boolean> {
+  return withKnowledgeWrite(() => insertResearchNote(...args), false);
+}
+
+export async function addCardsToStudio(...args: Parameters<typeof insertCards>): Promise<number> {
+  const added = await withKnowledgeWrite(() => insertCards(...args), null);
+  if (added === null) throw new Error('The flashcards could not be saved.');
+  return added;
+}
 // ============================================================================
 // TOP-LEVEL SUITE SHELL & INTERACTIVE 108-FEATURE CATALOG MODAL
 // ============================================================================
@@ -120,6 +138,84 @@ function openFeatureCatalogModal(): void {
   });
 }
 
+// A refreshed suite is a new DOM tree. Keep the uncommitted edit (including its
+// destination) in this window and only clear the exact version that was saved.
+type QuickKind = Parameters<typeof captureKnowledgeItem>[1];
+let quickDraft = { text: '', kind: 'fleeting_note' as QuickKind };
+let capturing = false;
+
+function bindQuickCapture(container: HTMLElement, ctx: KnowledgeSuiteCtx): void {
+  const input = container.querySelector<HTMLInputElement>('#fks-quick-input')!;
+  const destination = container.querySelector<HTMLSelectElement>('#fks-quick-kind')!;
+  const submit = container.querySelector<HTMLButtonElement>('#fks-quick-submit')!;
+  input.value = quickDraft.text;
+  destination.value = quickDraft.kind;
+  submit.disabled = capturing;
+  const remember = () => { quickDraft = { text: input.value, kind: destination.value as QuickKind }; };
+  input.addEventListener('input', remember);
+  destination.addEventListener('change', remember);
+
+  const capture = async () => {
+    if (capturing || !input.value.trim()) return;
+    remember();
+    const submitted = quickDraft;
+    const { text, kind } = submitted;
+    capturing = submit.disabled = true;
+    try {
+      if (!await captureKnowledgeItem(text, kind)) {
+        ctx.onToast(kind === 'kanban_task'
+          ? 'Task not saved. Check that a board is available, then retry.'
+          : 'Quick Capture could not save. Your text is still in the input.');
+        return;
+      }
+      if (quickDraft === submitted) {
+        quickDraft = { text: '', kind };
+        const current = document.querySelector<HTMLInputElement>('#fks-quick-input');
+        if (current?.value === text) current.value = '';
+      }
+      ctx.onToast(kind === 'fleeting_note'
+        ? 'Captured into 00 Inbox / Fleeting!'
+        : kind === 'kanban_task' ? 'Added task to the active database.' : 'Created a flashcard in the Default deck.');
+    } finally {
+      capturing = false;
+      const current = document.querySelector<HTMLButtonElement>('#fks-quick-submit');
+      if (current) current.disabled = false;
+    }
+  };
+  submit.addEventListener('click', capture);
+  input.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Enter' && !ev.isComposing) {
+      ev.preventDefault();
+      void capture();
+    }
+  });
+}
+
+function bindNoteRecovery(container: HTMLElement, ctx: KnowledgeSuiteCtx): void {
+  const host = container.querySelector<HTMLElement>('#fks-note-recovery')!;
+  watchNoteRecovery(() => {
+    const drafts = failedNoteEdits();
+    host.hidden = drafts.length === 0;
+    setHtml(host, html`${drafts.map(({ draft, status, text }) => html`
+      <section>
+        <span role="status">${draft.title} · ${status === 'conflict'
+          ? 'This note changed elsewhere. Your draft is still here.'
+          : 'Note not saved. Retry or copy your draft before closing.'}</span>
+        <details><summary>Review draft</summary><textarea readonly aria-label="Unsaved Markdown">${text}</textarea></details>
+        ${status !== 'conflict' && html`<button class="fks-btn" data-note-retry="${draft.id}">Retry save</button>`}
+        <button class="fks-btn" data-note-copy="${draft.id}">Save as a new note</button>
+      </section>`)}`);
+    host.querySelectorAll<HTMLButtonElement>('button').forEach((button) => {
+      button.addEventListener('click', async () => {
+        const { noteRetry, noteCopy } = button.dataset;
+        if (!await retryNoteEdit(noteRetry ?? noteCopy!, !!noteCopy)) return;
+        ctx.onToast(noteCopy ? 'Saved the draft as a new note.' : 'Note saved.');
+        refreshActiveMountUnlessEditing();
+      });
+    });
+  });
+}
+
 export function renderKnowledgeProductivitySuiteTab(
   container: HTMLElement,
   ctx: KnowledgeSuiteCtx,
@@ -131,9 +227,11 @@ export function renderKnowledgeProductivitySuiteTab(
 
   // Apply initialSubSuite when explicitly passed on fresh navigation
   if (initialSubSuite && container.dataset.fksLastInitSuite !== initialSubSuite) {
-    state.activeSubSuite = initialSubSuite;
     container.dataset.fksLastInitSuite = initialSubSuite;
-    saveSuiteState(state);
+    if (state.activeSubSuite !== initialSubSuite) {
+      state.activeSubSuite = initialSubSuite;
+      saveSuiteState(state);
+    }
   }
 
   const rerender = () => {
@@ -174,6 +272,7 @@ export function renderKnowledgeProductivitySuiteTab(
           <button class="fks-btn fks-btn-xs" id="fks-backup-restore" title="Restore Complete Vault + DBs + FSRS Snapshot">⬆ Restore</button>
         </div>
       </header>
+      <aside id="fks-note-recovery" hidden></aside>
 
       <!-- Active Sub-Suite Body -->
       <div class="fks-body" id="fks-subsuite-host"></div>
@@ -193,33 +292,8 @@ export function renderKnowledgeProductivitySuiteTab(
     });
   });
 
-  const submitQuickCapture = () => {
-    const qInp = container.querySelector<HTMLInputElement>('#fks-quick-input');
-    const qKind = container.querySelector<HTMLSelectElement>('#fks-quick-kind');
-    if (!qInp || !qInp.value.trim()) return;
-    const kind = (qKind?.value || 'fleeting_note') as 'fleeting_note' | 'kanban_task' | 'anki_card';
-    if (!appendQuickCaptureToVault(qInp.value, kind)) {
-      ctx.onToast(kind === 'kanban_task'
-        ? 'Task not saved. Check that a board is available, then retry.'
-        : 'Quick Capture could not save. Your text is still in the input.');
-      return;
-    }
-    ctx.onToast(
-      kind === 'fleeting_note'
-        ? 'Captured into 00 Inbox / Fleeting!'
-        : kind === 'kanban_task'
-          ? 'Added task into active Relational Database!'
-          : 'Created a flashcard in the Default deck.'
-    );
-  };
-
-  container.querySelector('#fks-quick-submit')?.addEventListener('click', submitQuickCapture);
-  container.querySelector<HTMLInputElement>('#fks-quick-input')?.addEventListener('keydown', (ev) => {
-    if (ev.key === 'Enter') {
-      ev.preventDefault();
-      submitQuickCapture();
-    }
-  });
+  bindQuickCapture(container, ctx);
+  bindNoteRecovery(container, ctx);
 
   container.querySelector('#fks-open-catalog')?.addEventListener('click', openFeatureCatalogModal);
 
@@ -242,7 +316,10 @@ export function renderKnowledgeProductivitySuiteTab(
       try {
         const parsed = JSON.parse(await file.text()) as Partial<PersistedKnowledgeSuitesState>;
         if (parsed.obsidian && parsed.notion && parsed.anki) {
-          if (!saveLocalJson(STORAGE_KEY, { ...state, ...parsed, version: 1 }, 'the restored Knowledge Suites snapshot')) return;
+          const saved = await withHomeKnowledgeWrite(() => saveLocalJson(STORAGE_KEY, {
+            ...state, ...parsed, version: 1, knowledgeRevision: newId('knowledge'),
+          }, 'the restored Knowledge Suites snapshot'), false);
+          if (!saved) return;
           invalidateKnowledgeSuiteCache();
           const restored = loadSuiteState();
           ctx.onMutateSrsCards?.([...restored.anki.cards]);

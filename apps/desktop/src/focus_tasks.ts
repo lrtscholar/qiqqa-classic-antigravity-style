@@ -48,7 +48,8 @@ export async function captureHomeTask(
   if (stored.quickCaptureBoardPending) {
     delete stored.quickCaptureBoardPending;
     if (!saveHomeHubState(latest)) return { status: 'confirmation-failed', taskId: task.id };
-    recordResearchActivityPulse(1);
+    const day = localYmd();
+    if (!await recordResearchActivityPulse(1, day)) return { status: 'activity-failed', taskId: task.id, day };
   }
   return { status: 'saved' };
 }

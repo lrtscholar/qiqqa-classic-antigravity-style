@@ -67,12 +67,12 @@ async function sendToNotes(title: string, text: string, libraryId: string, sourc
       setToast('The library changed. Return to the project to create the note.');
       return;
     }
-    if (!k.createResearchNote(title, text, libraryId, source)) {
+    if (!await k.createResearchNote(title, text, libraryId, source)) {
       setToast('Could not save a new note. The original project is unchanged.');
       return;
     }
     setToast('Saved a new note in the vault inbox.');
-    shell.openKnowledgeSuiteNow('obsidian');
+    if (libraryId === state.activeLibraryId) shell.openKnowledgeSuiteNow('obsidian');
   } catch (err) {
     problem('create a note', err);
   }
@@ -81,7 +81,7 @@ async function sendToNotes(title: string, text: string, libraryId: string, sourc
 async function makeCard(doc: DocRecord, front: string, back: string, evidenceId: string) {
   try {
     const k = await loadSuite('knowledge');
-    const added = k.addCardsToStudio([{
+    const added = await k.addCardsToStudio([{
       id: `research-card-${evidenceId}`, deck_id: 'Default', card_kind: 'basic',
       source_label: doc.citekey ? `@${doc.citekey}` : doc.title, source_anchor_id: null,
       front, back, stability: 0, difficulty: 5, reps: 0, lapses: 0, state: 0, due_at_ms: Date.now(),

@@ -21,6 +21,25 @@ export function ensureKnowledgeSuiteStyles(): void {
       overflow: hidden;
       border-radius: 6px;
     }
+    #fks-note-recovery {
+      flex: none;
+      max-height: 32%;
+      overflow: auto;
+      background: var(--q-light);
+      color: var(--q-text);
+    }
+    #fks-note-recovery section {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 6px 12px;
+      padding: 8px 12px;
+      border-inline-start: 3px solid var(--q-link);
+      overflow-wrap: anywhere;
+    }
+    #fks-note-recovery details[open] { flex-basis: 100%; }
+    #fks-note-recovery summary { cursor: pointer; min-height: 28px; line-height: 28px; }
+    #fks-note-recovery textarea { box-sizing: border-box; width: 100%; min-height: 64px; }
     .fks-topbar {
       display: flex;
       flex-wrap: wrap;

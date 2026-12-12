@@ -6,6 +6,7 @@ import {
   refreshActiveMountIfConnected,
   refreshActiveMountUnlessEditing,
   saveSuiteState,
+  withKnowledgeWrite,
 } from './knowledge_state';
 import type { AnkiCardExtraMeta, DbCellValue, ResearchDatabase, VaultNote } from './knowledge_types';
 import { offsetIsoDate, todayIsoDate, uid, DEFAULT_ANKI_DECK } from './knowledge_util';
@@ -328,6 +329,12 @@ export function autoGenerateAnkiDeckFromDocHighlights(
   return createdCards;
 }
 
+/** UI entry point. Acquire the shared writer before loading a snapshot or assigning an id. */
+export function captureKnowledgeItem(...args: Parameters<typeof appendQuickCaptureToVault>): Promise<boolean> {
+  return withKnowledgeWrite(() => appendQuickCaptureToVault(...args), false);
+}
+
+/** Synchronous mutation used only inside the serialized writer and isolated store tests. */
 export function appendQuickCaptureToVault(
   text: string,
   kind: 'fleeting_note' | 'kanban_task' | 'anki_card',
@@ -443,7 +450,7 @@ export function appendQuickCaptureToVault(
   }
   try {
     if (kind === 'anki_card') getActiveMountCtx()?.onMutateSrsCards?.([...state.anki.cards]);
-    refreshActiveMountIfConnected();
+    refreshActiveMountUnlessEditing();
   } catch (error) {
     // The insert is durable. Never invite a duplicate retry for a display failure.
     reportLocalStoreProblem(`Quick Capture saved, but the view could not refresh. ${String(error)}`);

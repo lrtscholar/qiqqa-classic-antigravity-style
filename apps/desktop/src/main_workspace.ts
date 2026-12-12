@@ -564,8 +564,8 @@ function renderPaneByDockTab(container: HTMLElement, tab: DockTab) {
         },
         onSendToNotes: async (markdown, title) => {
           if (!await appendQuickCaptureToVaultLazy(`# ${title}\n\n${markdown}`, 'fleeting_note')) return;
-          recordResearchActivityPulse(2);
-          setToast(`Added "${title}" to your notes.`);
+          const credited = await recordResearchActivityPulse(2);
+          setToast(`Added "${title}" to your notes.${credited ? '' : ' Activity could not be recorded.'}`);
         },
         onSendBriefToNotion: (brief) =>
           withSuite('knowledge', (k) => {
