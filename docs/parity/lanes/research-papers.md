@@ -230,3 +230,28 @@ Vite reported the existing mixed import of `main_library_actions.ts`. All 16 tar
 cases passed serially on port 45722 across Mateo and Arthur, including PDF import, trash cleanup
 and collection restore. One Arthur test initially opened the command palette before the library
 loaded. It passed after waiting for the loaded record. No installed executable or full suite ran.
+
+## Round 7 saving after a restore
+
+This lane merged `f8ad7ef` before addressing finding 3.
+
+- A unified restore and a user-selected desktop suite recovery now identify all affected
+  writers before changing data. This includes scoped document notes, Focus activity and text,
+  Home and Knowledge, research projects, Writer, Word and Matrix. Existing lock names stay
+  intact. A busy Web Lock or stale receipt stops the restore.
+- The restore opens those writers’ exclusive IndexedDB transactions in one order. It stages
+  the destination receipts under a shared random operation ID, checks the saved snapshot,
+  applies and reads back the changes, then releases the writers before notifying other tabs.
+  Receipts distinguish deleted stores from old files without revisions. Imported revision
+  strings are hashed. A closed tab drops its uncommitted transactions automatically.
+- A failed write rolls back only values still matching what the restore wrote. Tests cover
+  quota denial, a refused receipt, a busy lock, old cache reads, a closed restoring tab,
+  store deletion and a simulated desktop save failure with a later edit in another window.
+  The already open peer saves two consecutive edits to Alpha, retains Beta, exports again
+  and verifies its edits after reload, including with notifications and Web Locks disabled.
+
+Node 22.24.0 passed TypeScript, the Vite production build and 309 targeted unit and guardrail
+checks. Vite reported the existing mixed import and large chunk warnings. All 36 targeted
+Chrome checks passed serially on port 45722 across Mateo and Arthur. After sharing the same
+restore path with desktop suite recovery, both additional Chrome cases passed through
+the simulated Tauri bridge. This lane did not run an installed executable or the full suite.
