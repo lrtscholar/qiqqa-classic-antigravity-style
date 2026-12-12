@@ -66,15 +66,25 @@ export function renderQiqqaReaderView(container: HTMLElement, ctx: QiqqaReaderCt
   const { doc, rState: rs } = ctx;
   if (doc.browserStoredPdf && !doc.localPdfBytes) {
     // Browser build: the PDF is in this browser's storage; read it, then draw the reader.
-    container.textContent = 'Opening the PDF saved in this browser…';
+    const opening = document.createElement('p');
+    opening.textContent = 'Opening the PDF saved in this browser…';
+    container.replaceChildren(opening);
     void ensureBrowserPdfBytes(doc).then((r) => {
-      if (!container.isConnected) return;
+      if (!opening.isConnected) return;
       if (r.ok) renderQiqqaReaderView(container, ctx);
       else if (r.missing)
         container.textContent = 'This browser no longer has the PDF for this record (its storage may have been cleared). Attach the file again.';
       else container.textContent = `This browser could not read the saved PDF (${r.reason}). Reload the page to try again; the file has not been deleted.`;
     });
     return;
+  }
+  if (doc.browserStoredPdf && rs.browserPdfRevision !== doc.browserPdfRevision) {
+    rs.browserPdfRevision = doc.browserPdfRevision;
+    rs.inPdfHits = [];
+    rs.inPdfActiveIdx = 0;
+    rs.inPdfQuery = '';
+    rs.marginCrop = null;
+    rs.detectedScannedPdf = false;
   }
   if (rs.continuousScroll === undefined) rs.continuousScroll = true;
   if (!rs.fitMode) rs.fitMode = 'width';

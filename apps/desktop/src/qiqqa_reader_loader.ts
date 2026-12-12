@@ -65,7 +65,8 @@ export function mountPdfStream(rv: ReaderSession) {
       if (cleanupGroup.disposed || !container.isConnected) return;
       rv.loadedPdfProxy = handle.doc;
       if (doc.page_or_spine_cnt !== handle.numPages) {
-        doc.page_or_spine_cnt = handle.numPages;
+        // Rendering a stored PDF must not turn a passive reader into a catalog writer.
+        if (!doc.browserStoredPdf) doc.page_or_spine_cnt = handle.numPages;
         rv.totalPages = handle.numPages;
         const totLbl = container.querySelector('#pr-total-pages-lbl');
         if (totLbl) totLbl.textContent = `/ ${handle.numPages}`;

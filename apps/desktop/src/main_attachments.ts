@@ -6,7 +6,7 @@
 import { setToast, setToastAction, state } from './app_state';
 import { shell } from './app_shell';
 import { isTauriRuntime, listenDesktopEvent } from './bridge';
-import { saveBrowserLibraryNow } from './browser_library';
+import { promoteBrowserPdf, saveBrowserLibraryNow } from './browser_library';
 import { configureAttachmentHost, loadAttachmentIndex } from './attachments_core';
 import { nameNewPrimaryFile } from './attachments_ui';
 import { rememberRenameStems } from './file_rename_on_edit';
@@ -24,6 +24,7 @@ export function configure(): void {
     docs: () => state.docs,
     getExtra: (d) => shell.getDocExtra(d),
     saveExtras: () => shell.saveDocExtrasToStorage(),
+    promotePdf: promoteBrowserPdf,
     persistDoc: async (d) => {
       if (isTauriRuntime() && state.usingNativeVaultDocs) return shell.persistDocMutation(d);
       const r = await saveBrowserLibraryNow();
