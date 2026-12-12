@@ -64,6 +64,7 @@ const ui: PaneUi = { filter: {}, selected: new Set(), anchor: null, showPreview:
 // Associate each rendered preview with its source snapshot. A stale pane
 // must never borrow the latest selection, format or queue from another pane.
 const previews = new WeakMap<Element, () => StackOutput>();
+export const STACK_UI = '.cs-pane, #cs-picker, .cs-notion-form';
 
 export function stackTextSelection(selection: Selection | null): StackOutput | undefined {
   if (!selection?.rangeCount || selection.isCollapsed) return;
@@ -76,7 +77,7 @@ export function stackTextSelection(selection: Selection | null): StackOutput | u
   }
   // Card text, pending excerpts and selections spanning multiple previews
   // have no single verified formatting. Keep only their literal selection.
-  for (const panel of document.querySelectorAll('.cs-pane, #cs-picker')) {
+  for (const panel of document.querySelectorAll(STACK_UI)) {
     for (let i = 0; i < selection.rangeCount; i++) {
       if (selection.getRangeAt(i).intersectsNode(panel)) return selectedOutput(selection.toString());
     }
