@@ -31,6 +31,8 @@ test('Evidence fields identify the source and keep a literal quote tied to its p
       id: 'claim"1', sourceLibraryId: 'default', questionText: 'Which view?', claimText: 'Compare two views.', evidence: [],
     }, {
       id: 'next', sourceLibraryId: 'default', questionText: 'What next?', claimText: 'Next claim', evidence: [],
+    }, {
+      id: 'third', sourceLibraryId: 'default', questionText: 'Any conflicts?', claimText: 'Third claim', evidence: [],
     }]));
   });
   await boot(page);
@@ -38,7 +40,9 @@ test('Evidence fields identify the source and keep a literal quote tied to its p
   const card = page.locator('.dl-sheet').first();
   const doc = card.getByRole('combobox', { name: 'Paper', exact: true });
   const quote = '<img src="invalid" alt=""> [@literal] "quoted"';
-  const pending = page.locator('.dl-sheet').last().getByLabel('Quote or finding');
+  const pending = page.locator('.dl-sheet').nth(1).getByLabel('Quote or finding');
+  const relationship = page.locator('.dl-sheet').last().getByLabel('Relationship');
+  await relationship.selectOption('Contrasts');
   await pending.fill('A second draft');
   await card.getByLabel('Quote or finding').fill(quote);
   await card.locator('[data-dl-add-ev]').click();
@@ -46,10 +50,27 @@ test('Evidence fields identify the source and keep a literal quote tied to its p
   await doc.selectOption('doc-fsrs');
   await card.getByRole('combobox', { name: 'Relationship' }).selectOption('Contrasts');
   await card.getByLabel('Page or section').fill('Sec. 2');
+  await page.evaluate(() => {
+    const setItem = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (key === 'folio_discourse_qce_v7') {
+        Storage.prototype.setItem = setItem;
+        throw new DOMException('Full', 'QuotaExceededError');
+      }
+      setItem.call(this, key, value);
+    };
+  });
+  await card.locator('[data-dl-add-ev]').click();
+  await expect(card.getByLabel('Quote or finding')).toHaveValue(quote);
+  await expect(card.locator('blockquote')).toHaveCount(0);
+  await expect(doc).toHaveValue('doc-fsrs');
+  await expect(card.getByLabel('Page or section')).toHaveValue('Sec. 2');
+  await expect(card.getByLabel('Relationship')).toHaveValue('Contrasts');
   await card.locator('[data-dl-add-ev]').click();
   await expect(card.locator('blockquote')).toHaveText(quote);
   await expect(card.locator('blockquote img')).toHaveCount(0);
   await expect(pending).toHaveValue('A second draft');
+  await expect(relationship).toHaveValue('Contrasts');
   await expect(card.locator('[data-dl-add-ev]')).toBeFocused();
   await expect(card.locator('[data-dl-open]')).toHaveAttribute('data-dl-open', 'doc-fsrs');
   await expect(card.locator('.dl-count')).toContainText('1 contrasting or critical');
