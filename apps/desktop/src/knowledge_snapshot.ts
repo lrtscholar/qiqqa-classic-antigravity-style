@@ -116,7 +116,7 @@ const anki = shape({
 });
 
 const header = shape({ version: (v) => v === 1, activeSubSuite: oneOf('obsidian', 'notion', 'anki') }, {
-  knowledgeRevision: text, knowledgeReceipt: text, legacyImported: strings, samplesPurged: bool,
+  knowledgeRevision: text, knowledgeRestoreId: text, knowledgeReceipt: text, legacyImported: strings, samplesPurged: bool,
 });
 
 /** The normal loader can migrate missing legacy preferences. A present but
