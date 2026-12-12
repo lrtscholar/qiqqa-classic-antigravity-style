@@ -1,27 +1,55 @@
 import type { Page } from '@playwright/test';
+import { mockNativeHydration } from './native_library_fixture';
 import { audit, boot, expect, expectAccessible, runPaletteAction, test } from './fixtures';
 
 const key = 'folio_knowledge_suites_v1';
-async function graph(page: Page, unlinked = true) {
-  await page.addInitScript(({ key, unlinked }) => {
+async function graph(page: Page, unlinked = true, native = false) {
+  await page.addInitScript(({ key, unlinked, native }) => {
     if (localStorage.getItem(key)) return;
     const note = (id: string, title: string, body: string, tags: string[] = []) => ({
-      id, title, body, citationLibraryId: 'default', folder: '00 Inbox / Fleeting', pinned: false,
+      id, title, body, citationLibraryId: native ? 'library-a' : 'default', folder: '00 Inbox / Fleeting', pinned: false,
       createdAt: '2026-01-01T09:30:00', updatedAt: '2026-01-01T09:30:00',
       frontmatter: { aliases: [], citekey: '', tags, status: 'seedling' },
     });
     localStorage.setItem(key, JSON.stringify({ version: 1, activeSubSuite: 'obsidian', obsidian: {
       activeNoteId: 'a', workspaceMode: 'split', graphHops: '1', notes: [
-        note('a', 'Reading log', '[[Beta]] and [the source](folio://doc/doc-fsrs?library=default)', ['Questions']),
+        note('a', 'Reading log', native ? '[[Beta]] and [source](folio://doc/old-native-paper?library=library-a)' :
+          '[[Beta]] and [the source](folio://doc/doc-fsrs?library=default)', ['Questions']),
         note('b', 'Beta', '[[Gamma]]'), note('c', 'Gamma', ''), ...(unlinked ? [note('d', 'Unlinked', '')] : []),
       ],
     } }));
-  }, { key, unlinked });
+  }, { key, unlinked, native });
   await boot(page);
   await runPaletteAction(page, 'Open Markdown Research Notes');
   await page.locator('[data-obs-mode=graph]').press('Enter');
   await expect(page.locator('#obs-force-svg')).toBeVisible();
 }
+
+test('A late catalog refreshes graph links and preserves the live filter, controls and pins', async ({ page, pageErrors }) => {
+  await mockNativeHydration(page, true);
+  await graph(page, true, true);
+  await page.locator('#obs-graph-list-mode').click();
+  const find = page.locator('#obs-graph-find');
+  const older = page.locator('[data-graph-open="paper:old-native-paper"]');
+  await find.fill('archived');
+  await expect(older).toHaveCount(0);
+  await page.evaluate(() => window.__folioHydrationTest.finishCatalog());
+  await expect(older).toContainText('An archived study');
+  await expect(find).toHaveValue('archived');
+  await expect(find).toBeFocused();
+  await page.locator('#obs-graph-papers').uncheck();
+  await expect(older).toHaveCount(0);
+  await page.locator('#obs-graph-papers').check();
+  await expect(older).toBeVisible();
+  await page.locator('#obs-graph-map-mode').click();
+  await page.locator('[data-gnode-id="note:a"]').press('Shift+ArrowRight');
+  await expect.poll(() => page.evaluate(key =>
+    JSON.parse(localStorage.getItem(key)!).obsidian.graphPositions?.['note:a'], key)).toBeTruthy();
+  await page.locator('#obs-graph-list-mode').click();
+  await older.click();
+  await expect(page.locator('[data-reader-document-id="old-native-paper"] #pr-stage')).toBeVisible();
+  expect(pageErrors).toEqual([]);
+});
 
 test('Notes graph keeps the active note, link list, scope and paper keyboard actions aligned', async ({ page, pageErrors }) => {
   await graph(page);

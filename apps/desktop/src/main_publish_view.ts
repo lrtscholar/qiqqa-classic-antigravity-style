@@ -318,10 +318,12 @@ async function saveManuscript() {
 }
 
 async function formatDocx() {
+  const ready = () => state.nativeCatalogLoad !== 'loading' && state.nativeCatalogLoad !== 'error';
+  if (!ready()) return setToast('Finish loading the library before formatting the Word bibliography.');
   const { docs, activeLibraryId: libraryId, cslStyle } = state;
   const citekeys = docs.map((doc) => doc.citekey);
   const docIds = docs.map((doc) => doc.id);
-  const current = () => docs === state.docs && libraryId === state.activeLibraryId && cslStyle === state.cslStyle &&
+  const current = () => ready() && docs === state.docs && libraryId === state.activeLibraryId && cslStyle === state.cslStyle &&
     docs.length === citekeys.length && docs.every((d, i) => d.citekey === citekeys[i] && d.id === docIds[i]);
   const picked = await pickNativeFiles({ title: 'Select a Word manuscript', extensions: ['docx'], onError: setToast });
   if (!picked?.length) return;

@@ -260,8 +260,19 @@ test('a Reader selection reaches a visible Matrix column and the literature note
   await page.mouse.up();
   const mark = page.locator('[data-pdf-hl-layer="1"] .pdf-mark-underline').first();
   await expect(mark).toBeVisible();
-  await mark.click();
-  await page.locator('#hlp-matrix-col').selectOption('methodology');
+  // The text selection layer intentionally sits above the underline.
+  // Click its real viewport position so Reader can hit-test the mark below.
+  // Re-read the box if PDF.js replaced this layer after the selection.
+  const column = page.locator('#hlp-matrix-col');
+  await expect(async () => {
+    if (!await column.isVisible()) {
+      const box = await mark.boundingBox();
+      expect(box).toBeTruthy();
+      await page.mouse.click(box!.x + box!.width / 2, box!.y + box!.height / 2);
+    }
+    await expect(column).toBeVisible({ timeout: 750 });
+  }).toPass({ timeout: 12000 });
+  await column.selectOption('methodology');
   await page.locator('#hlp-send-matrix').click();
   await expect.poll(() => page.evaluate(({ key, id }) =>
     JSON.parse(localStorage.getItem(key) ?? '{}').cells?.[id]?.methodology?.value, { key: matrixKey, id: id! }))

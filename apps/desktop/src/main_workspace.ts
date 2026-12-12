@@ -207,12 +207,21 @@ function renderSheetTabView(container: HTMLElement) {
 
 function renderKnowledgeSuite(container: HTMLElement, sub: KnowledgeSubSuite | undefined) {
   const libraryId = state.activeLibraryId;
-  const docs = state.docs;
+  let docs = state.docs;
   const current = () => container.isConnected && libraryId === state.activeLibraryId && docs === state.docs;
+  if (state.nativeCatalogLoad === 'loading') {
+    container.addEventListener('folio:catalog-ready', () => {
+      if (!container.isConnected || state.activeLibraryId !== libraryId) return;
+      docs = state.docs;
+      // A lazily opening suite reads the new array on first render. A
+      // mounted graph also needs to rebuild its visible endpoints.
+      container.querySelector('.fks-note-graph')?.dispatchEvent(new Event('folio:catalog-ready'));
+    }, { once: true });
+  }
   mountSuite(container, 'knowledge', (km) => km.renderKnowledgeProductivitySuiteTab(
     container,
     {
-      docs, libraryId, isCurrent: current,
+      get docs() { return docs; }, libraryId, isCurrent: current,
       getDocHighlights: (docId) => {
         const d = state.docs.find((x) => x.id === docId);
         if (!d) return [];

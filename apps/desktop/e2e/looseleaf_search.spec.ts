@@ -102,6 +102,30 @@ test('A late catalog page enables its result, with no unknown title or passage e
   expect(pageErrors).toEqual([]);
 });
 
+test('A failed native index search includes papers from the rest of the catalog', async ({ page, pageErrors }) => {
+  await mockNativeHydration(page, true);
+  await boot(page);
+  await page.evaluate(() => {
+    const { __TAURI_INTERNALS__: tauri } = window as unknown as {
+      __TAURI_INTERNALS__: { invoke: (cmd: string, args: object) => Promise<unknown> };
+    };
+    const original = tauri.invoke;
+    tauri.invoke = async (cmd, args) => {
+      if (cmd === 'search_grounded_qa') throw new Error('Index unavailable');
+      return original(cmd, args);
+    };
+  });
+  await page.locator('#sp-global-search').fill('archived');
+  await page.locator('#sp-global-search').press('Enter');
+  await expect(page.locator('.cls-status')).toContainText('Checking the rest');
+  await page.locator('#cls-input').fill('Editing a different query');
+  await page.evaluate(() => window.__folioHydrationTest.finishCatalog());
+  await expect(page.locator('.cls-paper')).toContainText('An archived study');
+  await expect(page.locator('.cls-status')).toContainText('1 paper for “archived”');
+  await expect(page.locator('#cls-input')).toHaveValue('Editing a different query');
+  expect(pageErrors).toEqual([]);
+});
+
 test('Ask immediately after typing leaves its answer open', async ({ page, pageErrors }) => {
   await boot(page);
   await runPaletteAction(page, 'Open Active Research Library');

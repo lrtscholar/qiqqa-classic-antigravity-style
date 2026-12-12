@@ -4,6 +4,7 @@
 // hits per paper with page and snippet, and the browser build's own page-text search.
 
 import { loadLocalJson, saveLocalJson } from './local_store';
+import type { DocRecord } from './bridge';
 
 export type QuickSearchMode = 'fields' | 'all' | 'everything';
 
@@ -64,6 +65,30 @@ export function foldForSearch(s: string): string {
     .replace(/[̀-ͯ]/g, '')
     .replace(/[‘’‚‛′´`“”„″‐-—−ßæœøłđðþı]/gi, (c) => TYPO[c.toLowerCase()] ?? TYPO[c] ?? c)
     .toLowerCase();
+}
+
+/** Re-run the submitted local query when the rest of the catalog arrives.
+ * This is deliberately independent of text being edited in the search box. */
+export function catalogMatches(q: string, docs: DocRecord[]) {
+  const { words, phrases } = queryTerms(q);
+  const terms = [...words, ...phrases];
+  const scored = docs
+    .map((d) => {
+      const text = foldForSearch(`${d.title} ${d.authors_display} ${d.abstract_text} ${d.tags.join(' ')}`)
+        .replace(/[^\p{L}\p{N}' -]+/gu, ' ').replace(/\s+/g, ' ');
+      const hits = terms.reduce((acc, t) => acc + (text.includes(t) ? 1 : 0), 0);
+      return { d, score: terms.length ? hits / terms.length : 0 };
+    })
+    .filter((x) => x.score > 0)
+    .sort((a, b) => b.score - a.score);
+  const hits = scored.map(({ d, score }) => ({
+    doc_id: d.id, title: d.title, location: 'abstract', score,
+    snippet_html: d.abstract_text.length <= 180 ? d.abstract_text : d.abstract_text.slice(0, 180).replace(/\s+\S*$/, '') + '…',
+  }));
+  const excerpts = scored.filter(({ d }) => d.abstract_text.trim()).slice(0, 4).map(({ d, score }) => ({
+    doc_id: d.id, title: d.title, location: `@${d.citekey}`, sentence: d.abstract_text, score,
+  }));
+  return { hits, excerpts };
 }
 
 /** Whether a page-text lookup can preserve the meaning of a quick search. */

@@ -1,6 +1,6 @@
 // Native document detail loading and search in the active library.
 import { refreshLibrarySearch, type LibrarySearchSheet } from './qiqqa_dock_layout';
-import { foldForSearch, queryTerms } from './quick_search_core';
+import { catalogMatches } from './quick_search_core';
 
 import { openToolMdiTab } from './main_shell_actions';
 import { setToast, state } from './app_state';
@@ -203,21 +203,6 @@ export async function runGroundedSearchQa(stayOnCrossSearch = false, query = sta
     if (step.ok) return show(step.value[0], step.value[1], 'index');
     setToast(`Full-text search failed (${step.error}). Showing matches in loaded records.`);
   }
-  const { words, phrases } = queryTerms(q);
-  const terms = [...words, ...phrases];
-  const scored = state.docs
-    .map((d) => {
-      const text = foldForSearch(`${d.title} ${d.authors_display} ${d.abstract_text} ${d.tags.join(' ')}`)
-        .replace(/[^\p{L}\p{N}' -]+/gu, ' ').replace(/\s+/g, ' ');
-      const hits = terms.reduce((acc, t) => acc + (text.includes(t) ? 1 : 0), 0);
-      return { d, score: terms.length ? hits / terms.length : 0 };
-    })
-    .filter((x) => x.score > 0)
-    .sort((a, b) => b.score - a.score);
-  show(scored.map(({ d, score }) => ({
-    doc_id: d.id, title: d.title, location: 'abstract', score,
-    snippet_html: d.abstract_text.length <= 180 ? d.abstract_text : d.abstract_text.slice(0, 180).replace(/\s+\S*$/, '') + '…',
-  })), scored.filter(({ d }) => d.abstract_text.trim()).slice(0, 4).map(({ d, score }) => ({
-    doc_id: d.id, title: d.title, location: `@${d.citekey}`, sentence: d.abstract_text, score,
-  })), 'catalog');
+  const { hits, excerpts } = catalogMatches(q, state.docs);
+  show(hits, excerpts, 'catalog');
 }

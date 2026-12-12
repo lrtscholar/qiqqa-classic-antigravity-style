@@ -72,7 +72,7 @@ export function renderNoteGraph(
     const n = items.filter(node => node.kind === kind).length;
     return n > 0 && html`<span class="fks-graph-key" data-kind="${kind}">${count(n, kind)}</span>`;
   };
-  return html`<section class="fks-note-graph" aria-label="Knowledge graph" data-graph-library="${ctx.libraryId ?? ''}">
+  return html`<section class="fks-note-graph" aria-label="Knowledge graph" data-graph-library="${ctx.libraryId ?? ''}" data-graph-active="${obs.activeNoteId}">
     <div class="fks-graph-header">
       <strong>${icon('brainstorm', 16)} Knowledge graph</strong>
       ${active && html`<span class="fks-graph-active" title="${active}">Active note · <b>${active}</b></span>`}

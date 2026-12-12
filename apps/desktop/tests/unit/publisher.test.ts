@@ -122,6 +122,16 @@ function session(desktop = true) {
   return { get, host, state, commands, downloads, toasts, io, render, released, refresh: exports.refreshRustCslBibliography };
 }
 
+test('Word formatting refuses to use a partial or failed native catalog', async () => {
+  const { get, state, commands, toasts } = session();
+  for (const nativeCatalogLoad of ['loading', 'error']) {
+    Object.assign(state, { nativeCatalogLoad });
+    await get('btn-format-docx').fire();
+    assert.match(toasts.at(-1)!, /Finish loading the library/);
+  }
+  assert.equal(commands.length, 0);
+});
+
 test('live draft, source and browser files follow edits without remounting the editor', async () => {
   const { host, get, state, downloads } = session(false);
   const output = get('pub-output');

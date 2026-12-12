@@ -2,6 +2,7 @@
 
 import {
   applyRawYamlFrontmatterToNote,
+  buildVaultGraphModel,
   buildObsidianNoteFromTemplate,
   linkUnlinkedMentionInNote,
   renderObsidianMarkdownToHtml,
@@ -23,7 +24,7 @@ import type {
 import { todayIsoDate, triggerTextDownload } from './knowledge_util';
 import { newId } from './new_id';
 import { NOTE_ID_MIME } from './knowledge_canvas_drop';
-import { wireNoteGraph } from './knowledge_graph_view';
+import { renderNoteGraph, wireNoteGraph } from './knowledge_graph_view';
 import { blockCandidates, ensureBlockId } from './knowledge_block_refs';
 import { copyTextReporting } from './copy_text';
 import { wireNotePropsGrid } from './knowledge_note_props';
@@ -875,11 +876,26 @@ export function wireObsidianGraphControls({
     if (!await persistSuiteView(state) || !current() || !pendingControl) return;
     const control = pendingControl;
     pendingControl = undefined;
-    const refocus = document.activeElement === control;
+    redraw(control);
+  }
+  function redraw(control?: HTMLElement, catalog = false) {
+    const refocus = control && document.activeElement === control;
+    const range = control instanceof HTMLInputElement && control.type === 'search'
+      ? [control.selectionStart, control.selectionEnd] as const : undefined;
     const list = graph!.querySelector('#obs-graph-list-mode')?.getAttribute('aria-pressed') === 'true' ||
       graph!.dataset.resumeList === 'true';
     const search = graph!.querySelector<HTMLInputElement>('#obs-graph-find')?.value ?? graph!.dataset.resumeSearch;
-    rerender();
+    if (catalog) {
+      // Rebuild the diagram alone. A note capture or another docked editor
+      // can still hold unsaved text when the catalog finishes loading.
+      const activeNoteId = graph!.dataset.graphActive ?? '';
+      const view = { ...obs, activeNoteId, graphHops: activeNoteId ? obs.graphHops : 'all' as const };
+      const model = buildVaultGraphModel(view, ctx.docs, ctx.libraryId);
+      const hostElement = document.createElement('div');
+      setHtml(hostElement, renderNoteGraph(model, view, ctx, notePaperIndex(ctx.docs, ctx.libraryId)));
+      graph!.replaceWith(hostElement.firstElementChild!);
+      wireObsidianGraphControls({ ctx, host, obs, rerender, state });
+    } else rerender();
     const next = owner?.querySelector<HTMLElement>('.fks-note-graph');
     if (!next) return;
     const listButton = next.querySelector<HTMLButtonElement>('#obs-graph-list-mode');
@@ -897,11 +913,20 @@ export function wireObsidianGraphControls({
       }
     }
     if (refocus && document.activeElement === document.body) {
-      const target = next.querySelector<HTMLElement>(`#${control.id}:not(:disabled)`) ??
+      const target = (control.id ? next.querySelector<HTMLElement>(`#${CSS.escape(control.id)}:not(:disabled)`) :
+        [...next.querySelectorAll<HTMLElement>('[data-gnode-id], [data-graph-open]')].find(el =>
+          el.dataset.gnodeId && el.dataset.gnodeId === control.dataset.gnodeId ||
+          el.dataset.graphOpen && el.dataset.graphOpen === control.dataset.graphOpen)) ??
         next.querySelector<HTMLElement>('#obs-graph-map-mode');
-      target?.focus();
+      target?.focus({ preventScroll: true });
+      if (range && target instanceof HTMLInputElement) target.setSelectionRange(...range);
     }
   }
+  graph.addEventListener('folio:catalog-ready', () => {
+    if (!current() || pendingControl) return;
+    const active = document.activeElement;
+    redraw(graph.contains(active) ? active as HTMLElement : undefined, true);
+  }, { once: true });
   graph.addEventListener('change', ev => {
     if (!current()) return;
     const field = ev.target;

@@ -58,6 +58,7 @@ async function addNew(work: JournalWorkItemDto, doi: string | null, opts: { quie
 
   // 1. Create and save the record.
   let id: string;
+  let savedKey: string | null = work.citekey;
   let browserNote = '';
   if (desktop) {
     const made = await desktopStep<NativeDocumentDto>(
@@ -80,6 +81,7 @@ async function addNew(work: JournalWorkItemDto, doi: string | null, opts: { quie
       return { ...out, reason: made.error };
     }
     id = made.value.id;
+    savedKey = made.value.citekey;
     await shell.hydrateFromNativeDesktop(true);
   } else {
     id = newId('doc-jwatch');
@@ -143,7 +145,7 @@ async function addNew(work: JournalWorkItemDto, doi: string | null, opts: { quie
   if (!opts.quiet) {
     const missing = [!doi ? 'DOI' : '', yearNum == null ? 'year' : '', !venue ? 'venue' : ''].filter(Boolean).join(', ');
     setToast(
-      `Added "${short(work.title)}" (@${work.citekey}) to the library${browserNote}${pdfNote}` +
+      `Added "${short(work.title)}" ${savedKey ? `(@${savedKey}) ` : ''}to the library${browserNote}${pdfNote}` +
         (missing ? `. Missing: ${missing}; add them in the reference details.` : '.')
     );
     keepJournalFocus(() => shell.renderApp());

@@ -3,6 +3,7 @@ import { createDefaultQiqqaExpeditionState } from './qiqqa_expedition_core';
 import { newId } from './new_id';
 import { docExtraStore, escapeHtml, setSyncNotice, setToast, state } from './app_state';
 import { refreshLibrarySearch } from './qiqqa_dock_layout';
+import { catalogMatches } from './quick_search_core';
 import { NO_PDF, activePdfId, pdfRevision } from './pdf_file_details';
 import {
   argbToHex,
@@ -143,6 +144,10 @@ function reconcileCatalog(
 
 function adoptCatalog(docs: DocRecord[], complete: boolean): void {
   state.docs = docs;
+  const sheet = state.searchSheet;
+  if (complete && sheet?.source === 'catalog' && sheet.libraryId === state.activeLibraryId) {
+    Object.assign(sheet, catalogMatches(sheet.query, docs));
+  }
   // A document ID survives primary attachment replacement. Project the
   // matching archive before rendering or establishing the Research Bus baseline.
   for (const doc of docs) {
@@ -186,6 +191,13 @@ function refreshCatalogView(refreshMissingReader = false): void {
     return !doc || state.readerStateByTab[tab.id]?.browserPdfRevision !== pdfRevision(state.activeLibraryId, doc);
   });
   if (!staleReader && !visible.some((tab) => tab.kind === 'library' || tab.kind === 'start' || tab.kind === 'expedition')) {
+    // The background read replaces the catalog array. Tell just the
+    // mounted panes, keeping editors in adjacent panes intact.
+    if (refreshMissingReader) {
+      for (const pane of document.querySelectorAll<HTMLElement>('[data-dtl-content]')) {
+        pane.dispatchEvent(new Event('folio:catalog-ready'));
+      }
+    }
     const root = document.querySelector<HTMLElement>('.cls-workspace');
     if (root && state.searchSheet?.libraryId === state.activeLibraryId) refreshLibrarySearch(root, state.searchSheet, state.docs, state.nativeCatalogLoad);
     return;
