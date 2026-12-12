@@ -677,12 +677,14 @@ fn trimming_drops_only_old_backups_beyond_the_newest() {
         fs::write(dir.path().join(format!("overwritten-{ms}.json")), b"{}").unwrap();
     }
     fs::write(dir.path().join("overwritten-notatime.json"), b"{}").unwrap();
+    fs::write(dir.path().join("overwritten-1-notes.json"), b"{}").unwrap();
     fs::write(
         dir.path().join(format!("removed-{}.json", now - 400 * day)),
         b"{}",
     )
     .unwrap();
     trim_suite_backups_at(dir.path(), "overwritten-", now);
+    assert!(dir.path().join("overwritten-1-notes.json").exists());
     let names: Vec<String> = fs::read_dir(dir.path())
         .unwrap()
         .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
@@ -839,4 +841,61 @@ fn reading_a_suite_backup_refuses_other_files() {
     assert!(engine.read_suite_backup("removed-../../x.json").is_err());
     assert!(engine.read_suite_backup("studio-suites.json").is_err());
     assert!(engine.list_suite_backups().unwrap().is_empty());
+}
+
+#[test]
+fn trimming_removes_only_stale_tmp_files() {
+    use crate::engine_suites::remove_stale_tmp_files;
+    let dir = tempfile::tempdir().unwrap();
+    let stale = dir.path().join("overwritten-1.json.tmp");
+    let fresh = dir.path().join("overwritten-2.json.tmp");
+    let keep = dir.path().join("overwritten-3.json");
+    for p in [&stale, &fresh, &keep] {
+        fs::write(p, b"{}").unwrap();
+    }
+    let two_hours_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(2 * 60 * 60);
+    fs::File::options()
+        .write(true)
+        .open(&stale)
+        .unwrap()
+        .set_modified(two_hours_ago)
+        .unwrap();
+    fs::File::options()
+        .write(true)
+        .open(&keep)
+        .unwrap()
+        .set_modified(two_hours_ago)
+        .unwrap();
+    let foreign = [
+        "notes.json.tmp",
+        "removed-.json.tmp",
+        "removed-32-extra.json.tmp",
+        "removed-32-0.json.tmp",
+        "removed-32-01.json.tmp",
+        "overwritten-006.json.tmp",
+        "overwritten-9-2-1.json.tmp",
+        "overwritten-7b.json.tmp",
+        "overwritten-9223372036854775808.json.tmp",
+    ];
+    for name in foreign.into_iter().chain(["removed-7-2.json.tmp"]) {
+        let file = fs::File::create(dir.path().join(name)).unwrap();
+        file.set_modified(two_hours_ago).unwrap();
+    }
+    let subdir = dir.path().join("removed-10.json.tmp");
+    fs::create_dir(&subdir).unwrap();
+    remove_stale_tmp_files(dir.path());
+    for name in foreign {
+        assert!(
+            dir.path().join(name).exists(),
+            "unexpected removal of {name}"
+        );
+    }
+    assert!(subdir.is_dir());
+    assert!(!dir.path().join("removed-7-2.json.tmp").exists());
+    assert!(
+        !stale.exists(),
+        "a tmp file untouched for an hour is removed"
+    );
+    assert!(fresh.exists(), "a tmp file being written is left alone");
+    assert!(keep.exists(), "backups themselves are never removed here");
 }
