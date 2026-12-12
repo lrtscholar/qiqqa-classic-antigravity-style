@@ -1,10 +1,12 @@
 import test, { beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { resetLocalStoreForTests } from '../../src/local_store.ts';
-import { RESEARCH_TODOS_DB_ID, buildResearchTodosDatabase } from '../../src/home_todo_sync.ts';
+import { RESEARCH_TODOS_DB_ID, buildResearchTodosDatabase, rowFromTodo } from '../../src/home_todo_sync.ts';
+import { keepTaskOnHome } from '../../src/focus_tasks.ts';
 import {
   resolveTodoConflict,
   restoreRemovedTodo,
+  reviewTaskSync,
   runTodoSync,
   setTodoBoardLoaderForTests,
   type TodoBoardApi,
@@ -79,6 +81,94 @@ function addHomeTodo(t: ResearchTodoItem) {
   hub.todos.unshift(t);
   saveHomeHubState(hub);
 }
+
+test('sync defers pending tasks, preserves an edited mirror, and resumes using only reviewed board values', async () => {
+  const task = { ...todo('pending', 'Home draft'), quickCaptureBoardPending: true as const };
+  addHomeTodo(task);
+  await runTodoSync({ enable: true });
+  assert.deepEqual(board.rows(), []);
+  const mirror = rowFromTodo(todo('pending', 'Edited on the board'), '2026-12-11');
+  mirror.notesMd = 'A linked analysis';
+  board.dbs.get(RESEARCH_TODOS_DB_ID)!.rows.push(mirror);
+  await runTodoSync();
+  assert.deepEqual(board.rows(), ['Edited on the board']);
+  assert.equal(loadHomeHubState().todos[0].text, 'Home draft');
+  assert.equal(await keepTaskOnHome(task.id, task.text), 'saved');
+  assert.equal(loadHomeHubState().todos[0].quickCaptureBoardPending, undefined);
+  await runTodoSync();
+  const before = await reviewTaskSync(task.id);
+  if (typeof before === 'string') return assert.fail(before);
+  assert.equal(before.home.title, 'Home draft');
+  assert.equal(before.board?.title, 'Edited on the board');
+  mirror.cells.title = 'A later board edit';
+  assert.equal(await reviewTaskSync(task.id, before), 'stale');
+  assert.equal(loadHomeHubState().todos[0].quickCaptureHomeOnly, true);
+  assert.deepEqual(board.rows(), ['A later board edit']);
+  const reviewed = await reviewTaskSync(task.id);
+  if (typeof reviewed === 'string') return assert.fail(reviewed);
+  const original = structuredClone(mirror);
+  board.failWrites = true;
+  assert.equal(await reviewTaskSync(task.id, reviewed), 'ok');
+  const resumed = loadHomeHubState().todos[0];
+  assert.equal(resumed.quickCaptureHomeOnly, undefined);
+  assert.equal(resumed.text, 'A later board edit');
+  await runTodoSync();
+  assert.deepEqual(board.dbs.get(RESEARCH_TODOS_DB_ID)!.rows, [original]);
+});
+
+test('a deleted mirror returns only after explicit creation and a rejected Home commit rolls it back', async () => {
+  const task = { ...todo('pending', 'Check mechanisms'), quickCaptureBoardPending: true as const };
+  addHomeTodo(task);
+  assert.equal(await keepTaskOnHome(task.id, task.text), 'saved');
+  assert.equal(await reviewTaskSync(task.id), 'disabled');
+  await runTodoSync({ enable: true });
+  assert.deepEqual(board.rows(), []);
+  const db = board.dbs.get(RESEARCH_TODOS_DB_ID)!;
+  db.rows.push(rowFromTodo(task, '2026-12-11'));
+  const before = await reviewTaskSync(task.id);
+  if (typeof before === 'string') return assert.fail(before);
+  db.rows = [];
+  assert.equal(await reviewTaskSync(task.id, before), 'stale');
+  await runTodoSync();
+  assert.deepEqual(board.rows(), []);
+  const create = await reviewTaskSync(task.id);
+  if (typeof create === 'string') return assert.fail(create);
+  assert.equal(create.board, undefined);
+  db.rows.push(rowFromTodo(todo(task.id, 'Late addition'), '2026-12-11'));
+  assert.equal(await reviewTaskSync(task.id, create), 'stale');
+  assert.deepEqual(board.rows(), ['Late addition']);
+  db.rows = [];
+  store.failKeys.add(HOME_KEY);
+  assert.equal(await reviewTaskSync(task.id, create), 'failed');
+  assert.deepEqual(board.rows(), []);
+  assert.equal(loadHomeHubState().todos[0].quickCaptureHomeOnly, true);
+  store.failKeys.clear();
+  assert.equal(await reviewTaskSync(task.id, create), 'ok');
+  await runTodoSync();
+  assert.equal(loadHomeHubState().todos[0].quickCaptureHomeOnly, undefined);
+  assert.deepEqual(board.rows(), ['Check mechanisms']);
+  assert.equal(await reviewTaskSync(task.id, create), 'stale');
+});
+
+test('a new Home edit invalidates resume and removing a detached task leaves its existing board row untouched', async () => {
+  const task = { ...todo('pending', 'Compare sources'), quickCaptureBoardPending: true as const };
+  addHomeTodo(task);
+  await runTodoSync({ enable: true });
+  board.dbs.get(RESEARCH_TODOS_DB_ID)!.rows.push(rowFromTodo(task, '2026-12-11'));
+  assert.equal(await keepTaskOnHome(task.id, task.text), 'saved');
+  const shown = await reviewTaskSync(task.id);
+  if (typeof shown === 'string') return assert.fail(shown);
+  const home = loadHomeHubState();
+  home.todos[0].done = true;
+  assert.equal(saveHomeHubState(home), true);
+  assert.equal(await reviewTaskSync(task.id, shown), 'stale');
+  home.todos = [];
+  assert.equal(saveHomeHubState(home), true);
+  await runTodoSync();
+  await runTodoSync();
+  assert.deepEqual(loadHomeHubState().todos, []);
+  assert.deepEqual(board.rows(), ['Compare sources']);
+});
 
 test('stale layout edits preserve other windows’ tasks, board retry marker and synced metadata', () => {
   const stale = loadHomeHubState();

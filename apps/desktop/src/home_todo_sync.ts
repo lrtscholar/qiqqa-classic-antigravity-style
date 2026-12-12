@@ -52,6 +52,8 @@ export const MAX_KEPT_COPIES = 50;
 
 export interface TodoSyncState {
   enabled: boolean;
+  /** Rows detached from Home stay untouched even if the Home-only task is later deleted. */
+  detachedRows?: string[];
   lastSyncAt: string;
   base: Record<string, TodoSyncFields>;
   tombstones: TodoTombstone[];
@@ -78,6 +80,7 @@ export function normalizeTodoSyncState(v: unknown): TodoSyncState {
   }
   return {
     enabled: o.enabled === true,
+    ...(Array.isArray(o.detachedRows) && { detachedRows: o.detachedRows.filter((id) => typeof id === 'string') }),
     lastSyncAt: typeof o.lastSyncAt === 'string' ? o.lastSyncAt : '',
     base,
     tombstones: Array.isArray(o.tombstones) ? o.tombstones.filter(isTombstone).slice(0, MAX_KEPT_COPIES) : [],
@@ -268,6 +271,11 @@ export function syncTodosWithBoard(
   const tombstones = [...state.tombstones];
   const rowById = new Map(rows.map((r) => [r.id, r]));
   const todoById = new Map(todos.map((t) => [t.id, t]));
+  const detached = new Set(state.detachedRows);
+  for (const t of todos) {
+    if (t.quickCaptureBoardPending || t.quickCaptureHomeOnly) detached.add(t.id);
+    else detached.delete(t.id);
+  }
   const outTodos: ResearchTodoItem[] = [];
   const outRows: DbRowRecord[] = [];
   let homeChanged = false;
@@ -275,6 +283,12 @@ export function syncTodosWithBoard(
 
   // Home order first (newest on top), then board-only rows in board order.
   for (const t of todos) {
+    // A pending transfer has its own receipt. Do not create, delete or
+    // reconcile either copy while the user is deciding how to resolve it.
+    if (detached.has(t.id)) {
+      outTodos.push(t);
+      continue;
+    }
     const r = rowById.get(t.id);
     const b = state.base[t.id];
     const tf = todoFields(t);
@@ -323,6 +337,10 @@ export function syncTodosWithBoard(
 
   const homeOrderRows: DbRowRecord[] = [];
   for (const r of rows) {
+    if (detached.has(r.id)) {
+      homeOrderRows.push(r);
+      continue;
+    }
     const t = todoById.get(r.id);
     const b = state.base[r.id];
     if (t) {
@@ -362,7 +380,7 @@ export function syncTodosWithBoard(
   const finalRows = [...homeOrderRows, ...outRows];
   const onBoard = new Set(finalRows.map((r) => r.id));
   for (const t of outTodos) {
-    if (onBoard.has(t.id)) continue;
+    if (detached.has(t.id) || onBoard.has(t.id)) continue;
     finalRows.push(rowFromTodo(t, nowIso));
     boardChanged = true;
   }
@@ -376,12 +394,13 @@ export function syncTodosWithBoard(
     state: {
       ...state,
       base,
+      ...(detached.size || state.detachedRows ? { detachedRows: [...detached].filter((id) => rowById.has(id)) } : {}),
       // One copy per id (the newest removal wins), newest first, up to MAX_KEPT_COPIES.
       tombstones: tombstones
         .filter((t, i) => tombstones.findIndex((x) => x.id === t.id) === i)
         .slice(0, MAX_KEPT_COPIES),
       // Conflicts for items that no longer exist on Home cannot be applied any more.
-      conflicts: conflicts.filter((c) => outTodos.some((t) => t.id === c.id)).slice(0, MAX_KEPT_COPIES),
+      conflicts: conflicts.filter((c) => !detached.has(c.id) && outTodos.some((t) => t.id === c.id)).slice(0, MAX_KEPT_COPIES),
       lastSyncAt: nowIso,
       pausedReason: '',
     },
