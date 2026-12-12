@@ -2,6 +2,7 @@
 // never a mutable citekey. Save a small title snapshot so removed sources stay legible.
 import { asRecord, loadLocalJson, reportLocalStoreProblem, saveLocalJson } from './local_store';
 import { newId } from './new_id';
+import { moveCaptures } from './writing_ranges';
 
 export type ResearchSection = 'overview' | 'papers' | 'atlas' | 'evidence' | 'ideas' | 'writing' | 'practice' | 'brief';
 export type Stance = 'supports' | 'challenges' | 'context' | 'method';
@@ -64,6 +65,8 @@ export interface ResearchProject {
   reviews: RecallReview[];
   brief?: ProjectBrief;
   draft: string;
+  /** Literal passages travel with the text in the same project revision. */
+  draftCaptured?: import('./writing_ranges').TextRange[];
   wordTarget: number;
   updatedAt: string;
 }
@@ -252,6 +255,14 @@ export function patchProject(libraryId: string, base: ResearchProject, patch: Pr
   const data = loadProjects();
   const lib = researchLibrary(libraryId, data);
   const current = lib.projects.find((p) => p.id === base.id);
+  if (typeof patch.draft === 'string' && !('draftCaptured' in patch) && base.draftCaptured) {
+    patch = { ...patch, draftCaptured: moveCaptures(base.draft, patch.draft, base.draftCaptured) };
+  }
+  if (current && 'draft' in patch && JSON.stringify(current.draftCaptured) !== JSON.stringify(base.draftCaptured) &&
+      JSON.stringify(current.draftCaptured) !== JSON.stringify(patch.draftCaptured)) {
+    reportLocalStoreProblem('Draft source information changed in another window. Reopen Writing to review it.');
+    return { ok: false, conflict: true };
+  }
   // Paper membership is a set of independent choices. Apply only the
   // additions and removals this editor made to the newest saved set.
   if (current && patch.paperIds && uniqueIds(patch.paperIds)) {

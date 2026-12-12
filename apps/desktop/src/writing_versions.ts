@@ -44,6 +44,10 @@ export function changedParts(kind: WritingKind, base: string, snapshot: string, 
   for (const name of names) if (valid(name) && changed(a[name], b[name])) dirty.add(name);
   // These anchors are meaningful only inside the exact manuscript they describe.
   if (manuscript.some((name) => dirty.has(name))) for (const name of manuscript) dirty.add(name);
+  if (dirty.has('abstractText') || dirty.has('abstractCaptured')) {
+    dirty.add('abstractText');
+    dirty.add('abstractCaptured');
+  }
   return [...dirty];
 }
 
@@ -74,7 +78,7 @@ export function writingProposal(item: UnsavedWriting, raw: string) {
     const target = top ? current : now;
     const value = (top ? local : mine)[key];
     if (!changed(target[key], value)) continue;
-    if (value === undefined && !['docxCslStyle', 'captured', 'baselineCaptured'].includes(key)) continue;
+    if (value === undefined && !['docxCslStyle', 'captured', 'baselineCaptured', 'abstractCaptured'].includes(key)) continue;
     changes.push({ name: labels[key] ?? key, saved: display(target[key]), proposed: display(value) });
     target[key] = value;
   }

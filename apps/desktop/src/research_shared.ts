@@ -32,8 +32,8 @@ export interface ResearchStudioOptions {
   onOpen: (docId: string, page?: number, quote?: string) => void;
   onTool: (tool: ResearchTool) => void;
   onToast: (message: string) => void;
-  onWriter: (text: string) => void;
-  onNote: (title: string, text: string, source?: 'draft') => void;
+  onWriter: (text: string, captures?: import('./writing_ranges').TextRange[]) => void;
+  onNote: (title: string, text: string, source?: 'draft', captures?: import('./writing_ranges').TextRange[]) => void;
   onCard: (doc: DocRecord, front: string, back: string, evidenceId: string) => void;
   onTable: (title: string, rows: string[][]) => void;
   onFocus: (goal: string) => Promise<boolean>;

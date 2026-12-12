@@ -46,9 +46,10 @@ export function openClipPicker(ctx: ClipStackCtx, opts: { onOpenPane: () => void
     const text = formatClips(clips, s.format, s.separator);
     const plural = `${clips.length} clip${clips.length === 1 ? '' : 's'}`;
     close();
-    // Copy first so the text is on the system clipboard even when no field is waiting for it.
+    // Insert at the original caret before an asynchronous clipboard prompt
+    // can change focus, close the editor or switch libraries.
+    const result = cursorAtOpen && ctx.insertAtCursor(text, clipCaptures(clips, s.format, text, s.separator), clips);
     void ctx.copy(text, cursorAtOpen ? '' : `Copied ${plural} to the clipboard. Paste with Ctrl+V.`).then((copied) => {
-      const result = cursorAtOpen && ctx.insertAtCursor(text, clipCaptures(clips, s.format, text, s.separator), clips);
       if (result === 'blocked') return;
       if (result) {
         ctx.onToast(`Pasted ${plural} into ${cursorAtOpen}${copied ? ' (also on the clipboard)' : ''}.`);

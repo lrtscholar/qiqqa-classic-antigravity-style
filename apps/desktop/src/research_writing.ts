@@ -6,9 +6,10 @@ import { html, setHtml, type SafeHtml } from './html_util';
 import { icon } from './icons';
 import { isSampleDoc } from './sample_library';
 import { writingInlineParts } from './writing_citations';
+import { editCaptures, portableMarkdown, sliceCaptures, verifiedCaptures, watchWritingInput, type TextRange } from './writing_ranges';
 import {
   STANCE_LABELS, analyzeDraft, argumentPlan, citationProblem, evidenceMarkdown, insertionText,
-  isSourceExcerpt, keyCorrection, markdownForNotes, sourceInsertionPoint, writingBlocks, writingCatalog, writingCitation,
+  isSourceExcerpt, keyCorrection, draftForNotes, sourceInsertionPoint, writingBlocks, writingCatalog, writingCitation,
   writingLocation, writingLocator,
   type DraftCitation, type WritingCatalog, type WritingEvidence,
 } from './research_writing_core';
@@ -19,14 +20,15 @@ export interface ResearchWritingOptions {
   title: string;
   question: string;
   draft: string;
+  captured?: TextRange[];
   wordTarget: number;
   docs: DocRecord[];
   paperIds: string[];
   evidence: WritingEvidence[];
   savePending?: boolean;
-  onSave: (draft: string, wordTarget: number) => Promise<boolean>;
-  onWriter: (markdown: string) => void;
-  onNote: (markdown: string) => void;
+  onSave: (draft: string, wordTarget: number, captured?: TextRange[]) => Promise<boolean>;
+  onWriter: (markdown: string, captured?: TextRange[]) => void;
+  onNote: (markdown: string, captured?: TextRange[]) => void;
   onOpen: (docId: string, page?: number) => void;
   onEvidence: () => void;
   onIdeas?: () => void;
@@ -42,6 +44,8 @@ const PAGE_SIZE = 20;
 interface WritingEdit {
   before: string;
   after: string;
+  beforeCaptured?: TextRange[];
+  afterCaptured?: TextRange[];
   label: 'insertion' | 'repair' | 'plan';
   start: number;
   end: number;
@@ -59,8 +63,8 @@ function countLabel(n: number, what: string): string {
 
 // A deliberately small, network-free preview. HTML, image URLs and other external markup
 // are text. Only a citation that maps to a single local record gets a working source button.
-function previewLine(line: string, catalog: WritingCatalog): SafeHtml {
-  const parts = writingInlineParts(line);
+function previewLine(line: string, catalog: WritingCatalog, captured?: TextRange[]): SafeHtml {
+  const parts = writingInlineParts(line, 0, captured);
   const markup = parts.map((part, index) => {
     let value = part.kind === 'code' ? html`<code>${part.text}</code>`
       : html`${part.kind === 'math' ? line.slice(part.start, part.end) : part.text}`;
@@ -94,20 +98,22 @@ function previewLine(line: string, catalog: WritingCatalog): SafeHtml {
   return html`${markup}`;
 }
 
-export function renderWritingPreview(markdown: string, catalog: WritingCatalog): SafeHtml {
+export function renderWritingPreview(markdown: string, catalog: WritingCatalog, captured?: TextRange[]): SafeHtml {
+  const protectedText = verifiedCaptures(markdown, captured);
   const content: SafeHtml[] = [];
   let list: SafeHtml[] = [];
   const closeList = () => {
     if (list.length) content.push(html`<ul>${list}</ul>`);
     list = [];
   };
-  for (const block of writingBlocks(markdown)) {
+  for (const block of writingBlocks(markdown, protectedText)) {
     if (block.kind !== 'item') closeList();
     if (block.kind === 'code') {
       content.push(html`<pre><code>${block.text}</code></pre>`);
       continue;
     }
-    const line = previewLine(block.text.replace(/\r?\n\s*>\s?/g, '\n'), catalog);
+    const spans = sliceCaptures(protectedText, block.start, block.start + block.text.length);
+    const line = previewLine(block.kind === 'quote' && !spans.length ? block.text.replace(/\r?\n\s*>\s?/g, '\n') : block.text, catalog, spans);
     if (block.kind === 'heading') content.push(html`<h3>${line}</h3>`);
     else if (block.kind === 'item') list.push(html`<li>${line}</li>`);
     else if (block.kind === 'quote') content.push(html`<blockquote>${line}</blockquote>`);
@@ -304,13 +310,16 @@ export function mountResearchWriting(host: HTMLElement, opts: ResearchWritingOpt
   let nativeEdit: WritingEdit | undefined;
   let editCount = 0;
   editor.value = opts.draft;
+  watchWritingInput(editor);
+  let prior = editor.value;
+  let captured = opts.captured && verifiedCaptures(prior, opts.captured);
   if (projectEdits.get(opts.projectId)?.after !== editor.value) projectEdits.delete(opts.projectId);
-  let review = analyzeDraft(editor.value, catalog);
+  let review = analyzeDraft(editor.value, catalog, captured);
 
   function undoableEdit() {
     const edit = projectEdits.get(opts.projectId);
     // Never restore over new typing, a different project, or a newer copy from another window.
-    return edit?.after === editor.value ? edit : undefined;
+    return edit?.after === editor.value && JSON.stringify(edit.afterCaptured) === JSON.stringify(captured) ? edit : undefined;
   }
 
   function updateUndo() {
@@ -326,6 +335,8 @@ export function mountResearchWriting(host: HTMLElement, opts: ResearchWritingOpt
     nativeEdit = undefined;
     setPreview(false);
     editor.value = edit.before;
+    prior = edit.before;
+    captured = edit.beforeCaptured;
     editor.focus();
     editor.setSelectionRange(edit.start, edit.end);
     editor.scrollTop = edit.scrollTop;
@@ -343,7 +354,7 @@ export function mountResearchWriting(host: HTMLElement, opts: ResearchWritingOpt
   async function save() {
     const writing = ++revision;
     status.textContent = 'Saving…';
-    const saved = await opts.onSave(editor.value, wordTarget);
+    const saved = await opts.onSave(editor.value, wordTarget, captured);
     if (writing === revision) updateSaveStatus(saved);
   }
 
@@ -429,11 +440,15 @@ export function mountResearchWriting(host: HTMLElement, opts: ResearchWritingOpt
   function analyze() {
     window.clearTimeout(timer);
     timer = undefined;
-    review = analyzeDraft(editor.value, catalog);
+    review = analyzeDraft(editor.value, catalog, captured);
     refreshCounts();
   }
 
-  function onEdit() {
+  function onEdit(event?: Event) {
+    if (prior !== editor.value || event) {
+      captured = editCaptures(prior, editor.value, captured, event);
+      prior = editor.value;
+    }
     editCount++;
     updateUndo();
     warning.hidden = true;
@@ -454,14 +469,14 @@ export function mountResearchWriting(host: HTMLElement, opts: ResearchWritingOpt
     preview.hidden = !enabled;
     if (enabled) {
       if (timer !== undefined) analyze();
-      setHtml(preview, editor.value.trim() ? renderWritingPreview(editor.value, catalog)
+      setHtml(preview, editor.value.trim() ? renderWritingPreview(editor.value, catalog, captured)
         : html`<p class="rs-writing-hint">Write a paragraph in Draft to preview it here.</p>`);
     }
   }
 
   function editRange(start: number, end: number, value: string, label: WritingEdit['label']) {
     const edit: WritingEdit = {
-      before: editor.value, after: '', label, start: editor.selectionStart, end: editor.selectionEnd, scrollTop: editor.scrollTop,
+      before: editor.value, beforeCaptured: captured, after: '', label, start: editor.selectionStart, end: editor.selectionEnd, scrollTop: editor.scrollTop,
     };
     setPreview(false);
     editor.setSelectionRange(start, start);
@@ -482,7 +497,8 @@ export function mountResearchWriting(host: HTMLElement, opts: ResearchWritingOpt
     projectEdits.set(opts.projectId, edit);
     nativeEdit = native ? edit : undefined;
     if (editCount === count) onEdit();
-    else updateUndo();
+    edit.afterCaptured = captured;
+    updateUndo();
   }
 
   function insert(text: string, append = false) {
@@ -593,23 +609,26 @@ export function mountResearchWriting(host: HTMLElement, opts: ResearchWritingOpt
   get('review').addEventListener('click', reviewKeys);
   get('continue').addEventListener('click', () => {
     warning.hidden = true;
-    opts.onWriter(editor.value);
+    opts.onWriter(editor.value, captured);
   });
   get('writer').addEventListener('click', () => {
     if (timer !== undefined) analyze();
-    if (!review.issues.length) opts.onWriter(editor.value);
+    if (!review.issues.length) opts.onWriter(editor.value, captured);
     else {
       warning.hidden = false;
       get('review').focus();
     }
   });
-  get('note').addEventListener('click', () => opts.onNote(markdownForNotes(editor.value, catalog, opts.libraryId)));
+  get('note').addEventListener('click', () => {
+    const note = draftForNotes(editor.value, catalog, opts.libraryId, captured);
+    opts.onNote(note.text, note.captures);
+  });
   get('copy').addEventListener('click', () => {
-    void copyTextReporting(editor.value, 'Copied the draft as Markdown.', opts.onToast);
+    void copyTextReporting(portableMarkdown(editor.value, captured), 'Copied the draft as Markdown.', opts.onToast);
   });
   get('download').addEventListener('click', () => {
     const title = opts.title.replace(/[\\/:*?"<>|\u0000-\u001f]/g, ' ').trim().slice(0, 90);
-    downloadBlobFile(`Folio - ${title || 'Research draft'}.md`, editor.value, 'text/markdown;charset=utf-8');
+    downloadBlobFile(`Folio - ${title || 'Research draft'}.md`, portableMarkdown(editor.value, captured), 'text/markdown;charset=utf-8');
   });
 
   root.addEventListener('click', (event) => {

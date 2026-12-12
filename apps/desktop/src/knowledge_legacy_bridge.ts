@@ -16,6 +16,7 @@ import type {
   VaultNote,
 } from './knowledge_types';
 import { literaturePrefix } from './literature_source';
+import { moveCaptures } from './writing_ranges';
 import { DEFAULT_ANKI_DECK, uid } from './knowledge_util';
 import { reportLocalStoreProblem } from './local_store';
 import { mergeDisplayedEdit } from './knowledge_changes';
@@ -217,7 +218,7 @@ export function studioCards(): SrsCardItem[] {
 
 /** A project export always creates a new note. Never append to an unrelated
  * active note or leave a failed write in the shared knowledge cache. */
-export function createResearchNote(title: string, markdown: string, libraryId?: string, source?: 'draft'): boolean {
+export function createResearchNote(title: string, markdown: string, libraryId?: string, source?: 'draft', captured?: import('./writing_ranges').TextRange[]): boolean {
   const st = loadSuiteState();
   const before = st.obsidian;
   const previous = st.activeSubSuite;
@@ -225,6 +226,7 @@ export function createResearchNote(title: string, markdown: string, libraryId?: 
   if (libraryId) {
     note.citationLibraryId = libraryId;
     note.citationSource = source ?? 'snapshot';
+    if (captured?.length) note.captured = captured;
   }
   st.obsidian = { ...before, notes: [note, ...before.notes], activeNoteId: note.id };
   st.activeSubSuite = 'obsidian';
@@ -266,8 +268,9 @@ export function vaultNoteRecords(): NoteRecord[] {
     ...(n.frontmatter.citekey && { source_citekey: n.frontmatter.citekey }),
     ...(n.citationLibraryId && { source_library_id: n.citationLibraryId }),
     ...(n.citationSource && { source_kind: n.citationSource }),
-      ...(n.literatureSource && { generated_prefix: literaturePrefix(n.literatureSource) }),
-      ...(n.capturedPapers && { captured_papers: n.capturedPapers }),
+    ...(n.literatureSource && { generated_prefix: literaturePrefix(n.literatureSource) }),
+    ...(n.capturedPapers && { captured_papers: n.capturedPapers }),
+    ...(n.captured && { captured: n.captured }),
   }));
 }
 
@@ -287,6 +290,7 @@ export function saveVaultNoteRecord(rec: {
     const merged = rec.base ? mergeDisplayedEdit(rec.base, desired, { title: note.title, markdown: note.body }) : desired;
     if (!merged) throw new Error('This note changed in another window. Review your draft or save a copy.');
     note.title = merged.title;
+    if (note.captured) note.captured = moveCaptures(note.body, merged.markdown, note.captured);
     note.body = merged.markdown;
     note.updatedAt = new Date().toISOString();
   }

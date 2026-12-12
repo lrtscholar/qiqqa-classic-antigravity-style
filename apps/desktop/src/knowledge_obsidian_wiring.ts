@@ -27,6 +27,7 @@ import { blockCandidates, ensureBlockId } from './knowledge_block_refs';
 import { copyTextReporting } from './copy_text';
 import { wireNotePropsGrid } from './knowledge_note_props';
 import { inNoteLibrary, notePaperIndex, noteProse } from './note_sources';
+import { editCaptures, watchWritingInput } from './writing_ranges';
 
 const sourceHandlers = new WeakMap<HTMLElement, AbortController>();
 
@@ -414,7 +415,9 @@ export function wireObsidianLiveEditor({
   const previewContainer = host.querySelector<HTMLElement>('#obs-live-preview');
   const { editor, pending } = openNoteEditor(state, activeNote, obs.showRawYaml);
   if (pending && mdTextarea) mdTextarea.value = pending.text;
-  const saveEdit = (draft: VaultNote, text: string) => {
+  const saveEdit = (draft: VaultNote, text: string, event?: Event) => {
+    const prior = displayedNote(activeNote);
+    draft.captured = editCaptures(prior.body, draft.body, prior.captured, editor.yaml ? undefined : event);
     draft.updatedAt = new Date().toISOString();
     return saveLiveNote(state, activeNote, draft, text, editor.yaml, editor);
   };
@@ -623,11 +626,12 @@ export function wireObsidianLiveEditor({
   };
   if (pending) refreshPreview(pending.draft);
 
-  mdTextarea?.addEventListener('input', () => {
+  if (mdTextarea) watchWritingInput(mdTextarea);
+  mdTextarea?.addEventListener('input', (event) => {
     const draft = structuredClone(displayedNote(activeNote));
     if (editor.yaml) applyRawYamlFrontmatterToNote(draft, mdTextarea.value);
     else draft.body = mdTextarea.value;
-    void saveEdit(draft, mdTextarea.value);
+    void saveEdit(draft, mdTextarea.value, event);
     refreshPreview(draft);
 
     // Check for `[[` WikiLink / @Citekey autocomplete or `/` slash command trigger

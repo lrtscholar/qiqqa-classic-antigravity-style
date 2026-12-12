@@ -65,9 +65,10 @@ function mountWriter(host: HTMLElement, studio: Studio, key: string) {
   mountResearchWriting(host.querySelector<HTMLElement>('[data-workspace]')!, {
     libraryId: options.libraryId, projectId: key, title: project.title, question: project.question,
     draft: saved?.patch.draft ?? project.draft, wordTarget: saved?.patch.wordTarget ?? project.wordTarget,
+    captured: saved ? saved.patch.draftCaptured : project.draftCaptured,
     docs: options.docs, paperIds: project.paperIds, evidence: project.evidence, savePending: !!saved,
-    onSave: async (draft, wordTarget) => {
-      const patch = { draft, wordTarget };
+    onSave: async (draft, wordTarget, draftCaptured) => {
+      const patch = { draft, wordTarget, draftCaptured };
       const base = pendingDraft(key)?.base ?? studio.project;
       const current = options.isCurrent();
       keepDraft(key, base, patch);
@@ -89,7 +90,7 @@ function mountWriter(host: HTMLElement, studio: Studio, key: string) {
       }
       return saved;
     },
-    onWriter: options.onWriter, onNote: (md) => options.onNote(`${project.title} — Draft`, md, 'draft'),
+    onWriter: options.onWriter, onNote: (md, spans) => options.onNote(`${project.title} — Draft`, md, 'draft', spans),
     onOpen: options.onOpen, onEvidence: () => studio.navigate('evidence'),
     onIdeas: () => studio.navigate('ideas'), onToast: options.onToast,
   });

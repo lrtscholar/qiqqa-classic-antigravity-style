@@ -238,9 +238,10 @@ export function rewriteCitekeyInText(text: string, from: string, to: string, edi
     cursor = end;
     count++;
   }
-  for (const { raw, start, code } of writingLines(text)) {
-    if (code || /^\s*>/.test(raw) || !(raw.includes('@') || raw.includes('\\'))) continue;
-    for (const part of writingInlineParts(raw, start)) {
+  const spans = verifiedCaptures(text, captures);
+  for (const { raw, syntax, start, code } of writingLines(text, spans)) {
+    if (code || /^\s*>/.test(syntax) || !(raw.includes('@') || raw.includes('\\'))) continue;
+    for (const part of writingInlineParts(raw, start, spans)) {
       if (part.kind === 'citation') {
         for (const token of part.citations ?? []) {
           if (token.supported && token.key.toLowerCase() === key) change(token.start + 1, token.end);
@@ -300,8 +301,15 @@ export function renameSuiteCitations(
     count += result.count;
     return result.text;
   }
-  function field(obj: Record<string, unknown> | null, name: string) {
-    if (obj && typeof obj[name] === 'string') obj[name] = edit(obj[name]);
+  function field(obj: Record<string, unknown> | null, name: string, spansField?: string) {
+    if (!obj || typeof obj[name] !== 'string') return;
+    const original = obj[name];
+    const spans = spansField ? obj[spansField] as TextRange[] | undefined : undefined;
+    const edits: TextEdit[] = [];
+    const result = rewriteCitekeyInText(original, from, to, edits, spans);
+    if (spansField && spans) obj[spansField] = moveCaptures(original, result.text, spans, edits);
+    obj[name] = result.text;
+    count += result.count;
   }
   if (storageKey === stores.office && record.libraryId === libraryId) {
     const writer = asRecord(record.writer);
@@ -316,16 +324,8 @@ export function renameSuiteCitations(
       writer.bodyMarkdown = result.text;
       count += result.count;
     }
-    field(writer, 'abstractText');
-    if (writer && typeof writer.baselineSnapshot === 'string') {
-      const prior = writer.baselineSnapshot;
-      const spans = writer.baselineCaptured as TextRange[] | undefined;
-      const edits: TextEdit[] = [];
-      const result = rewriteCitekeyInText(prior, from, to, edits, spans);
-      if (spans) writer.baselineCaptured = moveCaptures(prior, result.text, spans, edits);
-      writer.baselineSnapshot = result.text;
-      count += result.count;
-    }
+    field(writer, 'abstractText', 'abstractCaptured');
+    field(writer, 'baselineSnapshot', 'baselineCaptured');
     const slides = asRecord(record.slides)?.slides;
     if (Array.isArray(slides)) for (const item of slides) {
       const slide = asRecord(item);
@@ -341,7 +341,7 @@ export function renameSuiteCitations(
     if (Array.isArray(notes)) for (const item of notes) {
       const note = asRecord(item);
       if (!note || note.citationLibraryId !== libraryId) continue;
-      if (note.citationSource === 'draft') field(note, 'body');
+      if (note.citationSource === 'draft') field(note, 'body', 'captured');
       if (note.citationSource !== 'literature') continue;
       const meta = asRecord(note.frontmatter);
       if (!meta || !docId || meta.docId !== docId || typeof meta.citekey !== 'string'

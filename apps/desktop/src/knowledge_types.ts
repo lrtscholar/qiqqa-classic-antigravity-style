@@ -60,6 +60,8 @@ export interface VaultNote {
   literatureSource?: import('./literature_source').LiteratureSource;
   proposedSource?: string;
   capturedPapers?: import('./bridge').CapturedPaper[];
+  /** Source passages in a project draft. Offsets belong to this revision of body. */
+  captured?: import('./writing_ranges').TextRange[];
   title: string;
   folder: string;
   pinned: boolean;

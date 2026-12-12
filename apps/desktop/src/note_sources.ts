@@ -3,8 +3,9 @@
 import type { DocRecord, NoteRecord } from './bridge';
 import type { VaultNote } from './knowledge_types';
 import { writingLines } from './writing_citations';
+import { literalMask } from './writing_ranges';
 
-type Identity = Pick<VaultNote, 'citationLibraryId' | 'capturedPapers'> & {
+type Identity = Pick<VaultNote, 'citationLibraryId' | 'capturedPapers' | 'captured'> & {
   id?: string; frontmatter?: { docId?: string; citekey?: string; tags?: string[] };
 };
 export interface NoteScope {
@@ -47,6 +48,13 @@ export function notePaperIndex(docs: DocRecord[], libraryId?: string) {
   const byId = (id: string) => ids.get(id) || undefined;
   function resolve(note?: Identity, target?: string) {
     if (!inNoteLibrary(note, libraryId)) return;
+    if (target?.startsWith('@folio://doc/')) {
+      const match = /^@folio:\/\/doc\/([^?#|\s]+)\?([^#|\s]+)/.exec(target);
+      if (!match || !libraryId || note?.citationLibraryId !== libraryId) return;
+      const owners = new URLSearchParams(match[2]).getAll('library');
+      if (owners.length !== 1 || owners[0] !== libraryId) return;
+      try { return byId(decodeURIComponent(match[1])); } catch { return; }
+    }
     const fm = note?.frontmatter;
     const key = keyOf(target ?? fm?.citekey ?? '');
     if (note?.capturedPapers) {
@@ -93,16 +101,22 @@ export function linkedNotePapers(
   if (!inNoteLibrary(note, libraryId)) return out;
   const add = (doc?: DocRecord) => { if (doc) out.add(doc.id); };
   add(index.resolve(note));
+  if (Array.isArray(record.captured)) for (const span of record.captured) {
+    const source = span?.source;
+    if (source?.docId && source.libraryId === libraryId && record.source_library_id === libraryId &&
+        record.markdown_cache.startsWith(span.text, span.start)) add(index.byId(source.docId));
+  }
   if (note.capturedPapers) {
     for (const paper of note.capturedPapers) if (paper.docId) add(index.byId(paper.docId));
     return out;
   }
   // A generated literature note already has an exact record. Titles and
   // copied abstracts are source material, not the author's cross-references.
+  const masked = literalMask(record.markdown_cache, record.captured);
   const body = record.source_kind === 'literature'
     ? record.generated_prefix && record.markdown_cache.startsWith(record.generated_prefix)
-      ? record.markdown_cache.slice(record.generated_prefix.length) : ''
-    : record.markdown_cache;
+      ? masked.slice(record.generated_prefix.length) : ''
+    : masked;
   for (const key of wikiTargets(body)) if (key.startsWith('@')) add(index.resolve(note, key));
   const prose = noteProse(body).replace(/!?\[\[[^\]\n]*\]\]|^\s*(?:>|#\s).*$/gm, '');
   for (const m of prose.matchAll(/(?<![\w@./:])@([\w:.-]*[\w])/g)) add(index.resolve(note, m[1]));

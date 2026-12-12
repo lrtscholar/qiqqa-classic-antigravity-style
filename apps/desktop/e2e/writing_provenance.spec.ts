@@ -58,6 +58,139 @@ async function capture(page: Page, doc: string, text: string) {
   expect(accepted).toBeTruthy();
 }
 
+const measured = '> 0.5 mg/kg and a * b * c. Literal [@' + key + '].';
+const authored = 'Author [@' + key + '].';
+
+async function pastePlain(page: Page, selector: string) {
+  const field = page.locator(selector);
+  await field.focus();
+  await field.press('Control+End');
+  await field.press('Control+Shift+v');
+  await page.locator('#cs-picker-format').selectOption('plain');
+  await page.locator('#cs-picker-q').press('Enter');
+  await expect(field).toHaveValue(new RegExp('0\\.5 mg/kg'));
+}
+
+async function expandKey(page: Page) {
+  await inspector(page);
+  await page.locator('#dm-bib-key').fill('Changed2025');
+  await page.locator('#dm-bib-key').blur();
+}
+
+function activeProject(page: Page) {
+  return page.evaluate(() => {
+    const lib = JSON.parse(localStorage.getItem('folio_research_projects_v1') ?? '{}').libraries?.[0];
+    return lib?.projects.find((p: { id: string }) => p.id === lib.activeId);
+  });
+}
+
+test('a project clip stays literal through preview, undo, reload, Notes, Writer and an inspector rename', async ({ page, pageErrors }) => {
+  await seed(page, '');
+  await capture(page, 'doc-asreview', measured);
+  await runPaletteAction(page, 'Research Studio · Project draft');
+  const draft = page.locator('.rs-writing-editor');
+  await draft.fill(authored + '\n\n');
+  await pastePlain(page, '.rs-writing-editor');
+  const initial = authored + '\n\n' + measured;
+  await expect.poll(async () => (await activeProject(page))?.draftCaptured?.[0]?.text).toBe(measured);
+  await draft.press('Control+End');
+  await draft.press('Control+Shift+Home');
+  await draft.press('Backspace');
+  await expect(draft).toHaveValue('');
+  await draft.press('Control+z');
+  await expect(draft).toHaveValue(initial);
+  await expect.poll(async () => (await activeProject(page))?.draftCaptured?.[0]?.text).toBe(measured);
+  await page.reload();
+  await expect(page.locator('.qiqqa-statusbar')).toBeVisible();
+  await runPaletteAction(page, 'Research Studio · Project draft');
+  await expect(draft).toHaveValue(initial);
+  await page.locator('[data-rw-preview]').click();
+  await expect(page.locator('.rs-writing-preview')).toContainText(measured);
+  await expect(page.locator('.rs-writing-preview [data-rw-open]')).toHaveCount(1);
+  await page.locator('[data-rw-note]').click();
+  await expect.poll(async () => (await currentNote(page))?.captured?.[0]?.text).toBe(measured);
+  await expect(page.locator('#obs-live-preview')).toContainText(measured);
+  await runPaletteAction(page, 'Research Studio · Project draft');
+  await page.locator('[data-rw-writer]').click();
+  await page.locator('#rs-send-to-writer [data-append]').click();
+  await expect.poll(async () => (await writer(page)).captured?.[0]?.text).toBe(measured);
+  await expandKey(page);
+  const updated = 'Author [@Changed2025].\n\n' + measured;
+  await expect.poll(async () => (await activeProject(page)).draft).toBe(updated);
+  await expect.poll(async () => (await writer(page)).bodyMarkdown).toBe(updated);
+  await expect.poll(async () => (await currentNote(page)).body).toBe(updated);
+  expect(pageErrors).toEqual([]);
+});
+
+test('Writer picker keeps both abstract and body, measured symbols and source boundaries after a mode switch', async ({ page, pageErrors }) => {
+  await seed(page, authored + '\n\n');
+  await capture(page, 'doc-asreview', measured);
+  await runPaletteAction(page, 'Writer Pro');
+  await page.locator('#aos-w-abs').fill(authored + '\n\n');
+  await pastePlain(page, '#aos-w-abs');
+  await pastePlain(page, '#aos-w-body-ta');
+  await expect.poll(async () => (await writer(page)).abstractCaptured?.[0]?.text).toBe(measured);
+  await expect.poll(async () => (await writer(page)).captured?.[0]?.text).toBe(measured);
+  await page.locator('[data-wmode=preview]').click();
+  await expect(page.locator('.aos-paper-preview')).toContainText(measured);
+  await page.locator('[data-wmode=manuscript]').click();
+  for (const id of ['#aos-w-abs', '#aos-w-body-ta']) await expect(page.locator(id)).toHaveValue(authored + '\n\n' + measured);
+  await page.locator('#aos-w-push-word').click();
+  await expect.poll(async () => (await wordBlocks(page)).at(-1)?.text).toBe(measured);
+  await expandKey(page);
+  for (const name of ['bodyMarkdown', 'abstractText']) {
+    await expect.poll(async () => (await writer(page))[name]).toBe('Author [@Changed2025].\n\n' + measured);
+  }
+  await expect.poll(async () => (await wordBlocks(page)).find((b) => b.text?.startsWith('Abstract:'))?.text)
+    .toBe('Abstract: Author [@Changed2025].\n\n' + measured);
+  expect((await wordBlocks(page)).at(-1)?.text).toBe(measured);
+  expect(pageErrors).toEqual([]);
+});
+
+for (const separator of [false, true]) {
+  test('reject restores a final clipped paragraph and its protection ' + (separator ? 'with' : 'without') + ' its separator', async ({ page, pageErrors }) => {
+    await seed(page, authored);
+    await capture(page, 'doc-asreview', measured);
+    await sendClips(page, 'writer', 'plain');
+    const editor = page.locator('#aos-w-body-ta');
+    await expect(editor).toHaveValue(authored + '\n\n' + measured);
+    await editor.focus();
+    await editor.evaluate((el, start) => {
+      const field = el as HTMLTextAreaElement;
+      field.setSelectionRange(start, field.value.length);
+    }, authored.length + (separator ? 0 : 2));
+    await editor.press('Backspace');
+    await expect.poll(async () => (await writer(page)).trackedChanges[0]?.removedCaptures?.[0]?.text).toBe(measured);
+    await editor.blur();
+    await page.locator('[data-tc-act=reject]').click();
+    await expect.poll(async () => (await writer(page)).bodyMarkdown).toBe(authored + '\n\n' + measured);
+    await expect.poll(async () => (await writer(page)).captured?.[0]?.text).toBe(measured);
+    await expandKey(page);
+    await expect.poll(async () => (await writer(page)).bodyMarkdown).toBe('Author [@Changed2025].\n\n' + measured);
+    expect(pageErrors).toEqual([]);
+  });
+}
+
+test('a single-paper clip keeps both header and semantically bound attribution after key reuse', async ({ page, pageErrors }) => {
+  await boot(page);
+  await capture(page, 'doc-fsrs', 'This exact paper.');
+  await sendClips(page, 'vault', 'obsidian');
+  await expect(page.locator('#obs-live-preview [data-fks-open-doc=doc-fsrs]')).toHaveCount(2);
+  await expandKey(page);
+  await expect.poll(async () => (await currentNote(page))?.frontmatter.citekey).toBe('Changed2025');
+  await page.locator('[data-cat-id="doc-asreview"]').first().click();
+  await page.locator('#dm-bib-key').fill(key);
+  await page.locator('#dm-bib-key').blur();
+  await expect(page.locator('#dm-bib-key')).toHaveValue(key);
+  await runPaletteAction(page, 'Obsidian');
+  for (const section of ['#obs-live-preview', '.fks-inspector']) {
+    await expect(page.locator(section + ' [data-fks-open-doc=doc-asreview]')).toHaveCount(0);
+    await expect(page.locator(section + ' [data-fks-open-doc=doc-fsrs]').first()).toBeVisible();
+  }
+  await expect(page.locator('#obs-live-preview [data-fks-open-doc=doc-fsrs]')).toHaveCount(2);
+  expect(pageErrors).toEqual([]);
+});
+
 test('Discourse exports a quotation with nested examples and keeps the actual reference editable', async ({ page, pageErrors }) => {
   const quote = 'A "nested" [@' + key + '] and {' + key + '} are literal (n = 45).';
   await page.addInitScript(({ quote, key }) => localStorage.setItem('folio_discourse_qce_v7', JSON.stringify([{

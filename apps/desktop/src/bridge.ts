@@ -201,6 +201,7 @@ export interface NoteRecord {
   source_citekey?: string;
   source_kind?: 'draft' | 'snapshot' | 'literature';
   captured_papers?: CapturedPaper[];
+  captured?: import('./writing_ranges').TextRange[];
   generated_prefix?: string;
 }
 

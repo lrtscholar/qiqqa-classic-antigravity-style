@@ -636,7 +636,8 @@ export function writerSnapshot(st: OfficeStatsPersistedState) {
   const raw = savedVersions.get(st)?.raw;
   const revision = raw ? JSON.parse(raw).revision as string | undefined : undefined;
   return { revision, isSample: st.sampleContent, title: w.title, authors: w.authors, affiliation: w.affiliation,
-    abstractText: w.abstractText, keywords: w.keywords, bodyMarkdown: w.bodyMarkdown, targetWords: w.targetWords };
+    abstractText: w.abstractText, abstractCaptured: w.abstractCaptured, captured: w.captured,
+    keywords: w.keywords, bodyMarkdown: w.bodyMarkdown, targetWords: w.targetWords };
 }
 
 /** v1.0 seeded rows 14-16 with mislabelled summaries (e.g. COUNT under "MEAN"); replace them if untouched. */

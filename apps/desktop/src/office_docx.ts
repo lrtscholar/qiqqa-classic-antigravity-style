@@ -173,7 +173,8 @@ export interface DocxBuildResult {
 /** Builds a Word .docx of the manuscript with its open comments and pending tracked changes. */
 export function buildWriterDocx(w: WriterState, docs: DocRecord[], sampleNote = '', csl?: DocxCslOutput): DocxBuildResult {
   const captures = verifiedCaptures(w.bodyMarkdown, w.captured);
-  const { entries, order } = writerReferenceOrder(w.bodyMarkdown, docs, w.abstractText, captures);
+  const abstract = verifiedCaptures(w.abstractText, w.abstractCaptured);
+  const { entries, order } = writerReferenceOrder(w.bodyMarkdown, docs, w.abstractText, captures, abstract);
   const style = w.citationStyle;
   const seg = (line: string, start?: number) => inlineSegments(line, style, docs, order, csl, start, start === undefined ? undefined : captures);
 
@@ -185,32 +186,35 @@ export function buildWriterDocx(w: WriterState, docs: DocRecord[], sampleNote = 
   if (w.affiliation.trim()) paras.push({ kind: 'Normal', segs: [{ text: w.affiliation, italic: true }] });
   if (w.abstractText.trim()) {
     paras.push({ kind: 'Heading1', segs: [{ text: 'Abstract' }] });
-    for (const { raw, code } of writingLines(w.abstractText)) {
-      if (code !== 'fence' && raw.trim()) paras.push({ kind: 'Normal', segs: code ? [{ text: raw }] : seg(raw) });
+    for (const { raw, code, start } of writingLines(w.abstractText, abstract)) {
+      if (code !== 'fence' && raw.trim()) paras.push({ kind: 'Normal',
+        segs: code ? [{ text: raw }] : inlineSegments(raw, style, docs, order, csl, start, abstract) });
     }
   }
   if (w.keywords.trim()) paras.push({ kind: 'Normal', segs: [{ text: 'Keywords: ', bold: true }, { text: w.keywords, italic: true }] });
   const bodyStart = paras.length;
   const sources: { pi: number; start: number; raw: string; bullet: boolean; code?: boolean }[] = [];
-  for (const { raw, code, start } of writingLines(w.bodyMarkdown)) {
+  for (const { raw, syntax, code, start } of writingLines(w.bodyMarkdown, captures)) {
     if (code === 'fence') continue;
     if (code === 'content') {
       sources.push({ pi: paras.length, start, raw, bullet: false, code: true });
       paras.push({ kind: 'Normal', segs: [{ text: raw }] });
       continue;
     }
-    const t = raw.trim();
-    if (!t) continue;
-    const prefix = /^(?:#{1,3}|>|[-*]) /.exec(t)?.[0] ?? '';
-    const at = start + raw.indexOf(t) + prefix.length;
+    const marker = syntax.trim();
+    if (!marker) continue;
+    const leading = syntax.indexOf(marker);
+    const t = raw.slice(leading, leading + marker.length);
+    const prefix = /^(?:#{1,3}|>|[-*]) /.exec(marker)?.[0] ?? '';
+    const at = start + leading + prefix.length;
     sources.push({ pi: paras.length, start: at,
-      raw: t.slice(prefix.length), bullet: /^[-*] /.test(t) });
-    if (t.startsWith('$$') && t.endsWith('$$') && t.length > 4) paras.push({ kind: 'Equation', segs: [{ text: t.slice(2, -2).trim(), math: true, italic: true }] });
-    else if (t.startsWith('### ')) paras.push({ kind: 'Heading3', segs: seg(t.slice(4), at) });
-    else if (t.startsWith('## ')) paras.push({ kind: 'Heading2', segs: seg(t.slice(3), at) });
-    else if (t.startsWith('# ')) paras.push({ kind: 'Heading1', segs: seg(t.slice(2), at) });
-    else if (t.startsWith('> ')) paras.push({ kind: 'Quote', segs: seg(t.slice(2), at) });
-    else if (/^[-*] /.test(t)) paras.push({ kind: 'ListBullet', segs: [{ text: '•\t' }, ...seg(t.slice(2), at)] });
+      raw: t.slice(prefix.length), bullet: /^[-*] /.test(marker) });
+    if (marker === t && t.startsWith('$$') && t.endsWith('$$') && t.length > 4) paras.push({ kind: 'Equation', segs: [{ text: t.slice(2, -2).trim(), math: true, italic: true }] });
+    else if (prefix === '### ') paras.push({ kind: 'Heading3', segs: seg(t.slice(4), at) });
+    else if (prefix === '## ') paras.push({ kind: 'Heading2', segs: seg(t.slice(3), at) });
+    else if (prefix === '# ') paras.push({ kind: 'Heading1', segs: seg(t.slice(2), at) });
+    else if (prefix === '> ') paras.push({ kind: 'Quote', segs: seg(t.slice(2), at) });
+    else if (prefix) paras.push({ kind: 'ListBullet', segs: [{ text: '•\t' }, ...seg(t.slice(2), at)] });
     else paras.push({ kind: 'Normal', segs: seg(t, at) });
   }
   if (style === 'apa7' || style === 'amj' || style === 'chicago' || style === 'harvard') entries.sort((a, b) => a.authors.localeCompare(b.authors));

@@ -32,7 +32,7 @@ export function reviewProject(project: ResearchProject, docs: DocRecord[]) {
   const { rows, unassigned } = evidenceMap(project.evidence, project.paperIds);
   const sources = new Set(project.evidence.map((e) => e.docId));
   const selected = new Set(project.paperIds);
-  const draft = analyzeDraft(project.draft, catalog);
+  const draft = analyzeDraft(project.draft, catalog, project.draftCaptured);
   const linked = new Set([...selected, ...sources, ...project.ideas.flatMap((i) => i.paperIds), ...draft.citedIds]);
   const missing = [...linked].filter((id) => !catalog.byId.has(id));
   const pending = project.evidence.filter((entry) => !entry.checked);
