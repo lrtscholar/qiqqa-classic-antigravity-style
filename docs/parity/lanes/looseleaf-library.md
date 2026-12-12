@@ -24,12 +24,20 @@
 - `zotero_layout_core.ts` distinguishes year and attachment ties. The rendered rows, arrow keys, Quick Look and Shift ranges share the resulting order. `library_interactions.ts` restores horizontal position and focused controls in the same dock pane after a sort or virtual row replacement. The collection header can wrap before its New button at larger text sizes.
 - `e2e/zotero_layout.spec.ts` checks the actual saved document ID and citekey, a deliberately delayed vault write, a prior Sniffer filter, empty results, expansion keys and tied publication years. `e2e/library_v2.spec.ts` checks the far-right Pages sort and scrolling a 1,200-record catalog. `tests/unit/zotero_layout.test.ts` covers secondary ordering by attachment and year.
 
+## Second review follow-up
+
+- In `8455e9d`, the optional treegrid tracks a current row, a fixed range anchor and the ordered selected paper IDs. Plain clicks and ordinary keyboard navigation replace the selection. Ctrl or Cmd toggles membership, Shift extends or shrinks a range, and empty selection stays empty. The count, highlight, item pane, keyboard commands, tags, drag payload, context menu, bibliography and Quick Copy read that selection. Classic checkboxes remain independent.
+- `zotero_layout_core.ts` applies the shared Notes library ownership policy. Legacy unscoped notes retain their existing visibility, and unowned clipboard excerpts stay hidden. Child notes record the library, paper and key. The Notes pane and expanded item rows also check ownership before opening a note.
+- `qiqqa_sniffer.ts` associates each Crossref request with its exact query, session, paper and library. Moving through the pool or changing the query invalidates prior results. Stale responses and detached Import buttons cannot write to another paper. The Classic vertical filter rail now accommodates enlarged labels without changing the bottom dock.
+- This round touches `qiqqa_library.ts`, `qiqqa_library_filters.ts`, `qiqqa_library_parity.ts`, `zotero_layout_ui.ts`, `zotero_layout_core.ts`, `main_actions.ts`, `main_tab_library.ts`, `main_workspace.ts`, `main_cite.ts`, `qiqqa_sniffer.ts` and `styles/looseleaf_library.css`.
+
 ## Verification
 
 - 82 tests passed in a serial Node 22 run across `home_honest`, `home_v2`, `library_model`, `library_fix_round1`, `library_parity_core`, `zotero_layout`, `html_safety`, `inline_style` and `vite_layers`.
 - The initial 1280 × 800 Chrome run on `b6aeebf` reproduced misaligned columns using the two existing BibTeX test records. The accessibility audit had no finding for the broken geometry, which now has its own regression checks.
 - After the current-record follow-up, reran 53 relevant Node tests across both HTML and inline-style guards and the four library and layout suites. All 53 passed.
 - After the independent review, 83 tests passed under Node 22 across `zotero_layout`, `library_parity_core`, `library_model`, `qiqqa_library_filters`, `html_safety`, `inline_style`, `vite_layers`, `knowledge_write` and `library_fix_round1`. Targeted TypeScript diagnostics were clean for all 12 changed TypeScript files, using a locally cached copy of the Node declarations for tests.
+- The second review fixes passed 90 targeted Node 22 tests, repeating those suites and adding `crossref_candidate`. TypeScript reported zero diagnostics on the 12 changed source and test files. The new Playwright checks in `zotero_layout.spec.ts` exercise a real drag payload, confirmation dialog without deleting anything, numbered tags, multi-selection and empty scope, note ownership across libraries, and a delayed mock Crossref response. These browser checks are for the coordinated integration run.
 
 ## Integration and limits
 
