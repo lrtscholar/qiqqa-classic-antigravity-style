@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { boot, expect, runPaletteAction, test } from './fixtures';
+import { boot, clickToolbarButton, expect, runPaletteAction, test } from './fixtures';
 import type { PersistedKnowledgeSuitesState as Suite } from '../src/knowledge_types';
 
 const key = 'folio_knowledge_suites_v1';
@@ -198,3 +198,80 @@ test('a split pane cannot overwrite a peer excerpt and can save its text separat
   expect(result[1]).toEqual(original);
   expect(pageErrors).toEqual([]);
 });
+
+test('manual sync and a real Reader highlight preserve the full clipped passage and typed text', async ({ page, pageErrors }) => {
+  await boot(page);
+  const excerpt = 'A verbatim sentence I want to keep.';
+  await send(page, excerpt);
+  const editor = page.locator('#obs-md-textarea');
+  await expect(editor).toHaveValue(/A verbatim sentence/);
+  const typed = '\nMy own interpretation with two spaces.  \n\n';
+  const writing = (await editor.inputValue()) + typed;
+  await editor.fill(writing);
+  await editor.blur();
+  await expect.poll(async () => (await notes(page))[0]?.body).toBe(writing);
+  const id = (await notes(page))[0].id;
+  const suffix = writing.slice(writing.indexOf('## Clipped excerpts'));
+  expect(suffix).toContain(excerpt);
+  await page.locator('#obs-lit-doc-picker').selectOption('doc-fsrs');
+  const body = async () => (await notes(page)).find((n) => n.id === id)?.body;
+  await expect.poll(body).toContain('Synced Highlights & Claims');
+  expect((await body())?.endsWith(suffix)).toBe(true);
+  const synced = await body();
+  await runPaletteAction(page, 'Open Active Research Library');
+  await page.locator('[data-cat-open="doc-fsrs"]').first().click();
+  const text = page.locator('#pr-stage [data-pdf-text-layer="1"] span').nth(3);
+  await expect(text).toBeVisible({ timeout: 15000 });
+  await clickToolbarButton(page, '#pr-tool-hl');
+  await text.evaluate((span) => {
+    const range = document.createRange();
+    range.selectNodeContents(span);
+    const selection = window.getSelection()!;
+    selection.removeAllRanges();
+    selection.addRange(range);
+    span.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+  });
+  await expect.poll(body).not.toBe(synced);
+  await expect.poll(body).toMatch(/Synced Highlights & Claims \([1-9]/);
+  await page.reload();
+  await expect(page.locator('.qiqqa-statusbar')).toBeVisible();
+  expect((await body())?.endsWith(suffix)).toBe(true);
+  expect(await notes(page)).toHaveLength(1);
+  expect(pageErrors).toEqual([]);
+});
+
+for (const noLocks of [false, true]) {
+  test(`renaming the clipped paper keeps both writers usable before reload (Web Locks ${noLocks ? 'off' : 'on'})`, async ({ page, pageErrors }) => {
+    if (noLocks) await page.addInitScript(() => Object.defineProperty(navigator, 'locks', { value: undefined, configurable: true }));
+    await boot(page);
+    const old = 'ye2022stochastic', next = 'ye2022learning';
+    const quote = 'Original excerpt with @ye2022stochastic in its text';
+    await send(page, quote);
+    const before = (await notes(page))[0];
+    const original = before.body.slice(before.body.indexOf('## Clipped excerpts'));
+    expect(original).toContain(quote);
+    await runPaletteAction(page, 'Open Qiqqa BibTeX Sniffer Wizard');
+    const input = page.locator('#snf-f-key');
+    await expect(input).toBeVisible();
+    for (let i = 0; i < 6 && (await input.inputValue()) !== old; i++) await clickToolbarButton(page, '#snf-next');
+    await expect(input).toHaveValue(old);
+    await input.fill(next);
+    await input.press('Tab');
+    const current = async () => (await notes(page)).find((note) => note.id === before.id);
+    await expect.poll(async () => (await current())?.frontmatter.citekey).toBe(next);
+    expect((await current())?.body.endsWith(original)).toBe(true);
+    const stack = () => page.evaluate(() => JSON.parse(localStorage.getItem('folio_clip_stack_v1')!).clips);
+    expect(await stack()).toMatchObject([{ text: quote, citekey: next }]);
+    const extra = 'Second passage after changing a key';
+    await capture(page, extra, next);
+    await select(page, extra);
+    await page.locator('[data-target="vault"]').click();
+    await expect.poll(async () => (await current())?.body).toContain(extra);
+    await page.reload();
+    await expect(page.locator('.qiqqa-statusbar')).toBeVisible();
+    expect(await stack()).toHaveLength(2);
+    expect(await notes(page)).toHaveLength(1);
+    expect((await current())?.body).toContain(original);
+    expect(pageErrors).toEqual([]);
+  });
+}

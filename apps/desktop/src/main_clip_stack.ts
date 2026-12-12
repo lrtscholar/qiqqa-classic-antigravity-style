@@ -438,8 +438,8 @@ function clipSources(clips: Clip[]) {
     return doc && (!key || (counts.get(key) === 1 && key === doc.citekey.toLowerCase())) &&
       pdfSourceAvailable(doc, { pdfId: c.sourcePdfId, page: c.page ?? undefined }) ? doc : undefined;
   });
-  const papers = clips.map((c, i) => ({
-    libraryId: c.sourceLibraryId, docId: owned[i]?.id ?? null, citekey: c.citekey, title: c.title,
+  const papers = clips.map((c) => ({
+    libraryId: c.sourceLibraryId, docId: c.sourceDocId, citekey: c.citekey, title: c.title,
   }));
   const linked = owned.flatMap((doc) => doc ? [[doc.id, doc] as const] : []);
   return { libraryId, papers, owned, verify: sourceVerifier(new Map(linked)) };

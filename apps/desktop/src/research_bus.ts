@@ -29,6 +29,7 @@ import { getLoadedSuite, withSuite } from './suite_loader';
 import { escapeHtml, openStudioModal } from './ui_modal';
 import { asRecord, loadLocalJson, saveLocalJson } from './local_store';
 import { editKnowledgeRecord } from './knowledge_store_lock';
+import { renameClipSources } from './clip_stack_store';
 import { editWritingRecord } from './writing_store_lock';
 import { sourceLocator } from './research_project';
 import { isChapterSource } from './source_metadata';
@@ -209,6 +210,9 @@ async function propagate(events: ResearchEvent[], previous: ResearchSnapshot, ne
     const projects = await projectWrite(() => ctx.getLibraryId() === libraryId ? renameProjectCitations(libraryId, verified) : 0, 0);
     if (ctx.getLibraryId() !== libraryId) return;
     if (projects) targets.push(`${projects} Research Studio project(s)`);
+    const clips = await renameClipSources(libraryId, verified, () => ctx.getLibraryId() === libraryId);
+    if (ctx.getLibraryId() !== libraryId) return;
+    if (clips) targets.push('Clipboard Stack');
     const stores = citationStores(libraryId);
     for (const key of Object.values(stores)) {
       let count = 0;

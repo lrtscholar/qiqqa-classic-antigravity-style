@@ -2,6 +2,7 @@
 // quotation or two crops on one page share their automatic caption.
 interface Details {
   note?: string;
+  citekey?: string;
   imageDataUrl?: string | null;
   highlightColor?: string | null;
   provenanceUrl?: string;
@@ -35,6 +36,7 @@ export function keepClipOriginals(parts: readonly (Details & { contentType: stri
 }
 
 export function compatibleCapture(clip: Details, input: Details): boolean {
+  if (clip.citekey && input.citekey && clip.citekey.toLowerCase() !== input.citekey.toLowerCase()) return false;
   for (const key of ['note', 'imageDataUrl', 'highlightColor', 'provenanceUrl'] as const) {
     if (clip[key] && input[key] && clip[key] !== input[key]) return false;
   }
