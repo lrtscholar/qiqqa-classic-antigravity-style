@@ -84,7 +84,12 @@ export function reviewedWord(
   const generated = !!cluster || site.kind === 'generated';
   const replacement = generated ? keys.map((k) => '[@' + k + ']').join(' ')
     : reviewedMarker(site, keys, block.text.slice(end, end + 48));
-  setWordText(block, block.text.slice(0, start) + replacement + block.text.slice(end), [{ start, end, replacement }]);
+  if (replacement !== block.text.slice(start, end)) {
+    setWordText(block, block.text.slice(0, start) + replacement + block.text.slice(end), [{ start, end, replacement }]);
+    // A neighboring duplicate can cause the edit tracker to flag this
+    // replacement as unresolved. Only the reviewed range has a new owner.
+    block.formatted = block.formatted?.filter((ref) => ref.start < start || ref.start + ref.text.length > start + replacement.length);
+  }
   const priorSource = site.source ?? (active.length === 1 ? active[0].source : undefined);
   const source = priorSource?.docId === docIds[0] ? { ...priorSource } : undefined;
   if (source && (cluster || site.cluster)) {
@@ -94,7 +99,7 @@ export function reviewedWord(
     else delete source.page;
   }
   (block.formatted ??= []).push({ start, text: replacement, keys, docIds, ...(source && { source }),
-    ...(site.possibleQuote && { quoteApproved: true }),
+    ...((site.possibleQuote || active.some((ref) => ref.quoteApproved)) && { quoteApproved: true }),
     ...(!generated && { markerOnly: true }), ...(cluster && { keepLabel: true, cluster }) });
   block.formatted.sort((a, b) => a.start - b.start);
   const matched = (offset: number, value: string) => wordCitationPlan(draft, docs).spans.find((s) =>
