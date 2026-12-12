@@ -16,7 +16,8 @@ function follow(studio: Studio, view: ProjectReview, to: GuideDestination) {
   switch (to) {
     case 'question': return studio.editProject();
     case 'library': return options.onTool('library');
-    case 'read': return studio.navigate('papers', view.uncovered[0] ?? paperDocs[0]?.id ?? options.docs[0]?.id);
+    case 'read': return studio.navigate('papers', view.uncovered[0] ?? paperDocs[0]?.id ?? options.docs[0]?.id,
+      paperDocs.length ? 'project' : 'choose');
     case 'record': return studio.capture();
     case 'map': return openClaimMap(studio, view.contested[0]?.claim ?? view.rows[0]?.claim);
     case 'topics':
@@ -44,7 +45,7 @@ export function openProjectGuide(studio: Studio) {
   const guide = openStudioModal({
     id: 'rs-guide', title: 'Project guide', width: '748px',
     onClose: () => {
-      if (!options.isCurrent()) document.querySelector<HTMLButtonElement>('.rs-root [data-guide]')?.focus();
+      if (!options.isCurrent()) document.querySelector<HTMLElement>('.rs-root [data-guide], .rs-project-choice [data-project]')?.focus();
     },
     render: (body, modal) => {
       body.classList.add('rs-guide');

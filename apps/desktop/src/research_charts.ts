@@ -99,7 +99,7 @@ export function mountLibraryChart(host: HTMLElement, studio: Studio): void {
       if (canFollowStep(studio, studio.project, '[data-rs-time]')) studio.navigate('evidence', undefined, 'timeline');
     });
     host.querySelector('[data-rs-map]')?.addEventListener('click', () => open());
-    host.querySelector('[data-add]')?.addEventListener('click', () => scope === 'project' ? studio.navigate('papers') : studio.options.onTool('library'));
+    host.querySelector('[data-add]')?.addEventListener('click', () => scope === 'project' ? studio.navigate('papers', undefined, 'choose') : studio.options.onTool('library'));
     host.querySelectorAll<HTMLButtonElement>('[data-year]').forEach((button, i) =>
       button.addEventListener('click', () => open(atlas.rows[i].label)));
     const emphasis = (index: number, active: boolean) => {

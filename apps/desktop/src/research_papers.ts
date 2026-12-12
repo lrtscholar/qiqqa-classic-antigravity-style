@@ -22,8 +22,8 @@ export interface ResearchPapersOptions {
   paperIds: string[];
   /** An explicit jump resets remembered filters and reveals this paper. */
   initialDocId?: string;
-  /** A guide request to browse the library starts without a saved comparison or filter. */
-  choosePaper?: boolean;
+  /** A guide or queue shortcut starts without a saved comparison or filters. */
+  initialScope?: 'library' | 'project';
   onOpen: (docId: string, page?: number, quote?: string, pdfId?: string) => void;
   /** False means saving failed, so membership and ranks must remain unchanged. */
   onTogglePaper: (docId: string, include: boolean) => Promise<boolean>;
@@ -50,8 +50,8 @@ interface PapersView {
 // A return from the Reader or Matrix can restore the current project view without retaining any paper objects.
 let lastView: { projectId: string; state: PapersView } | undefined;
 
-function defaultFilters(): PaperFilters {
-  return { scope: 'library', query: '', stage: '', favourites: false, order: 'best' };
+function defaultFilters(scope: 'library' | 'project' = 'library'): PaperFilters {
+  return { scope, query: '', stage: '', favourites: false, order: 'best' };
 }
 
 function papersToolbar(stages: string[], filters: PaperFilters): SafeHtml {
@@ -145,10 +145,10 @@ export function mountResearchPapers(host: HTMLElement, options: ResearchPapersOp
   const entries = indexPapers(options.docs);
   const members = new Set(options.paperIds);
   const stages = [...new Set(options.docs.map((d) => d.reading_stage).filter(Boolean))].sort();
-  const remembered = lastView?.projectId === options.projectId && !options.initialDocId && !options.choosePaper;
+  const remembered = lastView?.projectId === options.projectId && !options.initialDocId && !options.initialScope;
   const view: PapersView = remembered && lastView
     ? structuredClone(lastView.state)
-    : { filters: defaultFilters(), page: 0, section: 'overview', selected: options.initialDocId, sourcePage: 0 };
+    : { filters: defaultFilters(options.initialScope), page: 0, section: 'overview', selected: options.initialDocId, sourcePage: 0 };
   if (view.comparison && !entries.some((e) => e.doc.id === view.comparison?.id)) {
     view.filters = view.comparison.previous;
     view.page = view.comparison.page;

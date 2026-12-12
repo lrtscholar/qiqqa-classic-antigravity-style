@@ -5,7 +5,7 @@ import { icon } from './icons';
 import { STANCES, type RecallRating, type RecallReview } from './research_project';
 import { sourceLocator, verbatimText } from './research_project';
 import { rateRecall, recallAnswer, recallQuestion, recallQueue, RATING_LABELS } from './research_recall';
-import { emptyPanel, formError, paperTitle, plural, sampleTag, type Studio } from './research_shared';
+import { canFollowStep, emptyPanel, formError, paperTitle, plural, sampleTag, type Studio } from './research_shared';
 
 const ratings = Object.keys(RATING_LABELS) as RecallRating[];
 const attempts = new Map<string, string>();
@@ -105,13 +105,16 @@ export function mountPractice(host: HTMLElement, studio: Studio): void {
       <p data-rs-error hidden role="alert" class="rs-error"></p>
       <div class="rs-actions">${ratings.map((r) => html`<button class="rs-button" data-rating="${r}">${RATING_LABELS[r]}</button>`)}</div>`);
       solution.querySelector('h4')?.focus();
-      solution.querySelector('[data-source]')?.addEventListener('click', () => options.onOpen(e.docId, e.page, verbatimText(e), e.pdfId));
+      const ready = () => canFollowStep(studio, studio.project, '[data-answer]');
+      solution.querySelector('[data-source]')?.addEventListener('click', () => {
+        if (ready()) options.onOpen(e.docId, e.page, verbatimText(e), e.pdfId);
+      });
       solution.querySelector('[data-card]')?.addEventListener('click', () => {
-        if (doc) options.onCard(doc, prompt, recallAnswer(e, isChapterSource(doc)), e.id);
+        if (doc && ready()) options.onCard(doc, prompt, recallAnswer(e, isChapterSource(doc)), e.id);
       });
       solution.querySelectorAll<HTMLButtonElement>('button[data-rating]').forEach((button) =>
         button.addEventListener('click', async () => {
-          if (solution.getAttribute('aria-busy') === 'true') return;
+          if (solution.getAttribute('aria-busy') === 'true' || !ready()) return;
           solution.setAttribute('aria-busy', 'true');
           const updated = rateRecall(reviews, e.id, button.dataset.rating as RecallRating, answer.value);
           if (!await studio.save({ reviews: updated })) {

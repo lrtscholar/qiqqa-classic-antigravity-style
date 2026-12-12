@@ -7,7 +7,9 @@ import { latestClipStack } from './clip_stack_store';
 import { openStudioModal } from './ui_modal';
 import { downloadBlobFile } from './home_pro_util';
 import { groupEvidence, sourceLocator, STANCES, uniqueSourceCount, verbatimText, type Evidence, type ResearchProject } from './research_project';
-import { clipText, emptyPanel, formError, paperTitle, plural, sourceLink, type Studio } from './research_shared';
+import {
+  canFollowStep, clipText, deliverSelection, emptyPanel, formError, paperTitle, plural, sourceLink, type Studio, type VerifyDraft,
+} from './research_shared';
 import { mountClaimMap, selectMapClaim } from './research_map';
 import { mountTimeline } from './research_timeline';
 import { safeSpreadsheetText } from './research_map_core';
@@ -126,21 +128,24 @@ function removeEvidence(studio: Studio, entry: Evidence): void {
       if (!ok) formError(form, 'Could not remove this evidence. Review the latest version before trying again.');
       return ok;
     },
-    afterSave: () => studio.refresh(),
+    afterSave: () => studio.refresh(undefined, 'saved'),
   });
 }
 
 function bindEntry(el: HTMLElement, entry: Evidence, studio: Studio): void {
   const { onOpen, onCard } = studio.options;
-  el.querySelector('[data-act=source]')?.addEventListener('click', () => onOpen(entry.docId, entry.page, verbatimText(entry), entry.pdfId));
+  const ready = () => el.isConnected && canFollowStep(studio, studio.project, '[data-view][aria-pressed=true]');
+  el.querySelector('[data-act=source]')?.addEventListener('click', () => {
+    if (ready()) onOpen(entry.docId, entry.page, verbatimText(entry), entry.pdfId);
+  });
   el.querySelector('[data-act=edit]')?.addEventListener('click', () => studio.capture(undefined, entry));
-  el.querySelector('[data-act=remove]')?.addEventListener('click', () => removeEvidence(studio, entry));
+  el.querySelector('[data-act=remove]')?.addEventListener('click', () => { if (ready()) removeEvidence(studio, entry); });
   el.querySelector('[data-act=idea]')?.addEventListener('click', () => studio.idea({
     prompt: `How might this observation change the argument? “${clipText(entry.text, 200)}”`, paperIds: [entry.docId],
   }));
   el.querySelector('[data-act=card]')?.addEventListener('click', () => {
     const doc = studio.byId.get(entry.docId);
-    if (!doc) return;
+    if (!doc || !ready()) return;
     onCard(doc, recallQuestion(entry, paperTitle(doc), isChapterSource(doc)), recallAnswer(entry, isChapterSource(doc)), entry.id);
   });
 }
@@ -150,17 +155,38 @@ function downloadRows(rows: string[][], filename: string) {
   downloadBlobFile(filename, `\uFEFF${csv}`, 'text/csv;charset=utf-8');
 }
 
-let timelineProject: string | undefined;
-let mappedProject: string | undefined;
 type ListStart = 'unchecked' | 'unassigned';
-// Keep the exact scope across saves, removals and peer refreshes. A narrower
-// selection that stops matching must never expose unrelated rows to export.
-let guidedList: { key: string; filter: string; query: string; source: string; title: string } | undefined;
+interface EntryFilters { filter: string; query: string; source: string }
+interface EvidenceView {
+  view: 'list' | 'map' | 'timeline';
+  list: EntryFilters & { title: string; limit: number };
+}
+// Window-only coordinates. Each project's Entries filters are independent of
+// Claim map and Timeline, even if a selected paper loses its last entry.
+const views = new Map<string, EvidenceView>();
+const freshList = (filter = 'all', source = '') => ({ filter, source, query: '', title: '', limit: 24 });
+function evidenceView(studio: Studio): EvidenceView {
+  const key = JSON.stringify([studio.options.libraryId, studio.project.id]);
+  let state = views.get(key);
+  if (!state) {
+    state = { view: 'list', list: freshList() };
+    views.set(key, state);
+  }
+  return state;
+}
+
+export function filterEvidence(entries: Evidence[], byId: Map<string, DocRecord>, scope: EntryFilters): Evidence[] {
+  const { source, filter } = scope;
+  const query = scope.query.trim().toLocaleLowerCase();
+  return entries.filter((e) => (!source || source === e.docId)
+    && (filter === 'all' || filter === e.stance || (filter === 'unchecked' && !e.checked)
+      || (filter === 'unassigned' && !e.claim.trim()))
+    && (!query || [e.title, byId.get(e.docId)?.title, e.claim, e.text, e.interpretation].join(' ').toLocaleLowerCase().includes(query)));
+}
 
 export function openClaimMap(studio: Studio, claim?: string) {
-  guidedList = undefined;
-  timelineProject = undefined;
-  mappedProject = JSON.stringify([studio.options.libraryId, studio.project.id]);
+  if (!canFollowStep(studio, studio.project, '[data-check-map]')) return;
+  evidenceView(studio).view = 'map';
   selectMapClaim(studio, claim);
   studio.navigate('evidence');
 }
@@ -168,29 +194,29 @@ export function mountEvidence(host: HTMLElement, studio: Studio, initialId?: str
   const { project, byId, options } = studio;
   const entries = project.evidence;
   const counts = groupEvidence(entries);
-  const key = JSON.stringify([options.libraryId, project.id]);
-  if (initialId || start || guidedList?.key !== key || !entries.length) guidedList = undefined;
-  if (initialId || start || !entries.length) mappedProject = timelineProject = undefined;
-  if (start === 'timeline' && entries.length) timelineProject = key;
-  else if (start && start !== 'timeline' && entries.length) {
-    guidedList = { key, filter: start, query: '', source: '', title: '' };
+  const state = evidenceView(studio);
+  if (start === 'timeline') state.view = 'timeline';
+  else if (initialId || start) {
+    state.view = 'list';
+    state.list = freshList(start, initialId);
   }
-  const time = !!entries.length && timelineProject === key;
-  const map = !!entries.length && !initialId && mappedProject === key;
+  if (!entries.length) state.view = 'list';
+  const time = state.view === 'timeline';
+  const map = state.view === 'map';
+  const list = state.list;
+  const showList = !!entries.length || list.filter !== 'all' || !!list.source || !!list.query;
   const sources = Array.from(new Set(entries.map((e) => e.docId)));
-  const priorSource = guidedList?.source || initialId;
+  const priorSource = list.source;
   const removedSource = priorSource && !sources.includes(priorSource) ? priorSource : undefined;
+  const removedTitle = removedSource ? list.title || byId.get(removedSource)?.title || 'Selected source' : '';
   const filters: [string, string, number][] = [
     ['all', 'All evidence', entries.length],
     ...Object.entries(STANCES).map(([key, label]): [string, string, number] =>
       [key, label, entries.filter((e) => e.stance === key).length]),
     ['unchecked', 'Needs checking', entries.filter((e) => !e.checked).length],
-    ...(counts.has('') || guidedList?.filter === 'unassigned' ? [['unassigned', 'No claim', counts.get('')?.length ?? 0] as [string, string, number]] : []),
+    ...(counts.has('') || list.filter === 'unassigned' ? [['unassigned', 'No claim', counts.get('')?.length ?? 0] as [string, string, number]] : []),
   ];
-  if (!filters.some(([id]) => id === guidedList?.filter)) guidedList = undefined;
-  let filter: string = guidedList?.filter ?? 'all';
   let filtered = entries;
-  let limit = 24;
   setHtml(host, html`<div class="rs-evidence">
     <div class="rs-heading-row">
       <div><h2>Evidence by claim</h2>
@@ -205,13 +231,14 @@ export function mountEvidence(host: HTMLElement, studio: Studio, initialId?: str
         <button class="rs-button is-primary" data-add-evidence>${icon('plus', 16)} Add evidence</button>
       </div>
     </div>
-    ${time ? html`<div data-timeline></div>` : map ? html`<div data-claim-map></div>` : entries.length ? html`<div class="rs-filter-row" role="group" aria-label="Evidence filters">
-      ${filters.map(([value, label, count]) => html`<button class="rs-filter" data-filter="${value}" aria-pressed="${String(value === filter)}">${label} <span>${count}</span></button>`)}
+    ${time ? html`<div data-timeline></div>` : map ? html`<div data-claim-map></div>` : showList ? html`<div class="rs-filter-row" role="group" aria-label="Evidence filters">
+      ${filters.map(([value, label, count]) => html`<button class="rs-filter" data-filter="${value}" aria-pressed="${String(value === list.filter)}">${label} <span>${count}</span></button>`)}
+      <button class="rs-link" data-clear-filters hidden>Clear all filters</button>
     </div>
     <div class="rs-evidence-tools">
       <input type="search" data-query aria-label="Search evidence" placeholder="Search claims, sources or notes">
       <select aria-label="Evidence source" data-source><option value="">All sources</option>
-        ${removedSource && html`<option value="${removedSource}">${guidedList?.title || byId.get(removedSource)?.title || 'Selected source'} (no entries)</option>`}
+        ${removedSource && html`<option value="${removedSource}">${removedTitle} (no entries)</option>`}
         ${sources.map((id) => html`<option value="${id}">${byId.get(id)?.title || entries.find((e) => e.docId === id)?.title}</option>`)}
       </select>
       <div class="rs-actions">
@@ -225,18 +252,19 @@ export function mountEvidence(host: HTMLElement, studio: Studio, initialId?: str
         html`<button class="rs-button is-primary" data-papers>Browse papers</button>`)}
   </div>`);
   host.querySelector('[data-add-evidence]')!.addEventListener('click', () => studio.capture());
-  host.querySelector('[data-clip-import]')!.addEventListener('click', () => chooseClip(studio));
-  host.querySelector('[data-papers]')?.addEventListener('click', () => studio.navigate('papers'));
-  if (!entries.length) return;
-  const show = (view: string) => {
-    guidedList = undefined;
-    timelineProject = view === 'timeline' ? key : undefined;
-    mappedProject = view === 'map' ? key : undefined;
-    mountEvidence(host, studio);
+  host.querySelector('[data-clip-import]')!.addEventListener('click', () => {
+    if (canFollowStep(studio, project, '[data-clip-import]')) chooseClip(studio);
+  });
+  host.querySelector('[data-papers]')?.addEventListener('click', () => studio.navigate('papers', undefined, 'choose'));
+  if (!showList) return;
+  const show = (view: EvidenceView['view'], drill?: ListStart) => {
+    if (view === state.view || !canFollowStep(studio, project, '[data-view][aria-pressed=true]')) return;
+    state.view = view;
+    mountEvidence(host, studio, undefined, drill);
     host.querySelector<HTMLButtonElement>('[data-view][aria-pressed=true]')?.focus({ preventScroll: true });
   };
   host.querySelectorAll<HTMLButtonElement>('[data-view]').forEach((button) =>
-    button.addEventListener('click', () => show(button.dataset.view!)));
+    button.addEventListener('click', () => show(button.dataset.view as EvidenceView['view'])));
   if (time) {
     mountTimeline(host.querySelector<HTMLElement>('[data-timeline]')!, studio, {
       card: (entry) => evidenceCard(entry, studio), bind: (node, entry) => bindEntry(node, entry, studio),
@@ -250,84 +278,90 @@ export function mountEvidence(host: HTMLElement, studio: Studio, initialId?: str
     mountClaimMap(host.querySelector<HTMLElement>('[data-claim-map]')!, studio, {
       card: (entry) => evidenceCard(entry, studio), bind: (node, entry) => bindEntry(node, entry, studio),
       unassigned: () => {
-        show('list');
-        const button = host.querySelector<HTMLButtonElement>('[data-filter=unassigned]');
-        button?.click();
-        button?.focus();
+        show('list', 'unassigned');
+        host.querySelector<HTMLButtonElement>('[data-filter=unassigned]')?.focus();
       },
     });
     return;
   }
   const search = host.querySelector<HTMLInputElement>('[data-query]')!;
   const source = host.querySelector<HTMLSelectElement>('[data-source]')!;
+  const clear = host.querySelector<HTMLButtonElement>('[data-clear-filters]')!;
   if (priorSource) source.value = priorSource;
-  if (guidedList) search.value = guidedList.query;
+  search.value = list.query;
   const render = () => {
-    guidedList = {
-      key, filter, query: search.value, source: source.value,
-      title: removedSource && source.value === removedSource ? guidedList?.title ?? '' : source.selectedOptions[0]?.text ?? '',
-    };
-    const query = search.value.trim().toLocaleLowerCase();
-    filtered = entries.filter((e) => (!source.value || source.value === e.docId)
-      && (filter === 'all' || filter === e.stance || (filter === 'unchecked' && !e.checked)
-        || (filter === 'unassigned' && !e.claim.trim()))
-      && (!query || [e.title, byId.get(e.docId)?.title, e.claim, e.text, e.interpretation].join(' ').toLocaleLowerCase().includes(query)));
+    list.query = search.value;
+    if (source.selectedIndex >= 0) list.source = source.value;
+    list.title = list.source === removedSource ? removedTitle : source.selectedOptions[0]?.text ?? '';
+    filtered = filterEvidence(entries, byId, list);
+    const { filter, limit } = list;
+    clear.hidden = filter === 'all' && !list.source && !list.query;
     const results = host.querySelector<HTMLElement>('[data-results]')!;
     const groups = groupEvidence(filtered.slice(0, limit));
+    const matches = filtered.length > limit ? groupEvidence(filtered) : groups;
     host.querySelector('[data-matches]')!.textContent = `${plural(filtered.length, 'entry', 'entries')} in this view · ${plural(uniqueSourceCount(filtered), 'source')}`;
     host.querySelectorAll<HTMLButtonElement>('[data-to-note],[data-to-calc],[data-csv]').forEach((b) => b.disabled = !filtered.length);
     setHtml(results, html`${filtered.length ? [...groups.entries()].map(([claim, items], index) => {
-      const question = claim ? claimQuestions(counts.get(claim)!)[0] : '';
+      const matched = matches.get(claim)!;
+      const question = claim ? claimQuestions(matched)[0] : '';
       return html`<section class="rs-claim" data-group="${index}">
         <div class="rs-heading-row"><h3>${claim || 'Unassigned evidence'}</h3>
           ${claim && html`<button class="rs-button" data-more-evidence>${icon('plus', 14)} Add source</button>`}</div>
         ${question && html`<button class="rs-link rs-question" data-prompt>${icon('sparkles', 15)} ${question}</button>`}
+        ${question && matched.length > items.length && html`<small>Uses all ${matched.length} matching entries for this claim.</small>`}
         <div class="rs-entries">${items.map((e) => evidenceCard(e, studio))}</div>
       </section>`;
-    }) : html`<p class="rs-muted" role="status">${filter === 'unassigned' && !counts.has('')
-      ? 'Every entry now has a claim. Choose All evidence to review the full list.'
+    }) : html`<p class="rs-muted" role="status">${!entries.length ? 'There are no evidence entries in this project.'
+      : filter === 'unassigned' && !counts.has('')
+      ? 'Every entry now has a claim. Clear all filters to review the full list.'
       : filter === 'unchecked' && !entries.some((entry) => !entry.checked)
-        ? 'All entries are checked. Choose All evidence to review the full list.'
-        : 'No evidence matches these filters.'}</p>
-      <button class="rs-button" data-clear-filters>Clear all filters</button>`}
+        ? 'All entries are checked. Clear all filters to review the full list.'
+        : 'No evidence matches these filters.'}</p>`}
     ${filtered.length > limit && html`<button class="rs-button" data-load>Show more evidence</button>`}`);
-    results.querySelector('[data-clear-filters]')?.addEventListener('click', () => {
-      search.value = source.value = '';
-      const all = host.querySelector<HTMLButtonElement>('[data-filter=all]')!;
-      all.click();
-      all.focus();
-    });
     const keys = [...groups.keys()];
     results.querySelectorAll<HTMLElement>('[data-group]').forEach((section, i) => {
       const claim = keys[i];
       const items = groups.get(claim)!;
+      const matched = matches.get(claim)!;
       section.querySelector('[data-more-evidence]')?.addEventListener('click', () => studio.capture(undefined, undefined, claim));
       section.querySelector('[data-prompt]')?.addEventListener('click', () => studio.idea({
-        prompt: `${claimQuestions(counts.get(claim)!)[0]} Claim — ${claim}`,
-        paperIds: Array.from(new Set(counts.get(claim)!.map((e) => e.docId))),
+        prompt: `${claimQuestions(matched)[0]} Claim — ${claim}`,
+        paperIds: [...new Set(matched.map((e) => e.docId))].filter((id) => byId.has(id)),
       }));
       section.querySelectorAll<HTMLElement>('[data-evidence]').forEach((el, j) => bindEntry(el, items[j], studio));
     });
     results.querySelector('[data-load]')?.addEventListener('click', () => {
-      limit += 24;
+      list.limit += 24;
       render();
-      results.querySelector<HTMLButtonElement>('[data-load]')?.focus();
+      results.querySelectorAll<HTMLButtonElement>('[data-act=edit]')[limit]?.focus();
     });
   };
-  const reset = () => { limit = 24; render(); };
+  const reset = () => { list.limit = 24; render(); };
+  clear.addEventListener('click', () => {
+    search.value = source.value = '';
+    const all = host.querySelector<HTMLButtonElement>('[data-filter=all]')!;
+    all.click();
+    all.focus();
+  });
   search.addEventListener('input', reset);
   source.addEventListener('change', reset);
   host.querySelectorAll<HTMLButtonElement>('[data-filter]').forEach((b) => b.addEventListener('click', () => {
-    filter = b.dataset.filter!;
+    list.filter = b.dataset.filter!;
     host.querySelectorAll('[data-filter]').forEach((el) => el.setAttribute('aria-pressed', String(el === b)));
     reset();
   }));
-  host.querySelector('[data-to-note]')!.addEventListener('click', () =>
-    options.onNote(`${project.title} — Evidence`, evidenceNote(project, filtered, byId, options.libraryId)));
-  host.querySelector('[data-to-calc]')!.addEventListener('click', () =>
-    options.onTable(`${project.title} evidence`, evidenceRows(filtered, byId)));
-  host.querySelector('[data-csv]')!.addEventListener('click', () => {
-    downloadRows(evidenceRows(filtered, byId), 'research-evidence.csv');
-  });
+  const bindExport = (selector: string, send: (items: Evidence[], verify: VerifyDraft) => void) => {
+    const button = host.querySelector<HTMLButtonElement>(selector)!;
+    button.addEventListener('click', () => {
+      const items = filtered;
+      if (!items.length) return;
+      void deliverSelection(studio, items.map((e) => e.docId), button, '[data-query]', () => filtered === items,
+        (verify) => send(items, verify));
+    });
+  };
+  bindExport('[data-to-note]', (items, verify) =>
+    options.onNote(`${project.title} — Evidence`, evidenceNote(project, items, byId, options.libraryId), undefined, undefined, undefined, verify));
+  bindExport('[data-to-calc]', (items) => options.onTable(`${project.title} evidence`, evidenceRows(items, byId)));
+  bindExport('[data-csv]', (items) => downloadRows(evidenceRows(items, byId), 'research-evidence.csv'));
   render();
 }

@@ -152,16 +152,21 @@ function mountQueue(host: HTMLElement, studio: Studio) {
       <div>${paperButton(doc)} ${sampleTag(doc.id)}
         <p class="rs-muted">${reasons.join(' · ')}</p>
       </div>
-      <button class="rs-button" data-inspect="${i}">Inspect</button>
+      <button class="rs-button" data-inspect="${i}" aria-label="Inspect ${doc.title || doc.citekey || 'untitled paper'}">Inspect</button>
     </div>`)}
     ${!queue.length && html`<p class="rs-muted">Import a paper or find sources through Open Discovery to start a reading queue.</p>
       <div class="rs-actions"><button class="rs-button" data-tool="library">Open library</button>
       <button class="rs-button" data-tool="discovery">Open Discovery</button></div>`}
     </div>`);
   wirePaperButtons(host, studio);
-  host.querySelector('[data-papers]')!.addEventListener('click', () => studio.navigate('papers'));
+  const inspect = (id?: string) => {
+    if (canFollowStep(studio, studio.project, '[data-queue] [data-papers]')) {
+      studio.navigate('papers', id, project ? 'project' : 'choose');
+    }
+  };
+  host.querySelector('[data-papers]')!.addEventListener('click', () => inspect());
   host.querySelectorAll('[data-inspect]').forEach((button, i) =>
-    button.addEventListener('click', () => studio.navigate('papers', queue[i].doc.id)));
+    button.addEventListener('click', () => inspect(queue[i].doc.id)));
 }
 
 export function mountDashboard(host: HTMLElement, studio: Studio): void {
@@ -194,8 +199,9 @@ export function mountDashboard(host: HTMLElement, studio: Studio): void {
       if (button.hasAttribute('data-next-step')) {
         if (dest === 'evidence') return studio.navigate(dest, undefined, 'unchecked');
         if (dest === 'papers' && !studio.options.docs.length) return studio.options.onTool('library');
-        if (dest === 'papers') return studio.navigate(dest, studio.paperDocs[0]?.id, 'choose');
+        if (dest === 'papers') return studio.navigate(dest, studio.paperDocs[0]?.id, studio.paperDocs.length ? 'project' : 'choose');
       }
+      if (dest === 'papers') return studio.navigate(dest, undefined, studio.paperDocs.length ? 'project' : 'choose');
       studio.navigate(dest);
     }));
   host.querySelectorAll<HTMLButtonElement>('[data-tool]').forEach((button) =>

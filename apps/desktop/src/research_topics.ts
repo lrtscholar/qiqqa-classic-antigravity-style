@@ -1,7 +1,7 @@
 import type { DocRecord } from './bridge';
 import { html, setHtml } from './html_util';
 import { icon } from './icons';
-import { clipText, plural, type Studio } from './research_shared';
+import { canFollowStep, clipText, plural, type Studio } from './research_shared';
 import {
   indexTopics, neighbourhood, overlappingIds, overlapPercent, topicKey, topicTable, TOPIC_FIELDS,
   type TopicNode, type TopicView, type TopicField, type SharedTopic, type TopicIndex,
@@ -199,8 +199,10 @@ export function mountTopics(
       for (const name of ['pointerenter', 'focus']) b.addEventListener(name, () => path.classList.add('is-hovered'));
       for (const name of ['pointerleave', 'blur']) b.addEventListener(name, () => path.classList.remove('is-hovered'));
     });
-    visual.querySelector('[data-export-links]')?.addEventListener('click', () =>
-      studio.options.onTable(`Connections — ${centre.label}`, topicTable(centre, related)));
+    visual.querySelector('[data-export-links]')?.addEventListener('click', () => {
+      if (!canFollowStep(studio, studio.project, '[data-project]')) return;
+      studio.options.onTable(`Connections — ${centre.label}`, topicTable(centre, related));
+    });
     visual.querySelector('[data-reset-topics]')?.addEventListener('click', () => {
       minimum.value = '1';
       view.minimum = 1;
@@ -271,7 +273,7 @@ export function mountTopics(
         <p>${view.field === 'claims' ? 'Assign your first claim in Evidence or choose another field.' : 'Choose another field to explore the available papers.'}</p>
         <button class="rs-button" data-choose-field>${view.field === 'claims' ? 'Open evidence' : 'Browse papers'}</button></div>`);
       visual.querySelector('[data-choose-field]')!.addEventListener('click', () =>
-        studio.navigate(view.field === 'claims' ? 'evidence' : 'papers'));
+        view.field === 'claims' ? studio.navigate('evidence') : studio.navigate('papers', undefined, 'choose'));
       showStatus('No papers with these labels. Choose a different field to see matches.');
       return;
     }

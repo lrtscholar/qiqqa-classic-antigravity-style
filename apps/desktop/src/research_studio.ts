@@ -12,9 +12,9 @@ import { mountResearchPapers } from './research_papers';
 import { mountPractice } from './research_practice';
 import {
   activeProject, addProject, createResearchProject, loadResearchLayout, patchProject, projectPapers, researchLibrary, savedProjectMatches,
-  selectProject, type ResearchSection,
+  sameProjectVersion, selectProject, verifiedLibrary, type ResearchLibrary, type ResearchSection,
 } from './research_project';
-import { formError, paperTitle, plural, type ResearchStudioOptions, type ResearchTool, type Studio, type StudioStart } from './research_shared';
+import { canFollowStep, formError, paperTitle, plural, type ResearchStudioOptions, type ResearchTool, type Studio, type StudioStart } from './research_shared';
 import { projectWrite } from './research_store_lock';
 import { clearDraft, keepDraft, openDraftRecovery, pendingCount, pendingDraft } from './research_recovery';
 import { bindCitations, citationScope } from './writing_bindings';
@@ -61,7 +61,7 @@ function mountWriter(host: HTMLElement, studio: Studio, key: string) {
       return;
     }
     clearDraft(key);
-    studio.navigate('writing');
+    studio.openProject(copy.id, 'writing');
   });
   let saving = Promise.resolve(true);
   async function withDraft(send: (verify: import('./research_shared').VerifyDraft) => void) {
@@ -151,7 +151,7 @@ function confirmPapers(studio: Studio, incoming: string[]): void {
     },
     afterSave: () => {
       studio.options.onToast(`Added ${plural(ids.length, 'paper')} to ${project.title}.`);
-      studio.navigate('papers', ids[0]);
+      studio.refresh(undefined, 'saved')?.navigate('papers', ids[0], 'project');
     },
   });
 }
@@ -164,6 +164,13 @@ export function showFocusPanel(host: HTMLElement) {
   }
 }
 
+// A peer import can redraw the entire workspace without a navigation click,
+// including just after a dialog closes. Keep only this window's project identity
+// and any interrupted-save notice across that redraw.
+type DisplayedProject = { libraryId: string; projectId: string; message?: string };
+let displayed: DisplayedProject | undefined;
+const PROJECT_CHANGED = 'The active project changed. Choose a project to continue.';
+
 export function mountResearchStudio(container: HTMLElement, options: ResearchStudioOptions): void {
   const byId = new Map(options.docs.map((d) => [d.id, d]));
   const { libraryId } = options;
@@ -172,13 +179,97 @@ export function mountResearchStudio(container: HTMLElement, options: ResearchStu
   let focusOnOpen = false;
   // Window-only. Closing the Studio always restores the previous dock layout.
   let expanded = false;
-  const render = (docId?: string, focus = false, start?: StudioStart): Studio => {
-    const lib = researchLibrary(libraryId);
+  function setSection(next: ResearchSection) {
+    section = next;
+    options.onNavigate(section);
+  }
+  function showChoice(lib: ResearchLibrary, choice: DisplayedProject, resume?: (next: ResearchLibrary) => void) {
+    const message = choice.message ?? PROJECT_CHANGED;
+    displayed = { ...choice, message };
+    focusOnOpen = false;
+    setSection('overview');
+    const layout = loadResearchLayout();
+    const visible = lib.projects.filter((p) => !p.archived);
+    const selected = visible.find((p) => p.id === choice.projectId) ?? activeProject(lib);
+    setHtml(container, html`<div class="rs-scope rs-root" data-accent="${layout.accent}" data-type-size="${layout.typeSize}">
+      <div class="rs-scroll"><div class="rs-content">
+        <form class="rs-empty rs-project-choice">
+          <h2>Choose a project</h2>
+          <p id="rs-project-change" role="status">${message}</p>
+          <p class="rs-muted">Current project in ${options.libraryTitle} · ${activeProject(lib).title}</p>
+          <label>Project to open
+            <select data-project aria-describedby="rs-project-change">
+              ${visible.map((p) => html`<option value="${p.id}" ${p.id === selected.id && html`selected`}>${p.title}</option>`)}
+            </select>
+          </label>
+          <p role="alert" class="rs-error" data-rs-error hidden></p>
+          <button class="rs-button is-primary" type="submit">Open project</button>
+        </form>
+      </div></div>
+    </div>`);
+    options.onToast(message);
+    const form = container.querySelector<HTMLFormElement>('.rs-project-choice')!;
+    const chooser = form.querySelector<HTMLSelectElement>('[data-project]')!;
+    const open = form.querySelector<HTMLButtonElement>('button')!;
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      if (open.disabled) return;
+      const id = chooser.value;
+      open.disabled = chooser.disabled = true;
+      const next = await choose(id, form, lib);
+      if (!form.isConnected) return;
+      if (next?.activeId === id) {
+        if (resume) resume(next);
+        else render(next, undefined, true);
+      } else {
+        open.disabled = chooser.disabled = false;
+        formError(form, 'Could not open this project. Check storage and the current project list.');
+        chooser.focus();
+      }
+    });
+    if (!document.getElementById('rs-guide')) chooser.focus();
+  }
+  async function choose(id: string, host: HTMLElement, shown: ResearchLibrary) {
+    const current = () => options.isCurrent() && host.isConnected;
+    const latest = () => verifiedLibrary(libraryId, activeProject(shown));
+    const ok = await projectWrite(() => {
+      if (!current()) return false;
+      // A peer can archive a listed project while the chooser is open.
+      const lib = latest();
+      if (!lib?.projects.some((p) => p.id === id && !p.archived)) return false;
+      return lib.activeId === id || selectProject(libraryId, id);
+    }, false);
+    return ok && current() ? latest() : undefined;
+  }
+  const render = (lib: ResearchLibrary, docId?: string, focus = false, start?: StudioStart): Studio => {
     const project = activeProject(lib);
+    displayed = { libraryId, projectId: project.id };
     const key = JSON.stringify([libraryId, project.id]);
     const layout = loadResearchLayout();
     const papers = resolve(project.paperIds);
     const visible = lib.projects.filter((p) => !p.archived);
+    let savedTitle = project.title;
+    const ready = () => body.isConnected && canFollowStep(studio, studio.project, '[data-project]');
+    const updated = (restore?: string, saved = false) => {
+      if (!body.isConnected) return;
+      const latest = verifiedLibrary(libraryId, studio.project);
+      if (!latest) {
+        options.onToast('Could not read the saved project. Check storage and reopen Research Studio.');
+        chooser.focus();
+        return;
+      }
+      if (latest.activeId !== project.id) {
+        // A stale overview shortcut can safely return to the latest overview.
+        // Never reuse an editor, paper, claim or export in a different project.
+        if (!saved && section === 'overview' && (restore === '[data-next-step]' || restore === '[data-guide]')) return latest;
+        const message = saved ? `Saved your changes to “${savedTitle}”. ${PROJECT_CHANGED}` : PROJECT_CHANGED;
+        showChoice(latest, { libraryId, projectId: project.id, message });
+        return;
+      }
+      if (options.isCurrent()) return latest;
+      // Catalog refreshes deferred by a live form redraw the Studio on close.
+      options.onRefresh();
+    };
     const studio: Studio = {
       options, project, layout, byId, paperDocs: papers,
       hasPendingDraft: () => !!pendingDraft(key),
@@ -199,6 +290,7 @@ export function mountResearchStudio(container: HTMLElement, options: ResearchStu
           ? patchProject(libraryId, base, patch) : failure, failure,
         verify ?? (ids.length ? () => options.checkSources(ids) : undefined));
         if (!result.ok) return false;
+        savedTitle = result.project.title;
         // Retain the rendered version of other fields for optimistic concurrency checks.
         studio.project = { ...studio.project, ...patch, updatedAt: result.project.updatedAt };
         if (patch.paperIds) {
@@ -207,8 +299,10 @@ export function mountResearchStudio(container: HTMLElement, options: ResearchStu
         }
         return true;
       },
-      refresh: (selector) => {
-        const current = render();
+      refresh: (selector, afterSave) => {
+        const latest = updated(selector, afterSave === 'saved');
+        if (!latest) return;
+        const current = render(latest);
         const restore = selector ? container.querySelector<HTMLElement>(selector) : null;
         if (restore) restore.focus();
         else if (document.activeElement === document.body) {
@@ -216,24 +310,50 @@ export function mountResearchStudio(container: HTMLElement, options: ResearchStu
         }
         return current;
       },
+      openProject: (id, next = 'overview') => {
+        if (!body.isConnected) return;
+        const latest = verifiedLibrary(libraryId, studio.project);
+        if (!latest) {
+          options.onToast('Could not read the saved project. Check storage and reopen Research Studio.');
+          return;
+        }
+        if (latest.activeId !== id) {
+          showChoice(latest, { libraryId, projectId: id });
+          return;
+        }
+        setSection(next);
+        if (!options.isCurrent()) {
+          displayed = { libraryId, projectId: id };
+          options.onRefresh();
+          return;
+        }
+        render(latest, undefined, true);
+      },
       navigate: (next, initialId, start) => {
-        section = next;
-        options.onNavigate(section);
-        render(initialId, true, start);
+        const latest = updated();
+        if (!latest) return;
+        if (!sameProjectVersion(activeProject(latest), studio.project)) {
+          options.onToast('The project changed. Review the latest steps before continuing.');
+          studio.refresh('[data-project]');
+          return;
+        }
+        setSection(next);
+        render(latest, initialId, true, start);
       },
       atlas: (filter) => {
+        if (!ready()) return;
         lastAtlas = { key, filter };
         studio.navigate('atlas');
       },
-      capture: (source, existing, claim) => evidenceEditor(studio, source, existing, claim),
-      idea: (input, existing) => ideaEditor(studio, input, existing),
-      addTask: (text, ids) => taskEditor(studio, text, ids),
+      capture: (source, existing, claim) => { if (ready()) evidenceEditor(studio, source, existing, claim); },
+      idea: (input, existing) => { if (ready()) ideaEditor(studio, input, existing); },
+      addTask: (text, ids) => { if (ready()) taskEditor(studio, text, ids); },
       focus: async (goal) => {
-        if (!options.isCurrent() || !await options.onFocus(goal) || !body.isConnected || !options.isCurrent()) return;
+        if (!ready() || !await options.onFocus(goal) || !ready()) return;
         focusOnOpen = true;
         studio.navigate('overview');
       },
-      editProject: () => projectEditor(studio),
+      editProject: () => { if (ready()) projectEditor(studio); },
     };
     const nav = section;
     setHtml(container, html`<div class="rs-scope rs-root" data-accent="${layout.accent}" data-section="${section}"
@@ -298,8 +418,18 @@ export function mountResearchStudio(container: HTMLElement, options: ResearchStu
     const chooser = container.querySelector<HTMLSelectElement>('[data-project]')!;
     chooser.addEventListener('change', async () => {
       const id = chooser.value;
-      if (options.isCurrent() && await projectWrite(() => options.isCurrent() && selectProject(libraryId, id), false)) studio.navigate('overview');
-      else chooser.value = project.id;
+      root.inert = true;
+      const latest = await choose(id, chooser, lib);
+      if (!chooser.isConnected) return;
+      root.inert = false;
+      if (latest?.activeId === id) {
+        setSection('overview');
+        render(latest, undefined, true);
+      } else {
+        chooser.value = project.id;
+        options.onToast('Could not open the selected project. Review the latest projects and try again.');
+        studio.refresh('[data-project]');
+      }
     });
     container.querySelector('[data-new-project]')!.addEventListener('click', () => projectEditor(studio, true));
     container.querySelector('[data-guide]')!.addEventListener('click', () => openProjectGuide(studio));
@@ -321,10 +451,12 @@ export function mountResearchStudio(container: HTMLElement, options: ResearchStu
       case 'papers':
         mountResearchPapers(body, {
           libraryId: options.libraryId, projectId: key, docs: options.docs, getExtra: options.getExtra,
-          paperIds: [...project.paperIds], question: project.question, initialDocId: docId, choosePaper: start === 'choose',
-          onOpen: options.onOpen, onCapture: studio.capture, onToast: options.onToast,
+          paperIds: [...project.paperIds], question: project.question, initialDocId: docId,
+          initialScope: start === 'project' ? 'project' : start === 'choose' ? 'library' : undefined,
+          onOpen: (...args) => { if (ready()) options.onOpen(...args); },
+          onCapture: studio.capture, onToast: options.onToast,
           onCompareMatrix: () => options.onTool('matrix'), onOpenLibrary: () => options.onTool('library'),
-          onTogglePaper: async (id, include) => byId.has(id) && studio.save({
+          onTogglePaper: async (id, include) => byId.has(id) && ready() && studio.save({
             paperIds: projectPapers(studio.project.paperIds, [id], include),
           }),
           onFocus: (id) => {
@@ -358,13 +490,22 @@ export function mountResearchStudio(container: HTMLElement, options: ResearchStu
     } else if (focus && start !== 'decision' && start !== 'missing') active.focus({ preventScroll: true });
     return studio;
   };
-  const current = render(options.initialDocId);
-  if (options.initialSource) {
-    if (byId.has(options.initialSource.docId)) current.capture(options.initialSource);
-    else options.onToast('The selected paper is no longer in this library.');
-  } else if (options.incomingPapers?.length) confirmPapers(current, options.incomingPapers);
-  else if (options.initialGuide) {
-    container.querySelector<HTMLButtonElement>('[data-guide]')?.focus({ preventScroll: true });
-    openProjectGuide(current);
+  function launch(lib: ResearchLibrary, focus = false) {
+    const current = render(lib, options.initialDocId, focus);
+    if (options.initialSource) {
+      if (byId.has(options.initialSource.docId)) current.capture(options.initialSource);
+      else options.onToast('The selected paper is no longer in this library.');
+    } else if (options.incomingPapers?.length) confirmPapers(current, options.incomingPapers);
+    else if (options.initialGuide) {
+      container.querySelector<HTMLButtonElement>('[data-guide]')?.focus({ preventScroll: true });
+      openProjectGuide(current);
+    }
   }
+  const lib = researchLibrary(libraryId);
+  if (displayed?.libraryId === libraryId && (displayed.message || displayed.projectId !== lib.activeId)) {
+    showChoice(lib, displayed, (next) => {
+      if (options.initialDocId || options.initialSource || options.incomingPapers?.length || options.initialGuide) setSection(options.section);
+      launch(next, true);
+    });
+  } else launch(lib);
 }

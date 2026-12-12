@@ -4,7 +4,9 @@ import { icon } from './icons';
 import { newId } from './new_id';
 import { field, studioForm } from './research_dialogs';
 import { type Idea, type Evidence, type ResearchProject } from './research_project';
-import { clipText, emptyPanel, formError, paperButton, paperTitle, sampleTag, sourceLink, wirePaperButtons, type Studio } from './research_shared';
+import {
+  canFollowStep, clipText, deliverSelection, emptyPanel, formError, paperButton, paperTitle, sampleTag, sourceLink, wirePaperButtons, type Studio,
+} from './research_shared';
 
 const LENSES = {
   assumptions: 'Challenge assumptions',
@@ -80,7 +82,7 @@ export function ideaEditor(studio: Studio, input: { prompt?: string; paperIds?: 
     },
     afterSave: () => {
       studio.options.onToast('Saved to project ideas.');
-      studio.refresh();
+      studio.refresh(undefined, 'saved');
     },
   });
 }
@@ -136,15 +138,18 @@ function mountIdeaList(host: HTMLElement, studio: Studio): void {
       const idea = filtered[index];
       el.querySelector('[data-act=edit]')!.addEventListener('click', () => studio.idea({}, idea));
       el.querySelector('[data-act=task]')!.addEventListener('click', () => studio.addTask(idea.nextStep || idea.text, idea.paperIds));
-      el.querySelector('[data-act=note]')!.addEventListener('click', () =>
-        studio.options.onNote(clipText(idea.text, 85), ideaNote(idea, studio)));
+      const note = el.querySelector<HTMLButtonElement>('[data-act=note]')!;
+      note.addEventListener('click', () => void deliverSelection(studio, idea.paperIds, note, '[data-blank]', () => el.isConnected,
+        (verify) => studio.options.onNote(clipText(idea.text, 85), ideaNote(idea, studio), undefined, undefined, undefined, verify)));
       el.querySelector('[data-act=draft]')!.addEventListener('click', async () => {
+        if (!canFollowStep(studio, project, '[data-blank]')) return;
         const draft = [studio.project.draft, idea.text].filter(Boolean).join('\n\n');
-        if (await studio.save({ draft })) studio.navigate('writing');
+        if (await studio.save({ draft })) studio.refresh(undefined, 'saved')?.navigate('writing');
       });
       el.querySelector('[data-act=park]')!.addEventListener('click', async () => {
+        if (!canFollowStep(studio, project, '[data-blank]')) return;
         const stage = idea.stage === 'parked' ? 'open' : 'parked';
-        if (await studio.save({ ideas: studio.project.ideas.map((i) => i.id === idea.id ? { ...i, stage } : i) })) studio.refresh();
+        if (await studio.save({ ideas: studio.project.ideas.map((i) => i.id === idea.id ? { ...i, stage } : i) })) studio.refresh(undefined, 'saved');
       });
     });
   };
@@ -203,7 +208,7 @@ export function mountIdeas(host: HTMLElement, studio: Studio): void {
     });
     panel.querySelector('[data-focus]')!.addEventListener('click', () => studio.focus(prompt));
   };
-  host.querySelector('[data-papers]')!.addEventListener('click', () => studio.navigate('papers'));
+  host.querySelector('[data-papers]')!.addEventListener('click', () => studio.navigate('papers', undefined, 'choose'));
   host.querySelectorAll('select').forEach((select) => select.addEventListener('change', render));
   render();
   mountIdeaList(host.querySelector<HTMLElement>('[data-notebook]')!, studio);

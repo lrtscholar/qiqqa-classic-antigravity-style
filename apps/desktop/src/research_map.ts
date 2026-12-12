@@ -2,7 +2,7 @@ import { html, setHtml, type SafeHtml } from './html_util';
 import { icon } from './icons';
 import { evidenceMap, mapCell, mapQuestion, matrixRows, rowMatches, type ClaimRow, type MapLens } from './research_map_core';
 import { STANCES, type Evidence } from './research_project';
-import { clipText, emptyPanel, paperTitle, plural, sampleTag, type Studio } from './research_shared';
+import { clipText, deliverSelection, emptyPanel, paperTitle, plural, sampleTag, type Studio } from './research_shared';
 
 const LENSES: [MapLens, string][] = [
   ['all', 'All claims'], ['opposing', 'Support and challenge'], ['single', 'One source'],
@@ -133,6 +133,7 @@ export function mountClaimMap(host: HTMLElement, studio: Studio, actions: MapAct
           <button class="rs-button" data-map-idea>${icon('sparkles', 15)} Explore idea</button>
           <button class="rs-button" data-map-task>${icon('plus', 15)} Add task</button>
         </div>
+        <small>Ideas and tasks use all sources for this claim.</small>
       </div>
       ${id && html`<div class="rs-heading-row"><strong>${name(id)} ${sampleTag(id)}</strong>
         <button class="rs-link" data-map-all>All claim entries</button></div>`}
@@ -282,7 +283,11 @@ export function mountClaimMap(host: HTMLElement, studio: Studio, actions: MapAct
     apply('all');
   });
   host.querySelector('[data-unassigned]')?.addEventListener('click', actions.unassigned);
-  host.querySelector('[data-map-browse]')!.addEventListener('click', () => studio.navigate('papers'));
-  calc.addEventListener('click', () => options.onTable(`${project.title} claim map`, matrixRows(visible, columns, name)));
+  host.querySelector('[data-map-browse]')!.addEventListener('click', () => studio.navigate('papers', undefined, 'choose'));
+  calc.addEventListener('click', () => {
+    const page = visible;
+    void deliverSelection(studio, columns, calc, '[data-view=map]', () => visible === page,
+      () => options.onTable(`${project.title} claim map`, matrixRows(page, columns, name)));
+  });
   draw();
 }
