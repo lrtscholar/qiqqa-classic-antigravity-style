@@ -11,6 +11,7 @@ import {
 import type { KnowledgeSuiteCtx, ObsidianVaultState, VaultNote } from './knowledge_types';
 import { escapeHtml } from './knowledge_util';
 import { renderNotePropsGridHtml } from './knowledge_note_props';
+import { canvasClipPaper } from './knowledge_canvas_drop';
 import { html } from './html_util';
 
 /** Builds the centre workspace (editor/preview, graph or canvas) for the active note. */
@@ -160,7 +161,7 @@ export function renderObsidianCenterHtml({
                <button class="is-55cec09 fks-btn fks-btn-xs" data-fks-open-doc="${escapeHtml(linkedDoc.id)}">↗ Open PDF</button>`
             : `<div>${escapeHtml(cn.url || 'Paper Card')}</div>`;
         } else {
-          const srcDoc = cn.docId ? ctx.docs.find((d) => d.id === cn.docId) : undefined;
+          const srcDoc = cn.docId && cn.docId === cn.sourceDocId ? canvasClipPaper(cn, ctx.docs, ctx.libraryId) : undefined;
           hdrTitle = srcDoc ? `❝ @${srcDoc.citekey || 'Clip'}` : '🟨 Sticky Synthesis';
           if (srcDoc) openDocId = srcDoc.id;
           innerContent = `<textarea class="is-e04f1df fks-textarea" data-cnode-text="${escapeHtml(cn.id)}" aria-label="Card text">${escapeHtml(cn.text || '')}</textarea>`;

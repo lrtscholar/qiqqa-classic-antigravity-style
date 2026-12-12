@@ -94,6 +94,10 @@ export interface JsonCanvasNode {
   noteId?: string;
   url?: string;
   docId?: string;
+  /** Original clip provenance, separate from the optional local paper link. */
+  sourceLibraryId?: string;
+  sourceDocId?: string;
+  sourceCitekey?: string;
   label?: string;
   color?: string; // '1'..'6' or hex
   /** Kind label the classic Brainstorm tab shows on the card (IDEA, PAPER, THEME...). */

@@ -511,12 +511,11 @@ export function setupGlobalDragAndDrop() {
     }
   });
   window.addEventListener('drop', (e) => {
-    e.preventDefault();
     dragDepth = 0;
     document.getElementById('global-drop-overlay')?.classList.remove('active');
-    if (e.dataTransfer?.files && e.dataTransfer.files.length > 0) {
-      void ingestBrowserFileObjects(e.dataTransfer.files);
-    }
+    if (e.defaultPrevented || !e.dataTransfer?.files.length) return;
+    e.preventDefault();
+    void ingestBrowserFileObjects(e.dataTransfer.files);
   });
 }
 

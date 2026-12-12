@@ -11,10 +11,12 @@ import type { DocRecord } from './bridge';
 import { officeClipText } from './office_clip_text';
 import { officeInsertion } from './office_citations';
 import {
+  CLIP_DRAG_MIME,
   clipsToRows,
   collectionClips,
   formatClips,
   paperLabel,
+  parseClipStackState,
   queueCurrent,
   stepQueue,
   clipTimeFromEvent,
@@ -88,10 +90,10 @@ function rememberField(el: HTMLElement) {
   setLastField({ el, label: fieldLabel(el), range: null });
 }
 
-function insertIntoField(text: string, clips: Clip[], format: PasteFormatId): boolean | 'refused' {
-  const f = lastField;
-  if (!f || !f.el.isConnected) return false;
-  const el = f.el;
+function insertIntoField(text: string, clips: Clip[], format: PasteFormatId,
+  transfer?: { target: HTMLElement; inputType: 'insertFromPaste' | 'insertFromDrop' }): boolean | 'refused' {
+  const el = transfer?.target ?? lastField?.el;
+  if (!el?.isConnected || !text) return false;
   if (el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement) {
     const memo = el.matches('#not-peek-md, #not-peek-title');
     const note = el.matches('#obs-md-textarea, #obs-note-title, [data-nbody], [data-ntitle]');
@@ -100,32 +102,43 @@ function insertIntoField(text: string, clips: Clip[], format: PasteFormatId): bo
       return 'refused';
     }
     const office = el.matches('#aos-w-body-ta, [data-wblock], [data-wtbl-block]');
-    if (office && el instanceof HTMLInputElement && /[\r\n]/.test(text)) {
-      setToast('This field accepts one line. Use Clipboard Stack → Word to keep all lines.');
+    if ((office || transfer) && el instanceof HTMLInputElement && /[\r\n]/.test(text)) {
+      setToast('This field accepts one line. Use a multiline editor to keep all lines.');
       return 'refused';
     }
+    el.focus();
+    if (transfer && !el.dispatchEvent(new InputEvent('beforeinput', {
+      bubbles: true, cancelable: true, inputType: transfer.inputType, data: text,
+    }))) return false;
+    if (!el.isConnected || el.disabled || el.readOnly) return false;
+    const before = el.value;
     const start = el.selectionStart ?? el.value.length;
     const end = el.selectionEnd ?? start;
-    el.focus();
+    if (el.maxLength >= 0 && before.length - (end - start) + text.length > el.maxLength) {
+      setToast('The full passage does not fit in this field. Choose a longer text field.');
+      return 'refused';
+    }
     el.setRangeText(text, start, end, 'end');
-    const input = new Event('input', { bubbles: true });
+    const input = new InputEvent('input', { bubbles: true, inputType: transfer?.inputType ?? 'insertText', data: text });
     if (office) {
       const { passages } = officeClipText(clips, text, format, state.docs, state.activeLibraryId);
       officeInsertion.set(input, { start, end, passages });
     }
     el.dispatchEvent(input);
-    return true;
+    return !transfer || el.value !== before;
   }
   el.focus();
   const sel = window.getSelection();
-  if (sel && f.range && el.contains(f.range.startContainer)) {
+  const range = lastField?.el === el ? lastField.range : null;
+  if (sel && range && el.contains(range.startContainer)) {
     sel.removeAllRanges();
-    sel.addRange(f.range);
+    sel.addRange(range);
   }
+  const before = el.textContent;
   // CodeMirror and other contenteditable editors handle the beforeinput/input this produces.
   // execCommand is deprecated but remains the only way to insert into an editor's undo history.
   // eslint-disable-next-line @typescript-eslint/no-deprecated
-  return document.execCommand('insertText', false, text);
+  return document.execCommand('insertText', false, text) && (!transfer || el.textContent !== before);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -371,23 +384,53 @@ async function writeInternal(text: string): Promise<boolean> {
   return res.ok;
 }
 
-/** FIFO queue: a paste inside Folio of the clip on the clipboard moves the queue to the next clip. */
+/** Use the actual event target, never the last field remembered by the Stack. */
 function onPasteEvent(e: ClipboardEvent): void {
+  if (e.defaultPrevented || !e.cancelable || !(e.target instanceof Element)) return;
   const s = getClipStack();
   const head = queueCurrent(s);
   if (!head || !s.queue) return;
   const pasted = e.clipboardData?.getData('text/plain') ?? '';
   const lines = (text: string) => text.replace(/\r\n?/g, '\n');
-  if (lines(pasted) !== lines(formatClips([head], s.format, s.separator))) return;
-  window.setTimeout(() => {
-    const current = getClipStack();
-    // A second paste or a manual jump may have advanced the queue already.
-    if (JSON.stringify(current.queue) !== JSON.stringify(s.queue) || queueCurrent(current)?.id !== head.id) return;
-    const next = stepQueue(current, 1);
-    void commitClipStack(next, undefined, current);
-    if (next.queue) void copyQueueHead(clipCtx(), next);
+  const formatted = formatClips([head], s.format, s.separator);
+  if (!formatted || lines(pasted) !== lines(formatted)) return;
+  const target = editableOf(e.target);
+  if (!target) return;
+  e.preventDefault();
+  if (insertIntoField(formatted, [head], s.format, { target, inputType: 'insertFromPaste' }) !== true) return;
+  const current = getClipStack();
+  if (JSON.stringify(current.queue) !== JSON.stringify(s.queue) || queueCurrent(current)?.id !== head.id) return;
+  const next = stepQueue(current, 1);
+  void commitClipStack(next, undefined, current).then((saved) => {
+    const latest = getClipStack();
+    if (!saved || JSON.stringify(latest.queue) !== JSON.stringify(next.queue)) return;
+    if (latest.queue) void copyQueueHead(clipCtx(), latest);
     else setToast('Paste queue finished: every clip has been pasted.');
-  }, 0);
+  });
+}
+
+/** Retain the supplied source identity on cross-window Stack drops. A board
+ * with its own handler has already consumed the event before it reaches us. */
+function onClipDrag(e: DragEvent): void {
+  const data = e.dataTransfer;
+  if (e.defaultPrevented || !data?.types.includes(CLIP_DRAG_MIME) || !(e.target instanceof Element)) return;
+  const target = editableOf(e.target);
+  if (!target) return;
+  e.preventDefault();
+  if (e.type === 'dragover') {
+    data.dropEffect = 'copy';
+    return;
+  }
+  const text = data.getData('text/plain');
+  const { format } = getClipStack();
+  let raw: unknown;
+  try { raw = JSON.parse(data.getData(CLIP_DRAG_MIME)); } catch { raw = null; }
+  const clips = parseClipStackState({ clips: raw })?.clips;
+  if (!text || !clips?.length || !Array.isArray(raw) || raw.length !== clips.length) {
+    setToast('Cannot read this Stack selection. Select the clips and try dragging again.');
+    return;
+  }
+  insertIntoField(text, clips, format, { target, inputType: 'insertFromDrop' });
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -585,7 +628,10 @@ export function installClipStackCapture(): void {
   subscribeClipStack(checkRecovery);
   checkRecovery();
   document.addEventListener('copy', onCopyEvent);
-  document.addEventListener('paste', onPasteEvent);
+  // Observe cancellations by editors and document-level handlers first.
+  window.addEventListener('paste', onPasteEvent);
+  window.addEventListener('dragover', onClipDrag);
+  window.addEventListener('drop', onClipDrag);
   window.addEventListener(FOLIO_CLIP_EVENT, onClipEvent);
   onTextCopied(onProgrammaticCopy);
   document.addEventListener('focusin', (e) => {

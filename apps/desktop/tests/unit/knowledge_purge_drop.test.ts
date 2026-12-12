@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createDefaultState } from '../../src/knowledge_seed';
 import { fnv1a36, purgeUntouchedSamples } from '../../src/knowledge_sample_purge';
-import { canvasNodesFromDrop } from '../../src/knowledge_canvas_drop';
+import { canvasClipPaper, canvasNodesFromDrop } from '../../src/knowledge_canvas_drop';
 import type { DocRecord } from '../../src/bridge';
 
 test('a fresh profile has no notes, rows or cards', () => {
@@ -76,18 +76,37 @@ const doc = { id: 'd1', citekey: 'smith2020', title: 'A paper' } as unknown as D
 
 test('canvas drops: clips become quote cards linked to the paper', () => {
   const nodes = canvasNodesFromDrop(
-    { clipsJson: JSON.stringify([{ text: 'line one\nline two', sourceDocId: 'd1', page: 4 }, { text: 'second', citekey: 'jones2019' }]) },
+    { clipsJson: JSON.stringify([{ text: 'line one\nline two', sourceLibraryId: 'a', sourceDocId: 'd1', citekey: doc.citekey, page: 4 }, { text: 'second', citekey: 'jones2019' }]) },
     [doc],
     [],
     100,
-    50
+    50, 'a'
   );
   assert.equal(nodes.length, 2);
   assert.equal(nodes[0].type, 'text');
   assert.match(nodes[0].text!, /^> line one\n> line two\n\n\[\[@smith2020#p4\]\] p\. 4/);
   assert.equal(nodes[0].docId, 'd1');
-  assert.match(nodes[1].text!, /\[\[@jones2019\]\]/);
+  assert.match(nodes[1].text!, /jones2019/);
+  assert.equal(nodes[1].docId, undefined);
   assert.notDeepEqual([nodes[0].x, nodes[0].y], [nodes[1].x, nodes[1].y]);
+});
+
+test('canvas clips recheck library, unique ID and key after storage and never infer a legacy owner', () => {
+  const original = { text: 'Evidence', sourceDocId: doc.id, sourceLibraryId: 'a', citekey: doc.citekey };
+  const nodes = canvasNodesFromDrop({ clipsJson: JSON.stringify([
+    original, { ...original, sourceLibraryId: 'b' }, { ...original, sourceLibraryId: undefined },
+    { ...original, citekey: 'other' }, { ...original, citekey: '' },
+  ]) }, [doc], [], 1, 1, 'a');
+  assert.deepEqual(nodes.map((n) => n.docId), [doc.id, undefined, undefined, undefined, undefined]);
+  assert.equal(nodes[1].sourceLibraryId, 'b');
+  assert.doesNotMatch(nodes[1].text!, /\[\[@/);
+  const stored = JSON.parse(JSON.stringify(nodes[0]));
+  assert.equal(canvasClipPaper(stored, [doc], 'a'), doc);
+  assert.equal(canvasClipPaper(stored, [doc], 'b'), undefined);
+  assert.equal(canvasClipPaper({ ...stored, sourceLibraryId: undefined }, [doc], 'a'), undefined);
+  for (const docs of [[doc, doc], [doc, { ...doc, id: 'd2' }], [{ ...doc, citekey: 'new' }], [{ ...doc, id: 'other' }]]) {
+    assert.equal(canvasClipPaper(stored, docs, 'a'), undefined);
+  }
 });
 
 test('canvas drops: library rows, notes, links and text', () => {
