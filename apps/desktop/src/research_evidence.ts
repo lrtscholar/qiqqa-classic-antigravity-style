@@ -146,7 +146,9 @@ function bindEntry(el: HTMLElement, entry: Evidence, studio: Studio): void {
 
 let mappedProject: string | undefined;
 type ListStart = 'unchecked' | 'unassigned';
-let guidedList: { key: string; filter: ListStart } | undefined;
+// Keep the exact scope across saves, removals and peer refreshes. A narrower
+// selection that stops matching must never expose unrelated rows to export.
+let guidedList: { key: string; filter: string; query: string; source: string; title: string } | undefined;
 
 export function openClaimMap(studio: Studio, claim?: string) {
   guidedList = undefined;
@@ -162,10 +164,12 @@ export function mountEvidence(host: HTMLElement, studio: Studio, initialId?: str
   if (initialId || start || guidedList?.key !== key || !entries.length) guidedList = undefined;
   if (start && entries.length) {
     mappedProject = undefined;
-    guidedList = { key, filter: start };
+    guidedList = { key, filter: start, query: '', source: '', title: '' };
   }
   const map = !!entries.length && !initialId && mappedProject === key;
   const sources = Array.from(new Set(entries.map((e) => e.docId)));
+  const priorSource = guidedList?.source || initialId;
+  const removedSource = priorSource && !sources.includes(priorSource) ? priorSource : undefined;
   const filters: [string, string, number][] = [
     ['all', 'All evidence', entries.length],
     ...Object.entries(STANCES).map(([key, label]): [string, string, number] =>
@@ -196,6 +200,7 @@ export function mountEvidence(host: HTMLElement, studio: Studio, initialId?: str
     <div class="rs-evidence-tools">
       <input type="search" data-query aria-label="Search evidence" placeholder="Search claims, sources or notes">
       <select aria-label="Evidence source" data-source><option value="">All sources</option>
+        ${removedSource && html`<option value="${removedSource}">${guidedList?.title || byId.get(removedSource)?.title || 'Selected source'} (no entries)</option>`}
         ${sources.map((id) => html`<option value="${id}">${byId.get(id)?.title || entries.find((e) => e.docId === id)?.title}</option>`)}
       </select>
       <div class="rs-actions">
@@ -234,8 +239,13 @@ export function mountEvidence(host: HTMLElement, studio: Studio, initialId?: str
   }
   const search = host.querySelector<HTMLInputElement>('[data-query]')!;
   const source = host.querySelector<HTMLSelectElement>('[data-source]')!;
-  if (initialId && sources.includes(initialId)) source.value = initialId;
+  if (priorSource) source.value = priorSource;
+  if (guidedList) search.value = guidedList.query;
   const render = () => {
+    guidedList = {
+      key, filter, query: search.value, source: source.value,
+      title: removedSource && source.value === removedSource ? guidedList?.title ?? '' : source.selectedOptions[0]?.text ?? '',
+    };
     const query = search.value.trim().toLocaleLowerCase();
     filtered = entries.filter((e) => (!source.value || source.value === e.docId)
       && (filter === 'all' || filter === e.stance || (filter === 'unchecked' && !e.checked)
@@ -257,8 +267,15 @@ export function mountEvidence(host: HTMLElement, studio: Studio, initialId?: str
       ? 'Every entry now has a claim. Choose All evidence to review the full list.'
       : filter === 'unchecked' && !entries.some((entry) => !entry.checked)
         ? 'All entries are checked. Choose All evidence to review the full list.'
-        : 'No evidence matches these filters.'}</p>`}
+        : 'No evidence matches these filters.'}</p>
+      <button class="rs-button" data-clear-filters>Clear all filters</button>`}
     ${filtered.length > limit && html`<button class="rs-button" data-load>Show more evidence</button>`}`);
+    results.querySelector('[data-clear-filters]')?.addEventListener('click', () => {
+      search.value = source.value = '';
+      const all = host.querySelector<HTMLButtonElement>('[data-filter=all]')!;
+      all.click();
+      all.focus();
+    });
     const keys = [...groups.keys()];
     results.querySelectorAll<HTMLElement>('[data-group]').forEach((section, i) => {
       const claim = keys[i];
@@ -281,7 +298,6 @@ export function mountEvidence(host: HTMLElement, studio: Studio, initialId?: str
   source.addEventListener('change', reset);
   host.querySelectorAll<HTMLButtonElement>('[data-filter]').forEach((b) => b.addEventListener('click', () => {
     filter = b.dataset.filter!;
-    guidedList = filter === 'unchecked' || filter === 'unassigned' ? { key, filter } : undefined;
     host.querySelectorAll('[data-filter]').forEach((el) => el.setAttribute('aria-pressed', String(el === b)));
     reset();
   }));

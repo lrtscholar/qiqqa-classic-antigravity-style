@@ -251,6 +251,11 @@ test('unassigned evidence, checked sources, reading notes, export and retrieval 
   await dialog(page).locator('[name=checked]').check();
   await dialog(page).locator('[name=claim]').fill('Recall and writing');
   await submit(page);
+  // Finishing the last assignment leaves an empty, non-exportable selection.
+  await expect(page.locator('[data-filter=unassigned]')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('[data-csv]')).toBeDisabled();
+  await page.locator('[data-filter=all]').click();
+  await expect(page.locator('[data-evidence]')).toHaveCount(1);
   const [download] = await Promise.all([page.waitForEvent('download'), page.locator('[data-csv]').click()]);
   const file = info.outputPath('evidence.csv');
   await download.saveAs(file);

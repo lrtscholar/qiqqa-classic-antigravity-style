@@ -321,7 +321,7 @@ export function mountResearchStudio(container: HTMLElement, options: ResearchStu
     if (focusOnOpen) {
       focusOnOpen = false;
       showFocusPanel(body);
-    } else if (focus && start !== 'decision') active.focus({ preventScroll: true });
+    } else if (focus && start !== 'decision' && start !== 'missing') active.focus({ preventScroll: true });
     return studio;
   };
   const current = render(options.initialDocId);

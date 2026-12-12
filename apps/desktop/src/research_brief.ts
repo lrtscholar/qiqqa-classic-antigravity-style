@@ -224,7 +224,7 @@ function mountChecks(host: HTMLElement, studio: Studio, view: ProjectReview, sta
     }
     if (focus) {
       picker.focus({ preventScroll: true });
-      picker.scrollIntoView({ block: 'nearest' });
+      picker.scrollIntoView({ block: 'start' });
     }
   }
   picker.addEventListener('change', () => render(picker.value as Lens, 0));
@@ -469,6 +469,7 @@ export function mountBrief(host: HTMLElement, studio: Studio, start?: 'export' |
       if (metric === 'practice' || metric === 'writing') studio.navigate(metric);
       else select(metric as Lens);
     }));
+    return select;
   }
   const modes = host.querySelectorAll<HTMLButtonElement>('[data-brief-view]');
   for (const button of modes) button.addEventListener('click', () => {
@@ -481,7 +482,8 @@ export function mountBrief(host: HTMLElement, studio: Studio, start?: 'export' |
     const button = host.querySelector<HTMLButtonElement>('[data-brief-view="export"]')!;
     button.click();
   } else {
-    renderReview();
+    const select = renderReview();
+    if (start === 'missing') select('missing');
     if (start === 'decision') {
       body.querySelector<HTMLButtonElement>('[data-edit-brief]')?.focus({ preventScroll: true });
       editBrief(studio, 'context', 'decision');
