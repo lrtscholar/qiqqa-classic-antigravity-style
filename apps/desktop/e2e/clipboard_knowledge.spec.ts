@@ -578,7 +578,7 @@ for (const mode of ['obsidian', 'bulleted', 'legacy'] as const) {
   });
 }
 
-test('Shared FIFO advances a foreign Writer quote to the local head without crediting a local reference', async ({ page, pageErrors }) => {
+test('Shared FIFO stops a foreign Writer citation in a peer and retains its place until explicit Next', async ({ page, pageErrors }) => {
   await boot(page);
   await runPaletteAction(page, 'Writer Pro');
   const writer = page.locator('#aos-w-body-ta');
@@ -593,16 +593,22 @@ test('Shared FIFO advances a foreign Writer quote to the local head without cred
   await page.evaluate((text) => navigator.clipboard.writeText(text), copied);
   await writer.press('Control+End');
   await pasteHead(page, '#aos-w-body-ta');
-  await expect(writer).toHaveValue('Private draft. ' + copied);
+  // Studio refuses a passage from another library rather than letting its
+  // citation key bind locally. The sending window still owns the decision to skip.
+  await expect(page.locator('#status-toast')).toContainText('Check the original library');
+  await expect(writer).toHaveValue('Private draft. ');
+  expect((await stack(sender)).queue?.index).toBe(0);
+  expect(await fakeClipboard(page)).toBe(copied);
+  await sender.locator('#cs-q-next').click();
   await expect.poll(async () => (await stack(sender)).queue?.index).toBe(1);
-  await expect.poll(() => fakeClipboard(page)).toContain('Local Ye excerpt');
+  await expect.poll(() => fakeClipboard(sender)).toContain('Local Ye excerpt');
   await expect.poll(async () => (await stack(sender)).queue?.receipt?.confirmed).toBe(true);
   await writer.blur();
   await expect(page.locator('.aos-root')).toContainText('0 cited');
   await page.reload();
   await expect(page.locator('.qiqqa-statusbar')).toBeVisible();
   await runPaletteAction(page, 'Writer Pro');
-  await expect(writer).toHaveValue('Private draft. ' + copied);
+  await expect(writer).toHaveValue('Private draft. ');
   await expect(page.locator('.aos-root')).toContainText('0 cited');
   expect(pageErrors).toEqual([]);
 });
