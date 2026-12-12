@@ -166,7 +166,16 @@ export function projectEditor(studio: Studio, create = false, suggestion = ''): 
           <button type="button" class="rs-button" data-restore="${p.id}">Restore and open</button></div>`)}</details>`}
     `,
     render: (form, commit) => {
+      const original = new FormData(form);
       const change = (id: string, archive: boolean) => {
+        // Both archive actions switch projects and close the editor. Never
+        // treat the visibility change as a successful save of the form.
+        const values = new FormData(form);
+        if (['title', 'question', 'target'].some((name) => values.get(name) !== original.get(name))) {
+          formError(form, 'Save your changes or choose Discard changes before switching projects.');
+          form.querySelector<HTMLElement>('[type=submit]')?.focus();
+          return;
+        }
         if (!options.isCurrent()) return formError(form, 'The library changed. Reopen Research Studio.');
         if (archive && studio.hasPendingDraft()) return formError(form, 'Save the pending draft in Writing before archiving this project.');
         void commit(async () => {
@@ -198,7 +207,7 @@ export function projectEditor(studio: Studio, create = false, suggestion = ''): 
   });
 }
 
-export function layoutEditor(studio: Studio, root: HTMLElement): void {
+export function layoutEditor(studio: Studio, root: HTMLElement, previewDashboard?: (layout: ResearchLayout) => void): void {
   const { layout } = studio;
   const original = { ...layout };
   const preferences = (data: FormData): ResearchLayout => ({
@@ -213,6 +222,7 @@ export function layoutEditor(studio: Studio, root: HTMLElement): void {
     root.dataset.compact = String(next.compact);
     const dashboard = root.querySelector<HTMLElement>('[data-arrangement]');
     if (dashboard) dashboard.dataset.arrangement = next.layout;
+    previewDashboard?.(next);
   };
   const choice = (name: 'layout' | 'accent' | 'navigation' | 'typeSize', key: string, label: string) => html`
     <label class="rs-choice" data-tone="${key}">

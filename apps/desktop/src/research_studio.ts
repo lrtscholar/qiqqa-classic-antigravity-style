@@ -433,14 +433,15 @@ export function mountResearchStudio(container: HTMLElement, options: ResearchStu
     });
     container.querySelector('[data-new-project]')!.addEventListener('click', () => projectEditor(studio, true));
     container.querySelector('[data-guide]')!.addEventListener('click', () => openProjectGuide(studio));
-    container.querySelector('[data-customize]')!.addEventListener('click', () => layoutEditor(studio, root));
+    let previewDashboard: ReturnType<typeof mountDashboard> | undefined;
+    container.querySelector('[data-customize]')!.addEventListener('click', () => layoutEditor(studio, root, previewDashboard));
     container.querySelector('[data-classic]')!.addEventListener('click', options.onClassic);
     container.querySelector('[data-theme]')!.addEventListener('click', () => options.onTool('themes'));
     container.querySelectorAll<HTMLButtonElement>('[data-section-nav]').forEach((button) =>
       button.addEventListener('click', () => studio.navigate(button.dataset.sectionNav as ResearchSection)));
     switch (section) {
       case 'overview':
-        mountDashboard(body, studio);
+        previewDashboard = mountDashboard(body, studio);
         break;
       case 'atlas':
         if (!lastAtlas || lastAtlas.key !== key) lastAtlas = { key, filter: {
@@ -511,5 +512,5 @@ export function mountResearchStudio(container: HTMLElement, options: ResearchStu
       if (options.initialDocId || options.initialSource || options.incomingPapers?.length || options.initialGuide) setSection(options.section);
       launch(next, true);
     });
-  } else launch(lib);
+  } else launch(lib, options.focusOnLaunch);
 }

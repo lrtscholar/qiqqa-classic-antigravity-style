@@ -258,6 +258,8 @@ export function renderResearchHome(container: HTMLElement): boolean {
         const source = await readAnnotationReportSource([doc]);
         if (source?.native && !source.expired()) return source.highlights.get(doc);
       } : undefined,
+      focusOnLaunch: !!target && !target.focus && !target.guide && !target.initialDocId &&
+        !target.initialSource && !target.incomingPapers?.length,
       initialGuide: target?.guide, initialDocId: target?.initialDocId, initialSource: target?.initialSource, incomingPapers: target?.incomingPapers,
       onClassic: classicHome,
       onNavigate: (next) => { section = next; },

@@ -7,7 +7,7 @@ import { loadHomeHubState, setHomeTaskDone, TASK_ACTIVITY_RETRY, type ResearchTo
 import { computeSmartReadingQueue } from './reading_queue';
 import { mountLibraryChart } from './research_charts';
 import { canFollowStep, clipText, paperButton, plural, sampleTag, wirePaperButtons, type ResearchTool, type Studio } from './research_shared';
-import type { ResearchSection } from './research_project';
+import type { ResearchLayout, ResearchSection } from './research_project';
 import { countWords } from './submission_desk_core';
 
 const TOOLS: [ResearchTool, IconName, string][] = [
@@ -77,11 +77,12 @@ export function orderTasks(items: ResearchTodoItem[], done: boolean): ResearchTo
     (a.dueDate || '9999-12-31').localeCompare(b.dueDate || '9999-12-31') || rank[a.priority] - rank[b.priority]);
 }
 
-function mountTasks(host: HTMLElement, studio: Studio): void {
+function mountTasks(host: HTMLElement, studio: Studio, updateQueue: (todos: ResearchTodoItem[]) => void, preview = false): void {
   let done = false;
   let limit = 4;
   const render = () => {
     const hub = loadHomeHubState();
+    updateQueue(hub.todos);
     const tasks = orderTasks(hub.todos, done);
     const today = localYmd();
     const finished = hub.todos.filter((t) => t.done).length;
@@ -135,13 +136,14 @@ function mountTasks(host: HTMLElement, studio: Studio): void {
       next?.focus({ preventScroll: true });
     }));
   };
-  bindTodoSyncHooks({ rerender: render, isShown: () => host.isConnected, toast: studio.options.onToast });
-  scheduleTodoSync();
+  if (!preview) {
+    bindTodoSyncHooks({ rerender: render, isShown: () => host.isConnected && !host.hidden, toast: studio.options.onToast });
+    scheduleTodoSync();
+  }
   render();
 }
 
-function mountQueue(host: HTMLElement, studio: Studio) {
-  const linked = new Set(loadHomeHubState().todos.filter((t) => !t.done).flatMap((t) => t.linkedCitekeys.map((k) => k.toLowerCase())));
+function mountQueue(host: HTMLElement, studio: Studio, linked: Set<string>) {
   const project = !!studio.paperDocs.length;
   const queue = computeSmartReadingQueue(project ? studio.paperDocs : studio.options.docs, linked).slice(0, 4);
   setHtml(host, html`<div class="rs-heading-row"><h2>Read next</h2>
@@ -169,12 +171,58 @@ function mountQueue(host: HTMLElement, studio: Studio) {
     button.addEventListener('click', () => inspect(queue[i].doc.id)));
 }
 
-export function mountDashboard(host: HTMLElement, studio: Studio): void {
+/** Keep visual order and keyboard traversal together. Reuse each card so
+ * changing the layout never recreates the timer, task filters or chart. */
+function dashboardOrder(host: HTMLElement) {
+  const grid = host.querySelector<HTMLElement>('[data-arrangement]')!;
+  const main = grid.querySelector<HTMLElement>('.rs-dash-main')!;
+  const side = grid.querySelector<HTMLElement>('.rs-dash-side')!;
+  const card = (name: string) => grid.querySelector<HTMLElement>(name)!;
+  const project = card('.rs-project-card'), reading = card('[data-queue]'), chart = card('[data-library-chart]');
+  const focus = card('[data-focus-panel]'), tasks = card('[data-home-tasks]'), tools = card('.rs-tools');
+  let last: string;
+  function place(parent: HTMLElement, nodes: HTMLElement[]) {
+    nodes.forEach((node, i) => {
+      const before = parent.children.item(i);
+      if (before === node) return;
+      if ('moveBefore' in parent && typeof parent.moveBefore === 'function') parent.moveBefore(node, before);
+      else parent.insertBefore(node, before);
+    });
+  }
+  const arrange = () => {
+    const narrow = getComputedStyle(grid).getPropertyValue('--rs-stacked').trim() === '1';
+    const layout = grid.dataset.arrangement;
+    const key = String(layout) + String(narrow);
+    if (last === key) return;
+    last = key;
+    const active = document.activeElement;
+    const restore = active instanceof HTMLElement && grid.contains(active);
+    const book = layout === 'reading', clock = layout === 'focus';
+    place(grid, !narrow && clock ? [side, main] : [main, side]);
+    if (narrow) {
+      place(main, book ? [reading, project, chart, focus, tasks, tools] :
+        clock ? [focus, project, reading, tasks, chart, tools] : [project, focus, chart, reading, tasks, tools]);
+    } else {
+      place(main, book ? [reading, chart, project, tools] :
+        clock ? [project, reading, tools, chart] : [project, chart, reading, tools]);
+      place(side, [focus, tasks]);
+    }
+    if (restore && document.activeElement !== active) active.focus({ preventScroll: true });
+  };
+  const resize = new ResizeObserver(() => {
+    if (!grid.isConnected) resize.disconnect();
+    else arrange();
+  });
+  resize.observe(host);
+  return arrange;
+}
+
+export function mountDashboard(host: HTMLElement, studio: Studio) {
   const { layout } = studio;
   setHtml(host, html`<div class="rs-dashboard" data-arrangement="${layout.layout}">
     <div class="rs-dash-main">
       ${projectCard(studio)}
-      ${layout.showChart && html`<section class="rs-panel rs-chart" data-library-chart></section>`}
+      <section class="rs-panel rs-chart" data-library-chart hidden></section>
       <section class="rs-panel rs-queue" data-queue></section>
       <section class="rs-panel rs-tools">
         <h2>Research tools</h2>
@@ -183,13 +231,34 @@ export function mountDashboard(host: HTMLElement, studio: Studio): void {
     </div>
     <div class="rs-dash-side">
       <div class="rs-panel rs-focus" data-focus-panel></div>
-      ${layout.showTasks && html`<section class="rs-panel" data-home-tasks></section>`}
+      <section class="rs-panel" data-home-tasks hidden></section>
     </div>
   </div>`);
-  if (layout.showChart) mountLibraryChart(host.querySelector<HTMLElement>('[data-library-chart]')!, studio);
+  const arrange = dashboardOrder(host);
+  const chart = host.querySelector<HTMLElement>('[data-library-chart]')!;
+  const tasks = host.querySelector<HTMLElement>('[data-home-tasks]')!;
   mountFocusPanel(host.querySelector<HTMLElement>('[data-focus-panel]')!, studio.options.onToast);
-  if (layout.showTasks) mountTasks(host.querySelector<HTMLElement>('[data-home-tasks]')!, studio);
-  mountQueue(host.querySelector<HTMLElement>('[data-queue]')!, studio);
+  // Rank from the same Home snapshot as the visible checkboxes, including
+  // updates from the task sync callback. Flipping the task filter is cheap.
+  const queue = host.querySelector<HTMLElement>('[data-queue]')!;
+  let active: Set<string> | undefined;
+  const refreshQueue = (todos: ResearchTodoItem[]) => {
+    const linked = new Set(todos.filter((t) => !t.done).flatMap((t) => t.linkedCitekeys.map((k) => k.toLowerCase())));
+    if (active && (!studio.options.docs.length || (linked.size === active.size && [...linked].every((k) => active?.has(k))))) return;
+    const hadFocus = queue.contains(document.activeElement);
+    active = linked;
+    mountQueue(queue, studio, linked);
+    if (hadFocus) queue.querySelector<HTMLElement>('[data-papers]')?.focus({ preventScroll: true });
+  };
+  const preview = (next: ResearchLayout) => {
+    chart.hidden = !next.showChart;
+    tasks.hidden = !next.showTasks;
+    arrange();
+    if (!chart.hidden && !chart.childElementCount) mountLibraryChart(chart, studio);
+    if (!tasks.hidden && !tasks.childElementCount) mountTasks(tasks, studio, refreshQueue, !layout.showTasks);
+  };
+  preview(layout);
+  if (!layout.showTasks) refreshQueue(loadHomeHubState().todos);
   host.querySelectorAll('[data-project-editor]').forEach((button) => button.addEventListener('click', studio.editProject));
   host.querySelector('[data-capture-idea]')!.addEventListener('click', () => studio.idea());
   host.querySelectorAll<HTMLButtonElement>('[data-go]').forEach((button) =>
@@ -206,4 +275,5 @@ export function mountDashboard(host: HTMLElement, studio: Studio): void {
     }));
   host.querySelectorAll<HTMLButtonElement>('[data-tool]').forEach((button) =>
     button.addEventListener('click', () => studio.options.onTool(button.dataset.tool as ResearchTool)));
+  return preview;
 }
