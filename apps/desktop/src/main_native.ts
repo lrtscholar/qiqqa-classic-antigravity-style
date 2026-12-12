@@ -1,3 +1,4 @@
+import { createDefaultQiqqaExpeditionState } from './qiqqa_expedition_core';
 // Desktop (Tauri) hydration and daemon events, status-bar fitting, drag-and-drop ingestion and the reading ruler.
 import { newId } from './new_id';
 import { docExtraStore, escapeHtml, setToast, state } from './app_state';
@@ -183,7 +184,7 @@ function refreshCatalogView(refreshMissingReader = false): void {
     const doc = state.docs.find((row) => row.id === tab.docId);
     return !doc || state.readerStateByTab[tab.id]?.browserPdfRevision !== pdfRevision(state.activeLibraryId, doc);
   });
-  if (!staleReader && !visible.some((tab) => tab.kind === 'library' || tab.kind === 'start')) return;
+  if (!staleReader && !visible.some((tab) => tab.kind === 'library' || tab.kind === 'start' || tab.kind === 'expedition')) return;
   renderKeepingCatalogInput(() => shell.renderWorkspace());
 }
 
@@ -247,7 +248,11 @@ async function applyNativeHydrationRead(silent: boolean, targetLibraryId: string
   if (boot.libraries && boot.libraries.length > 0) {
     state.libraries = boot.libraries;
   }
-  if (boot.active_library_id !== previousLibraryId) state.duplicateClusters = [];
+  if (boot.active_library_id !== previousLibraryId) {
+    state.duplicateClusters = [];
+    state.liveExpedition = null;
+    state.expeditionState = createDefaultQiqqaExpeditionState('');
+  }
   state.activeLibraryId = boot.active_library_id;
   pushConnectorHints(undefined, boot.active_library_id);
   state.notebooks =

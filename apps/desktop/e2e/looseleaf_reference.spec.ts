@@ -1,0 +1,57 @@
+import { audit, boot, expect, expectAccessible, runPaletteAction, test } from './fixtures';
+
+test('Manual search keeps the active chapter, announces empty matches and restores focus', async ({ page, pageErrors }) => {
+  await boot(page);
+  await runPaletteAction(page, 'Built-In Qiqqa Manual');
+  const search = page.getByRole('searchbox', { name: 'Search manual chapters' });
+  const studio = page.locator('[data-qman-ch=workspace]');
+  await studio.press('Enter');
+  await expect(studio).toBeFocused();
+  await expect(studio).toHaveAttribute('aria-current', 'page');
+  await expect(page.locator('#qman-heading')).toHaveText('Research Studio and Looseleaf');
+  await search.fill('Looseleaf paper');
+  await expect(search).toBeFocused();
+  await expect(page.locator('[data-qman-ch]')).toHaveCount(1);
+  await page.setViewportSize({ width: 640, height: 780 });
+  await expect(page.locator('.q-manual-article')).toBeInViewport();
+  expectAccessible(await audit(page), 'Manual index with narrow panes');
+  await search.fill('<no matches>');
+  await expect(page.locator('.q-manual-empty')).toContainText('<no matches>');
+  await expect(page.locator('.q-manual-article')).toHaveCount(0);
+  await page.locator('#qman-clear').click();
+  await expect(search).toBeFocused();
+  await expect(search).toHaveValue('');
+  await expect(studio).toHaveAttribute('aria-current', 'page');
+  expect(pageErrors).toEqual([]);
+});
+
+test('Evidence fields identify the source and keep a literal quote tied to its paper', async ({ page, pageErrors }) => {
+  await page.addInitScript(() => {
+    if (!localStorage.getItem('folio_discourse_qce_v7')) localStorage.setItem('folio_discourse_qce_v7', JSON.stringify([{
+      id: 'claim"1', sourceLibraryId: 'default', questionText: 'Which view?', claimText: 'Compare two views.', evidence: [],
+    }]));
+  });
+  await boot(page);
+  await runPaletteAction(page, 'QCE');
+  const card = page.locator('.dl-sheet').first();
+  const doc = card.getByLabel('Paper', { exact: true });
+  const quote = '<img src="invalid" alt=""> [@literal] "quoted"';
+  await card.getByLabel('Quote or finding').fill(quote);
+  await card.locator('[data-dl-add-ev]').click();
+  await expect(doc).toBeFocused();
+  await doc.selectOption('doc-fsrs');
+  await card.getByLabel('Relationship').selectOption('Contrasts');
+  await card.getByLabel('Page or section').fill('Sec. 2');
+  await card.locator('[data-dl-add-ev]').click();
+  await expect(card.locator('blockquote')).toHaveText(quote);
+  await expect(card.locator('blockquote img')).toHaveCount(0);
+  await expect(card.locator('[data-dl-open]')).toHaveAttribute('data-dl-open', 'doc-fsrs');
+  await expect(card.locator('.dl-count')).toContainText('1 contrasting or critical');
+  await page.setViewportSize({ width: 690, height: 850 });
+  await expect(card.locator('.dl-fields')).toBeInViewport();
+  expectAccessible(await audit(page), 'Discourse ledger and paper picker');
+  await page.reload();
+  await runPaletteAction(page, 'QCE');
+  await expect(card.locator('blockquote')).toHaveText(quote);
+  expect(pageErrors).toEqual([]);
+});

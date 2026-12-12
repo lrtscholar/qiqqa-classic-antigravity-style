@@ -1,52 +1,15 @@
-// Classic Qiqqa ExpeditionControl: toolbar, black/whitelist modal, topic accordions, paper theme pie and metadata.
-
+// Expedition theme index, paper, related papers and AutoTag rules.
 import type { DocRecord, ExpeditionDto } from './bridge';
 import type { AutoTagRuleState } from './settings';
 import {
-  escapeHtml,
-  getQiqqaTopicColour,
   renderDocumentMetadataControlsPanel,
   renderToolbarButtonHtml,
   type DocExtraUserMeta,
-  type DocumentMetadataPanelState,
 } from './qiqqa_widgets';
 import { copyTextReporting } from './copy_text';
 import { html, rawHtml, setHtml } from './html_util';
-
-// ============================================================================
-// 1. EXPEDITION (`Qiqqa/Expedition/ExpeditionControl.xaml`)
-// ============================================================================
-
-export interface QiqqaExpeditionState {
-  numThemes: number;
-  useAutoTags: boolean;
-  useTags: boolean;
-  leftCollapsed: boolean;
-  rightCollapsed: boolean;
-  collapsedTopics: Record<number, boolean>;
-  expandedMoreTopics: Record<number, boolean>;
-  selectedDocId: string;
-  metaPanel: DocumentMetadataPanelState;
-}
-
-export function createDefaultQiqqaExpeditionState(firstDocId: string): QiqqaExpeditionState {
-  return {
-    numThemes: 6,
-    useAutoTags: true,
-    useTags: true,
-    leftCollapsed: false,
-    rightCollapsed: false,
-    collapsedTopics: {},
-    expandedMoreTopics: {},
-    selectedDocId: firstDocId,
-    metaPanel: {
-      activeTab: 'properties',
-      bibtexRawMode: false,
-      collapsedPassword: true,
-      previewPage: 1,
-    },
-  };
-}
+import { openStudioModal } from './ui_modal';
+import { catalogThemes, expeditionLinks, type QiqqaExpeditionState } from './qiqqa_expedition_core';
 
 export interface QiqqaExpeditionCtx {
   libraryTitle: string;
@@ -58,7 +21,6 @@ export interface QiqqaExpeditionCtx {
   getExtra: (d: DocRecord) => DocExtraUserMeta;
   onRerender: () => void;
   onRefreshExpedition: (numThemes: number) => void;
-  onRefreshAutoTags: () => void;
   onSaveAutoTagRules: (rules: AutoTagRuleState) => void;
   onMutateDoc: (doc: DocRecord, addTags?: string[]) => void;
   onOpenDocTab: (docId: string, page?: number) => void;
@@ -73,255 +35,151 @@ export function openAutoTagBlackWhiteListModal(
   rules: AutoTagRuleState,
   onSave: (next: AutoTagRuleState) => void
 ) {
-  document.getElementById('qiqqa-bwl-modal')?.remove();
-  const m = document.createElement('div');
-  m.id = 'qiqqa-bwl-modal';
-  m.className = 'qiqqa-modal-backdrop';
-  setHtml(m, html`
-    <div class="qiqqa-modal-window" style="width:680px;">
-      <div class="qiqqa-modal-titlebar">
-        <span>Qiqqa AutoTag Whitelist &amp; Blacklist Manager</span>
-        <button class="aug-small-btn" id="bwl-close" aria-label="Close dialog" title="Close dialog">✕</button>
-      </div>
-      <div style="padding:12px;background:var(--q-surface);color:var(--q-text);display:flex;flex-direction:column;gap:10px;">
-        <div style="font-size:max(11px, calc(11.5px * var(--q-fs, 1)));color:var(--q-muted);">Enter one keyword or phrase per line. Whitelisted terms are always promoted to AutoTags; Blacklisted terms are suppressed.</div>
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
-          <div>
-            <div style="font-weight:700;margin-bottom:4px;">Whitelist (Always Include)</div>
-            <textarea id="bwl-white" style="width:100%;height:240px;font-family:Consolas,monospace;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));padding:6px;border:1px solid var(--q-veryverydark);">${rules.whitelist.join('\n')}</textarea>
-          </div>
-          <div>
-            <div style="font-weight:700;margin-bottom:4px;">Blacklist (Ignore / Stopwords)</div>
-            <textarea id="bwl-black" style="width:100%;height:240px;font-family:Consolas,monospace;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));padding:6px;border:1px solid var(--q-veryverydark);">${rules.blacklist.join('\n')}</textarea>
-          </div>
+  openStudioModal({
+    id: 'qiqqa-bwl-modal',
+    title: 'AutoTag rules',
+    width: '680px',
+    render: (body, modal) => {
+      setHtml(body, html`
+        <p>Enter one term per line. Applying these rules runs Expedition and updates automatic tags.</p>
+        <div class="exp-rule-lists">
+          <label>Always include<textarea id="bwl-white" rows="10">${rules.whitelist.join('\n')}</textarea></label>
+          <label>Ignore<textarea id="bwl-black" rows="10">${rules.blacklist.join('\n')}</textarea></label>
         </div>
-        <div style="display:flex;justify-content:flex-end;gap:6px;">
+        <div class="exp-actions">
           <button class="aug-small-btn" id="bwl-cancel">Cancel</button>
-          <button class="aug-small-btn primary" id="bwl-save">Save Lists</button>
+          <button class="aug-small-btn primary" id="bwl-save">Apply and refresh</button>
         </div>
-      </div>
-    </div>
-  `);
-  const close = () => {
-    window.removeEventListener('keydown', onEsc, true);
-    m.remove();
-  };
-  const onEsc = (e: KeyboardEvent) => {
-    if (e.key === 'Escape') {
-      e.preventDefault();
-      e.stopPropagation();
-      close();
-    }
-  };
-  window.addEventListener('keydown', onEsc, true);
-  m.addEventListener('click', (e) => {
-    if (e.target === m) close();
-  });
-  document.body.appendChild(m);
-  m.querySelector('#bwl-close')?.addEventListener('click', close);
-  m.querySelector('#bwl-cancel')?.addEventListener('click', close);
-  m.querySelector('#bwl-save')?.addEventListener('click', () => {
-    const wl = (m.querySelector('#bwl-white') as HTMLTextAreaElement).value
-      .split('\n')
-      .map((s) => s.trim())
-      .filter(Boolean);
-    const bl = (m.querySelector('#bwl-black') as HTMLTextAreaElement).value
-      .split('\n')
-      .map((s) => s.trim())
-      .filter(Boolean);
-    onSave({ whitelist: wl, blacklist: bl });
-    close();
+      `);
+      body.querySelector('#bwl-cancel')?.addEventListener('click', modal.close);
+      body.querySelector('#bwl-save')?.addEventListener('click', () => {
+        const terms = (id: string) => body.querySelector<HTMLTextAreaElement>(id)!.value
+          .split('\n').map(line => line.trim()).filter(Boolean);
+        const next = { whitelist: terms('#bwl-white'), blacklist: terms('#bwl-black') };
+        modal.close();
+        onSave(next);
+      });
+    },
   });
 }
 
 export function renderQiqqaExpeditionView(container: HTMLElement, ctx: QiqqaExpeditionCtx) {
   const es = ctx.eState;
-  const themes = ctx.expedition?.themes ?? [];
-  const selDoc =
-    ctx.docs.find((d) => d.id === es.selectedDocId) ?? ctx.docs[0] ?? null;
-  const selDocIdx = selDoc ? ctx.docs.findIndex((d) => d.id === selDoc.id) : -1;
+  const docs = ctx.docs.slice();
+  const themes = catalogThemes(ctx.expedition, docs) ?? [];
+  const analyzed = ctx.expedition?.doc_order.length ?? 0;
+  const present = new Set(themes.flatMap(theme => theme.doc_indices));
+  const requested = docs.findIndex(d => d.id === es.selectedDocId);
+  const selected = requested >= 0 ? requested : (themes.find(t => t.doc_indices.length)?.doc_indices[0] ?? 0);
+  const selDoc = docs[selected];
+  const { memberships, related } = expeditionLinks(themes, selected);
+  const label = (index: number) => themes[index].top_terms.slice(0, 5).map(([term]) => term).join(', ') ||
+    themes[index].label || `Theme ${index + 1}`;
+  const paperLink = (i: number) => html`
+    <button class="exp-link" data-exp-pick-doc="${docs[i].id}" aria-current="${String(i === selected)}">
+      ${docs[i].title || docs[i].citekey || docs[i].id}
+      ${docs[i].year ? html`<span>(${docs[i].year})</span>` : ''}
+    </button>`;
 
   setHtml(container, html`
-    <div style="display:flex;flex-direction:column;width:100%;height:100%;min-height:0;overflow:hidden;">
-      <!-- ExpeditionControl.xaml: Top AugmentedToolBarTray -->
-      <div class="aug-toolbar-tray">
-        <div class="aug-toolbar-left">
-          <div style="padding:2px 8px;border:1px solid var(--q-veryverydark);background:var(--q-surface);margin-right:4px;">
-            <div style="font-size:max(11px, calc(10px * var(--q-fs, 1)));color:var(--q-muted);">Library for Expedition:</div>
-            <div style="font-weight:700;font-size:12px;">${ctx.libraryTitle}</div>
-          </div>
-
-          ${rawHtml(renderToolbarButtonHtml({
-            id: 'exp-btn-refresh',
-            iconName: 'expedition',
-            caption: 'Refresh\nExpedition',
-            tooltip: 'Rebuild topic clusters & keyword distributions across this library.',
-          }))}
-
-          <div style="display:flex;align-items:center;gap:6px;padding:3px 8px;border:1px solid var(--q-veryverydark);background:var(--q-verylight);">
-            <div>
-              <div style="font-size:max(11px, calc(10px * var(--q-fs, 1)));color:var(--q-muted);">Number of themes:</div>
-              <input id="exp-num-themes" type="number" min="2" max="30" value="${es.numThemes}" style="width:52px;padding:1px 4px;border:1px solid var(--q-veryverydark);" />
-            </div>
-            <div style="display:flex;flex-direction:column;gap:2px;font-size:max(11px, calc(11px * var(--q-fs, 1)));">
-              <label><input type="checkbox" id="exp-use-at" ${es.useAutoTags ? 'checked' : ''}/> Use AutoTags?</label>
-              <label><input type="checkbox" id="exp-use-tags" ${es.useTags ? 'checked' : ''}/> Use Tags?</label>
-            </div>
-          </div>
-
-          ${rawHtml(renderToolbarButtonHtml({
-            id: 'exp-btn-at-refresh',
-            iconName: 'tag',
-            caption: 'Refresh\nAutoTags',
-            tooltip: 'Regenerate YAKE automated keyword tags across your library.',
-          }))}
-          ${rawHtml(renderToolbarButtonHtml({
-            id: 'exp-btn-at-manage',
-            iconName: 'filter',
-            caption: 'Manage\nAutoTags',
-            tooltip: 'Edit AutoTag Whitelist and Blacklist.',
-          }))}
-          ${rawHtml(renderToolbarButtonHtml({
-            id: 'exp-btn-export',
-            iconName: 'export',
-            caption: 'Export\nThemes',
-            tooltip: 'Copy numbered theme descriptions to clipboard.',
-          }))}
+    <section class="exp-workspace" aria-label="Expedition">
+      <div class="aug-toolbar-tray exp-tools">
+        <div class="exp-library"><span>Expedition</span><strong>${ctx.libraryTitle}</strong></div>
+        <label class="exp-count">Number of themes
+          <input id="exp-num-themes" type="number" min="2" max="30" required value="${es.numThemes}" />
+        </label>
+        ${rawHtml(renderToolbarButtonHtml({
+          id: 'exp-btn-refresh', iconName: 'expedition', caption: 'Refresh\nExpedition',
+          tooltip: 'Group up to 1,000 papers and update automatic tags locally.',
+        }))}
+        ${rawHtml(renderToolbarButtonHtml({
+          id: 'exp-btn-at-manage', iconName: 'filter', caption: 'Manage\nAutoTags',
+          tooltip: 'Choose terms to include or ignore when updating automatic tags.',
+        }))}
+        ${rawHtml(renderToolbarButtonHtml({
+          id: 'exp-btn-export', iconName: 'export', caption: 'Copy\nthemes',
+          tooltip: 'Copy numbered theme descriptions to the clipboard.',
+        }))}
+        <div class="exp-actions">
+          <button class="aug-small-btn" id="exp-toggle-left" aria-expanded="${String(!es.leftCollapsed)}">
+            ${es.leftCollapsed ? 'Show themes' : 'Hide themes'}
+          </button>
+          <button class="aug-small-btn" id="exp-toggle-right" aria-expanded="${String(!es.rightCollapsed)}">
+            ${es.rightCollapsed ? 'Show metadata' : 'Hide metadata'}
+          </button>
         </div>
       </div>
-
-      ${
-        themes.length === 0
-          ? html`<div class="q-filter-overview-banner">
-              <span>You have not yet run an Expedition over <strong>${ctx.libraryTitle}</strong> (or themes are refreshing). Click <strong>Refresh Expedition</strong> above to discover themes!</span>
-              <button class="aug-small-btn primary" id="exp-banner-run">Run Expedition Now</button>
-            </div>`
-          : ''
-      }
-
-      <!-- 3-Column Body: Left TopicOverviewControl + Center DocumentOverviewControl + Right Metadata -->
-      <div style="flex:1;min-height:0;display:flex;flex-direction:row;overflow:hidden;">
-        <!-- LEFT: TopicOverviewControl list -->
-        <div class="collapsible-region">
-          ${
-            es.leftCollapsed
-              ? ''
-              : html`
-            <div style="width:235px;display:flex;flex-direction:column;min-height:0;background:var(--q-surface);">
-              <div class="infobar-scroll">
-                ${themes
-                  .map((t, idx) => {
-                    const col = getQiqqaTopicColour(idx, themes.length);
-                    const isCol = !!es.collapsedTopics[idx];
-                    const showMore = !!es.expandedMoreTopics[idx];
-                    const limit = showMore ? 50 : 10;
-                    const topicDocs = t.doc_indices
-                      .map((di) => ctx.docs[di])
-                      .filter(Boolean)
-                      .slice(0, limit);
-                    const words =
-                      t.top_terms.map(([w]) => w).slice(0, 5).join('; ') || t.label;
-                    return html`
-                      <div class="infobar-item">
-                        <button class="infobar-header" data-exp-topic-hdr="${idx}" style="background:${col};color:#111827;">
-                          <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${idx + 1}. ${words}</span>
-                          <span>${isCol ? '+' : '−'}</span>
+      <div class="exp-body">
+        ${!es.leftCollapsed ? html`
+          <aside class="exp-index" aria-label="Theme index">
+            <h2>Theme index</h2>
+            ${themes.length ? html`
+              <p>${present.size} papers in view · ${analyzed} analyzed</p>
+              <div class="exp-actions">
+                <button class="aug-small-btn" id="exp-collapse-all">Collapse all</button>
+                <button class="aug-small-btn" id="exp-expand-all">Expand all</button>
+              </div>
+              ${themes.map((topic, i) => {
+                const count = topic.doc_indices.length;
+                const open = !es.collapsedTopics[i];
+                const more = es.expandedMoreTopics[i];
+                return html`
+                  <div class="exp-topic" data-exp-topic="${i}">
+                    <button class="exp-topic-toggle" data-exp-topic-hdr="${i}" aria-expanded="${String(open)}">
+                      <span>${i + 1}. ${label(i)}</span>
+                      <span>${count} ${count === 1 ? 'paper' : 'papers'} ${open ? '−' : '+'}</span>
+                      <svg viewBox="0 0 100 4" preserveAspectRatio="none" aria-hidden="true">
+                        <rect width="${100 * count / Math.max(1, present.size)}" height="4" fill="currentColor"/>
+                      </svg>
+                    </button>
+                    ${open && count > 0 ? html`
+                      ${topic.doc_indices.slice(0, more ? count : 10).map(paperLink)}
+                      <div class="exp-actions">
+                        ${count > 10 ? html`
+                          <button class="aug-small-btn" data-exp-more="${i}" aria-expanded="${String(Boolean(more))}">
+                            ${more ? 'Show fewer' : `Show all ${count}`}
+                          </button>` : ''}
+                        <button class="aug-small-btn" data-exp-bs="${i}" title="Add this theme and its first six available papers to Brainstorm">
+                          Brainstorm (${Math.min(count, 6)})
                         </button>
-                        ${
-                          isCol
-                            ? ''
-                            : html`<div class="infobar-body" style="padding:4px;">
-                                ${topicDocs
-                                  .map((td, rank) => {
-                                    const pct = Math.max(12, 92 - rank * 9);
-                                    return html`<div style="margin-bottom:3px;font-size:max(11px, calc(11px * var(--q-fs, 1)));">
-                                      <button class="q-hyperlink" data-exp-pick-doc="${td.id}" style="text-align:left;font-weight:${td.id === selDoc?.id ? '700' : '400'};">
-                                        ${pct}% - (${td.year ?? 'n.d.'}) ${td.title.slice(0, 48)}
-                                      </button>
-                                    </div>`;
-                                  })
-                                  }
-                                <div style="display:flex;gap:4px;margin-top:5px;">
-                                  <button class="aug-small-btn" data-exp-more="${idx}" style="flex:1;font-size:max(11px, calc(10px * var(--q-fs, 1)));">${showMore ? 'Show fewer' : 'Show me more'}</button>
-                                  <button class="aug-small-btn" data-exp-bs="${idx}" style="flex:1;font-size:max(11px, calc(10px * var(--q-fs, 1)));">In Brainstorm</button>
-                                </div>
-                              </div>`
-                        }
-                      </div>`;
-                  })
-                  }
+                      </div>` : ''}
+                  </div>`;
+              })}` : html`
+                <p>Group up to 1,000 papers by topic. Expedition runs on your desktop and updates automatic tags.</p>
+                <button class="aug-small-btn primary" id="exp-banner-run">Run Expedition</button>`}
+          </aside>` : ''}
+        <article class="exp-paper">
+          ${selDoc ? html`
+            <h2><button id="exp-open-sel-pdf" class="exp-title" title="Open in the reader">${selDoc.title || selDoc.citekey || selDoc.id}</button></h2>
+            <p>${[selDoc.year, selDoc.authors_display, selDoc.venue].filter(Boolean).join(' · ')}</p>
+            <h3>Abstract</h3>
+            <p class="exp-summary">${selDoc.abstract_text || 'This paper has no abstract in the library.'}</p>
+            <h3>Themes in this paper</h3>
+            ${memberships.length ? html`
+              <div class="exp-actions">
+                ${memberships.map(i => html`
+                  <button class="exp-theme" data-exp-reveal="${i}">${i + 1}. ${label(i)}</button>`)}
               </div>
-              <div style="display:grid;grid-template-columns:1fr 1fr;gap:2px;padding:4px;border-top:1px solid var(--q-veryverydark);background:var(--q-light);">
-                <button class="aug-small-btn" id="exp-collapse-all">− Collapse all</button>
-                <button class="aug-small-btn" id="exp-expand-all">+ Expand all</button>
-              </div>
-            </div>`
-          }
-          <div class="collapsible-edge" id="exp-toggle-left">${es.leftCollapsed ? '›' : '‹'}</div>
-        </div>
-
-        <!-- CENTER: DocumentOverviewControl (Header + Abstract/Paper + Bottom 2-Col Pie & Relevant) -->
-        <div style="flex:1;min-width:0;min-height:0;display:flex;flex-direction:column;padding:6px;gap:6px;overflow-y:auto;">
-          ${
-            !selDoc
-              ? html`<div style="padding:32px;text-align:center;color:var(--q-muted);">Select a paper on the left to inspect its theme breakdown and similar documents.</div>`
-              : html`
-            <div style="padding:8px 12px;background:var(--q-surface);border:1px solid var(--q-veryverydark);">
-              <button class="q-hyperlink" id="exp-open-sel-pdf" style="font-size:15px;font-weight:700;text-align:left;padding:0;">${selDoc.title}</button>
-              <div style="font-size:12px;margin-top:2px;">${selDoc.year ?? 'n.d.'} · ${selDoc.authors_display}</div>
-              <div style="font-style:italic;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));color:var(--q-muted);">${selDoc.venue}</div>
-            </div>
-
-            <div style="flex:1;min-height:180px;padding:16px 20px;background:var(--q-surface);border:1px solid var(--q-veryverydark);overflow-y:auto;font-family:Georgia,serif;font-size:13.5px;line-height:1.65;">
-              <strong>Abstract —</strong> ${selDoc.abstract_text}
-            </div>
-
-            <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;min-height:175px;">
-              <div class="infobar-item">
-                <div class="infobar-header"><span>Themes in this document</span></div>
-                <div class="infobar-body" style="display:flex;align-items:center;gap:12px;">
-                  ${rawHtml(renderPaperThemePieSvg(selDocIdx, themes))}
-                </div>
-              </div>
-
-              <div class="infobar-item">
-                <div class="infobar-header"><span>Documents relevant to this one</span></div>
-                <div class="infobar-body" style="max-height:145px;overflow-y:auto;">
-                  ${ctx.docs
-                    .filter((d) => d.id !== selDoc.id)
-                    .slice(0, 12)
-                    .map(
-                      (d, i) =>
-                        html`<div style="margin-bottom:3px;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));">
-                          <button class="q-hyperlink" data-exp-pick-doc="${d.id}" style="text-align:left;">
-                            ${Math.max(35, 91 - i * 6)}% - (${d.year ?? 'n.d.'}) ${d.title.slice(0, 56)}
-                          </button>
-                        </div>`
-                    )
-                    }
-                </div>
-              </div>
-            </div>
-          `
-          }
-        </div>
-
-        <!-- RIGHT: Shared DocumentMetadataControlsPanel -->
-        <div class="collapsible-region">
-          <div class="collapsible-edge" id="exp-toggle-right">${es.rightCollapsed ? '‹' : '›'}</div>
-          ${
-            es.rightCollapsed
-              ? ''
-              : html`<div style="width:265px;display:flex;flex-direction:column;min-height:0;" id="exp-right-meta"></div>`
-          }
-        </div>
+              <h3>Papers sharing a theme</h3>
+              ${related.length ? related.map(([other, shared]) => html`
+                <div class="exp-related">
+                  ${paperLink(other)}
+                  <span>${shared.map(i => label(i)).join(' · ')}</span>
+                </div>`) : html`<p>No other available papers share these themes.</p>`}` : html`
+              <p>${themes.length
+                ? 'This paper did not appear in a theme in the last run.'
+                : 'Refresh Expedition to see themes and the papers that share them.'}</p>`}` : html`
+            <h2>Explore your library</h2>
+            <p>Add a paper to this library to get started.</p>`}
+        </article>
+        ${!es.rightCollapsed ? html`<div class="exp-metadata" id="exp-right-meta"></div>` : ''}
       </div>
-    </div>
+    </section>
   `);
 
   const rightMeta = container.querySelector<HTMLElement>('#exp-right-meta');
   if (rightMeta) {
-    renderDocumentMetadataControlsPanel(rightMeta, selDoc, es.metaPanel, {
+    renderDocumentMetadataControlsPanel(rightMeta, selDoc ?? null, es.metaPanel, {
       getExtra: ctx.getExtra,
       marginNotes: ctx.marginNotes,
       onMutateDoc: (d, tags) => {
@@ -336,20 +194,27 @@ export function renderQiqqaExpeditionView(container: HTMLElement, ctx: QiqqaExpe
     });
   }
 
+  const countInput = container.querySelector<HTMLInputElement>('#exp-num-themes')!;
+  const updateCount = () => {
+    if (countInput.validity.valid) es.numThemes = countInput.valueAsNumber;
+  };
   const runRefresh = () => {
-    const n = Number((container.querySelector('#exp-num-themes') as HTMLInputElement | null)?.value) || 6;
-    es.numThemes = Math.max(2, Math.min(30, n));
+    if (!countInput.reportValidity()) return;
+    updateCount();
     ctx.onRefreshExpedition(es.numThemes);
   };
+  countInput.addEventListener('input', updateCount);
+  countInput.addEventListener('keydown', event => {
+    if (event.key === 'Enter') runRefresh();
+  });
   container.querySelector('#exp-btn-refresh')?.addEventListener('click', runRefresh);
   container.querySelector('#exp-banner-run')?.addEventListener('click', runRefresh);
-  container.querySelector('#exp-btn-at-refresh')?.addEventListener('click', ctx.onRefreshAutoTags);
   container.querySelector('#exp-btn-at-manage')?.addEventListener('click', () =>
     openAutoTagBlackWhiteListModal(ctx.autoTagRules, ctx.onSaveAutoTagRules)
   );
   container.querySelector('#exp-btn-export')?.addEventListener('click', () => {
     const txt = themes
-      .map((t, i) => `${i + 1}. ${t.top_terms.map(([w]) => w).join('; ') || t.label}`)
+      .map((t, i) => `${i + 1}. ${t.top_terms.map(([w]) => w).join('; ') || label(i)}`)
       .join('\n');
     if (!txt) {
       ctx.onToast('No Expedition themes to copy yet. Run Expedition first.');
@@ -358,34 +223,48 @@ export function renderQiqqaExpeditionView(container: HTMLElement, ctx: QiqqaExpe
     void copyTextReporting(txt, 'Copied Expedition theme descriptions to clipboard', ctx.onToast);
   });
 
+  const redraw = (target: string) => {
+    ctx.onRerender();
+    const root = container.isConnected && container.querySelector('.exp-workspace') ? container : document;
+    root.querySelector<HTMLElement>(`.exp-workspace ${target}`)?.focus();
+  };
   container.querySelector('#exp-toggle-left')?.addEventListener('click', () => {
     es.leftCollapsed = !es.leftCollapsed;
-    ctx.onRerender();
+    redraw('#exp-toggle-left');
   });
   container.querySelector('#exp-toggle-right')?.addEventListener('click', () => {
     es.rightCollapsed = !es.rightCollapsed;
-    ctx.onRerender();
+    redraw('#exp-toggle-right');
   });
   container.querySelector('#exp-collapse-all')?.addEventListener('click', () => {
     themes.forEach((_, i) => (es.collapsedTopics[i] = true));
-    ctx.onRerender();
+    redraw('#exp-collapse-all');
   });
   container.querySelector('#exp-expand-all')?.addEventListener('click', () => {
     es.collapsedTopics = {};
-    ctx.onRerender();
+    redraw('#exp-expand-all');
   });
   container.querySelectorAll<HTMLButtonElement>('[data-exp-topic-hdr]').forEach((b) =>
     b.addEventListener('click', () => {
       const i = Number(b.dataset.expTopicHdr);
       es.collapsedTopics[i] = !es.collapsedTopics[i];
-      ctx.onRerender();
+      redraw(`[data-exp-topic-hdr="${i}"]`);
+    })
+  );
+  container.querySelectorAll<HTMLButtonElement>('[data-exp-reveal]').forEach((b) =>
+    b.addEventListener('click', () => {
+      const i = Number(b.dataset.expReveal);
+      es.leftCollapsed = false;
+      es.collapsedTopics[i] = false;
+      es.expandedMoreTopics[i] = themes[i].doc_indices.indexOf(selected) >= 10;
+      redraw(`.exp-index [data-exp-topic="${i}"] [aria-current=true]`);
     })
   );
   container.querySelectorAll<HTMLButtonElement>('[data-exp-more]').forEach((b) =>
     b.addEventListener('click', () => {
       const i = Number(b.dataset.expMore);
       es.expandedMoreTopics[i] = !es.expandedMoreTopics[i];
-      ctx.onRerender();
+      redraw(`[data-exp-more="${i}"]`);
     })
   );
   container.querySelectorAll<HTMLButtonElement>('[data-exp-bs]').forEach((b) =>
@@ -393,50 +272,16 @@ export function renderQiqqaExpeditionView(container: HTMLElement, ctx: QiqqaExpe
       const i = Number(b.dataset.expBs);
       const t = themes[i];
       if (!t) return;
-      const tDocs = t.doc_indices.map((di) => ctx.docs[di]).filter(Boolean);
-      ctx.onShowTopicInBrainstorm(i, t.label, tDocs);
+      ctx.onShowTopicInBrainstorm(i, t.label || label(i), t.doc_indices.map(index => docs[index]));
     })
   );
   container.querySelectorAll<HTMLButtonElement>('[data-exp-pick-doc]').forEach((b) =>
     b.addEventListener('click', () => {
       es.selectedDocId = b.dataset.expPickDoc!;
-      ctx.onRerender();
+      redraw('#exp-open-sel-pdf');
     })
   );
   container.querySelector('#exp-open-sel-pdf')?.addEventListener('click', () => {
     if (selDoc) ctx.onOpenDocTab(selDoc.id);
   });
-}
-
-function renderPaperThemePieSvg(docIdx: number, themes: ExpeditionDto['themes']): string {
-  if (!themes || themes.length === 0) {
-    return `<span style="color:var(--q-muted);">Please run Expedition to analyse theme weights.</span>`;
-  }
-  const top3 = themes.slice(0, 3).map((t, idx) => ({
-    label: t.top_terms.slice(0, 3).map(([w]) => w).join('; ') || t.label,
-    color: getQiqqaTopicColour(idx, themes.length),
-    weight: t.doc_indices.includes(docIdx) ? 0.42 : 0.18,
-  }));
-  const sum = top3.reduce((a, x) => a + x.weight, 0);
-  let acc = 0;
-  const stops = top3
-    .map((s) => {
-      const start = ((acc / sum) * 360).toFixed(1);
-      acc += s.weight;
-      const end = ((acc / sum) * 360).toFixed(1);
-      return `${s.color} ${start}deg ${end}deg`;
-    })
-    .join(', ');
-
-  return `
-    <div style="width:76px;height:76px;border-radius:50%;border:1px solid #475569;flex-shrink:0;background:conic-gradient(${stops});"></div>
-    <div style="font-size:max(11px, calc(11px * var(--q-fs, 1)));display:flex;flex-direction:column;gap:4px;">
-      ${top3
-        .map(
-          (s) =>
-            `<div style="display:flex;align-items:center;gap:5px;"><span style="width:10px;height:10px;background:${s.color};border:1px solid #475569;display:inline-block;"></span><span>${escapeHtml(s.label)}</span></div>`
-        )
-        .join('')}
-    </div>
-  `;
 }

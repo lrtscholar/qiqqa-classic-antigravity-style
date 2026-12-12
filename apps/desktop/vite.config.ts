@@ -83,7 +83,7 @@ export default defineConfig({
               'focus_panel', 'focus_goal', 'focus_tasks', 'home_quick_drafts', 'home_task_transfer',
               'qiqqa_library_filters', 'qiqqa_library_explorer', 'qiqqa_library_layout', 'qiqqa_library_toolbar',
               'qiqqa_incite_editors', 'qiqqa_incite_popup_core', 'qiqqa_incite_popup',
-              'qiqqa_expedition', 'qiqqa_brainstorm', 'qiqqa_pivot', 'qiqqa_pivot_core', 'qiqqa_duplicates',
+              'qiqqa_expedition_core', 'qiqqa_expedition', 'qiqqa_brainstorm', 'qiqqa_pivot', 'qiqqa_pivot_core', 'qiqqa_duplicates',
               'identifier_lookup_ui', 'library_table_view', 'library_interactions', 'library_batch_ui', 'library_smart_ui', 'library_dupes_ui', 'qiqqa_library_parity',
               'library_tree_ui', 'library_trash_ui', 'item_editor_ui', 'library_item_pane',
               'attachment_viewer', 'attachments_ui', 'fulltext_ui', 'file_rename_ui', 'file_rename_on_edit', 'files_settings_ui',

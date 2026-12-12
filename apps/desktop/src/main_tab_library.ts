@@ -12,7 +12,7 @@ import { withSuite } from './suite_loader';
 import { isSampleDoc } from './sample_library';
 import { loadCitePrefs, loadCslLibrary } from './csl_style_store';
 import { renderCitations } from './csl_render';
-import { openAutoTagBlackWhiteListModal } from './qiqqa_discovery_modules';
+import { catalogThemes, openAutoTagBlackWhiteListModal } from './qiqqa_discovery_modules';
 import { renderQiqqaLibraryScreen } from './qiqqa_library';
 import { libraryModelActions, trashCount } from './main_library_model';
 import { copyTextReporting } from './copy_text';
@@ -75,6 +75,7 @@ async function exportLibraryOffice(format: 'docx' | 'xlsx') {
 export function renderQiqqaLibraryTab(container: HTMLElement) {
   const libraryId = state.activeLibraryId;
   const activeLib = state.libraries.find((l) => l.id === libraryId);
+  const expeditionOwner = state.expeditionState;
   renderQiqqaLibraryScreen(container, {
     isNovice: state.qConfig.isNovice,
     activeLibrary: activeLib,
@@ -87,7 +88,7 @@ export function renderQiqqaLibraryTab(container: HTMLElement) {
       state.docs.find((d) => d.id === id) ?? fullTextResultFor(state.searchQuery, libraryId)?.documents?.get(id) ?? null,
     searchQuery: state.searchQuery,
     filters: state.libFilters,
-    themes: state.liveExpedition?.themes,
+    themes: catalogThemes(state.liveExpedition, state.docs),
     groundedDrawerOpen: state.groundedDrawerOpen,
     groundedExcerpts: state.groundedExcerpts,
     marginNotes: state.marginNotes,
@@ -200,6 +201,7 @@ export function renderQiqqaLibraryTab(container: HTMLElement) {
     onRefreshAutoTags: () => void shell.refreshExpeditionFromRust(state.expeditionState.numThemes),
     onOpenAutoTagListsModal: () =>
       openAutoTagBlackWhiteListModal(state.autoTagRules, (next) => {
+        if (state.expeditionState !== expeditionOwner) return setToast('Library changed. Reopen AutoTag rules to apply changes.');
         state.autoTagRules = next;
         void shell.refreshExpeditionFromRust(state.expeditionState.numThemes);
       }),

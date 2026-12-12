@@ -4,7 +4,7 @@
 
 import type { DocRecord, LibraryRecord } from './bridge';
 import { icon } from './icons';
-import { escapeHtml } from './html_util';
+import { html, setHtml, type SafeHtml } from './html_util';
 import type { DocExtraUserMeta } from './qiqqa_widgets';
 import { asRecord, loadLocalJson, saveLocalJson } from './local_store';
 import { foldForSearch } from './quick_search_core';
@@ -361,7 +361,7 @@ export function openIntranetLibraryDialog(
   const wrap = document.createElement('div');
   wrap.id = 'qiqqa-intranet-modal';
   wrap.className = 'qiqqa-modal-backdrop';
-  wrap.innerHTML = `
+  setHtml(wrap, html`
     <div class="is-90e6742 qiqqa-modal-window">
       <div class="qiqqa-modal-titlebar">
         <span>${icon('sync', 15)} Create / Join Intranet Library &amp; Bundle Archives (Open-Source Qiqqa v82)</span>
@@ -376,26 +376,26 @@ export function openIntranetLibraryDialog(
         <div class="is-e3aea5c">
           <div class="is-05dcabb">1. Configure Intranet Sync-Point Directory</div>
           <div class="is-751957d bibtex-grid-row">
-            <label>Target Mode:</label>
+            <label for="intr-target-lib">Target mode</label>
             <select id="intr-target-lib">
-              <option value="${escapeHtml(activeLibId)}">Attach Sync-Point to "${escapeHtml(activeLib?.title ?? 'Current Library')}"</option>
+              <option value="${activeLibId}">Attach Sync-Point to "${activeLib?.title ?? 'Current Library'}"</option>
               <option value="__new__">+ Create Brand-New Intranet Library</option>
             </select>
           </div>
           <div class="is-751957d bibtex-grid-row">
-            <label>Library Title:</label>
-            <input id="intr-title" value="${escapeHtml(activeLib?.title ?? 'Shared Lab Intranet Library')}" />
+            <label for="intr-title">Library title</label>
+            <input id="intr-title" value="${activeLib?.title ?? 'Shared Lab Intranet Library'}" />
           </div>
           <div class="is-751957d bibtex-grid-row">
-            <label>Description:</label>
-            <input id="intr-desc" value="${escapeHtml(activeLib?.description || 'Shared Intranet Sync-Point Library')}" />
+            <label for="intr-desc">Description</label>
+            <input id="intr-desc" value="${activeLib?.description || 'Shared Intranet Sync-Point Library'}" />
           </div>
           <div class="is-751957d bibtex-grid-row">
-            <label><strong>Sync-Point Path:</strong></label>
-            <input id="intr-path" value="${escapeHtml(curCfg?.syncPointPath || '\\\\fileserver\\research-lab\\qiqqa-sync-point')}" placeholder="e.g. D:\\Dropbox\\QiqqaSync or /mnt/shared/lab-sync" />
+            <label for="intr-path"><strong>Sync-Point path</strong></label>
+            <input id="intr-path" value="${curCfg?.syncPointPath || '\\\\fileserver\\research-lab\\qiqqa-sync-point'}" placeholder="e.g. D:\\Dropbox\\QiqqaSync or /mnt/shared/lab-sync" />
           </div>
           <div class="is-f946c59">
-            <span class="is-0f29142">Last Synced: <strong>${escapeHtml(curCfg?.lastSyncedAt || 'Not yet synced')}</strong></span>
+            <span class="is-0f29142">Last Synced: <strong>${curCfg?.lastSyncedAt || 'Not yet synced'}</strong></span>
             <button class="aug-small-btn primary" id="intr-save-btn">Save &amp; Sync Intranet Target</button>
           </div>
         </div>
@@ -415,7 +415,7 @@ export function openIntranetLibraryDialog(
         </div>
       </div>
     </div>
-  `;
+  `);
   document.body.appendChild(wrap);
 
   wrap.querySelector('#intr-close')?.addEventListener('click', () => wrap.remove());
@@ -452,7 +452,7 @@ interface ManualChapter {
   num: string;
   title: string;
   summary: string;
-  bodyHtml: string;
+  bodyHtml: SafeHtml;
 }
 
 const MANUAL_CHAPTERS: ManualChapter[] = [
@@ -461,7 +461,7 @@ const MANUAL_CHAPTERS: ManualChapter[] = [
     num: '1–3',
     title: 'Getting Started, Home (F1) & Open-Source Library Types',
     summary: 'Navigating DualTabbedLayout, Start Page banners, Local / Intranet / Bundle libraries, and Expert Mode.',
-    bodyHtml: `
+    bodyHtml: html`
       <h3>Welcome to Qiqqa Classic — Folio Studio Rust Edition</h3>
       <p>Press <code>F1</code> at any time to return to the pinned <strong>Home (F1)</strong> screen. Every screen opens as a dockable tab in the top <strong>DualTabbedLayout</strong> bar—right-click any tab header to split your workspace <strong>Left | Right</strong>, <strong>Top / Bottom</strong>, <strong>2×2 Quarters</strong>, or pop a tab out to a secondary monitor!</p>
       <ul>
@@ -472,11 +472,29 @@ const MANUAL_CHAPTERS: ManualChapter[] = [
     `,
   },
   {
+    id: 'workspace',
+    num: 'Studio',
+    title: 'Research Studio and Looseleaf',
+    summary: 'Find a paper, build a writing session and choose the paper and pen you like.',
+    bodyHtml: html`
+      <h3>Follow a paper into your writing</h3>
+      <ol>
+        <li>Open <strong>Research Studio</strong> from the toolbar or press <kbd>Ctrl+K</kbd> and search for it.</li>
+        <li>Use <strong>Papers</strong> to locate an article in your library. Open the paper to check the passage, the page and the original wording.</li>
+        <li>Search for <strong>QCE</strong> in the command palette to organise a research question, a claim and the evidence for or against it. Choose the source and record the page or section before linking the passage.</li>
+        <li>Send the outline to Word when you are ready to draft. Check every quotation against the original, especially after changing libraries.</li>
+      </ol>
+      <h3>Set up your desk</h3>
+      <p>Open <strong>Themes</strong> and choose <strong>Looseleaf</strong>. In <strong>Looseleaf paper &amp; pen</strong>, choose Ruled, Dots, Graph or Plain and try a pen weight. Compact density gives the content more room. Classic Qiqqa Blue stays available in the same drawer.</p>
+      <p>Press <kbd>F1</kbd> for Home or <kbd>Shift+F1</kbd> for Configuration. To browse the tools by task, press <kbd>Ctrl+K</kbd> and search for <strong>Feature list</strong>.</p>
+    `,
+  },
+  {
     id: 'ch4',
     num: '4',
     title: 'The Library Screen, Hierarchical Tagging & Batch Selection',
     summary: '10 vertical filter explorers, hierarchical co-occurring tag drill-down, Shift+Click range selection, and theme bars.',
-    bodyHtml: `
+    bodyHtml: html`
       <h3>Mastering the 3-Column Qiqqa Library</h3>
       <ul>
         <li><strong>10 Vertical Filter Tabs (Left):</strong> Filter by <em>Sort, Tags, AutoTags, Author, Publication, Stage, Year, Rating, Theme,</em> or <em>Type</em> using <code>AND</code>, <code>OR</code>, and <code>NOT</code> booleans.</li>
@@ -491,7 +509,7 @@ const MANUAL_CHAPTERS: ManualChapter[] = [
     num: '5',
     title: 'Full-Text Lucene / Tantivy Query Syntax & Grounded Q&A',
     summary: 'Fielded queries, custom BibTeX fields, wildcards, fuzzy Levenshtein, proximity, ranges, and term boosting.',
-    bodyHtml: `
+    bodyHtml: html`
       <h3>Advanced Search Syntax</h3>
       <table class="q-manual-table">
         <tr><td><code>"spaced repetition"</code></td><td>Exact phrase match across PDF/EPUB full text, BibTeX &amp; annotations.</td></tr>
@@ -507,7 +525,7 @@ const MANUAL_CHAPTERS: ManualChapter[] = [
     num: '6–7',
     title: 'Continuous PDF/EPUB Reader, 12-Colour Highlights, Box Annotations & Splits',
     summary: 'Smooth multi-page scrolling, 12 semantic highlight colours + Eraser, semi-transparent Box Annotations, and Split Views.',
-    bodyHtml: `
+    bodyHtml: html`
       <h3>Reading, Highlighting, Annotating &amp; Splitting</h3>
       <ul>
         <li><strong>Continuous Multi-Page Scrolling:</strong> Scroll seamlessly through all pages of any PDF in <em>1Up Continuous</em> or <em>2Up Spread Continuous</em> mode. The toolbar's <code>Page X of N</code> updates automatically as you scroll, and <code>Ctrl + MouseWheel</code> zooms smoothly.</li>
@@ -523,7 +541,7 @@ const MANUAL_CHAPTERS: ManualChapter[] = [
     num: '8–9',
     title: 'BibTeX Sniffer (Ctrl+B) & Qiqqa InCite Word / Typst Integration',
     summary: 'Goodness-of-fit surname highlights, Auto-Sniffer Wizard, {CiteKey} Magic Wand formatting, and Viva Review.',
-    bodyHtml: `
+    bodyHtml: html`
       <h3>BibTeX Sniffer &amp; InCite Citations</h3>
       <ul>
         <li><strong>BibTeX Sniffer (<code>Ctrl+B</code>):</strong> Select a paper's title on the PDF preview to query Crossref/OpenAlex live. Matched author surnames light up directly on the PDF preview and the BibTeX editor turns <strong>green</strong> when valid! Press <code>Numpad 5</code> or enable <strong>Wizard Auto-Next</strong> to fly through your library.</li>
@@ -537,10 +555,10 @@ const MANUAL_CHAPTERS: ManualChapter[] = [
     num: '14–17',
     title: 'Expedition Themes, Brainstorm Mind-Maps, Pivot, Office & Active Recall',
     summary: 'Topic modeling, Brainstorm keyboard shortcuts (A/T/E/I/O/D/S), 2D Pivot matrices, FSRS-6, and ELAS Screening.',
-    bodyHtml: `
+    bodyHtml: html`
       <h3>Visual Discovery &amp; Studio Extensions</h3>
       <ul>
-        <li><strong>Qiqqa Expedition:</strong> Automatically discovers topical themes across your library and colour-codes every paper.</li>
+        <li><strong>Qiqqa Expedition:</strong> On desktop, run Expedition to group up to 1,000 papers by topic and add AutoTags. Explore the papers in a theme or take a group into Brainstorm.</li>
         <li><strong>Qiqqa Brainstorm Shortcuts:</strong> Select a PDF node and press <code>A</code> (Authors), <code>T</code> (Tags), <code>X</code> (AutoTags), <code>E</code> (Themes), <code>I</code> (Inbound citations), <code>O</code> (Outbound citations), or <code>M</code> (Similar papers). On a Theme node, press <code>D</code> for <em>Most Influential</em> papers or <code>S</code> for <em>Most Specific</em> papers!</li>
         <li><strong>Studio Extensions:</strong> Built-in offline <strong>Word (<code>.docx</code>)</strong> editor, pure-Rust <strong>IronCalc Excel (<code>.xlsx</code>)</strong> engine, <strong>Stylus Digital Ink</strong>, <strong>FSRS-6 Spaced Repetition</strong>, and <strong>ASReview ELAS Systematic Screening</strong>.</li>
       </ul>
@@ -553,80 +571,78 @@ export function renderQiqqaManualView(
   stateObj: { activeChapterId: string; filterQuery: string },
   onRerender: () => void
 ) {
-  const q = stateObj.filterQuery.trim().toLowerCase();
-  const visibleChapters = !q
-    ? MANUAL_CHAPTERS
-    : MANUAL_CHAPTERS.filter(
-        (c) =>
-          c.title.toLowerCase().includes(q) ||
-          c.summary.toLowerCase().includes(q) ||
-          c.bodyHtml.toLowerCase().includes(q)
-      );
-  const active =
-    visibleChapters.find((c) => c.id === stateObj.activeChapterId) ??
-    visibleChapters[0] ??
-    MANUAL_CHAPTERS[0];
-
-  container.innerHTML = `
-    <div class="is-e259c91">
+  const query = foldForSearch(stateObj.filterQuery.trim());
+  const visibleChapters = !query ? MANUAL_CHAPTERS : MANUAL_CHAPTERS.filter((chapter) => {
+    const text = document.createElement('div');
+    setHtml(text, chapter.bodyHtml);
+    return foldForSearch([chapter.num, chapter.title, chapter.summary, text.textContent].join(' ')
+      .replace(/\s+/g, ' ')).includes(query);
+  });
+  const active = visibleChapters.find((c) => c.id === stateObj.activeChapterId) ?? visibleChapters[0];
+  setHtml(container, html`
+    <section class="q-manual" aria-label="Folio Studio manual">
       <div class="aug-toolbar-tray">
-        <div class="is-33fcd4c aug-toolbar-left">
-          <span class="is-6316304">
-            ${icon('book', 18)} The Official Qiqqa &amp; Folio Studio Manual (Offline Reference)
-          </span>
-        </div>
-        <div class="aug-toolbar-right">
-          <div class="aug-search-border">
+        <strong>${icon('book', 18)} Folio Studio manual</strong>
+        <div class="q-manual-search">
+          <span role="status">${visibleChapters.length} ${visibleChapters.length === 1 ? 'section' : 'sections'}</span>
+          <label class="aug-search-border">
             ${icon('search', 13)}
-            <input id="qman-search" class="aug-search-input" value="${escapeHtml(stateObj.filterQuery)}" placeholder="Search manual chapters..." />
-          </div>
+            <input id="qman-search" class="aug-search-input" type="search" aria-label="Search manual chapters"
+              value="${stateObj.filterQuery}" placeholder="Search the manual" />
+          </label>
         </div>
       </div>
-
-      <div class="is-72c95e9">
-        <div class="is-41045dd">
-          ${visibleChapters
-            .map(
-              (ch) => `
-            <button class="q-manual-nav-btn ${ch.id === active.id ? 'active' : ''}" data-qman-ch="${ch.id}">
-              <div class="is-4b13fc7">Chapters ${escapeHtml(ch.num)}</div>
-              <div class="is-560181d">${escapeHtml(ch.title)}</div>
-              <div class="is-7967900">${escapeHtml(ch.summary)}</div>
-            </button>`
-            )
-            .join('')}
+      ${active ? html`
+        <div class="q-manual-grid">
+          <nav aria-label="Manual chapters" class="q-manual-index">
+            ${visibleChapters.map((chapter) => html`
+              <button class="q-manual-nav-btn ${chapter === active ? 'active' : ''}"
+                data-qman-ch="${chapter.id}" aria-current="${chapter === active ? 'page' : 'false'}">
+                <span>${chapter.num}</span>
+                <strong>${chapter.title}</strong>
+                <span>${chapter.summary}</span>
+              </button>
+            `)}
+          </nav>
+          <article class="q-manual-article qiqqa-selectable" tabindex="0" aria-labelledby="qman-heading">
+            <div>
+              <span>Offline reference · ${active.num}</span>
+              <h2 id="qman-heading">${active.title}</h2>
+              <div class="q-manual-prose">${active.bodyHtml}</div>
+            </div>
+          </article>
         </div>
-
-        <div class="is-fdc6c39 qiqqa-selectable">
-          <div class="is-7ea441e">
-            Qiqqa Reference Manual · Section ${escapeHtml(active.num)}
-          </div>
-          <h2 class="is-05aac40">
-            ${escapeHtml(active.title)}
-          </h2>
-          <div class="q-manual-prose">${active.bodyHtml}</div>
+      ` : html`
+        <div class="q-manual-empty" role="status">
+          <p>No chapters match “${stateObj.filterQuery}”. Try a shorter phrase or a keyboard shortcut.</p>
+          <button class="aug-small-btn" id="qman-clear">Show all chapters</button>
         </div>
-      </div>
-    </div>
-  `;
+      `}
+    </section>
+  `);
 
-  const sInp = container.querySelector<HTMLInputElement>('#qman-search');
-  sInp?.addEventListener('input', (ev) => {
-    if ((ev as InputEvent).isComposing) return;
-    const caretStart = sInp.selectionStart ?? sInp.value.length;
-    const caretEnd = sInp.selectionEnd ?? caretStart;
-    stateObj.filterQuery = sInp.value;
+  const input = container.querySelector<HTMLInputElement>('#qman-search')!;
+  const filter = () => {
+    if (input.value === stateObj.filterQuery) return;
+    stateObj.filterQuery = input.value;
+    const start = input.selectionStart ?? input.value.length;
+    const end = input.selectionEnd ?? start;
     onRerender();
-    const nextInp = document.getElementById('qman-search') as HTMLInputElement | null;
-    if (nextInp) {
-      nextInp.focus();
-      nextInp.setSelectionRange(caretStart, caretEnd);
-    }
+    const next = document.getElementById('qman-search') as HTMLInputElement | null;
+    next?.focus();
+    next?.setSelectionRange(start, end);
+  };
+  input.addEventListener('input', (ev) => { if (!(ev as InputEvent).isComposing) filter(); });
+  input.addEventListener('compositionend', filter);
+  container.querySelector('#qman-clear')?.addEventListener('click', () => {
+    input.value = '';
+    filter();
   });
   container.querySelectorAll<HTMLButtonElement>('[data-qman-ch]').forEach((b) =>
     b.addEventListener('click', () => {
       stateObj.activeChapterId = b.dataset.qmanCh!;
       onRerender();
+      document.querySelector<HTMLButtonElement>('.q-manual-index [aria-current="page"]')?.focus();
     })
   );
 }
