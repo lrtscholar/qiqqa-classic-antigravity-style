@@ -136,7 +136,7 @@ export function mountResearchStudio(container: HTMLElement, options: ResearchStu
   let focusOnOpen = false;
   // Window-only. Closing the Studio always restores the previous dock layout.
   let expanded = false;
-  const render = (docId?: string, focus = false) => {
+  const render = (docId?: string, focus = false): Studio => {
     const lib = researchLibrary(libraryId);
     const project = activeProject(lib);
     const key = JSON.stringify([libraryId, project.id]);
@@ -171,7 +171,15 @@ export function mountResearchStudio(container: HTMLElement, options: ResearchStu
         }
         return true;
       },
-      refresh: () => render(),
+      refresh: (selector) => {
+        const current = render();
+        const restore = selector ? container.querySelector<HTMLElement>(selector) : null;
+        if (restore) restore.focus();
+        else if (document.activeElement === document.body) {
+          container.querySelector<HTMLElement>('.rs-nav [aria-current=page]')?.focus({ preventScroll: true });
+        }
+        return current;
+      },
       navigate: (next, initialId) => {
         section = next;
         options.onNavigate(section);
