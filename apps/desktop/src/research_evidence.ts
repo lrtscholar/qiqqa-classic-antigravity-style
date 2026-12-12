@@ -3,15 +3,16 @@ import { icon } from './icons';
 import { getClipStack } from './clip_stack_store';
 import { openStudioModal } from './ui_modal';
 import { downloadBlobFile } from './home_pro_util';
-import { groupEvidence, STANCES, uniqueSourceCount, type Evidence, type ResearchProject } from './research_project';
+import { groupEvidence, sourceLocator, STANCES, uniqueSourceCount, verbatimText, type Evidence, type ResearchProject } from './research_project';
 import { clipText, emptyPanel, paperTitle, plural, sourceLink, type Studio } from './research_shared';
-import { sourceLocator, verbatimText } from './research_project';
+import { mountClaimMap } from './research_map';
+import { safeSpreadsheetText } from './research_map_core';
 import { recallAnswer, recallQuestion } from './research_recall';
 import type { DocRecord } from './bridge';
 
 export function evidenceRows(entries: Evidence[], byId: Map<string, DocRecord>): string[][] {
   // Text from a paper or a pasted note must never become a spreadsheet formula.
-  const safeCell = (value: string) => /^[\s\uFEFF]*[=+\-@]/.test(value) ? `'${value}` : value;
+  const safeCell = safeSpreadsheetText;
   return [
     ['Claim', 'Role', 'Paper', 'Citation key', 'Location', 'Source type', 'Source material', 'My interpretation', 'Source checked', 'Document ID'],
     ...entries.map((e) => {
@@ -136,16 +137,20 @@ function bindEntry(el: HTMLElement, entry: Evidence, studio: Studio): void {
   });
 }
 
+let mappedProject: string | undefined;
 export function mountEvidence(host: HTMLElement, studio: Studio, initialId?: string): void {
   const { project, byId, options } = studio;
   const entries = project.evidence;
   const counts = groupEvidence(entries);
+  const key = JSON.stringify([options.libraryId, project.id]);
+  const map = !!entries.length && !initialId && mappedProject === key;
   const sources = Array.from(new Set(entries.map((e) => e.docId)));
   const filters: [string, string, number][] = [
     ['all', 'All evidence', entries.length],
     ...Object.entries(STANCES).map(([key, label]): [string, string, number] =>
       [key, label, entries.filter((e) => e.stance === key).length]),
     ['unchecked', 'Needs checking', entries.filter((e) => !e.checked).length],
+    ...(counts.has('') ? [['unassigned', 'No claim', counts.get('')!.length] as [string, string, number]] : []),
   ];
   let filter = 'all';
   let filtered = entries;
@@ -155,11 +160,15 @@ export function mountEvidence(host: HTMLElement, studio: Studio, initialId?: str
       <div><h2>Evidence by claim</h2>
         <p class="rs-muted">${plural([...counts.keys()].filter(Boolean).length, 'claim')} · ${plural(sources.length, 'source')}</p></div>
       <div class="rs-actions">
+        ${entries.length > 0 && html`<div class="rs-view-pick" role="group" aria-label="Evidence view">
+          <button class="rs-button" data-view="list" aria-pressed="${String(!map)}">${icon('quote', 15)} Entries</button>
+          <button class="rs-button" data-view="map" aria-pressed="${String(map)}">${icon('chart', 15)} Claim map</button>
+        </div>`}
         <button class="rs-button" data-clip-import>${icon('copy', 15)} From clips</button>
         <button class="rs-button is-primary" data-add-evidence>${icon('plus', 16)} Add evidence</button>
       </div>
     </div>
-    ${entries.length ? html`<div class="rs-filter-row" role="group" aria-label="Evidence filters">
+    ${map ? html`<div data-claim-map></div>` : entries.length ? html`<div class="rs-filter-row" role="group" aria-label="Evidence filters">
       ${filters.map(([value, label, count]) => html`<button class="rs-filter" data-filter="${value}" aria-pressed="${String(value === 'all')}">${label} <span>${count}</span></button>`)}
     </div>
     <div class="rs-evidence-tools">
@@ -181,13 +190,33 @@ export function mountEvidence(host: HTMLElement, studio: Studio, initialId?: str
   host.querySelector('[data-clip-import]')!.addEventListener('click', () => chooseClip(studio));
   host.querySelector('[data-papers]')?.addEventListener('click', () => studio.navigate('papers'));
   if (!entries.length) return;
+  const show = (view: string) => {
+    mappedProject = view === 'map' ? key : undefined;
+    mountEvidence(host, studio);
+    host.querySelector<HTMLButtonElement>('[data-view][aria-pressed=true]')?.focus({ preventScroll: true });
+  };
+  host.querySelectorAll<HTMLButtonElement>('[data-view]').forEach((button) =>
+    button.addEventListener('click', () => show(button.dataset.view!)));
+  if (map) {
+    mountClaimMap(host.querySelector<HTMLElement>('[data-claim-map]')!, studio, {
+      card: (entry) => evidenceCard(entry, studio), bind: (node, entry) => bindEntry(node, entry, studio),
+      unassigned: () => {
+        show('list');
+        const button = host.querySelector<HTMLButtonElement>('[data-filter=unassigned]');
+        button?.click();
+        button?.focus();
+      },
+    });
+    return;
+  }
   const search = host.querySelector<HTMLInputElement>('[data-query]')!;
   const source = host.querySelector<HTMLSelectElement>('[data-source]')!;
   if (initialId && sources.includes(initialId)) source.value = initialId;
   const render = () => {
     const query = search.value.trim().toLocaleLowerCase();
     filtered = entries.filter((e) => (!source.value || source.value === e.docId)
-      && (filter === 'all' || filter === e.stance || (filter === 'unchecked' && !e.checked))
+      && (filter === 'all' || filter === e.stance || (filter === 'unchecked' && !e.checked)
+        || (filter === 'unassigned' && !e.claim.trim()))
       && (!query || [e.title, byId.get(e.docId)?.title, e.claim, e.text, e.interpretation].join(' ').toLocaleLowerCase().includes(query)));
     const results = host.querySelector<HTMLElement>('[data-results]')!;
     const groups = groupEvidence(filtered.slice(0, limit));

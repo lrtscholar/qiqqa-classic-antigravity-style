@@ -109,3 +109,32 @@
   .rs-practice-columns { grid-template-columns: minmax(0,1fr); }
   .rs-entry, .rs-idea { padding: 14px; }
 }
+
+/* Reference snapshots are read in their own window, never in the active collection. */
+.rs-bundle { container: bundle / inline-size; }
+.rs-bundle .rs-archive {
+  display: grid; grid-template-columns: minmax(200px, 2fr) minmax(0, 3fr);
+  gap: 16px; max-height: 43vh; overflow: hidden;
+}
+.rs-bundle .rs-archive-list, .rs-bundle article {
+  overflow-y: auto; min-height: 0; padding: 8px; overscroll-behavior: contain;
+  background: var(--rs-paper); border: 1px solid var(--rs-line); border-radius: 11px;
+  overflow-wrap: anywhere;
+}
+.rs-bundle article { padding: 18px; }
+.rs-bundle article > * + * { margin-top: 12px; }
+.rs-bundle article p, .rs-bundle blockquote { white-space: pre-wrap; }
+.rs-bundle blockquote { margin-inline: 0; border-inline-start: 3px solid var(--rs-accent); padding-inline-start: 12px; }
+.rs-bundle [data-bundle-item] {
+  display: grid; width: 100%; gap: 4px; border-radius: 6px; border: 1px solid transparent;
+  background: transparent; text-align: start; padding: 12px; min-height: 42px;
+  overflow-wrap: anywhere; color: var(--rs-ink);
+}
+.rs-bundle [data-bundle-item] span { font-size: .94em; color: var(--rs-muted); }
+.rs-bundle [data-bundle-item]:hover { background: var(--rs-tint); }
+.rs-bundle [data-bundle-item][aria-current="true"] { background: var(--rs-tint); border-color: var(--rs-accent); }
+@container bundle (max-width: 600px) {
+  .rs-bundle .rs-archive { grid-template-columns: minmax(0, 1fr); max-height: none; gap: 8px; }
+  .rs-bundle .rs-archive-list { max-height: 22vh; }
+  .rs-bundle article { max-height: 33vh; }
+}

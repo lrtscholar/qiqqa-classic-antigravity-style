@@ -21,4 +21,3 @@
 - I forced a native catalog read failure, retried, saw 501 entries, added the oldest paper and compared it with the newest. The complete read uses a single SQLite snapshot (`crates/folio-app/src/engine_desktop_docs.rs:103–130` at repository root).
 - Separate answer and source captures, selection rejection and chapter labels are covered by `research_papers_detail.ts:80–107`, `research_papers.ts:109–122,384–391` and `../e2e/research_papers.spec.ts:131–201`. The Reader waits for real chapters before rendering (`main_tab_reader.ts:22–41`). I inspected the new cold-retry case at `../e2e/browser_build.spec.ts:900–921`. I did not run a native executable.
 - I created two references through the manual entry dialog. Comparison matched “Ada Lovelace” and “Lovelace, Ada” correctly. All 15 Papers unit tests passed. The new explorer spec covers keyboard removal, failed saves, narrow layouts and comparison restoration (`../e2e/research_papers.spec.ts:25–129`).
-
