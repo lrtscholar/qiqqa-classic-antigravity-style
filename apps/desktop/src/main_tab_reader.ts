@@ -24,6 +24,9 @@ export function renderQiqqaReaderTab(container: HTMLElement, tab: DockTab) {
   }
   const rs = state.readerStateByTab[tab.id];
 
+  // Scope delayed source jumps to this reader, even in a multi-pane layout.
+  container.dataset.readerDocumentId = doc.id;
+  container.dataset.readerLibraryId = state.activeLibraryId;
   renderQiqqaReaderView(container, {
     doc,
     allDocs: state.docs,

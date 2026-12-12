@@ -67,8 +67,10 @@ export function renderQiqqaReaderView(container: HTMLElement, ctx: QiqqaReaderCt
   if (doc.browserStoredPdf && !doc.localPdfBytes) {
     // Browser build: the PDF is in this browser's storage; read it, then draw the reader.
     container.textContent = 'Opening the PDF saved in this browser…';
+    const loading = container.firstChild;
     void ensureBrowserPdfBytes(doc).then((r) => {
-      if (!container.isConnected) return;
+      // Opening another record can reuse this reader before the first load finishes.
+      if (!loading?.isConnected || loading !== container.firstChild) return;
       if (r.ok) renderQiqqaReaderView(container, ctx);
       else if (r.missing)
         container.textContent = 'This browser no longer has the PDF for this record (its storage may have been cleared). Attach the file again.';

@@ -513,10 +513,11 @@ function clipCtx(): ClipStackCtx {
     onToast: setToast,
     onJump: (docId, page, owner, link) => {
       if (owner && owner !== state.activeLibraryId) return setToast('Open the source library to follow this clip.');
+      if (state.docs.filter((d) => d.id === docId).length !== 1) return setToast('Could not identify a unique source paper in this library.');
       const locator = clipLocator(link, { sourceDocId: docId, sourceLibraryId: owner, page });
       const location = locator ? parseProvenanceUrl(locator) : null;
       shell.openDocInReader(docId, (location && location.page) || page || undefined);
-      if (location?.rect) flashProvenanceRect(location);
+      if (location?.rect) flashProvenanceRect(location, state.activeLibraryId);
     },
     copy: async (text, success) => {
       const ok = await writeInternal(text);

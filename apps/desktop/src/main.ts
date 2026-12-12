@@ -231,7 +231,7 @@ if (isPortalWindowMode()) {
         return;
       }
       openDocInReader(doc.id, prov.page);
-      flashProvenanceRect(prov);
+      flashProvenanceRect(prov, state.activeLibraryId);
     },
     onToast: setToast,
   });
