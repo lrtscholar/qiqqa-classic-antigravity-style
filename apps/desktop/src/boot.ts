@@ -39,6 +39,7 @@ import './styles/looseleaf_reading.css';
 import './styles/looseleaf_reference.css';
 import './styles/looseleaf_tools.css';
 import './styles/looseleaf_scholarly.css';
+import './styles/looseleaf_publisher.css';
 import './styles/looseleaf_expedition.css';
 import './styles/looseleaf_library.css';
 import './styles/looseleaf_studio.css';
