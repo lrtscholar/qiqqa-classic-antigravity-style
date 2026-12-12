@@ -128,7 +128,7 @@ export const MAX_CLIPS = 500;
 /** Snapshots above this size are not stored (localStorage is shared by every suite). */
 export const MAX_IMAGE_CHARS = 400_000;
 
-function imageOrNull(v: unknown): string | null {
+export function imageOrNull(v: unknown): string | null {
   return typeof v === 'string' && /^data:image\/(png|jpeg|webp);base64,/.test(v) && v.length <= MAX_IMAGE_CHARS ? v : null;
 }
 
@@ -233,6 +233,17 @@ function dedupeKey(source: ClipInput, text = source.text): string {
   return JSON.stringify([source.sourceLibraryId, source.sourceDocId, source.sourcePdfId, text.replace(/\s+/g, ' ').trim().toLowerCase()]);
 }
 
+// Filling missing details is safe. Distinct annotations, pages and image
+// crops on the same passage are independent evidence, even with dedupe on.
+function compatibleCapture(clip: Clip, input: ClipInput): boolean {
+  if (clip.note && input.note && clip.note !== input.note) return false;
+  if (clip.imageDataUrl && input.imageDataUrl && clip.imageDataUrl !== input.imageDataUrl) return false;
+  if (clip.page != null && input.page != null) {
+    if (clip.page !== input.page || (clip.pageEnd ?? clip.page) !== (input.pageEnd ?? input.page)) return false;
+  }
+  return true;
+}
+
 export interface AddClipResult {
   state: ClipStackState;
   clip: Clip | null;
@@ -251,12 +262,14 @@ export function addClip(state: ClipStackState, input: ClipInput, now: number, id
   const docId = input.sourceDocId ?? null;
   if (state.dedupe) {
     const key = dedupeKey(input, text);
-    const twin = state.clips.find((c) => dedupeKey(c) === key);
+    const twin = state.clips.find((c) => dedupeKey(c) === key && compatibleCapture(c, input));
     if (twin) {
       // The same copy can arrive twice (generic copy listener + the reader's own event); keep
       // whichever provenance is richer.
       const moved: Clip = {
         ...twin,
+        note: twin.note || input.note || '',
+        pinned: twin.pinned || input.pinned === true,
         citekey: twin.citekey || input.citekey || '',
         authors: twin.authors || input.authors || '',
         year: twin.year ?? input.year ?? null,
@@ -475,10 +488,9 @@ export function revertClipChange(now: ClipStackState, change: ClipChange): Rever
     if (present.has(c.id)) continue;
     const key = dedupeKey(c);
     const twinIdx = now.dedupe
-      ? clips.findIndex((x) => !keptMergedIds.has(x.id) && dedupeKey(x) === key)
+      ? clips.findIndex((x) => !keptMergedIds.has(x.id) && dedupeKey(x) === key && compatibleCapture(x, c))
       : -1;
-    // Two distinct notes cannot be folded into one without losing work.
-    if (twinIdx < 0 || (c.note && clips[twinIdx].note && c.note !== clips[twinIdx].note)) {
+    if (twinIdx < 0) {
       back.push(c);
       continue;
     }

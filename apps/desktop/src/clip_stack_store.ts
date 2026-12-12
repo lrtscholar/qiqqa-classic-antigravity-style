@@ -5,14 +5,17 @@ import {
   type Clip, type ClipChange, type AddClipResult, type ClipInput, type ClipStackState,
 } from './clip_stack_core';
 import { mergeClipEdits } from './clip_stack_merge';
-import { isLocalStoreLocked, loadLocalJson, readLocal, removeLocal, reportLocalStoreProblem, saveLocalJson } from './local_store';
+import { isLocalStoreLocked, loadLocalJson, localKeysWithPrefix, readLocal, removeLocal, reportLocalStoreProblem, saveLocalJson } from './local_store';
 import { localRevisionWrite } from './local_revision_lock';
 import { stableHash } from './import_merge_core';
 import { newId } from './new_id';
 
 export const CLIP_STACK_KEY = 'folio_clip_stack_v1';
 const SUBJECT = 'the clipboard stack';
-const recoveryKey = 'folio_clip_pending';
+// The slash deliberately excludes these single-use, device-local records from
+// suite backup and sync. Never replay a private excerpt into a restored vault.
+export const PENDING_CLIP_PREFIX = 'folio_clip_pending/';
+const recoveryKey = (id: string) => PENDING_CLIP_PREFIX + id;
 const listeners = new Set<(s: ClipStackState) => void>();
 const undoStack: { label: string; change: ClipChange }[] = [];
 let current: ClipStackState | undefined;
@@ -59,53 +62,76 @@ export function subscribeClipStack(cb: (s: ClipStackState) => void): () => void 
   return () => listeners.delete(cb);
 }
 
-// Copy handlers have to acknowledge an event before the browser releases
-// it. Stage the actual capture in this tab first. Keep rejected copies for
-// explicit retry, never replay them automatically across a restore.
-function session() {
-  try { return typeof window === 'undefined' ? null : window.sessionStorage; }
-  catch { return null; }
-}
-
+// The cancelable copy event is synchronous. Persist the complete passage
+// under a fresh ID before acknowledging it. A crash while the shared writer
+// waits leaves a recoverable copy even after that tab is closed. Separate keys
+// prevent concurrent senders from replacing one another's pending material.
 const staged = new Map<string, Clip>();
+const volatile = new Set<string>();
 const saving = new Set<string>();
-if (typeof window !== 'undefined') {
-  const storage = session();
-  if (storage) {
-    const saved = loadLocalJson(recoveryKey, 'pending clips', parse, createClipStackState, storage);
-    for (const clip of saved.clips) staged.set(clip.id, clip);
-  }
-  window.addEventListener('storage', (event) => {
-    if (pending || (event.key !== CLIP_STACK_KEY && event.key !== null)) return;
-    latestClipStack();
-    notify();
-  });
-  window.addEventListener('beforeunload', (event) => {
-    if (!pending && !staged.size) return;
-    event.preventDefault();
-    event.returnValue = true;
-  });
-}
 
-function saveStaged() {
-  return staged.size
-    ? saveLocalJson(recoveryKey, { ...createClipStackState(), clips: [...staged.values()] }, 'pending clips', session())
-    : removeLocal(recoveryKey, 'pending clips', session());
+function recover(key: string): boolean {
+  const id = key.slice(PENDING_CLIP_PREFIX.length);
+  if (!/^clip-[0-9a-f-]{32,36}$/i.test(id) || saving.has(id) || volatile.has(id)) return false;
+  const raw = readLocal(key, undefined, 'a pending clip');
+  if (raw === null) return !isLocalStoreLocked(key) && staged.delete(id);
+  try {
+    const clip = parse({ ...createClipStackState(), clips: [JSON.parse(raw)] })?.clips[0];
+    if (clip?.id === id && !staged.has(id)) {
+      staged.set(id, clip);
+      return true;
+    }
+    if (clip?.id === id) return false;
+  } catch { /* Preserve damaged recovery data in place. */ }
+  reportLocalStoreProblem('A pending clip could not be read. The recovery copy is unchanged.');
+  return false;
 }
 
 export function pendingClipWork(): boolean {
   return !!pending || !!staged.size;
 }
 
+export function clipClosePending(): boolean {
+  return !!pending || !!volatile.size;
+}
+
+if (typeof window !== 'undefined') {
+  for (const key of localKeysWithPrefix(PENDING_CLIP_PREFIX)) recover(key);
+  window.addEventListener('storage', (event) => {
+    const key = event.key;
+    if (key?.startsWith(PENDING_CLIP_PREFIX)) {
+      // Give the writing tab time to finish. A normal save removes the
+      // recovery key before any other window needs to show it.
+      if (event.newValue === null) {
+        if (recover(key)) notify();
+      } else window.setTimeout(() => { if (recover(key)) notify(); }, 2500);
+      return;
+    }
+    if (key === null) for (const id of staged.keys()) recover(recoveryKey(id));
+    if (pending || (key !== CLIP_STACK_KEY && key !== null)) return;
+    latestClipStack();
+    notify();
+  });
+  window.addEventListener('beforeunload', (event) => {
+    if (!clipClosePending()) return;
+    event.preventDefault();
+    event.returnValue = true;
+  });
+}
+
 export function unsavedClips(): Clip[] {
   return [...staged.values()].filter((clip) => !saving.has(clip.id));
 }
 
+function forget(id: string): boolean {
+  if (!volatile.has(id) && !removeLocal(recoveryKey(id), 'the pending clip')) return false;
+  volatile.delete(id);
+  staged.delete(id);
+  return true;
+}
+
 export function discardUnsavedClip(id: string) {
-  if (!saving.has(id) && staged.delete(id)) {
-    saveStaged();
-    notify();
-  }
+  if (!saving.has(id) && staged.has(id) && forget(id)) notify();
 }
 
 type Edit = (saved: ClipStackState) => ClipStackState | undefined;
@@ -197,10 +223,14 @@ export function undoClipStack(): UndoOutcome | null {
 
 export type CaptureOutcome = AddClipResult & { accepted: boolean; saved: Promise<boolean> };
 
-function submitCapture(clip: Clip, input: ClipInput, now: number, id: string) {
+function submitCapture(input: ClipInput, now: number, id: string) {
   saving.add(id);
   return write((saved) => {
     if (saved.clips.some((c) => c.id === id)) return saved;
+    if (typeof window !== 'undefined' && !volatile.has(id) && !readLocal(recoveryKey(id))) {
+      // A different window has saved or explicitly discarded the same copy.
+      return;
+    }
     // Re-run deduplication and eviction after acquiring the lock. A recently
     // pinned clip must never be discarded by a stale capacity calculation.
     const result = addClip(saved, input, now, id);
@@ -208,7 +238,8 @@ function submitCapture(clip: Clip, input: ClipInput, now: number, id: string) {
     return result.clip ? result.state : undefined;
   }).then((ok) => {
     saving.delete(id);
-    if (ok && staged.delete(clip.id)) saveStaged();
+    if (ok && staged.has(id)) forget(id);
+    else if (!ok && staged.has(id)) recover(recoveryKey(id));
     notify();
     return ok;
   });
@@ -217,7 +248,7 @@ function submitCapture(clip: Clip, input: ClipInput, now: number, id: string) {
 export function retryUnsavedClip(id: string): Promise<boolean> {
   const clip = staged.get(id);
   if (!clip || saving.has(id)) return Promise.resolve(false);
-  return submitCapture(clip, clip, clip.createdAt, id);
+  return submitCapture(clip, clip.createdAt, id);
 }
 
 export function captureClip(input: ClipInput, now = Date.now()): CaptureOutcome {
@@ -227,13 +258,14 @@ export function captureClip(input: ClipInput, now = Date.now()): CaptureOutcome 
   const clip = addClip(createClipStackState(), input, now, id).clip!;
   if (typeof window !== 'undefined') {
     staged.set(id, clip);
-    if (!saveStaged()) {
+    if (!saveLocalJson(recoveryKey(id), clip, 'a pending clip')) {
+      volatile.add(id);
       notify();
       return { ...res, accepted: false, saved: Promise.resolve(false) };
     }
   }
   current = res.state;
-  const saved = submitCapture(clip, input, now, id);
+  const saved = submitCapture(clip, now, id);
   notify();
   return { ...res, accepted: true, saved };
 }

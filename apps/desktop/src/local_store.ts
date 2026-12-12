@@ -163,6 +163,23 @@ export function preserveUnreadable(
   }
 }
 
+/** Enumerate keys for a local recovery queue without reading unrelated values. */
+export function localKeysWithPrefix(prefix: string): string[] {
+  if (!prefix || typeof window === 'undefined') return [];
+  try {
+    const storage = window.localStorage;
+    const keys: string[] = [];
+    for (let i = 0; i < storage.length; i++) {
+      const key = storage.key(i);
+      if (key?.startsWith(prefix)) keys.push(key);
+    }
+    return keys;
+  } catch (error) {
+    notify(`Could not check for pending local changes. ${describe(error)}`);
+    return [];
+  }
+}
+
 /** A failed read must never let defaults overwrite bytes that we could not inspect. */
 export function isLocalStoreLocked(key: string): boolean {
   return lockedKeys.has(key);
