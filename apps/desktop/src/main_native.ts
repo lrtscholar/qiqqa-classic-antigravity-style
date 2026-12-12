@@ -187,7 +187,7 @@ function refreshCatalogView(refreshMissingReader = false): void {
   });
   if (!staleReader && !visible.some((tab) => tab.kind === 'library' || tab.kind === 'start' || tab.kind === 'expedition')) {
     const root = document.querySelector<HTMLElement>('.cls-workspace');
-    if (root && state.searchSheet?.libraryId === state.activeLibraryId) refreshLibrarySearch(root, state.searchSheet, state.docs);
+    if (root && state.searchSheet?.libraryId === state.activeLibraryId) refreshLibrarySearch(root, state.searchSheet, state.docs, state.nativeCatalogLoad);
     return;
   }
   renderKeepingCatalogInput(() => shell.renderWorkspace());
