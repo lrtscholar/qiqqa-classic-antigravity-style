@@ -22,7 +22,7 @@ export interface ResearchPapersOptions {
   paperIds: string[];
   /** An explicit jump resets remembered filters and reveals this paper. */
   initialDocId?: string;
-  onOpen: (docId: string, page?: number) => void;
+  onOpen: (docId: string, page?: number, quote?: string, pdfId?: string) => void;
   /** False means saving failed, so membership and ranks must remain unchanged. */
   onTogglePaper: (docId: string, include: boolean) => Promise<boolean>;
   /** Opens an editor. A capture becomes evidence only after the user saves it. */
@@ -396,7 +396,7 @@ export function mountResearchPapers(host: HTMLElement, options: ResearchPapersOp
     } else if (action.rpMember) {
       toggleMember(action.rpMember, results.contains(button));
     } else if (action.rpOpen) {
-      options.onOpen(action.rpOpen, action.rpPage ? Number(action.rpPage) : undefined);
+      options.onOpen(action.rpOpen, action.rpPage ? Number(action.rpPage) : undefined, undefined, action.rpFile);
     } else if (action.rpCapture !== undefined) {
       const source = sources[Number(action.rpCapture)];
       const passage = selectedPassage(button);

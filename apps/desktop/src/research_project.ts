@@ -8,7 +8,7 @@ export type Stance = 'supports' | 'challenges' | 'context' | 'method';
 export const STANCES: Record<Stance, string> = {
   supports: 'Supports', challenges: 'Challenges', context: 'Context', method: 'Method',
 };
-export type Source = { docId: string; text: string; page?: number; kind: string };
+export type Source = { docId: string; text: string; page?: number; pdfId?: string; kind: string };
 export interface Evidence extends Source {
   /** Keep the locator meaningful even when a linked book is unavailable. */
   locator?: 'page' | 'chapter';
@@ -144,6 +144,7 @@ function isEvidence(input: unknown): input is Evidence {
   return !!e && isId(e.id) && isId(e.docId) && isText(e.title) && isId(e.kind) && isId(e.text)
     && isText(e.claim) && isText(e.interpretation) && isText(e.createdAt)
     && (e.locator === undefined || e.locator === 'page' || e.locator === 'chapter')
+    && (e.pdfId === undefined || isId(e.pdfId))
     && isText(e.stance) && Object.hasOwn(STANCES, e.stance) && typeof e.checked === 'boolean'
     && (e.page === undefined || (typeof e.page === 'number' && Number.isSafeInteger(e.page) && e.page > 0));
 }
@@ -303,7 +304,7 @@ export function projectPapers(paperIds: string[], ids: string[], include: boolea
 export function saveEvidencePatch(project: ResearchProject, entry: Evidence, rechecked = false): ProjectPatch {
   const existing = project.evidence.find((e) => e.id === entry.id);
   const revised = existing && (existing.docId !== entry.docId || existing.text !== entry.text ||
-    existing.page !== entry.page || (entry.page && (existing.locator ?? 'page') !== (entry.locator ?? 'page')));
+    existing.page !== entry.page || existing.pdfId !== entry.pdfId || (entry.page && (existing.locator ?? 'page') !== (entry.locator ?? 'page')));
   if (revised && !rechecked && entry.checked) entry = { ...entry, checked: false };
   const evidence = existing ? project.evidence.map((e) => e.id === entry.id ? entry : e) : [entry, ...project.evidence];
   const patch: ProjectPatch = { evidence };

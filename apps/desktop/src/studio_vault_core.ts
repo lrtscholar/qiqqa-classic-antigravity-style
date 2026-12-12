@@ -13,6 +13,7 @@ import { stableHash } from './import_merge_core';
 import { homeKnowledgeRevision, KNOWLEDGE_KEY } from './knowledge_store_lock';
 import { recordRevision, withRestoreRevisions, type RestoreRevision } from './local_revision_lock';
 import { textRevision } from './auto_export_core';
+import { restorePdfDetails, stripPdfPasswords } from './pdf_file_details';
 
 export const STUDIO_BUNDLE_FORMAT = 'folio-studio-suites';
 export const STUDIO_BUNDLE_VERSION = 1;
@@ -294,7 +295,7 @@ export function privateBackupEntries(entries: Entries): Entries {
       continue;
     }
     const rows = backupDetails(raw);
-    for (const extra of Object.values(rows)) delete extra.pdfPassword;
+    for (const extra of Object.values(rows)) stripPdfPasswords(extra);
     result[key] = JSON.stringify(rows);
   }
   return result;
@@ -329,10 +330,7 @@ export function libraryRestoreEntries(before: Entries, incoming: Entries, scope:
     const extra = source[id] ?? scope.fallback[id];
     if (extra === undefined) continue;
     if (!readableDocExtra(extra)) throw new Error('The backup contains invalid paper annotations.');
-    const copy = { ...asRecord(extra)! };
-    delete copy.pdfPassword;
-    if (typeof existing[id]?.pdfPassword === 'string') copy.pdfPassword = existing[id].pdfPassword;
-    existing[id] = copy;
+    existing[id] = restorePdfDetails(existing[id], asRecord(extra)!);
   }
   if (Object.keys(existing).length) result[key] = JSON.stringify(existing);
   return result;

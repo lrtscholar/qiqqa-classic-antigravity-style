@@ -36,6 +36,9 @@ export interface ReaderSidePanelState {
 
 export interface PdfReaderTabState {
   browserPdfRevision?: string;
+  /** The PDF parser's actual page count for this revision, independent of catalog estimates. */
+  browserPdfPages?: number;
+  requestedPdfId?: string;
   page: number;
   visitedHistory: number[];
   visitedCursor: number;

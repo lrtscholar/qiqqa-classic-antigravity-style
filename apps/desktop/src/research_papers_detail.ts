@@ -1,5 +1,6 @@
 // Reading and comparison panes share the same source, page and evidence actions.
 import { isChapterSource } from './source_metadata';
+import { pdfSourceAvailable, UNAVAILABLE_PDF } from './pdf_file_details';
 import { html, type SafeHtml } from './html_util';
 import { icon } from './icons';
 import { docKindLabel } from './qiqqa_start_format';
@@ -79,7 +80,8 @@ function paperHeading(sheet: PaperSheet, options: DetailOptions): SafeHtml {
 }
 
 function sourceCard(sheet: PaperSheet, source: PaperSource, register: DetailOptions['register'], cell?: PaperMatrixCell): SafeHtml {
-  const action = cell?.unsupported ? undefined : register(source);
+  const available = pdfSourceAvailable(sheet.entry.doc, source);
+  const action = !available || cell?.unsupported ? undefined : register(source);
   const unit = isChapterSource(sheet.entry.doc) ? 'chapter' : 'p.';
   return html`<article class="rs-papers-source">
     <div class="rs-papers-source-label">
@@ -88,9 +90,10 @@ function sourceCard(sheet: PaperSheet, source: PaperSource, register: DetailOpti
     </div>
     <div data-rp-origin="${cell ? 'answer' : 'source'}">
       <p class="rs-papers-passage">${source.text}</p>
+      ${!available && html`<p class="rs-papers-muted">${source.pdfName && html`${source.pdfName} · `}${source.page && html`${unit} ${source.page} · `}${sheet.entry.doc.browserStoredPdf ? UNAVAILABLE_PDF : 'The original PDF is unavailable. Attach the matching file to open this source.'}</p>`}
       ${cell?.unsupported && html`<p class="rs-papers-muted">The model could not match a quote. Check this answer in the matrix before using it.</p>`}
       <div class="rs-papers-actions">
-        ${source.page && html`<button type="button" class="rs-button" data-rp-open="${source.docId}" data-rp-page="${source.page}">${sheet.entry.doc.doc_kind === 'vanilla' ? 'Open record' : 'Open'} ${unit} ${source.page}</button>`}
+        ${available && source.page && html`<button type="button" class="rs-button" data-rp-open="${source.docId}" data-rp-page="${source.page}" data-rp-file="${source.pdfId}">${sheet.entry.doc.doc_kind === 'vanilla' ? 'Open record' : 'Open'} ${unit} ${source.page}</button>`}
         ${action !== undefined && html`
           <button type="button" class="rs-button" data-rp-capture="${action}"
             title="Capture this text or the passage selected in it">${icon('quote', 15)} ${cell?.quote ? 'Capture answer' : 'Capture'}</button>`}
@@ -100,10 +103,10 @@ function sourceCard(sheet: PaperSheet, source: PaperSource, register: DetailOpti
       <details data-rp-origin="saved">
         <summary>Saved source text</summary>
         <p class="rs-papers-passage">${cell.quote.text}</p>
-        <div class="rs-papers-actions">
+        ${available && html`<div class="rs-papers-actions">
           <button type="button" class="rs-button" data-rp-capture="${register(cell.quote)}"
             title="Capture this saved text or the passage selected in it">${icon('quote', 15)} Capture saved text</button>
-        </div>
+        </div>`}
       </details>`}
   </article>`;
 }

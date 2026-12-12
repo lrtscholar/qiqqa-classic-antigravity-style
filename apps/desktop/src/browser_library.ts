@@ -13,6 +13,7 @@ import {
   loadStoredDocs,
   mergeBrowserUpdate,
   mergeRestoredDocs,
+  onStoredPrimaryChange,
   purgeStoredTrash,
   requestPersistentStorage,
   retiredBrowserPapers,
@@ -26,6 +27,7 @@ import {
 import { SEED_DOCUMENTS } from './data';
 import { browserTrashDocs, setBrowserTrash, takeFromBrowserTrash } from './library_trash';
 import { localRevisionWrite } from './local_revision_lock';
+import { activePdfId } from './pdf_file_details';
 import { reportLocalStoreProblem } from './local_store';
 import { bindReadingNotes } from './qiqqa_doc_metadata_panel';
 import { html, setHtml } from './html_util';
@@ -145,6 +147,25 @@ export async function startBrowserLibrary(afterCatalogSave?: () => void): Promis
     if (shell.saveDocExtrasToStorage() === false) shell.renderWorkspace();
   });
   if (isTauriRuntime()) return;
+  onStoredPrimaryChange((doc, saved) => {
+    // Merge only this record. The in-flight Reader still holds its object, so
+    // retain that reference and the previous precondition for unsaved drafts.
+    const merged = mergeBrowserUpdate([doc], [saved], baseline, new Set(), false);
+    const next = merged.docs[0];
+    if (!next || next.browserPdfRevision !== saved.browserPdfRevision) {
+      throw new Error('The paper changed while opening the PDF. Reopen it before continuing.');
+    }
+    if (next !== doc) {
+      for (const key of Object.keys(doc)) Reflect.deleteProperty(doc, key);
+      Object.assign(doc, next);
+    }
+    if (state.docs.includes(doc)) {
+      baseline = merged.baseline;
+      docExtraStore.selectFile(doc.id, activePdfId(doc));
+      docExtraStore.refresh();
+    }
+    void loadAttachmentIndex(browserCatalogId);
+  });
   window.addEventListener('storage', (event) => {
     if (event.key === DOC_EXTRAS_STORAGE_KEY || event.key === null) refreshExtras();
   });
@@ -156,6 +177,7 @@ export async function startBrowserLibrary(afterCatalogSave?: () => void): Promis
   }
   try {
     const { docs, skipped } = await loadStoredDocs();
+    for (const doc of docs) docExtraStore.selectFile(doc.id, activePdfId(doc));
     state.docs = mergeRestoredDocs(state.docs, splitTrashed(docs as DocRecord[]));
     if (!state.selectedDocId && state.docs.length) state.selectedDocId = state.docs[0].id;
     // Files dropped while the library was loading are still pending, even if their IDs are in memory.
@@ -198,8 +220,9 @@ export async function startBrowserLibrary(afterCatalogSave?: () => void): Promis
   // Another tab saved. Read its committed rows and keep this tab's own edits pending.
   channel?.addEventListener('message', (ev: MessageEvent<{ deleted?: string[]; restored?: boolean; primary?: boolean }>) => {
     if (ev.data?.restored) refreshExtras();
-    if (ev.data?.primary) void loadAttachmentIndex(browserCatalogId).then(() => redrawBrowserCatalog());
-    void refreshFromOtherTab(Array.isArray(ev.data?.deleted) ? ev.data.deleted : []);
+    const deleted = Array.isArray(ev.data?.deleted) ? ev.data.deleted : [];
+    if (ev.data?.primary) void loadAttachmentIndex(browserCatalogId).then(() => refreshFromOtherTab(deleted));
+    else void refreshFromOtherTab(deleted);
   });
 }
 
@@ -406,6 +429,7 @@ let deferredRedraw: MutationObserver | undefined;
 
 /** Keep a draft tag and the search cursor on their original control, never on a different paper. */
 function redrawBrowserCatalog(): void {
+  if (deferForEditor(redrawBrowserCatalog)) return;
   const dialog = document.getElementById('rs-editor');
   if (dialog) {
     // A refreshed array is not a new library. Keep the form's original project
@@ -446,6 +470,7 @@ function refreshFromOtherTab(deleted: string[]): Promise<void> {
       [...state.docs, ...trash], userDocs(docs), baseline, new Set(deleted), skipped === 0,
     );
     const next = merged.docs.filter((d) => typeof d.trashed_at_ms !== 'number');
+    for (const doc of merged.docs) docExtraStore.selectFile(doc.id, activePdfId(doc));
     const nextTrash = merged.docs.filter((d) => typeof d.trashed_at_ms === 'number');
     // Preserve the active catalog's identity on a notification with no changes.
     // A removal and addition can balance out, so length alone is insufficient.
@@ -512,7 +537,9 @@ export async function promoteBrowserPdf(doc: DocRecord, source: AttachmentRecord
       current.localPdfBytes = saved.localPdfBytes;
       current.page_or_spine_cnt = saved.page_or_spine_cnt;
       current.ocr_status = saved.ocr_status;
+      current.browserPdfId = saved.browserPdfId;
       current.browserPdfRevision = saved.browserPdfRevision;
+      docExtraStore.selectFile(current.id, activePdfId(current), true);
     }
     channel?.postMessage({ deleted: [], primary: true });
     await loadAttachmentIndex(browserCatalogId);
@@ -672,7 +699,9 @@ export function saveBrowserLibraryNow(): Promise<BrowserSaveResult> {
           const currentDoc = live.get(doc.id);
           if (currentDoc && currentDoc.localPdfBytes === doc.localPdfBytes) {
             currentDoc.browserStoredPdf = true;
+            currentDoc.browserPdfId = doc.browserPdfId;
             currentDoc.browserPdfRevision = doc.browserPdfRevision;
+            docExtraStore.selectFile(currentDoc.id, activePdfId(currentDoc), true);
           }
         }
         baseline.set(doc.id, storedVersion(doc));

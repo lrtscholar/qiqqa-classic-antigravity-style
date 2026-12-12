@@ -1,5 +1,6 @@
 // A project draft lives in Research Studio. Writer and Notes receive a copy only on request.
 import type { DocRecord } from './bridge';
+import { pdfSourceAvailable } from './pdf_file_details';
 import { copyTextReporting } from './copy_text';
 import { downloadBlobFile } from './home_pro_util';
 import { html, setHtml, type SafeHtml } from './html_util';
@@ -195,6 +196,7 @@ function sourceButton(doc: DocRecord, page?: number): SafeHtml {
 
 function evidenceCard(item: WritingEvidence, catalog: WritingCatalog): SafeHtml {
   const doc = catalog.byId.get(item.docId);
+  const available = doc && pdfSourceAvailable(doc, item);
   const problem = citationProblem(doc, catalog);
   const excerpt = isSourceExcerpt(item.kind);
   const label = excerpt ? 'Insert excerpt' : 'Insert note';
@@ -205,12 +207,13 @@ function evidenceCard(item: WritingEvidence, catalog: WritingCatalog): SafeHtml 
     ${item.claim && html`<strong>${item.claim}</strong>`}
     <p class="rs-writing-passage">${excerpt ? `“${item.text}”` : item.text}</p>
     ${item.interpretation.trim() && html`<p class="rs-writing-interpretation"><strong>My interpretation</strong> ${item.interpretation}</p>`}
-    ${(doc || item.title) && html`<p class="rs-writing-source">${doc?.title || item.title}${!doc && location ? ` · ${location}` : ''}</p>`}
+    ${(doc || item.title) && html`<p class="rs-writing-source">${doc?.title || item.title}${!available && location ? ` · ${location}` : ''}</p>`}
+    ${doc && !available && html`<p class="rs-writing-problem">Original PDF unavailable. Insertion keeps the recorded location as text.</p>`}
     ${problem && html`<p class="rs-writing-problem">${problem}. Check before citing.</p>`}
     <div class="rs-writing-row">
       <button class="rs-button" type="button" data-rw-insert="${item.id}"
         aria-label="${label} · ${origin}${location ? `, ${location}` : ''}${sampleLabel(item.docId)}">${label}</button>
-      ${doc && sourceButton(doc, item.page)}
+      ${available && sourceButton(doc, item.page)}
     </div>
   </li>`;
 }

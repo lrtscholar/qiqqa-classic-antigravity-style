@@ -33,6 +33,8 @@ export interface DocRecord extends CitationKeyRecord {
   browserStoredPdf?: boolean;
   /** Changes in the same transaction as the browser's primary PDF, even for equal-length files. */
   browserPdfRevision?: string;
+  /** Identity of these PDF bytes. Unlike the write revision, it survives a round trip through attachments. */
+  browserPdfId?: string;
   /** Original local file name, retained when the primary is moved to attachments. */
   browserPdfName?: string;
   epubChapters?: EpubChapterPayload[];

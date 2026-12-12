@@ -1,4 +1,5 @@
 import type { DocRecord } from './bridge';
+import { pdfSourceAvailable } from './pdf_file_details';
 import { copyTextReporting } from './copy_text';
 import { html, setHtml, type SafeHtml } from './html_util';
 import { icon, type IconName } from './icons';
@@ -148,12 +149,13 @@ function mountChecks(host: HTMLElement, studio: Studio, view: ProjectReview, sta
   const list = host.querySelector<HTMLElement>('[data-check-list]')!;
   const inspect = (entry: Evidence, i: number) => {
     const doc = studio.byId.get(entry.docId);
+    const available = doc && pdfSourceAvailable(doc, entry);
     const label = [STANCES[entry.stance], entry.kind, writingLocation(doc, entry.page, entry.locator)].filter(Boolean).join(' · ');
     return html`<article>
       <small>${label}</small><h4>${clipText(entry.claim || entry.text, 140)}</h4>
       ${entry.claim && html`<p>${clipText(entry.text, 240)}</p>`}
-      ${doc ? html`<div>${paperButton(doc, entry.page)} ${sampleTag(doc.id)}</div>`
-        : html`<small>${entry.title} · Unavailable source</small>`}
+      ${available ? html`<div>${paperButton(doc, entry.page)} ${sampleTag(doc.id)}</div>`
+        : html`<small>${entry.title} · ${doc ? 'Original PDF unavailable' : 'Unavailable source'}</small>`}
       <button class="rs-button" data-entry="${i}">${entry.claim ? 'Review entry' : 'Assign a claim'}</button>
     </article>`;
   };

@@ -2,6 +2,7 @@
 
 import { autoFitTextareas } from './fit_textarea';
 import type { DocRecord } from './bridge';
+import { activePdfId, pdfSourceAvailable } from './pdf_file_details';
 import {
   acceptMatrixBase, discardMatrixDraft, earlierMatrixCells, loadSynthesisMatrixState, saveMatrixCell,
   saveSynthesisMatrixState, unresolvedMatrixCells, writeMatrixCell,
@@ -38,7 +39,8 @@ export function fillSourcesForDoc(doc: DocRecord, extra: DocExtraUserMeta): Fill
 function sentenceFillCell(col: MatrixColumnDef, doc: DocRecord, extra: DocExtraUserMeta): MatrixCellData {
   const hit = fillColumnFromSources(col.question?.trim() || col.label, fillSourcesForDoc(doc, extra));
   return hit
-    ? { value: hit.value, verified: false, autoExtracted: true, sourceQuote: hit.quote, sourcePage: hit.page, sourceKind: hit.sourceKind, fillMethod: 'sentence-match' }
+    ? { value: hit.value, verified: false, autoExtracted: true, sourceQuote: hit.quote, sourcePage: hit.page,
+      sourcePdfId: activePdfId(doc), sourceKind: hit.sourceKind, fillMethod: 'sentence-match' }
     : { value: '', verified: false, autoExtracted: true, fillMethod: 'sentence-match' };
 }
 
@@ -317,6 +319,7 @@ export function renderSynthesisMatrixTab(
         if (ctrl.signal.aborted) break;
         const d = targets[i];
         showStep(`Stop (${i + 1} of ${targets.length})`, `Asking ${conn.chatModel} about @${d.citekey} (${i + 1} of ${targets.length})…`);
+        const sourcePdfId = activePdfId(d);
         const sources = fillSourcesForDoc(d, cb.getExtra(d));
         if (sources.length === 0) {
           notFound++;
@@ -333,7 +336,7 @@ export function renderSynthesisMatrixTab(
         let cell: MatrixCellData | null = null;
         if (parsed.kind === 'answer') {
           const r = parsed.result;
-          cell = { value: r.value, verified: false, autoExtracted: true, sourceQuote: r.quote, sourcePage: r.page, sourceKind: r.sourceKind, fillMethod: 'local-model' };
+          cell = { value: r.value, verified: false, autoExtracted: true, sourceQuote: r.quote, sourcePage: r.page, sourcePdfId, sourceKind: r.sourceKind, fillMethod: 'local-model' };
           answered++;
         } else if (parsed.kind === 'unverified') {
           unverified++;
@@ -497,7 +500,9 @@ export function renderSynthesisMatrixTab(
                           <div class="sm-cell-foot" style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:4px 8px;margin-top:3px;">
                             <span data-sm-status="1" style="font-size:max(11px, calc(10px * var(--q-fs, 1)));color:var(--q-muted);">${cellStatusText(cell)}</span>
                             ${
-                              cell.sourceQuote && cell.sourcePage
+                              cell.sourceQuote && cell.sourcePage && !pdfSourceAvailable(d, { page: cell.sourcePage, pdfId: cell.sourcePdfId })
+                                ? html`<span>p. ${cell.sourcePage} · Original PDF unavailable</span>`
+                                : cell.sourceQuote && cell.sourcePage
                                 ? html`<button class="aug-small-btn" data-sm-src-doc="${d.id}" data-sm-src-page="${cell.sourcePage}" data-sm-src-quote="${cell.sourceQuote}" title="${`Source (${cell.sourceKind ?? 'paper'}): “${cell.sourceQuote}”`}" style="padding:0 5px;font-size:max(11px, calc(10px * var(--q-fs, 1)));">p. ${cell.sourcePage}</button>`
                                 : ''
                             }

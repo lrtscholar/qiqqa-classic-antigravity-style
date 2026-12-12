@@ -87,6 +87,29 @@ test('a private snapshot retains full annotations without transferring PDF crede
   assert.throws(() => privateBackupEntries({ [ownedKey]: '{"a":null}' }), /Unreadable/);
 });
 
+test('old backups restore marks to the matching file and retain only local passwords for every version', () => {
+  const existing = { [ownedKey]: JSON.stringify({ match: {
+    browserPdfId: 'active', comments: 'Today', primaryFileName: 'Supplement.pdf', pdfPassword: 'local-active',
+    highlights: [{ id: 'new' }], otherPdfFiles: { earlier: { pdfPassword: 'local-earlier' } },
+  } }) };
+  const backup = { [ownedKey]: JSON.stringify({ match: {
+    browserPdfId: 'earlier', comments: 'Recovered note', primaryFileName: 'Earlier.pdf', pdfPassword: 'foreign-earlier',
+    highlights: [{ id: 'old' }], otherPdfFiles: { active: { primaryFileName: 'Wrong.pdf', pdfPassword: 'foreign-active' } },
+  } }) };
+  const restored = libraryRestoreEntries(existing, backup, target);
+  const row = JSON.parse(restored[ownedKey]).match;
+  assert.equal(row.comments, 'Recovered note');
+  assert.equal(row.primaryFileName, 'Supplement.pdf');
+  assert.equal(row.pdfPassword, 'local-active');
+  assert.deepEqual(row.highlights, [{ id: 'new' }]);
+  assert.deepEqual(row.otherPdfFiles.earlier, {
+    primaryFileName: 'Earlier.pdf', pdfPassword: 'local-earlier', highlights: [{ id: 'old' }],
+  });
+  assert.doesNotMatch(restored[ownedKey], /foreign-/);
+  assert.doesNotMatch(privateBackupEntries(restored)[ownedKey], /pdfPassword|local-/);
+  assert.doesNotMatch(privateBackupEntries(backup)[ownedKey], /pdfPassword|foreign-/);
+});
+
 test('restoring scoped documents preserves sibling notes, other papers and local passwords', () => {
   const existing = {
     [extraKey]: '{"match":{"comments":"A"}}',

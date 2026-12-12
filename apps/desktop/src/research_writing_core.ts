@@ -1,6 +1,7 @@
 // Project writing uses the same word counter as Writer and Submission Desk. Source identity
 // is always checked across the active library, including papers outside the current project.
 import { isChapterSource } from './source_metadata';
+import { pdfSourceAvailable } from './pdf_file_details';
 import type { DocRecord } from './bridge';
 import { buildCitationKeyLookup } from './citation_keys';
 import { noteSourceUrl } from './reader_clip_events';
@@ -15,6 +16,7 @@ export interface WritingEvidence {
   text: string;
   kind: string;
   page?: number;
+  pdfId?: string;
   locator?: 'page' | 'chapter';
   interpretation: string;
   stance: 'supports' | 'challenges' | 'context' | 'method';
@@ -246,10 +248,11 @@ function singleLine(value: string): string {
 
 export function evidenceMarkdown(item: WritingEvidence, catalog: WritingCatalog): string {
   const doc = catalog.byId.get(item.docId);
-  const cite = writingCitation(doc, catalog, item.page);
+  const unavailable = doc && !pdfSourceAvailable(doc, item);
+  const cite = unavailable ? '' : writingCitation(doc, catalog, item.page);
   const title = singleLine(doc?.title || item.title || '');
   const page = writingLocation(doc, item.page, item.locator);
-  const citation = cite || `(${['Check source', title, page].filter(Boolean).join(' · ')})`;
+  const citation = cite || `(${[unavailable ? 'Original PDF unavailable' : 'Check source', title, page].filter(Boolean).join(' · ')})`;
   const text = singleLine(item.text);
   const source = isSourceExcerpt(item.kind) ? `“${text}”` : `${singleLine(item.kind) || 'Note'} · ${text}`;
   return `${source} ${citation}`;

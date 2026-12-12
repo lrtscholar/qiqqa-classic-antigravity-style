@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, test } from 'node:test';
-import { DocExtraStore, readingNoteConflict } from '../../src/doc_extra_store';
+import { DocExtraStore, readableDocExtra, readingNoteConflict } from '../../src/doc_extra_store';
+import { identifyPdf, selectPdf } from '../../src/pdf_file_details';
 import { ensureDocExtraNormalized, type DocExtraUserMeta, type PdfHighlightItem } from '../../src/qiqqa_doc_extra';
 import { onLocalStoreProblem, resetLocalStoreForTests } from '../../src/local_store';
 
@@ -48,6 +49,64 @@ beforeEach(() => {
 afterEach(() => {
   Reflect.deleteProperty(globalThis, 'localStorage');
   resetLocalStoreForTests();
+});
+
+test('an equal-size different PDF owns its own OCR, marks, password, name and outline', async () => {
+  const original = await identifyPdf(new Uint8Array([1, 2, 3]));
+  const supplement = await identifyPdf(new Uint8Array([3, 2, 1]));
+  assert.equal(await identifyPdf(new Uint8Array([1, 2, 3])), original);
+  assert.notEqual(original, supplement);
+  const paper = extra({
+    browserPdfId: original, primaryFileName: 'My original.pdf', comments: 'Shared reading note', pdfPassword: 'secret',
+    highlights: [highlight('mark')], boxAnnotations: [
+      { id: 'box', page: 3, text: 'annotation', left: 0, top: 0, width: 0.5, height: 0.1, color: '#abc', tags: [] },
+    ],
+    inkStrokes: { 1: [{ color: 'red', points: [] }] }, userOutline: [{ id: 'start', page: 2, title: 'Start', level: 0 }],
+    importedPdfAnnots: ['1:remote'], ocrPages: { 1: { text: 'Recognized words', words: [] } },
+    deepOcrPages: { 1: { markdown: 'Deep text', task: 'ocr', model: 'local', createdAt: '2026-01-01' } },
+  });
+  const other = ensureDocExtraNormalized(selectPdf(paper, supplement));
+  assert.equal(other.comments, paper.comments);
+  assert.equal(other.primaryFileName, undefined);
+  assert.equal(other.pdfPassword, undefined);
+  assert.equal(other.userOutline, undefined);
+  assert.equal(other.deepOcrPages, undefined);
+  assert.deepEqual(other.highlights, []);
+  assert.deepEqual(other.boxAnnotations, []);
+  assert.deepEqual(other.inkStrokes, {});
+  assert.deepEqual(other.ocrPages, {});
+  assert.equal(other.importedPdfAnnots, undefined);
+  assert.deepEqual(selectPdf(other, original), paper);
+  assert.equal(readableDocExtra(other), true);
+  assert.equal(readableDocExtra({ otherPdfFiles: { bad: { highlights: [null] } } }), false);
+  assert.equal(readableDocExtra({ otherPdfFiles: { bad: { otherPdfFiles: {} } } }), false);
+  assert.equal(readableDocExtra({ otherPdfFiles: { constructor: {} } }), false);
+});
+
+test('a delayed mark from a window viewing the former primary cannot relabel the current file', () => {
+  records.set(key, JSON.stringify({ a: extra({
+    browserPdfId: 'first', primaryFileName: 'first.pdf', comments: 'Shared review', highlights: [highlight('one')],
+  }) }));
+  const old = new DocExtraStore(key);
+  old.selectFile('a', 'first');
+  const active = new DocExtraStore(key);
+  active.selectFile('a', 'second', true);
+  active.records.a.primaryFileName = 'second.pdf';
+  active.records.a.highlights!.push(highlight('two'));
+  assert.equal(active.save().saved, true);
+  old.records.a.highlights!.push(highlight('three'));
+  assert.equal(old.save().saved, true);
+  assert.equal(disk().a.browserPdfId, 'second');
+  assert.equal(disk().a.primaryFileName, 'second.pdf');
+  assert.deepEqual(disk().a.highlights, [highlight('two')]);
+  assert.deepEqual(disk().a.otherPdfFiles!.first.highlights, [highlight('one'), highlight('three')]);
+  assert.equal(active.refresh().saved, true);
+  active.selectFile('a', 'first', true);
+  assert.equal(active.records.a.comments, 'Shared review');
+  assert.deepEqual(active.records.a.highlights, [highlight('one'), highlight('three')]);
+  assert.equal(active.save().saved, true);
+  assert.deepEqual(disk().a.otherPdfFiles!.second.highlights, [highlight('two')]);
+  assert.equal(messages.length, 0);
 });
 
 test('a stale open merges the date with the saved note and sees other papers without replacing editor objects', () => {

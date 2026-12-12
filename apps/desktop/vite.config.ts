@@ -43,7 +43,7 @@ export default defineConfig({
               'clip_stack_core', 'clip_stack_store',
               'browser_catalog', 'home_pro_util', 'writing_recovery', 'writing_versions', 'writing_store_lock', 'writing_ranges',
               'writing_citations', 'literature_source', 'word_citations', 'word_transfer',
-              'browser_library_store', 'scholarly_api_settings', 'metadata_resolve_core', 'web_capture', 'web_search_links',
+              'browser_library_store', 'pdf_file_details', 'scholarly_api_settings', 'metadata_resolve_core', 'web_capture', 'web_search_links',
               'csl_latex', 'csl_item', 'retraction_check', 'library_columns',
               'rename_template', 'attachment_prefs', 'browser_attachments_store', 'attachments_core', 'oa_pdf',
               'quick_search_core', 'import_merge_core']],
