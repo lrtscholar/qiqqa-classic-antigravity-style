@@ -202,6 +202,73 @@ export async function loadStoredDocs(): Promise<{ docs: StoredDoc[]; skipped: nu
   return { docs, skipped: all.length - docs.length };
 }
 
+/** An ID can also appear in a different catalog or in an independently edited
+ * copy of a file. Refuse ambiguous matches before restoring its annotations. */
+export function missingBackupRows(
+  incoming: readonly DocRecord[], current: readonly StoredDoc[], retired: ReadonlySet<string> = new Set(),
+): DocRecord[] {
+  const stored = new Map(current.map((doc) => [doc.id, doc]));
+  const seen = new Set<string>();
+  const missing: DocRecord[] = [];
+  const different = (a: string | number | null, b: string | number | null) =>
+    a && b && String(a).trim().toLowerCase() !== String(b).trim().toLowerCase();
+  for (const doc of incoming) {
+    if (seen.has(doc.id)) throw new Error('This backup repeats a paper identifier.');
+    seen.add(doc.id);
+    const row = stored.get(doc.id);
+    if (retired.has(doc.id) || row?.trashed_at_ms != null) {
+      throw new Error('A paper in this backup has been deleted. Recover the references in a separate browser library.');
+    }
+    if (!row) missing.push(doc);
+    else if (row.title.trim() !== doc.title.trim() || different(doc.doi, row.doi)
+      || different(doc.authors_display, row.authors_display) || different(doc.year, row.year)) {
+      throw new Error('A different paper already uses a backup identifier. Recover the references in a separate browser library.');
+    }
+  }
+  return missing;
+}
+
+/** Read the destination, check collisions and insert new references in one
+ * transaction. The synchronous suite write may still abort the inserts. */
+export async function restoreStoredReferences(
+  catalogId: string, incoming: readonly DocRecord[], validate: () => void, apply: () => void,
+): Promise<void> {
+  const db = await openDb(catalogId);
+  const tx = db.transaction([DOCS, PURGES], 'readwrite');
+  const docs = tx.objectStore(DOCS);
+  const current = docs.getAll();
+  const retired = tx.objectStore(PURGES).getAllKeys();
+  let failure: unknown;
+  const abort = (error: unknown) => {
+    failure = error;
+    tx.abort();
+  };
+  const finish = () => {
+    try { apply(); }
+    catch (error) { abort(error); }
+  };
+  retired.onsuccess = () => {
+    try {
+      validate();
+      if (!current.result.every(isStoredDoc)) throw new Error('The destination contains an unreadable paper.');
+      const fresh = missingBackupRows(incoming, current.result, new Set(retired.result.map(String)));
+      // Never replace a saved row, its PDF pointer or its trash state.
+      let last: IDBRequest | undefined;
+      for (const doc of fresh) last = docs.add(toStoredDoc(doc, false));
+      // A failed insert never exposes replacements for the user's other suites.
+      if (last) last.onsuccess = finish;
+      else finish();
+    } catch (error) {
+      abort(error);
+    }
+  };
+  try {
+    await done(tx);
+  } catch (error) {
+    throw failure ?? error;
+  }
+}
+
 /** Writes the document and any new PDF bytes, returning whether this write stored a PDF. */
 function storeDocument(doc: DocRecord, docs: IDBObjectStore, pdfs: IDBObjectStore): boolean {
   const writePdf = needsPdfWrite(doc);

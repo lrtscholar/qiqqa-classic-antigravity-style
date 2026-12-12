@@ -2,7 +2,7 @@
 // whenever it changes. Saving starts only after a successful restore, so a failed or slow load
 // can never make a save delete records the browser still holds.
 
-import { DOC_EXTRAS_STORAGE_KEY, docExtraStore, setToast, state } from './app_state';
+import { DOC_EXTRAS_STORAGE_KEY, docExtraStore, setToast, setToastAction, state } from './app_state';
 import { BROWSER_CATALOG_KEY, browserCatalogId, browserCatalogUrl, browserDirectory, catalogKey, catalogLibraries } from './browser_catalog';
 import { shell } from './app_shell';
 import { isTauriRuntime, type DocRecord } from './bridge';
@@ -29,6 +29,7 @@ import { reportLocalStoreProblem } from './local_store';
 import { bindReadingNotes } from './qiqqa_doc_metadata_panel';
 import { html, setHtml } from './html_util';
 import { openStudioModal } from './ui_modal';
+import { copyTextReporting } from './copy_text';
 
 const SEED_IDS = new Set(SEED_DOCUMENTS.map((d) => d.id));
 const CHECK_EVERY_MS = 5000;
@@ -54,6 +55,21 @@ let status: BrowserLibraryStatus = isTauriRuntime() ? 'desktop' : 'loading';
 
 export function browserLibraryStatus(): BrowserLibraryStatus {
   return status;
+}
+
+/** A full backup or restore must never race an uncommitted paper or note. */
+export function requireSettledLibrary() {
+  if (docExtraStore.hasPendingNotes || unsavedDetails || pendingDetails.size || catalogWriteBlocked()) {
+    throw new Error('Save your open paper edits before backing up or restoring a library.');
+  }
+  if (isTauriRuntime()) {
+    if (state.citationLibraryLoad?.libraryId !== state.activeLibraryId
+      || state.nativeCatalogLoad === 'loading' || state.nativeCatalogLoad === 'error') {
+      throw new Error('Wait for the complete desktop library before backing up or restoring.');
+    }
+  } else if (!restored || browserCatalogId !== state.activeLibraryId || hasStoredChanges(persistedDocs(), baseline)) {
+    throw new Error('Wait for the browser library to finish loading and saving before trying again.');
+  }
 }
 
 /** The records this browser keeps: everything except the built-in sample papers. */
@@ -83,6 +99,7 @@ export async function startBrowserLibrary(afterCatalogSave?: () => void): Promis
   onCatalogSaved = afterCatalogSave;
   docExtraStore.onNoteProtectionChanged = () => {
     protectDetails();
+    if (!docExtraStore.hasPendingNotes) orphanedNotes.clear();
     if (isTauriRuntime()) void protectDesktopNotes();
   };
   bindReadingNotes(docExtraStore, () => {
@@ -185,6 +202,7 @@ const pendingDetails = new Set<Promise<boolean>>();
 function guardDetails(event: BeforeUnloadEvent) {
   event.preventDefault();
   event.returnValue = true;
+  if (orphanedNotes.size) window.setTimeout(() => recoverNote(true), 0);
 }
 
 function protectDetails(unsaved = unsavedDetails) {
@@ -196,10 +214,19 @@ function protectDetails(unsaved = unsavedDetails) {
 let stopCloseListener: (() => void) | undefined;
 let registeringCloseListener = false;
 
-function recoverDesktopNote() {
-  const note = docExtraStore.unsavedNote();
+const orphanedNotes = new Set<string>();
+
+function checkDeletedNotes(deleted: ReadonlySet<string>) {
+  if (!docExtraStore.hasPendingNotes) return;
+  if (!docExtraStore.unsavedNote(deleted)) return;
+  for (const id of deleted) orphanedNotes.add(id);
+  recoverNote(true);
+}
+
+function recoverNote(deleted = false) {
+  const note = docExtraStore.unsavedNote(deleted ? orphanedNotes : undefined);
   if (!note) {
-    setToast('Save your reading note before closing Folio. Press Tab to save your edits.');
+    if (!deleted) setToast('Save your reading note before closing Folio. Press Tab to save your edits.');
     return;
   }
   if (document.getElementById('unsaved-reading-note')) return;
@@ -207,18 +234,31 @@ function recoverDesktopNote() {
   let confirming = false;
   openStudioModal({
     id: 'unsaved-reading-note', title: 'Unsaved reading note', width: '500px',
+    onClose() {
+      if (deleted && docExtraStore.unsavedNote(orphanedNotes)) {
+        setToastAction('An unsaved reading note belongs to a deleted paper.', 'Review note', () => recoverNote(true));
+      }
+    },
     render(body, modal) {
       setHtml(body, html`
-        <p>${title ?? 'This paper'} has a reading note that could not be saved. Copy it before discarding it.</p>
+        <p>${deleted
+          ? 'Another window permanently deleted this paper. Its reading note is only in this window.'
+          : (title ?? 'This paper') + ' has a reading note that could not be saved.'} Copy it before discarding it.</p>
         <textarea class="is-c57c25b" aria-label="Unsaved reading note" readonly></textarea>
-        <button type="button" class="aug-small-btn" data-return>Return to editing</button>
-        <button type="button" class="aug-small-btn" data-retry>Retry save</button>
+        <button type="button" class="aug-small-btn" data-return>${deleted ? 'Keep in this window' : 'Return to editing'}</button>
+        ${deleted ? html`<button type="button" class="aug-small-btn" data-copy>Copy note</button>`
+          : html`<button type="button" class="aug-small-btn" data-retry>Retry save</button>`}
         <button type="button" class="aug-small-btn" data-discard>${confirming ? 'Discard unsaved note' : 'Discard…'}</button>
         <p role="status"></p>
       `);
       body.querySelector('textarea')!.value = note.text;
       body.querySelector('[data-return]')!.addEventListener('click', modal.close);
-      body.querySelector('[data-retry]')!.addEventListener('click', () => {
+      body.querySelector('[data-copy]')?.addEventListener('click', () => {
+        void copyTextReporting(note.text, 'Reading note copied.', (message) => {
+          body.querySelector('[role=status]')!.textContent = message;
+        });
+      });
+      body.querySelector('[data-retry]')?.addEventListener('click', () => {
         if (shell.saveDocExtrasToStorage() === true) modal.close();
         else body.querySelector('[role=status]')!.textContent = 'Save failed. Return to editing to review any conflicting notes.';
       });
@@ -230,8 +270,11 @@ function recoverDesktopNote() {
           return;
         }
         if (!docExtraStore.discardNote(note)) setToast('The note changed again. Review the latest version before discarding.');
+        else orphanedNotes.delete(note.id);
         modal.close();
+        if (deleted) refreshExtras();
         shell.renderWorkspace();
+        if (deleted) recoverNote(true);
       });
     },
   });
@@ -252,7 +295,7 @@ async function protectDesktopNotes() {
     if (!docExtraStore.hasPendingNotes) return;
     const off = await getCurrentWindow().onCloseRequested((event) => {
       event.preventDefault();
-      if (docExtraStore.hasPendingNotes) recoverDesktopNote();
+      if (docExtraStore.hasPendingNotes) recoverNote();
     });
     if (docExtraStore.hasPendingNotes) stopCloseListener = off;
     else off();
@@ -316,6 +359,7 @@ async function commitBrowserExtras(cleanup?: ReadonlySet<string>): Promise<boole
   if (!cleanup) detailsWriteFailed = !saved?.saved && !saved?.conflicts.size;
   if (!cleanup || saved?.conflicts.size) protectDetails(detailsWriteFailed || !!saved?.conflicts.size);
   if (saved) redrawExtras(saved.changed);
+  checkDeletedNotes(purged);
   return saved?.saved ?? false;
 }
 
@@ -372,6 +416,7 @@ function refreshFromOtherTab(deleted: string[]): Promise<void> {
     if (trashChanged) setBrowserTrash(nextTrash);
     baseline = merged.baseline;
     if (changed || trashChanged) redrawBrowserCatalog();
+    if (deleted.length) checkDeletedNotes(new Set(deleted));
   }).catch((err: unknown) => {
     // This tab's own records still save; only the other tab's changes are not shown yet.
     setToast(
@@ -414,6 +459,7 @@ export async function openBrowserCatalog(id: string): Promise<void> {
   if (pendingDetails.size) await Promise.all(pendingDetails);
   if (unsavedDetails || docExtraStore.hasPendingNotes) {
     setToast('Some document edits are only in this window. Copy or save them before switching libraries.');
+    recoverNote(true);
     return;
   }
   if (!restored) {

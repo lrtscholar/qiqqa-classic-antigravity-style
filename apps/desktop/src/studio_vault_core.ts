@@ -7,6 +7,9 @@
 // the desktop shell mirrors into the vault's SQLite + `studio-suites.json`, and that users can
 // export/restore as a single file.
 
+import { readableDocExtra } from './doc_extra_store';
+import { asRecord } from './local_store';
+
 export const STUDIO_BUNDLE_FORMAT = 'folio-studio-suites';
 export const STUDIO_BUNDLE_VERSION = 1;
 export const SUITE_KEY_PREFIX = 'folio_';
@@ -175,6 +178,73 @@ export function canonicalEntriesJson(entries: Record<string, string>): string {
   return JSON.stringify(sorted);
 }
 
+const DETAILS_KEY = 'folio_qiqqa_doc_extra_v5';
+const scopedKeys = [DETAILS_KEY, 'folio_library_collections_v1', 'folio_smart_collections_v10'];
+const ownedKey = (key: string, base: string) => key === base || key.startsWith(base + ':');
+type Entries = Record<string, string>;
+
+function backupDetails(text?: string): Record<string, Record<string, unknown>> {
+  const rows = text === undefined ? {} : asRecord(JSON.parse(text));
+  if (!rows || !Object.values(rows).every(readableDocExtra)) throw new Error('Unreadable document details. Check the backup and try again.');
+  return rows as Record<string, Record<string, unknown>>;
+}
+
+/** A private backup retains complete annotations, ink, OCR and custom fields.
+ * A saved PDF password belongs to the device, even in an older imported file. */
+export function privateBackupEntries(entries: Entries): Entries {
+  const result = { ...entries };
+  for (const [key, raw] of Object.entries(entries)) {
+    if (!ownedKey(key.split('__unreadable_', 1)[0], DETAILS_KEY)) continue;
+    if (key.includes('__unreadable_')) {
+      // A damaged document copy cannot be inspected for passwords.
+      delete result[key];
+      continue;
+    }
+    const rows = backupDetails(raw);
+    for (const extra of Object.values(rows)) delete extra.pdfPassword;
+    result[key] = JSON.stringify(rows);
+  }
+  return result;
+}
+
+export interface BackupScope {
+  /** The native vault uses one details table shared by its libraries. */
+  native: boolean;
+  libraryId: string;
+  ids: ReadonlySet<string>;
+  fallback: Record<string, unknown>;
+  /** Unbound archives can only add portable references to a fresh catalog. */
+  isolated: boolean;
+}
+
+/** Ordinary suite files are restored in full. A library snapshot has authority
+ * only over the records it actually contains in the selected catalog. */
+export function libraryRestoreEntries(before: Entries, incoming: Entries, scope: BackupScope): Entries {
+  const keyFor = (base: string) => scope.native || scope.libraryId === 'default' ? base : base + ':' + scope.libraryId;
+  const result = scope.isolated ? { ...before } : { ...incoming };
+  for (const key of new Set([...Object.keys(before), ...Object.keys(result)])) {
+    const base = scopedKeys.find((prefix) => ownedKey(key.split('__unreadable_', 1)[0], prefix));
+    if (!base || (base !== DETAILS_KEY && key === keyFor(base))) continue;
+    if (Object.hasOwn(before, key)) result[key] = before[key];
+    else delete result[key];
+  }
+  const key = keyFor(DETAILS_KEY);
+  const existing = backupDetails(before[key]);
+  const source = backupDetails(scope.isolated ? undefined : incoming[key]);
+  for (const id of scope.ids) {
+    if (Object.hasOwn(Object.prototype, id)) throw new Error('The backup contains an invalid paper identifier.');
+    const extra = source[id] ?? scope.fallback[id];
+    if (extra === undefined) continue;
+    if (!readableDocExtra(extra)) throw new Error('The backup contains invalid paper annotations.');
+    const copy = { ...asRecord(extra)! };
+    delete copy.pdfPassword;
+    if (typeof existing[id]?.pdfPassword === 'string') copy.pdfPassword = existing[id].pdfPassword;
+    existing[id] = copy;
+  }
+  if (Object.keys(existing).length) result[key] = JSON.stringify(existing);
+  return result;
+}
+
 export async function sha256Hex(text: string): Promise<string> {
   const data = new TextEncoder().encode(text);
   const digest = await globalThis.crypto.subtle.digest('SHA-256', data);
@@ -213,7 +283,7 @@ export async function validateStudioBundle(raw: unknown): Promise<BundleValidati
   if (typeof b.version !== 'number' || b.version > STUDIO_BUNDLE_VERSION) {
     errors.push(`Unsupported bundle version ${String(b.version)}`);
   }
-  if (!b.entries || typeof b.entries !== 'object') {
+  if (!b.entries || typeof b.entries !== 'object' || Array.isArray(b.entries)) {
     errors.push('Missing entries');
   } else {
     for (const [k, v] of Object.entries(b.entries)) {
