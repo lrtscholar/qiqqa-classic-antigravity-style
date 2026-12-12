@@ -102,3 +102,57 @@ export function computeEpubCfiFromSelection(
 
   return { cfi, exact, prefix, suffix, spineIndex };
 }
+
+export interface EpubTextRun {
+  paragraph: number;
+  start: number;
+  end: number;
+}
+
+/** Resolve the two CFI forms emitted above against the unmodified paragraph
+ * text. Positions are UTF-16 offsets, just like DOM Range endpoints. */
+export function epubHighlightRuns(
+  paragraphs: string[], spineIndex: number, prefix: string | undefined,
+  mark: { cfi?: string; epubSpineIndex?: number; text: string; page: number },
+): EpubTextRun[] {
+  if (!Number.isSafeInteger(spineIndex) || spineIndex < 0 ||
+      (mark.epubSpineIndex !== undefined && mark.epubSpineIndex !== spineIndex)) return [];
+  const quote = mark.text.trim();
+  if (!quote) return [];
+  const cfi = mark.cfi;
+  if (!cfi || cfi === `ch.${mark.page}`) {
+    // Older toolbar marks only carried a chapter and a quote. Ambiguous
+    // matches must remain unplaced rather than pointing to another passage.
+    let match: EpubTextRun | undefined;
+    for (const [paragraph, text] of paragraphs.entries()) {
+      const start = text.indexOf(quote);
+      if (start < 0) continue;
+      if (match || text.indexOf(quote, start + 1) >= 0) return [];
+      match = { paragraph, start, end: start + quote.length };
+    }
+    return match ? [match] : [];
+  }
+  const base = `epubcfi(${prefix || `/6/${(spineIndex + 1) * 2}!`}/4`;
+  if (!cfi.startsWith(base)) return [];
+  const tail = cfi.slice(base.length);
+  const single = /^\/(\d+),\/1:(\d+),\/1:(\d+)\)$/.exec(tail);
+  const multiple = /^,\/(\d+)\/1:(\d+),\/(\d+)\/1:(\d+)\)$/.exec(tail);
+  const found = single ?? multiple;
+  if (!found) return [];
+  const first = Number(found[1]) / 2 - 1;
+  const last = multiple ? Number(multiple[3]) / 2 - 1 : first;
+  const start = Number(found[2]), end = Number(found[multiple ? 4 : 3]);
+  if (![first, last, start, end].every(Number.isSafeInteger) || first < 0 || last < first || last >= paragraphs.length ||
+      start > paragraphs[first].length || end > paragraphs[last].length || (first === last && end <= start)) return [];
+  const runs: EpubTextRun[] = [];
+  const selected: string[] = [];
+  for (let paragraph = first; paragraph <= last; paragraph++) {
+    const from = paragraph === first ? start : 0;
+    const to = paragraph === last ? end : paragraphs[paragraph].length;
+    if (to <= from) continue;
+    runs.push({ paragraph, start: from, end: to });
+    selected.push(paragraphs[paragraph].slice(from, to));
+  }
+  const normalize = (s: string) => s.trim().replace(/\s+/g, ' ');
+  return normalize(selected.join(' ')) === normalize(quote) ? runs : [];
+}

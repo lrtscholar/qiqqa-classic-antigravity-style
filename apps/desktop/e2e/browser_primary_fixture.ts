@@ -230,6 +230,7 @@ export async function nativePdfPair(page: Page, primary = original) {
           if (args.expectedBlake3 !== doc.content_blake3 || args.docId !== id || args.libraryId !== library.id) {
             throw new Error('Wrong annotation file');
           }
+          if (sessionStorage.getItem('reject-annotation-page') === String(args.page)) throw new Error('Page save refused');
           sessionStorage.setItem('annotation', JSON.stringify(args));
           const marks = JSON.parse(sessionStorage.getItem('annotations') || '[]');
           sessionStorage.setItem('annotations', JSON.stringify([...marks, args]));

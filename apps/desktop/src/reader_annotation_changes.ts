@@ -21,6 +21,14 @@ export function readerHighlightRef(value: unknown): ReaderHighlightRef | undefin
   }
 }
 
+/** Retry a known rejection on the same file only. An interrupted insert or
+ * malformed success receipt may already have a native row. Never duplicate it. */
+export function canRetryHighlight(mark: PdfHighlightItem, libraryId: string, docId: string, hash?: string | null) {
+  const draft = mark.nativeDraft;
+  return !mark.nativeAnnotation && draft?.status === 'failed' && draft.libraryId === libraryId &&
+    draft.docId === docId && !!hash && draft.contentBlake3 === hash;
+}
+
 /** Check every receipt by identity. SQLite's page order need not match the
  * order in which marks were selected in the sidebar. */
 export function updatedHighlightRefs(before: ReaderHighlightRef[], response: unknown) {

@@ -91,6 +91,7 @@ export interface SnapshotDocInput {
 export interface SnapshotExtraInput {
   highlights?: {
     id: string;
+    nativeDraft?: unknown;
     page: number;
     text: string;
     semanticLabel: string;
@@ -121,6 +122,7 @@ export function buildResearchSnapshot(
     const ex = extraOf(d.id);
     const highlights: Record<string, HighlightSnap> = {};
     for (const h of ex?.highlights ?? []) {
+      if (h.nativeDraft) continue;
       highlights[h.id] = {
         id: h.id,
         page: h.page,

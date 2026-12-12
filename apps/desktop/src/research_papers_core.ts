@@ -189,6 +189,7 @@ export interface PaperSource {
   page?: number;
   pdfId?: string;
   pdfName?: string;
+  nativeDraft?: boolean;
 }
 
 export function paperSource(doc: DocRecord, text: string, kind: string, page?: number): PaperSource {
@@ -203,16 +204,17 @@ export function annotationSources(doc: DocRecord, extra: DocExtraUserMeta): Pape
   const out: PaperSource[] = [];
   if (extra.comments?.trim()) out.push(paperSource(doc, extra.comments, 'Reading note'));
   const addFile = (file: Partial<DocExtraUserMeta>, pdfId?: string) => {
-    const add = (text: string | undefined, kind: string, page?: number) => {
+    const add = (text: string | undefined, kind: string, page?: number, draft = false) => {
       if (!text?.trim()) return;
       const source = paperSource(doc, text, kind, page);
+      if (draft) source.nativeDraft = true;
       if (pdfId) source.pdfId = pdfId;
       if (pdfId && file.primaryFileName) source.pdfName = file.primaryFileName;
       out.push(source);
     };
     for (const mark of file.highlights ?? []) {
-      add(mark.text, 'Highlight', mark.page);
-      add(mark.comment, 'Highlight comment', mark.page);
+      add(mark.text, 'Highlight', mark.page, !!mark.nativeDraft);
+      add(mark.comment, 'Highlight comment', mark.page, !!mark.nativeDraft);
     }
     for (const box of file.boxAnnotations ?? []) {
       add(box.text, 'Box note', box.page);

@@ -1338,6 +1338,22 @@ body,
   font-weight: 600;
 }
 
+/* Reader feedback for unsaved desktop annotations */
+.reader-highlight-drafts {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  padding: 6px 10px;
+  background: var(--bg-surface);
+  color: var(--ink-primary);
+  border-inline-start: 4px solid var(--accent-primary);
+}
+
+.reader-highlight-drafts button {
+  min-height: 28px;
+}
+
 /* Dedicated Tear-Off Sioyek Portal Window */
 .portal-reader-header {
   flex-wrap: wrap;
