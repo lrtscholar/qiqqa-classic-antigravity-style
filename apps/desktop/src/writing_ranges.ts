@@ -4,7 +4,7 @@ export interface TextRange {
   start: number;
   text: string;
   /** Optional immutable origin. Never use a mutable citekey as a paper ID. */
-  source?: { libraryId: string; docId: string; page?: number };
+  source?: { libraryId: string; docId: string; page?: number; pdfId?: string };
   /** True only for source material already escaped for storage in Notes. */
   markdownEscaped?: boolean;
 }
@@ -111,7 +111,8 @@ export function compactCaptures(next: string, items: TextRange[]) {
   for (const entry of items) {
     const last = merged[merged.length - 1];
     const sameSource = last?.markdownEscaped === entry.markdownEscaped && last?.source?.libraryId === entry.source?.libraryId &&
-      last?.source?.docId === entry.source?.docId && last?.source?.page === entry.source?.page;
+      last?.source?.docId === entry.source?.docId && last?.source?.page === entry.source?.page &&
+      last?.source?.pdfId === entry.source?.pdfId;
     if (last && (last.start + last.text.length > entry.start || last.start + last.text.length === entry.start && sameSource)) {
       if (!sameSource) delete last.source;
       last.text = next.slice(last.start, Math.max(last.start + last.text.length, entry.start + entry.text.length));

@@ -6,6 +6,7 @@
 
 import { formatInTextAuthors, formatReferenceAuthors, parseAuthors, toSentenceCase } from './citation_format';
 import { protectExcept, type TextRange } from './writing_ranges';
+import { validPdfId } from './pdf_file_details';
 
 export type ClipContentType = 'text' | 'quote' | 'citation' | 'equation' | 'table' | 'image';
 
@@ -26,6 +27,7 @@ export interface FolioClipDetail {
   contentType?: ClipContentType | 'cite';
   sourceDocId?: string;
   sourceLibraryId?: string;
+  sourcePdfId?: string;
   citekey?: string;
   authors?: string;
   year?: number;
@@ -58,6 +60,7 @@ export interface Clip {
   note: string;
   sourceDocId: string | null;
   sourceLibraryId?: string;
+  sourcePdfId?: string;
   citekey: string;
   authors: string;
   year: number | null;
@@ -170,7 +173,9 @@ export function parseClipStackState(v: unknown): ClipStackState | null {
       text: c.text,
       note: str(c.note),
       sourceDocId: typeof c.sourceDocId === 'string' ? c.sourceDocId : null,
-      ...(typeof c.sourceLibraryId === 'string' && c.sourceLibraryId ? { sourceLibraryId: c.sourceLibraryId } : {}),
+      ...(typeof c.sourceLibraryId === 'string' && c.sourceLibraryId && (c.sourcePdfId === undefined || validPdfId(c.sourcePdfId))
+        ? { sourceLibraryId: c.sourceLibraryId } : {}),
+      ...(validPdfId(c.sourcePdfId) ? { sourcePdfId: c.sourcePdfId } : {}),
       citekey: str(c.citekey),
       authors: str(c.authors),
       year: numOrNull(c.year),
@@ -224,8 +229,8 @@ export function normalizeClipText(text: string, type: ClipContentType = 'text'):
     .join('\n\n');
 }
 
-function dedupeKey(text: string, docId: string | null, libraryId?: string): string {
-  return `${libraryId ?? ''}::${docId ?? ''}::${text.replace(/\s+/g, ' ').trim().toLowerCase()}`;
+function dedupeKey(source: ClipInput, text = source.text): string {
+  return JSON.stringify([source.sourceLibraryId, source.sourceDocId, source.sourcePdfId, text.replace(/\s+/g, ' ').trim().toLowerCase()]);
 }
 
 export interface AddClipResult {
@@ -245,8 +250,8 @@ export function addClip(state: ClipStackState, input: ClipInput, now: number, id
   if (!text) return { state, clip: null, duplicate: false, evicted: 0, full: false };
   const docId = input.sourceDocId ?? null;
   if (state.dedupe) {
-    const key = dedupeKey(text, docId, input.sourceLibraryId);
-    const twin = state.clips.find((c) => dedupeKey(c.text, c.sourceDocId, c.sourceLibraryId) === key);
+    const key = dedupeKey(input, text);
+    const twin = state.clips.find((c) => dedupeKey(c) === key);
     if (twin) {
       // The same copy can arrive twice (generic copy listener + the reader's own event); keep
       // whichever provenance is richer.
@@ -277,6 +282,7 @@ export function addClip(state: ClipStackState, input: ClipInput, now: number, id
     note: input.note ?? '',
     sourceDocId: docId,
     ...(docId && input.sourceLibraryId ? { sourceLibraryId: input.sourceLibraryId } : {}),
+    ...(docId && validPdfId(input.sourcePdfId) ? { sourcePdfId: input.sourcePdfId } : {}),
     citekey: input.citekey ?? '',
     authors: input.authors ?? '',
     year: input.year ?? null,
@@ -434,7 +440,7 @@ export function revertClipChange(now: ClipStackState, change: ClipChange): Rever
   const createdById = new Map(change.created.map((c) => [c.id, c]));
   const editedById = new Map(change.edited.map((e) => [e.before.id, e]));
   const keysOf = (cs: Clip[], except?: string) =>
-    new Set(cs.filter((c) => c.id !== except).map((c) => dedupeKey(c.text, c.sourceDocId, c.sourceLibraryId)));
+    new Set(cs.filter((c) => c.id !== except).map((c) => dedupeKey(c)));
   let keptEditText = 0;
   let folded = 0;
   // A merge result the user changed since (pinned, noted, tagged or captured again) is kept
@@ -456,7 +462,7 @@ export function revertClipChange(now: ClipStackState, change: ClipChange): Rever
     // Keep the current text when the edited passage was captured again since (Skip duplicates
     // merged that capture into this clip), or when the old text now lives in another clip.
     const recaptured = (c.recaptures ?? 0) > (e.after.recaptures ?? 0);
-    const oldTextElsewhere = now.dedupe && keysOf(all, c.id).has(dedupeKey(e.before.text, c.sourceDocId, c.sourceLibraryId));
+    const oldTextElsewhere = now.dedupe && keysOf(all, c.id).has(dedupeKey(c, e.before.text));
     const keep = recaptured || Boolean(oldTextElsewhere);
     if (keep && e.before.text !== e.after.text) keptEditText++;
     return revertEdit(c, e.before, e.after, keep);
@@ -466,9 +472,9 @@ export function revertClipChange(now: ClipStackState, change: ClipChange): Rever
   const back: Clip[] = [];
   for (const c of change.removed) {
     if (present.has(c.id)) continue;
-    const key = dedupeKey(c.text, c.sourceDocId, c.sourceLibraryId);
+    const key = dedupeKey(c);
     const twinIdx = now.dedupe
-      ? clips.findIndex((x) => !keptMergedIds.has(x.id) && dedupeKey(x.text, x.sourceDocId, x.sourceLibraryId) === key)
+      ? clips.findIndex((x) => !keptMergedIds.has(x.id) && dedupeKey(x) === key)
       : -1;
     if (twinIdx < 0) {
       back.push(c);
@@ -591,7 +597,8 @@ export function mergeClips(state: ClipStackState, ids: string[], now: number, ne
   const parts = state.clips.filter((c) => set.has(c.id));
   if (parts.length < 2) return state;
   const first = parts[0];
-  const samePaper = parts.every((p) => p.sourceDocId === first.sourceDocId && p.sourceLibraryId === first.sourceLibraryId && p.citekey === first.citekey);
+  const samePaper = parts.every((p) => p.sourceDocId === first.sourceDocId && p.sourceLibraryId === first.sourceLibraryId &&
+    p.sourcePdfId === first.sourcePdfId && p.citekey === first.citekey);
   const spans = parts.map(pageSpan).filter((s): s is [number, number] => s !== null);
   const merged: Clip = {
     ...first,
@@ -600,6 +607,7 @@ export function mergeClips(state: ClipStackState, ids: string[], now: number, ne
     note: parts.map((p) => p.note).filter(Boolean).join(' · '),
     sourceDocId: samePaper ? first.sourceDocId : null,
     sourceLibraryId: samePaper ? first.sourceLibraryId : undefined,
+    sourcePdfId: samePaper ? first.sourcePdfId : undefined,
     citekey: samePaper ? first.citekey : '',
     authors: samePaper ? first.authors : '',
     year: samePaper ? first.year : null,
@@ -894,7 +902,8 @@ export function clipCaptures(clips: Clip[], format: PasteFormatId, body: string,
   const expected = formatClips(clips, format, separator, tags);
   if (expected !== body) return protectExcept(body, []);
   const origin = (clip: Clip) => clip.sourceDocId && clip.sourceLibraryId
-    ? { libraryId: clip.sourceLibraryId, docId: clip.sourceDocId, ...(clip.page && { page: clip.page }) }
+    ? { libraryId: clip.sourceLibraryId, docId: clip.sourceDocId, ...(clip.page && { page: clip.page }),
+        ...(clip.sourcePdfId && { pdfId: clip.sourcePdfId }) }
     : undefined;
   if (format === 'plain') {
     let start = 0;

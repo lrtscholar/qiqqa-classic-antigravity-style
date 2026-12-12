@@ -10,6 +10,8 @@ export interface ReaderClip {
   /** Which reader surface captured the clip. */
   origin: 'Reader' | 'EPUB';
   sourceDocId: string;
+  sourceLibraryId?: string;
+  sourcePdfId?: string;
   citekey: string;
   authors: string;
   year: number | null;
@@ -30,9 +32,9 @@ export interface ReaderClip {
 export const READER_CLIP_EVENT = 'folio:clip';
 
 /** folio://doc/<id>?page=N link, matching research_bus_core's provenance format. */
-export function readerProvenanceUrl(docId: string, page: number): string {
+export function readerProvenanceUrl(docId: string, page: number, pdfId?: string): string {
   const p = Math.max(1, Math.floor(page) || 1);
-  return `folio://doc/${encodeURIComponent(docId)}?page=${p}`;
+  return `folio://doc/${encodeURIComponent(docId)}?page=${p}${pdfId ? '&pdf=' + encodeURIComponent(pdfId) : ''}`;
 }
 
 /** Notes live across libraries. A document ID alone cannot identify their source.

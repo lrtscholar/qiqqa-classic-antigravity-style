@@ -16,7 +16,7 @@ import { html, safeUrl, setHtml, type SafeHtml } from './html_util';
 export interface ClipStackCtx {
   onToast(message: string): void;
   /** Opens the source paper at the clip's page. */
-  onJump(docId: string, page: number | null, libraryId?: string): void;
+  onJump(docId: string, page: number | null, libraryId?: string, pdfId?: string): void;
   /** Writes text to the system clipboard; resolves true only if the clipboard accepted it. */
   copy(text: string, success: string): Promise<boolean>;
   /** Inserts at the caret of the last text field used outside the clipboard views. */
@@ -207,7 +207,7 @@ export function renderClipList(o: ClipListOptions): (id: string) => void {
         toggle(id, (e as MouseEvent).shiftKey);
         return;
       case 'jump':
-        if (clip.sourceDocId) o.ctx.onJump(clip.sourceDocId, clip.page, clip.sourceLibraryId);
+        if (clip.sourceDocId) o.ctx.onJump(clip.sourceDocId, clip.page, clip.sourceLibraryId, clip.sourcePdfId);
         return;
       case 'copy':
         o.onCopyOne(clip);
@@ -324,7 +324,7 @@ export function renderClipList(o: ClipListOptions): (id: string) => void {
       case 'g':
         if (e.ctrlKey || e.metaKey || !clip.sourceDocId || !o.ctx.hasDoc(clip.sourceDocId)) return;
         e.preventDefault();
-        o.ctx.onJump(clip.sourceDocId, clip.page, clip.sourceLibraryId);
+        o.ctx.onJump(clip.sourceDocId, clip.page, clip.sourceLibraryId, clip.sourcePdfId);
         return;
       case 'e':
       case 'F2':

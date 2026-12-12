@@ -6,6 +6,7 @@ import { saveWordDocToStorage, setToast, state } from './app_state';
 import type { DocRecord } from './bridge';
 import { clipWordBlocks } from './word_transfer';
 import { parseProvenanceUrl } from './research_bus_core';
+import { activePdfId, pdfSourceAvailable, UNAVAILABLE_PDF, validPdfId } from './pdf_file_details';
 import { capturedNoteMarkdown } from './literature_source';
 import { clipInputEvent, type TextRange } from './writing_ranges';
 import {
@@ -145,7 +146,8 @@ function docProvenance(docId: string | null | undefined): Partial<ClipInput> {
   const matches = docId ? state.docs.filter((d) => d.id === docId) : [];
   const doc: DocRecord | undefined = matches.length === 1 ? matches[0] : undefined;
   if (!doc) return {};
-  return { sourceDocId: doc.id, sourceLibraryId: state.activeLibraryId, citekey: doc.citekey, authors: doc.authors_display, year: doc.year, title: doc.title, venue: doc.venue };
+  return { sourceDocId: doc.id, sourceLibraryId: state.activeLibraryId, sourcePdfId: activePdfId(doc),
+    citekey: doc.citekey, authors: doc.authors_display, year: doc.year, title: doc.title, venue: doc.venue };
 }
 
 function looksLikeCitation(t: string): boolean {
@@ -288,7 +290,10 @@ function onClipEvent(e: Event): void {
   const source = url && parseProvenanceUrl(url) || undefined;
   const docId = str(d.sourceDocId) ?? source?.docId ?? null;
   const owner = str(d.sourceLibraryId) ?? source?.libraryId;
-  const conflict = url && (!source || source.docId !== docId || (source.libraryId && source.libraryId !== owner));
+  const file = str(d.sourcePdfId) ?? source?.pdfId;
+  const conflict = (d.sourcePdfId !== undefined && !validPdfId(d.sourcePdfId)) ||
+    (url && (!source || source.docId !== docId || (source.libraryId && source.libraryId !== owner) ||
+      (source.pdfId && source.pdfId !== file)));
   // A delayed Reader response can arrive after switching libraries. Never fill
   // in authors or keys from a matching local ID when its origin disagrees.
   const prov: Partial<ClipInput> = conflict ? {} : owner && owner !== state.activeLibraryId
@@ -310,6 +315,9 @@ function onClipEvent(e: Event): void {
       text,
       contentType: type,
       sourceDocId: docId,
+      // A delayed event belongs to the captured file, even when a different
+      // file for that paper is primary by the time the event arrives.
+      sourcePdfId: conflict ? undefined : file,
       citekey: str(d.citekey) ?? prov.citekey,
       authors: str(d.authors) ?? prov.authors,
       year: typeof d.year === 'number' ? d.year : prov.year,
@@ -450,9 +458,10 @@ function checkWritingSources(clips: Clip[]): boolean {
     if (clip.sourceLibraryId !== state.activeLibraryId || !clip.sourceDocId) return true;
     const records = state.docs.filter((doc) => doc.id === clip.sourceDocId);
     const keys = state.docs.filter((doc) => doc.citekey.toLowerCase() === clip.citekey.toLowerCase());
-    return records.length !== 1 || !!clip.citekey && (keys.length !== 1 || keys[0] !== records[0]);
+    return records.length !== 1 || !pdfSourceAvailable(records[0], { pdfId: clip.sourcePdfId, page: clip.page ?? undefined }) ||
+      !!clip.citekey && (keys.length !== 1 || keys[0] !== records[0]);
   });
-  if (mismatch) setToast('One or more source papers have moved or changed key. Open their original library or copy the text without citations.');
+  if (mismatch) setToast('One or more source papers have moved or changed key. Check the original library and PDF, or copy the text without citations.');
   return !mismatch;
 }
 
@@ -539,10 +548,12 @@ const TARGETS: ClipTarget[] = [
 function clipCtx(): ClipStackCtx {
   return {
     onToast: setToast,
-    onJump: (docId, page, libraryId) => {
-      if (!libraryId || libraryId !== state.activeLibraryId || state.docs.filter((doc) => doc.id === docId).length !== 1) {
+    onJump: (docId, page, libraryId, pdfId) => {
+      const records = state.docs.filter((doc) => doc.id === docId);
+      if (!libraryId || libraryId !== state.activeLibraryId || records.length !== 1) {
         return setToast('Open the source library or recapture the passage to follow this link.');
       }
+      if (!pdfSourceAvailable(records[0], { pdfId, page: page ?? undefined })) return setToast(UNAVAILABLE_PDF);
       shell.openDocInReader(docId, page ?? undefined);
     },
     copy: async (text, success) => {

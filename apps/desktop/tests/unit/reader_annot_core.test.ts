@@ -67,6 +67,9 @@ test('annotation links use the app provenance format and parse back', () => {
   assert.equal(p.docId, 'doc 1');
   assert.equal(p.page, 2);
   assert.equal(p.annotationId, 'h1');
+  const browser = parseProvenanceUrl(annotationDeepLink('doc 1', a, 'my library', 'file-origin'));
+  assert.equal(browser?.libraryId, 'my library');
+  assert.equal(browser?.pdfId, 'file-origin');
   assert.deepEqual(p.rect, { x: 0.1, y: 0.5, w: 0.3, h: 0.02 });
 });
 

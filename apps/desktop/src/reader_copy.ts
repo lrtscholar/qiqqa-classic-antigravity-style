@@ -2,6 +2,7 @@
 // authors, year, page) on the 'folio:clip' event, and "Copy with Citation" appends an author-year
 // reference so pasted quotes stay attributable.
 import type { DocRecord } from './bridge';
+import { activePdfId } from './pdf_file_details';
 import { copyTextReporting } from './copy_text';
 import {
   clipCitationLabel,
@@ -18,18 +19,20 @@ export function makeReaderClip(
   text: string,
   page: number,
   contentType: ReaderClipContentType,
-  extra: Partial<Pick<ReaderClip, 'highlightColor' | 'imageDataUrl' | 'latex' | 'tableRows' | 'pageEnd'>> = {}
+  extra: Partial<Pick<ReaderClip, 'highlightColor' | 'imageDataUrl' | 'latex' | 'tableRows' | 'pageEnd' | 'sourceLibraryId'>> = {}
 ): ReaderClip {
+  const sourcePdfId = isEpub ? undefined : activePdfId(doc);
   return {
     text,
     contentType,
     origin: isEpub ? 'EPUB' : 'Reader',
     sourceDocId: doc.id,
+    ...(sourcePdfId && { sourcePdfId }),
     citekey: doc.citekey,
     authors: doc.authors_display,
     year: doc.year ?? null,
     page,
-    provenanceUrl: readerProvenanceUrl(doc.id, page),
+    provenanceUrl: readerProvenanceUrl(doc.id, page, sourcePdfId),
     createdAt: new Date().toISOString(),
     ...extra,
   };
@@ -72,7 +75,8 @@ export function wireReaderCopyProvenance(rv: ReaderSession): void {
       const range = s.getRangeAt(0);
       const page = isEpub ? rs.epubChapterIdx + 1 : pageOfRange(range, rs.page);
       const end = isEpub ? page : pageOfRange(range, page, 'end');
-      emitReaderClip(makeReaderClip(doc, isEpub, text, page, 'quote', end > page ? { pageEnd: end } : {}));
+      emitReaderClip(makeReaderClip(doc, isEpub, text, page, 'quote',
+        { sourceLibraryId: rv.ctx.libraryId, ...(end > page && { pageEnd: end }) }));
     });
   }
 }
