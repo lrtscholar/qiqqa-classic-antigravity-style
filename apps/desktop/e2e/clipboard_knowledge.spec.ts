@@ -1,48 +1,11 @@
 import type { Page } from '@playwright/test';
 import { boot, clickToolbarButton, expect, runPaletteAction, test } from './fixtures';
-import type { PersistedKnowledgeSuitesState as Suite } from '../src/knowledge_types';
+import {
+  key, saved, notes, cards, peerOf, capture, select, installLocalNotesRequest, linkedNotes,
+  stack, fakeClipboard, prepareTransfer, pasteHead, delayFormatEdit, denyReplacement, useTestClipboard,
+} from './clipboard_transfer';
 
-const key = 'folio_knowledge_suites_v1';
-const saved = (page: Page) => page.evaluate((k) => JSON.parse(localStorage.getItem(k) ?? 'null') as Suite | null, key);
-const notes = async (page: Page) => (await saved(page))?.obsidian.notes ?? [];
-const cards = async (page: Page) => (await saved(page))?.anki.cards ?? [];
-
-test.beforeEach(async ({ context }) => {
-  await context.route(/^https?:\/\/(?!127\.0\.0\.1|localhost)/, (route) => route.abort('internetdisconnected'));
-  await context.addInitScript(() => {
-    let text = '';
-    Object.defineProperty(navigator, 'clipboard', { value: {
-      readText: async () => text, writeText: async (s: string) => { text = s; },
-    } });
-  });
-});
-
-async function peerOf(page: Page, errors: string[]) {
-  const peer = await page.context().newPage();
-  peer.on('pageerror', (err) => errors.push(err.message));
-  await peer.addInitScript((k) => window.addEventListener('storage', (event) => {
-    if (event.key === k) event.stopImmediatePropagation();
-  }, true), key);
-  await boot(peer);
-  return peer;
-}
-
-async function capture(page: Page, text: string, source = 'ye2022stochastic', library = 'default') {
-  expect(await page.evaluate(({ text, source, library }) => !window.dispatchEvent(new CustomEvent('folio:clip', {
-    cancelable: true, detail: source ? {
-      text, contentType: 'quote', sourceLibraryId: library, sourceDocId: 'doc-fsrs', citekey: source, page: 3,
-    } : { text },
-  })), { text, source, library })).toBe(true);
-  await expect.poll(() => page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('folio_clip_pending/')))).toEqual([]);
-}
-
-async function select(page: Page, ...texts: string[]) {
-  if (!await page.locator('.cs-pane').isVisible()) await page.keyboard.press('Control+Alt+v');
-  await expect(page.locator('.cs-pane')).toBeVisible();
-  const clear = page.locator('#cs-sel-none');
-  if (await clear.isEnabled()) await clear.click();
-  for (const text of texts) await page.locator('.cs-card').filter({ hasText: text }).locator('.cs-check').click();
-}
+test.beforeEach(async ({ context }) => useTestClipboard(context));
 
 async function send(page: Page, text: string) {
   await capture(page, text);
@@ -275,69 +238,6 @@ for (const noLocks of [false, true]) {
     expect((await current())?.body).toContain(original);
     expect(pageErrors).toEqual([]);
   });
-}
-
-// Exercise the real window listener. Only the IPC transport is simulated.
-type ApiReply = { status: number; body: { notes: { id: string; markdown: string }[] } };
-async function installLocalNotesRequest(page: Page) {
-  await page.addInitScript(() => {
-    const host = window as Window & { __TAURI_INTERNALS__?: unknown; requestTestNotes?: () => Promise<unknown> };
-    let send: ((event: unknown) => void) | undefined;
-    let reply: (result: unknown) => void;
-    const wire = {
-      transformCallback: (fn: unknown) => fn,
-      invoke: async (name: string, args: { event: string; handler: (e: unknown) => void }) => {
-        if (name === 'load_studio_suite_snapshot') return { entries: {} };
-        if (name === 'save_studio_suite_snapshot') return { written: 0 };
-        if (name === 'plugin:event|listen' && args.event === 'folio://local-api-request') {
-          send = args.handler;
-          delete host.__TAURI_INTERNALS__;
-          return 1;
-        }
-        if (name === 'resolve_local_api_request') {
-          delete host.__TAURI_INTERNALS__;
-          reply(args);
-          return true;
-        }
-        return null;
-      },
-    };
-    host.__TAURI_INTERNALS__ = wire;
-    host.requestTestNotes = () => new Promise((resolve, reject) => {
-      reply = resolve;
-      if (!send) return reject(new Error('Local read handler was not installed.'));
-      host.__TAURI_INTERNALS__ = wire;
-      send({ payload: { id: 93, request: { kind: 'itemNotes', id: 'doc-fsrs' } } });
-    });
-  });
-}
-
-async function linkedNotes(page: Page) {
-  const result = await page.evaluate(() =>
-    (window as Window & { requestTestNotes: () => Promise<ApiReply> }).requestTestNotes());
-  expect(result.status).toBe(200);
-  return result.body.notes;
-}
-
-const stack = (page: Page) => page.evaluate(() => JSON.parse(localStorage.getItem('folio_clip_stack_v1')!));
-const fakeClipboard = (page: Page) => page.evaluate(() => navigator.clipboard.readText());
-
-async function prepareTransfer(page: Page, format: string) {
-  await capture(page, 'Foreign Smith excerpt', 'ye2022stochastic', 'peer-B');
-  await capture(page, 'Local Ye excerpt with literal [@ahrens2022smart]');
-  await select(page, 'Foreign Smith excerpt', 'Local Ye excerpt');
-  await page.locator('#cs-format').selectOption(format);
-  await expect.poll(async () => (await stack(page)).format).toBe(format);
-}
-
-async function pasteHead(page: Page, selector: string, cancel?: 'paste' | 'beforeinput') {
-  await page.locator(selector).evaluate(async (el, cancel) => {
-    const data = new DataTransfer();
-    data.setData('text/plain', (await navigator.clipboard.readText()).replace(/\n/g, '\r\n'));
-    if (cancel) el.addEventListener(cancel, (e) => e.preventDefault(), { once: true });
-    const paste = new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: data });
-    if (el.dispatchEvent(paste)) document.execCommand('insertText', false, data.getData('text/plain'));
-  }, cancel);
 }
 
 for (const changed of [false, true]) test(`Stack transfer: foreign FIFO passage and mixed drop keep an ordinary note private after reload (format change ${changed})`, async ({ page, pageErrors }) => {
@@ -648,49 +548,6 @@ test('Shared FIFO leaves the clipboard alone when reservation storage fails and 
   await expect.poll(async () => (await stack(page)).queue.receipt.confirmed).toBe(true);
   expect(pageErrors).toEqual([]);
 });
-
-async function delayFormatEdit(page: Page) {
-  await expect(page.locator('#cs-format')).toHaveValue('obsidian');
-  await page.evaluate(() => {
-    const request = navigator.locks.request.bind(navigator.locks);
-    Object.defineProperty(navigator.locks, 'request', {
-      configurable: true,
-      value: async (...args: Parameters<typeof navigator.locks.request>) => {
-        if (args[0] === 'folio-clip-stack') {
-          Reflect.deleteProperty(navigator.locks, 'request');
-          document.body.dataset.editWaiting = 'yes';
-          await new Promise<void>((resolve) => window.addEventListener('release-edit', () => resolve(), { once: true }));
-        }
-        return request(...args);
-      },
-    });
-  });
-  await page.locator('#cs-format').selectOption('bulleted');
-  await expect(page.locator('body')).toHaveAttribute('data-edit-waiting', 'yes');
-  return () => page.evaluate(() => window.dispatchEvent(new Event('release-edit')));
-}
-
-async function denyReplacement(sender: Page, automatic: boolean) {
-  await sender.evaluate(async (automatic) => {
-    const write = navigator.clipboard.writeText;
-    navigator.clipboard.writeText = async () => {
-      navigator.clipboard.writeText = write;
-      throw new DOMException('Test refusal', 'NotAllowedError');
-    };
-    if (automatic) {
-      const field = document.createElement('textarea');
-      field.id = 'automatic-target';
-      document.body.appendChild(field);
-      const clipboardData = new DataTransfer();
-      clipboardData.setData('text/plain', await navigator.clipboard.readText());
-      field.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData }));
-    }
-  }, automatic);
-  if (!automatic) await sender.locator('#cs-q-next').click();
-  else await expect(sender.locator('#automatic-target')).toHaveValue(/Foreign Smith excerpt/);
-  await expect(sender.locator('#status-toast')).toContainText('Could not copy');
-  await expect(sender.locator('#cs-q-retry')).toBeVisible();
-}
 
 for (const mode of ['pending note', 'pending Writer', 'denied Next', 'denied automatic'] as const) {
   test(`Shared FIFO keeps private commentary safe during a ${mode} edit or copy`, async ({ page, pageErrors }) => {
