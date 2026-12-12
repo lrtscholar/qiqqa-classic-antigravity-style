@@ -403,8 +403,15 @@ test('a portal preview cannot write to a replacement PDF after a missed peer upd
   await setup(page, supplement, illustrated);
   const peer = await otherWindow(page, pageErrors);
   const pin = await previewFigure(page);
+  // Crossing the gap to the controls can take longer than the hover
+  // dismissal timeout. Focus acquired via Alt+Enter must keep them alive.
+  await expect(page.locator('[data-rp-close]')).toBeFocused();
+  await page.mouse.move(2, 2);
   await promote(peer);
   await expect(peer.locator('#status-toast')).toContainText('now the primary file');
+  await pin.hover();
+  await page.waitForTimeout(350); // longer than the 260 ms pointer-leave grace period
+  await expect(pin).toBeVisible();
   await pin.click();
   await expect(page.locator('#status-toast')).toContainText('Another tab changed the same paper');
   await expect(pin).toBeEnabled();
