@@ -348,8 +348,8 @@ export function mountResearchStudio(container: HTMLElement, options: ResearchStu
       capture: (source, existing, claim) => { if (ready()) evidenceEditor(studio, source, existing, claim); },
       idea: (input, existing) => { if (ready()) ideaEditor(studio, input, existing); },
       addTask: (text, ids, verify) => { if (ready()) taskEditor(studio, text, ids, verify); },
-      focus: async (goal) => {
-        if (!ready() || !await options.onFocus(goal) || !ready()) return;
+      focus: async (goal, stillOpen) => {
+        if (!ready() || !await options.onFocus(goal, stillOpen) || !ready()) return;
         focusOnOpen = true;
         studio.navigate('overview');
       },

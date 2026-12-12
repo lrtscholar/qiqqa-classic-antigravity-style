@@ -4,7 +4,7 @@ import { shell } from './app_shell';
 import { setToast, state } from './app_state';
 import { isTauriRuntime, type DocRecord } from './bridge';
 import { browserLibraryStatus, browserSourcesAvailable, refreshBrowserSources, sourceVerifier } from './browser_library';
-import { setFocusGoal } from './focus_panel';
+import { setFocusGoal, setTaskGoal } from './focus_goal';
 import { html, setHtml } from './html_util';
 import { clearPendingEvidence, evidenceTarget, setPendingEvidence } from './reader_evidence';
 import { pdfPageWarning, pdfSourceAvailable, UNAVAILABLE_PDF } from './pdf_file_details';
@@ -269,7 +269,17 @@ export function renderResearchHome(container: HTMLElement): boolean {
       onNote: (title, text, source, spans, bindings, verify) => sendToNotes(title, text, libraryId, source, spans, bindings, verify),
       onCard: makeCard,
       onTable: shell.sendMatrixToIronCalcTab,
-      onFocus: async (goal) => {
+      onFocus: async (goal, stillOpen) => {
+        if (stillOpen) {
+          const result = await setTaskGoal(goal, stillOpen);
+          if (result === 'saved') return true;
+          if (result !== 'superseded') {
+            setToast(result === 'stale' ? 'Home tasks changed. Choose an open task again.'
+              : result === 'unsaved' ? 'Could not save the goal. Check local storage access.'
+              : 'Review the current focus goal before replacing it.');
+          }
+          return false;
+        }
         if (!await setFocusGoal(goal)) {
           setToast('Goal not saved. Check the Focus panel for a pending edit.');
           return false;

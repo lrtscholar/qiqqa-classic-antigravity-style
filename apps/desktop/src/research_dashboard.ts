@@ -3,7 +3,7 @@ import { mountFocusPanel } from './focus_panel';
 import { bindTodoSyncHooks, scheduleTodoSync } from './home_todo_sync_wiring';
 import { html, setHtml } from './html_util';
 import { icon, type IconName } from './icons';
-import { loadHomeHubState, setHomeTaskDone, TASK_ACTIVITY_RETRY, type ResearchTodoItem } from './qiqqa_start_hub_state';
+import { HOME_HUB_STORAGE_KEY, loadHomeHubState, setHomeTaskDone, TASK_ACTIVITY_RETRY, type ResearchTodoItem } from './qiqqa_start_hub_state';
 import { computeSmartReadingQueue } from './reading_queue';
 import { mountLibraryChart } from './research_charts';
 import { canFollowStep, clipText, paperButton, plural, sampleTag, wirePaperButtons, type ResearchTool, type Studio } from './research_shared';
@@ -77,7 +77,7 @@ export function orderTasks(items: ResearchTodoItem[], done: boolean): ResearchTo
     (a.dueDate || '9999-12-31').localeCompare(b.dueDate || '9999-12-31') || rank[a.priority] - rank[b.priority]);
 }
 
-function mountTasks(host: HTMLElement, studio: Studio, updateQueue: (todos: ResearchTodoItem[]) => void, preview = false): void {
+function mountTasks(host: HTMLElement, studio: Studio, updateQueue: (todos: ResearchTodoItem[]) => void, preview = false) {
   let done = false;
   let limit = 4;
   const render = () => {
@@ -120,7 +120,14 @@ function mountTasks(host: HTMLElement, studio: Studio, updateQueue: (todos: Rese
     });
     host.querySelectorAll<HTMLButtonElement>('[data-time-task]').forEach((button) => button.addEventListener('click', () => {
       const task = tasks.find((t) => t.id === button.dataset.timeTask);
-      if (task) studio.focus(task.text);
+      // The task may be completed or edited while this window waits for the
+      // goal lock. Verify the displayed text and identity inside that write.
+      if (task) studio.focus(task.text, () => {
+        if (!host.isConnected || !studio.options.isCurrent()) return false;
+        const valid = loadHomeHubState().todos.some((t) => t.id === task.id && !t.done && t.text === task.text);
+        if (!valid) queueMicrotask(refresh);
+        return valid;
+      });
     }));
     host.querySelectorAll<HTMLInputElement>('[data-task]').forEach((input, i) => input.addEventListener('change', async () => {
       if (input.disabled) return;
@@ -131,16 +138,57 @@ function mountTasks(host: HTMLElement, studio: Studio, updateQueue: (todos: Rese
       if (result === 'failed') studio.options.onToast('Could not save the task status.');
       if (result === 'changed' || result === 'activity-failed') scheduleTodoSync();
       if (result === 'activity-failed') studio.options.onToast(TASK_ACTIVITY_RETRY);
-      render();
+      if (!input.isConnected) return;
+      const moved = document.activeElement !== document.body && document.activeElement !== input;
+      refresh();
+      if (moved) return;
       const next = host.querySelectorAll<HTMLInputElement>('[data-task]')[i] ?? host.querySelector<HTMLButtonElement>('[data-flip]');
       next?.focus({ preventScroll: true });
     }));
   };
+  // Keep the filter and page size. Restore the same control if it survives,
+  // including when a peer added a higher-priority task above this one.
+  const refresh = () => {
+    if (!host.isConnected) return;
+    const current = document.activeElement;
+    const here = current instanceof HTMLElement && host.contains(current);
+    const key = here && ['task', 'timeTask', 'flip', 'expand', 'addTask'].find((k) => k in current.dataset);
+    render();
+    if (!key) return;
+    const same = [...host.querySelectorAll<HTMLElement>('button,input')].find((el) => el.dataset[key] === current.dataset[key]);
+    (same ?? host.querySelector<HTMLElement>('[data-flip]') ?? host.querySelector<HTMLElement>('[data-add-task]'))?.focus({ preventScroll: true });
+  };
   if (!preview) {
-    bindTodoSyncHooks({ rerender: render, isShown: () => host.isConnected && !host.hidden, toast: studio.options.onToast });
+    bindTodoSyncHooks({ rerender: refresh, isShown: () => host.isConnected && !host.hidden, toast: studio.options.onToast });
     scheduleTodoSync();
   }
   render();
+  return refresh;
+}
+
+// A single listener set for the window. Removed dashboards can be collected.
+const taskChecks = new WeakMap<Element, () => void>();
+let watchingTasks = false;
+
+function watchTasks(host: Element, check: () => void) {
+  taskChecks.set(host, check);
+  if (watchingTasks) return;
+  watchingTasks = true;
+  const reconcile = () => document.querySelectorAll('[data-home-tasks]').forEach((el) => taskChecks.get(el)?.());
+  window.addEventListener('storage', ({ key }) => {
+    if (key === HOME_HUB_STORAGE_KEY || key === null) reconcile();
+  });
+  window.addEventListener('focus', reconcile);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) reconcile(); });
+}
+
+function sameTasks(before: ResearchTodoItem[], after: ResearchTodoItem[]) {
+  return before.length === after.length && after.every((t, i) => {
+    const old = before[i];
+    return t.id === old.id && t.done === old.done && t.text === old.text && t.dueDate === old.dueDate &&
+      t.priority === old.priority && t.milestone === old.milestone && t.linkedCitekeys.length === old.linkedCitekeys.length &&
+      t.linkedCitekeys.every((key, j) => key === old.linkedCitekeys[j]);
+  });
 }
 
 function mountQueue(host: HTMLElement, studio: Studio, linked: Set<string>) {
@@ -242,7 +290,10 @@ export function mountDashboard(host: HTMLElement, studio: Studio) {
   // updates from the task sync callback. Flipping the task filter is cheap.
   const queue = host.querySelector<HTMLElement>('[data-queue]')!;
   let active: Set<string> | undefined;
+  let displayed: ResearchTodoItem[] = [];
+  let refreshTasks: (() => void) | undefined;
   const refreshQueue = (todos: ResearchTodoItem[]) => {
+    displayed = todos;
     const linked = new Set(todos.filter((t) => !t.done).flatMap((t) => t.linkedCitekeys.map((k) => k.toLowerCase())));
     if (active && (!studio.options.docs.length || (linked.size === active.size && [...linked].every((k) => active?.has(k))))) return;
     const hadFocus = queue.contains(document.activeElement);
@@ -255,10 +306,16 @@ export function mountDashboard(host: HTMLElement, studio: Studio) {
     tasks.hidden = !next.showTasks;
     arrange();
     if (!chart.hidden && !chart.childElementCount) mountLibraryChart(chart, studio);
-    if (!tasks.hidden && !tasks.childElementCount) mountTasks(tasks, studio, refreshQueue, !layout.showTasks);
+    if (!tasks.hidden && !refreshTasks) refreshTasks = mountTasks(tasks, studio, refreshQueue, !layout.showTasks);
   };
   preview(layout);
   if (!layout.showTasks) refreshQueue(loadHomeHubState().todos);
+  watchTasks(tasks, () => {
+    const { todos } = loadHomeHubState();
+    if (sameTasks(displayed, todos)) return;
+    if (refreshTasks) refreshTasks();
+    else refreshQueue(todos);
+  });
   host.querySelectorAll('[data-project-editor]').forEach((button) => button.addEventListener('click', studio.editProject));
   host.querySelector('[data-capture-idea]')!.addEventListener('click', () => studio.idea());
   host.querySelectorAll<HTMLButtonElement>('[data-go]').forEach((button) =>
