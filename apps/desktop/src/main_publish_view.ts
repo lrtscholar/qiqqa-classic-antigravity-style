@@ -9,6 +9,7 @@ import { buildCitationKeyLookup } from './citation_keys';
 import { html, safeUrl, setHtml } from './html_util';
 import { buildQuickWordFile } from './word_browser';
 import { writingCitationGroups } from './writing_citations';
+import { editBindings, watchWritingInput, type CitationBinding, type SourceTransfer } from './writing_ranges';
 
 type Format = AppState['publishFormat'];
 const extensions = { typst: 'typ', latex: 'tex', pandoc: 'md', docx: 'docx' } as const;
@@ -64,14 +65,54 @@ function typstText(text: string) {
 // Ignore comments and raw examples when deciding whether a draft already
 // supplies a bibliography. Keep the original manuscript intact for export.
 function typstReferences(body: string) {
-  const markup = body.replace(/\\[#`/]|(?<!:)\/\/[^\r\n]*|\/\*[\s\S]*?\*\/|(`+)[\s\S]*?\1/g, ' ');
-  const keys = new Set(writingCitationGroups(markup).flatMap((part) => part.citations!.map((c) => c.key)));
-  return { keys, supplied: /#bibliography\s*\(/.test(markup) };
+  // Indentation and smart quotes do not protect references in Typst markup.
+  const pieces: string[] = [];
+  let cursor = 0, i = 0;
+  while (i < body.length) {
+    const start = i;
+    if (body[i] === '\\') i += 2;
+    else if (body[i] === '`') {
+      while (body[i] === '`') i++;
+      const end = body.indexOf(body.slice(start, i), i);
+      i = end < 0 ? body.length : end + i - start;
+    } else if (body.startsWith('//', i) && body[i - 1] !== ':') {
+      while (i < body.length && body[i] !== '\n' && body[i] !== '\r') i++;
+    } else if (body.startsWith('/*', i)) {
+      let depth = 1;
+      i += 2;
+      while (depth && i < body.length) {
+        if (body.startsWith('/*', i)) { depth++; i += 2; }
+        else if (body.startsWith('*/', i)) { depth--; i += 2; }
+        else i++;
+      }
+    } else { i++; continue; }
+    pieces.push(body.slice(cursor, start));
+    cursor = i;
+  }
+  const markup = [...pieces, body.slice(cursor)].join(' ');
+  const keys = new Set<string>();
+  for (const match of markup.matchAll(/(?<![\p{L}\p{N}_])@([\p{L}\p{N}_:.-]+)/gu)) {
+    keys.add(match[1].replace(/[.:]+$/, ''));
+  }
+  return { keys, supplied: /#bibliography\s*\(/.test(markup), full: /#(?:bibliography|cite)\s*\(|library\.bib/.test(markup) };
+}
+
+// Keep picker selections with the in-memory manuscript across dock redraws and
+// catalog replacements. Use Writer's range tracking so deleting one occurrence
+// does not release another occurrence of the same key.
+const selections = new Map<string, { body: string; pins: CitationBinding[] }>();
+function selectedPapers(event?: Event, transfer?: SourceTransfer) {
+  const { activeLibraryId: libraryId, manuscriptBody: body } = state;
+  const prior = selections.get(libraryId);
+  if (!transfer && (!prior || prior.body === body)) return prior?.pins;
+  const pins = editBindings(prior?.body ?? '', body, prior?.pins, event, transfer);
+  if (pins?.length) selections.set(libraryId, { body, pins });
+  else selections.delete(libraryId);
+  return pins;
 }
 
 // Both the compiler and the native save dialog may outlive an in-place catalog edit.
-function checkReferences({ docs, manuscriptBody }: Draft, keys: Set<string>) {
-  const full = /#(?:bibliography|cite)\s*\(|library\.bib/.test(manuscriptBody);
+function checkReferences({ docs }: Draft, { keys, full }: ReturnType<typeof typstReferences>) {
   const references = () => full ? bibliographyVersion(docs) :
     keys.size ? bibliographyVersion(docs.filter((d) => keys.has(d.citekey))) : '';
   const version = references();
@@ -103,15 +144,17 @@ ${bibliography ? `\n#bibliography("library.bib", style: "${style}")\n` : ''}`;
 function convertMarkers(text: string, latex = false) {
   let body = '', cursor = 0;
   const prose = (fragment: string) => latex ? latexText(fragment) : fragment;
-  for (const part of writingCitationGroups(text)) {
+  // Mask periods only in simple clusters. This lets Writer recognize a single
+  // group while keeping exact offsets for the original Publisher spellings.
+  const syntax = text.replace(/\[[ \t]*@[\w:.-]+(?:[ \t]*[,;][ \t]*@[\w:.-]+)*[ \t]*\]/g,
+    (cluster) => cluster.replaceAll('.', '_'));
+  for (const part of writingCitationGroups(syntax)) {
     if (part.locator || !part.citations?.length ||
         part.citations.some((c) => !/^[\w:.-]+$/.test(c.key))) continue;
-    // Writer treats dotted keys as bare tokens even inside brackets.
-    const wrapped = part.text.startsWith('@') && text[part.start - 1] === '[' && text[part.end] === ']';
-    if (!latex && (wrapped || !part.text.startsWith('@'))) continue;
-    body += prose(text.slice(cursor, wrapped ? part.start - 1 : part.start)) + (latex
-      ? `\\cite{${part.citations.map((c) => c.key).join(',')}}` : `[${part.text}]`);
-    cursor = wrapped ? part.end + 1 : part.end;
+    if (!latex && !part.text.startsWith('@')) continue;
+    body += prose(text.slice(cursor, part.start)) + (latex
+      ? `\\cite{${part.citations.map((c) => text.slice(c.start + 1, c.end)).join(',')}}` : `[${part.text}]`);
+    cursor = part.end;
   }
   return body + prose(text.slice(cursor));
 }
@@ -184,7 +227,7 @@ async function compile(root: HTMLElement) {
   const input = draft();
   const { docs, activeLibraryId: libraryId, manuscriptBody } = input;
   const references = typstReferences(manuscriptBody);
-  const referencesMatch = checkReferences(input, references.keys);
+  const referencesMatch = checkReferences(input, references);
   const run = { input, pending: true, current: () => unchanged(input) && referencesMatch() };
   compilations.set(docs, run);
   root.dataset.source = 'false';
@@ -220,7 +263,7 @@ async function exportPdf(root: HTMLElement) {
   }
   if (!isTauriRuntime()) return;
   const outputPath = await pickNativeSavePath({
-    title: 'Save compiled Typst PDF', defaultPath: 'manuscript.pdf', extensions: ['pdf'],
+    title: 'Save compiled Typst PDF', defaultPath: 'manuscript.pdf', extensions: ['pdf'], onError: setToast,
   });
   if (!outputPath) return;
   if (state.activeLibraryId !== run.input.activeLibraryId ||
@@ -245,9 +288,9 @@ async function saveManuscript() {
       else triggerBrowserDownload(defaultPath, file, docxType);
       return setToast(`Prepared ${defaultPath} for download.`);
     }
-    const referencesMatch = checkReferences(input, typstReferences(input.manuscriptBody).keys);
+    const referencesMatch = checkReferences(input, typstReferences(input.manuscriptBody));
     const outputPath = await pickNativeSavePath({
-      title: `Save ${formats[format]} manuscript`, defaultPath, extensions: [extension],
+      title: `Save ${formats[format]} manuscript`, defaultPath, extensions: [extension], onError: setToast,
     });
     if (!outputPath) return;
     if (!unchanged(input) || format !== state.publishFormat || !referencesMatch()) {
@@ -269,11 +312,11 @@ async function formatDocx() {
   const docIds = docs.map((doc) => doc.id);
   const current = () => docs === state.docs && libraryId === state.activeLibraryId && cslStyle === state.cslStyle &&
     docs.length === citekeys.length && docs.every((d, i) => d.citekey === citekeys[i] && d.id === docIds[i]);
-  const picked = await pickNativeFiles({ title: 'Select a Word manuscript', extensions: ['docx'] });
+  const picked = await pickNativeFiles({ title: 'Select a Word manuscript', extensions: ['docx'], onError: setToast });
   if (!picked?.length) return;
   if (!current()) return setToast('The library or style changed. Choose the Word file again.');
   const outputPath = await pickNativeSavePath({
-    title: 'Save a formatted Word copy', defaultPath: 'formatted-manuscript.docx', extensions: ['docx'],
+    title: 'Save a formatted Word copy', defaultPath: 'formatted-manuscript.docx', extensions: ['docx'], onError: setToast,
   });
   if (!outputPath) return;
   if (!current()) {
@@ -334,6 +377,7 @@ function paintPreview(root: HTMLElement) {
   root.querySelector('#btn-save-pub-file')!.textContent = word ? 'Save DOCX' : 'Save source';
   const compileButton = root.querySelector<HTMLButtonElement>('#btn-compile-typst');
   if (compileButton) {
+    root.querySelector('#pub-docx-mode')!.textContent = numeric() ? 'numeric' : 'author–date';
     // Keep keyboard focus on the button during the native call.
     compileButton.setAttribute('aria-disabled', String(!!run?.pending));
     root.querySelector<HTMLElement>('#btn-export-typst-pdf')!.hidden = !compiled;
@@ -416,7 +460,7 @@ export function renderPublishView(container: HTMLElement) {
             <button type="button" class="btn" id="btn-gen-ann-rep">Annotation report</button>
             ${desktop ? html`
               <button type="button" class="btn" id="btn-format-docx">Format DOCX…</button>
-              <span>Format DOCX replaces [@key] markers in an existing file and adds the library bibliography.</span>
+              <span>Format DOCX replaces [@key] markers with <span id="pub-docx-mode"></span> citations and adds the library bibliography to a copy.</span>
             ` : html`<span>Use Folio desktop to compile a PDF or format citations in an existing DOCX.</span>`}
           </footer>
         </section>
@@ -467,6 +511,25 @@ export function renderPublishView(container: HTMLElement) {
   // A same-library catalog refresh can finish without redrawing this dock group.
   // Keep draft inputs usable, refresh paper choices, and verify the chosen ID at insertion.
   const current = () => root.isConnected && state.activeLibraryId === libraryId;
+  function readyToExport() {
+    if (!current()) return false;
+    const pins = selectedPapers();
+    if (!pins?.length) return true;
+    const lookup = buildCitationKeyLookup(state.docs);
+    for (const pin of pins) {
+      const key = pin.text.slice(1);
+      const doc = lookup(key).doc;
+      if (doc && doc.id === pin.docId && doc.citekey === key) continue;
+      invalidate();
+      fillPicker();
+      paintPreview(root);
+      const message = `${pin.text} no longer identifies the selected paper. Delete this marker and choose the paper again under Insert citation.`;
+      root.querySelector('#pub-status')!.textContent = message;
+      setToast(message);
+      return false;
+    }
+    return true;
+  }
   root.addEventListener('focusin', () => {
     if (!current()) return;
     if (papers !== state.docs || editor.value !== state.manuscriptBody || style.value !== state.cslStyle) {
@@ -490,9 +553,11 @@ export function renderPublishView(container: HTMLElement) {
     state.manuscriptAuthor = author.value;
     edited();
   });
-  editor.addEventListener('input', () => {
+  watchWritingInput(editor);
+  editor.addEventListener('input', (event) => {
     if (!current()) return;
     state.manuscriptBody = editor.value;
+    selectedPapers(event);
     edited();
   });
   picker.addEventListener('change', () => {
@@ -508,8 +573,14 @@ export function renderPublishView(container: HTMLElement) {
     const at = editor.selectionEnd;
     const left = at && !/[\s([{]/.test(editor.value[at - 1]) ? ' ' : '';
     const right = /[\p{L}\p{N}_@]/u.test(editor.value[at] ?? '') ? ' ' : '';
-    editor.setRangeText(`${left}@${key}${right}`, at, at, 'end');
+    selectedPapers();
+    const replacement = `${left}@${key}${right}`;
+    editor.setRangeText(replacement, at, at, 'end');
     state.manuscriptBody = editor.value;
+    selectedPapers(undefined, {
+      edit: { start: at, end: at, replacement },
+      bindings: [{ start: left.length, text: `@${key}`, libraryId, docId: doc.id }],
+    });
     edited();
     editor.focus();
   });
@@ -531,9 +602,9 @@ export function renderPublishView(container: HTMLElement) {
     paintPreview(root);
     root.querySelector('#pub-output')!.scrollTop = 0;
   });
-  root.querySelector('#btn-compile-typst')?.addEventListener('click', () => current() && compile(root));
-  root.querySelector('#btn-export-typst-pdf')?.addEventListener('click', () => current() && exportPdf(root));
-  root.querySelector('#btn-save-pub-file')!.addEventListener('click', () => current() && saveManuscript());
+  root.querySelector('#btn-compile-typst')?.addEventListener('click', () => readyToExport() && compile(root));
+  root.querySelector('#btn-export-typst-pdf')?.addEventListener('click', () => readyToExport() && exportPdf(root));
+  root.querySelector('#btn-save-pub-file')!.addEventListener('click', () => readyToExport() && saveManuscript());
   root.querySelector('#btn-format-docx')?.addEventListener('click', () => current() && formatDocx());
   root.querySelector('#btn-gen-ann-rep')!.addEventListener('click', () => current() && shell.handleGenerateAnnotationReport());
 }

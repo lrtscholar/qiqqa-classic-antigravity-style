@@ -12,19 +12,21 @@ This lane covers Publisher on `codex/research-publisher`, based on `ec59af0`. It
 
 ## Verification
 
-On Windows with Node 22.24.0, 19 focused tests passed from `apps/desktop`.
+On Windows with Node 22.24.0, 25 focused tests passed from `apps/desktop`.
 
 ```powershell
-node --import ./tests/unit/register.mjs --test --test-concurrency=1 tests/unit/publisher.test.ts tests/unit/inline_style.test.ts tests/unit/desktop_calls.test.ts
+node --import ./tests/unit/register.mjs --test --test-concurrency=1 tests/unit/publisher.test.ts tests/unit/inline_style.test.ts tests/unit/desktop_calls.test.ts tests/unit/vite_layers.test.ts
 ```
 
-The thirteen Publisher cases mount the view in the existing miniature DOM and simulate file dialogs and native commands. They check the current source, actual DOCX ZIP parts in both paths, escaped content, isolated images, changed paper identities, catalog refresh, out-of-order compiler results, warnings, failures and edits during export. A separate `scanSnippet` check of the module reported zero raw values or markup assignments. Type checking, the production build, visual inspection, browser tests and native compilation remain with integration.
+The seventeen Publisher cases mount the view in the existing miniature DOM and simulate file dialogs and native commands. They check the current source, actual DOCX ZIP parts in both paths, escaped content, isolated images, changed paper identities, catalog refresh, out-of-order compiler results, warnings, failures and edits during export. A separate `scanSnippet` check of the module reported zero raw values or markup assignments. Type checking, the production build, visual inspection, browser tests and native compilation remain with integration.
 
 ## Export safeguards
 
 - Publisher verifies paper IDs alongside keys after each Word dialog. The native command in `cmd_publish.rs` supplies the optional IDs to `engine_io_sync.rs` for verification in the same database transaction as citation resolution. The CLI still accepts keys alone.
 - The formatter in `crates/folio-publish/src/lib.rs` uses the existing workspace XML parser to insert references before the final body section properties. Nested paragraph section breaks stay intact.
 - The source save dialog and PDF export recheck the cited records, including tags and abstracts. Typst comments and raw examples no longer count as an active bibliography. Publisher preserves bracketed dotted keys, escapes LaTeX prose and emits the chosen BibLaTeX style.
+- Each citation inserted from the picker keeps its paper ID through edits and redraws. If the key changes hands, compilation and export stop with instructions to delete the affected marker and choose its paper again. Manually typed keys still resolve against the current catalog.
+- Typst reference detection includes quoted and indented prose, and skips nested comments. Word, Pandoc and LaTeX keep dotted keys together in citation groups. Publisher shows the current Word formatting mode and reports native dialog failures through an optional callback in `bridge.ts`.
 - The three changed Rust files passed a scoped `rustfmt --check`. New native tests cover reassigned keys, section breaks and the DOCX archive output. Running those tests is part of integration.
 
 ## Scope and limits
