@@ -331,6 +331,8 @@ export interface AnkiSuiteState {
 
 export interface PersistedKnowledgeSuitesState {
   version: 1;
+  /** Last serialized capture, board sync, project transfer or citation rewrite. */
+  knowledgeRevision?: string;
   activeSubSuite: KnowledgeSubSuite;
   obsidian: ObsidianVaultState;
   notion: NotionSuiteState;

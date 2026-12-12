@@ -1,6 +1,6 @@
 # Research focus sessions
 
-Implemented on `codex/research-focus`. The first two independent reviews found twelve issues. The third found one blocker and one major issue. Both have fixes and regression coverage awaiting fresh review.
+Implemented on `codex/research-focus`. The fourth independent review found two blockers, three major issues and two minor issues. The changes below need a fresh review after integration with the Home persistence fixes.
 
 | Area | Behavior | Desktop files |
 | --- | --- | --- |
@@ -30,10 +30,18 @@ The shell imports `styles/focus_panel.css` and mounts `mountFocusStatus`. Dashbo
 - `quick_capture.ts` and `main_feature_atlas.ts` wait for the destination before announcing success, closing a note or awarding activity. A failed note keeps its draft open. `focus_tasks.ts` saves a Home marker and reuses the task id for the board row. Retrying cannot recreate a changed or deleted task or award a second point.
 - `knowledge_actions.ts` rolls failed note, board and flashcard inserts out of the live cache. Knowledge, Reader, ink and copilot actions now check the Quick Capture result before announcing success.
 
+## Fourth review fixes
+
+- `knowledge_store_lock.ts` and `knowledge_state.ts` serialize the Home board, Notes and card transfers with a shared IndexedDB transaction and optional Web Lock. Each transfer reopens the latest state and checks its revision before saving. An IndexedDB receipt error after the destination saved no longer prompts a duplicate submission. The separate Home edit and task confirmation changes are on the integration branch.
+- `knowledge_productivity_suites.ts` retains the capture text and destination across failures and redraws. The editor clears only the confirmed version. `main_research.ts` awaits linked project drafts, ideas, evidence and flashcards. Live Markdown edits address the original note by id. A failed edit can be retried. A competing edit offers to save a separate copy. The board drawer keeps its row references across captures.
+- `reader_equation.ts` leaves the latest LaTeX editable after a failed or delayed clip. `cpu_lab_wire_tools.ts` delegates save confirmations to the destination. `focus_productivity.ts` serializes activity and parking together. `quick_capture.ts` can retry a missing activity point without repeating either destination. `focus_panel.ts` refreshes both open activity charts after local and remote writes.
+
 ## Verification
 
-Node 22 typecheck, the Vite build, the npm license gate and 356 targeted unit and guardrail checks passed. Storage tests cover competing edits, interrupted saves, both legacy Home sources, failed destination writes and a lost Home confirmation after a board save.
+Node 22 typecheck, the Vite build, the npm license gate and 382 targeted unit and guardrail checks passed. Storage tests cover competing edits, interrupted saves, both legacy Home sources, failed destination writes, a lost Home confirmation after a board save and concurrent note revisions.
 
 Offline Chrome passed 110 Focus checks across ten personas. After strengthening board retries I rebuilt and ran all 30 Quick Capture checks, including 10 reruns. All 24 Home, Knowledge and Research Catalog checks passed for Mateo and Arthur. These included project edits across windows both with Web Locks and with IndexedDB alone.
 
-Timer writes use Web Locks where available, fresh reads and a completion ID to prevent repeat credit. Goals and scratchpads require local IndexedDB access for safe writes. Unsaved drafts survive modal dismissal in the same window. Copy them before reloading or closing the app. Browser clocks simulated sleep. Physical audio devices and native WebViews still need desktop testing.
+Round four added 130 passing offline Chrome checks across all ten personas. These include simultaneous project and Quick Capture transfers with and without Web Locks, denied and delayed equation clips, live charts, competing Markdown edits and both Copilot exports. After adding the task credit and receipt failure paths, 90 targeted checks passed across the same personas. A final rebuild passed 50 checks on Mateo and Arthur, covering the focused board drawer, Home, Knowledge, the project catalog and Writing. The runs overlap.
+
+Timer writes use Web Locks where available, fresh reads and a completion ID to prevent repeat credit. Protected edits require local IndexedDB access. Unconfirmed drafts are held in this window. Copy them before reloading or closing the app. Activity-only retries are available while the capture dialog is open. Browser clocks simulated sleep. Physical audio devices and native WebViews still need desktop testing.

@@ -27,7 +27,8 @@ export async function captureHomeTask(
     () => confirmTask(task), { status: 'confirmation-failed', taskId: task.id },
   );
   if (result !== 'credit') return result;
-  await recordResearchActivityPulse(1);
+  const day = localYmd();
+  if (!await recordResearchActivityPulse(1, day)) return { status: 'activity-failed', taskId: task.id, day };
   return { status: 'saved' };
 }
 

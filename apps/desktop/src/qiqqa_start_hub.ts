@@ -335,8 +335,10 @@ export function renderHomeHubGrid(
     if (!inp || parking) return;
     const thought = inp.value;
     parking = true;
+    inp.readOnly = true;
     const parked = await parkDistraction(thought);
     parking = false;
+    inp.readOnly = false;
     if (!parked || !inp.isConnected || inp.value !== thought) return;
     parkUndo = null;
     ctx.onRerender();
@@ -344,7 +346,7 @@ export function renderHomeHubGrid(
   };
   host.querySelector('#sp-park-add')?.addEventListener('click', parkNow);
   host.querySelector<HTMLInputElement>('#sp-park-in')?.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') parkNow();
+    if (e.key === 'Enter' && !e.isComposing) void parkNow();
   });
   host.querySelectorAll<HTMLButtonElement>('[data-park-clear]').forEach((b) =>
     b.addEventListener('click', async () => {
@@ -355,7 +357,7 @@ export function renderHomeHubGrid(
     })
   );
   host.querySelector('#sp-park-undo')?.addEventListener('click', async () => {
-    if (parkUndo) await restoreParkedDistraction(parkUndo.item, parkUndo.index);
+    if (parkUndo && !await restoreParkedDistraction(parkUndo.item, parkUndo.index)) return;
     parkUndo = null;
     ctx.onRerender();
   });

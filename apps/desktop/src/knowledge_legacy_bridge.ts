@@ -7,7 +7,7 @@
 // the next start.
 
 import type { CanvasBoardEdge, CanvasBoardNode, NoteRecord, SrsCardItem } from './bridge';
-import { getActiveMountCtx, loadSuiteState, refreshActiveMountIfConnected, saveSuiteState } from './knowledge_state';
+import { getActiveMountCtx, loadSuiteState, refreshActiveMountIfConnected, refreshActiveMountUnlessEditing, saveSuiteState } from './knowledge_state';
 import type {
   JsonCanvasBoard,
   JsonCanvasNode,
@@ -16,6 +16,7 @@ import type {
   VaultNote,
 } from './knowledge_types';
 import { DEFAULT_ANKI_DECK, uid } from './knowledge_util';
+import { reportLocalStoreProblem } from './local_store';
 
 export const BRAINSTORM_CANVAS_ID = 'canvas-brainstorm';
 export const BRAINSTORM_CANVAS_TITLE = 'Brainstorm';
@@ -33,6 +34,16 @@ function markImported(st: PersistedKnowledgeSuitesState, keys: string[]): void {
 
 function notifyCards(st: PersistedKnowledgeSuitesState): void {
   getActiveMountCtx()?.onMutateSrsCards?.([...st.anki.cards]);
+}
+
+/** A stale pane or a presentation error must never turn a durable insert into a failed transfer. */
+function showSavedTransfer(cards?: PersistedKnowledgeSuitesState): void {
+  try {
+    if (cards) notifyCards(cards);
+    refreshActiveMountUnlessEditing();
+  } catch (error) {
+    reportLocalStoreProblem(`Saved to the knowledge suite, but the view could not refresh. ${String(error)}`);
+  }
 }
 
 function titleOf(markdown: string, fallback: string): string {
@@ -192,8 +203,7 @@ export function addCardsToStudio(cards: SrsCardItem[], tags: string[] = []): num
       st.anki = before;
       throw new Error('The flashcard store could not be saved.');
     }
-    notifyCards(st);
-    refreshActiveMountIfConnected();
+    showSavedTransfer(st);
   } else st.anki = before;
   return added;
 }
@@ -208,17 +218,20 @@ export function studioCards(): SrsCardItem[] {
 export function createResearchNote(title: string, markdown: string, libraryId?: string, source?: 'draft'): boolean {
   const st = loadSuiteState();
   const before = st.obsidian;
+  const previous = st.activeSubSuite;
   const note = newVaultNote(title.trim().slice(0, 120) || 'Research note', markdown);
   if (libraryId) {
     note.citationLibraryId = libraryId;
     note.citationSource = source ?? 'snapshot';
   }
   st.obsidian = { ...before, notes: [note, ...before.notes], activeNoteId: note.id };
+  st.activeSubSuite = 'obsidian';
   if (!saveSuiteState(st)) {
     st.obsidian = before;
+    st.activeSubSuite = previous;
     return false;
   }
-  refreshActiveMountIfConnected();
+  showSavedTransfer();
   return true;
 }
 
