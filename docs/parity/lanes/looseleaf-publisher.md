@@ -12,13 +12,13 @@ This lane covers Publisher on `codex/research-publisher`, based on `ec59af0`. It
 
 ## Verification
 
-On Windows with Node 22.24.0, 25 focused tests passed from `apps/desktop`.
+On Windows with Node 22.24.0, 26 focused tests passed from `apps/desktop` across the verification runs.
 
 ```powershell
 node --import ./tests/unit/register.mjs --test --test-concurrency=1 tests/unit/publisher.test.ts tests/unit/inline_style.test.ts tests/unit/desktop_calls.test.ts tests/unit/vite_layers.test.ts
 ```
 
-The seventeen Publisher cases mount the view in the existing miniature DOM and simulate file dialogs and native commands. They check the current source, actual DOCX ZIP parts in both paths, escaped content, isolated images, changed paper identities, catalog refresh, out-of-order compiler results, warnings, failures and edits during export. A separate `scanSnippet` check of the module reported zero raw values or markup assignments. Type checking, the production build, visual inspection, browser tests and native compilation remain with integration.
+The eighteen Publisher cases mount the view in the existing miniature DOM and simulate file dialogs and native commands. They check the current source, actual DOCX ZIP parts in both paths, escaped content, isolated images, changed paper identities, whole-sentence edits around dotted keys, catalog refresh, out-of-order compiler results, warnings, failures and edits during export. A separate `scanSnippet` check of the module reported zero raw values or markup assignments. Type checking, the production build, visual inspection, browser tests and native compilation remain with integration.
 
 ## Export safeguards
 
