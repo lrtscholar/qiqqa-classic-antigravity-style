@@ -5,23 +5,35 @@ const wrappers = new Set([
   'ins', 'moveTo', 'sdt', 'sdtContent', 'customXml', 'smartTag', 'fldSimple', 'hyperlink', 'dir', 'bdo',
 ]);
 
-function* descendants(root: Element, ns: string, name: 'r' | 'p') {
+type Target = 'r' | 'p' | 'blocks' | 'tr' | 'tc';
+
+/** Stop at the first requested child in each branch. In particular a table
+ * owns its paragraphs and nested tables, even inside a content control. */
+export function* visibleWordChildren(root: Element, ns: string, name: Target) {
   const iterator = root.ownerDocument.createTreeWalker(root, NodeFilter.SHOW_ELEMENT, {
     acceptNode(node) {
       const el = node as Element;
       if (el.namespaceURI !== ns) return NodeFilter.FILTER_REJECT;
-      if (el.localName === name) return NodeFilter.FILTER_ACCEPT;
+      if (name === 'blocks' ? el.localName === 'p' || el.localName === 'tbl' : el.localName === name) {
+        return NodeFilter.FILTER_ACCEPT;
+      }
       if (wrappers.has(el.localName) || name === 'p' && ['tbl', 'tr', 'tc'].includes(el.localName)) {
         return NodeFilter.FILTER_SKIP;
       }
       return NodeFilter.FILTER_REJECT;
     },
   });
-  for (let node = iterator.nextNode(); node; node = iterator.nextNode()) yield node as Element;
+  let node = iterator.nextNode();
+  while (node) {
+    yield node as Element;
+    // nextSibling also traverses skipped wrappers, without descending into
+    // the accepted node (TreeWalker.nextNode would visit its children).
+    node = iterator.nextSibling();
+  }
 }
 
 export function wordParagraphs(root: Element, ns: string) {
-  return descendants(root, ns, 'p');
+  return visibleWordChildren(root, ns, 'p');
 }
 
 const child = (node: Element | undefined, ns: string, name: string) =>
@@ -31,7 +43,7 @@ export function visibleWordParagraph(node: Element, ns: string) {
   const properties = child(node, ns, 'pPr');
   const styleId = child(properties, ns, 'pStyle')?.getAttributeNS(ns, 'val') ?? '';
   let text = '', supported = false, bold = true, italic = true;
-  for (const run of descendants(node, ns, 'r')) {
+  for (const run of visibleWordChildren(node, ns, 'r')) {
     const props = child(run, ns, 'rPr');
     const enabled = (key: string) => {
       const value = child(props, ns, key);

@@ -4,7 +4,7 @@ import type { DocRecord, WordBlockDto, WordDocumentModelDto } from './bridge';
 import { html, type SafeHtml } from './html_util';
 import { readZip, xmlText } from './ooxml_zip';
 import { packageWordDocument } from './word_package';
-import { visibleWordParagraph, wordParagraphs } from './word_xml';
+import { visibleWordChildren, visibleWordParagraph, wordParagraphs } from './word_xml';
 import type { WordCitationPlan } from './word_citation_plan';
 import { plainWordLabel, wordFormattingReview } from './word_citations';
 
@@ -114,8 +114,7 @@ export async function readQuickWordFile(file: File): Promise<WordDocumentModelDt
   let supported = false;
   let cells = 0;
   let title: string | undefined;
-  for (const item of Array.from(body.children)) {
-    if (item.namespaceURI !== ns) continue;
+  for (const item of visibleWordChildren(body, ns, 'blocks')) {
     if (item.localName === 'p') {
       const p = visibleWordParagraph(item, ns);
       supported ||= p.supported;
@@ -124,9 +123,9 @@ export async function readQuickWordFile(file: File): Promise<WordDocumentModelDt
     } else if (item.localName === 'tbl') {
       cells += item.getElementsByTagNameNS(ns, 'tc').length;
       if (cells > 10000) throw new Error('This document has more than 10,000 table cells.');
-      const rows = Array.from(item.children).filter((row) => row.namespaceURI === ns && row.localName === 'tr')
-        .map((row) => Array.from(row.children).filter((c) => c.namespaceURI === ns && c.localName === 'tc')
-          .map((c) => Array.from(wordParagraphs(c, ns), (p) => visibleWordParagraph(p, ns).text).join('\n')))
+      const rows = Array.from(visibleWordChildren(item, ns, 'tr'), (row) =>
+        Array.from(visibleWordChildren(row, ns, 'tc'), (c) =>
+          Array.from(wordParagraphs(c, ns), (p) => visibleWordParagraph(p, ns).text).join('\n')))
         .filter((row) => row.length > 0);
       if (rows.length) {
         blocks.push({ kind: 'table', rows });

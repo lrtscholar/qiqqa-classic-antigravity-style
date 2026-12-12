@@ -75,7 +75,13 @@ fn visible<'a, 'input: 'a>(
                 continue;
             }
             let name = node.tag_name().name();
-            if name == target {
+            // An accepted table owns its contents. Never flatten the same
+            // paragraphs a second time when walking the enclosing body.
+            let found = match target {
+                "blocks" => matches!(name, "p" | "tbl"),
+                _ => name == target,
+            };
+            if found {
                 return Some(node);
             }
             if matches!(
@@ -205,10 +211,7 @@ fn parse_document(xml: &str) -> Result<WordDocumentModel> {
     let mut cells = 0;
     let mut title = None;
     let mut supported = false;
-    for child in body
-        .children()
-        .filter(|n| n.tag_name().namespace() == Some(ns))
-    {
+    for child in visible(body, ns, "blocks") {
         match child.tag_name().name() {
             "p" => {
                 let text = paragraph_text(child, ns);
@@ -229,13 +232,13 @@ fn parse_document(xml: &str) -> Result<WordDocumentModel> {
             }
             "tbl" => {
                 let mut rows = Vec::new();
-                for tr in child.children().filter(|n| tagged(*n, ns, "tr")) {
+                cells += child.descendants().filter(|n| tagged(*n, ns, "tc")).count();
+                if cells > 10_000 {
+                    return Err(invalid("more than 10,000 table cells"));
+                }
+                for tr in visible(child, ns, "tr") {
                     let mut row = Vec::new();
-                    for tc in tr.children().filter(|n| tagged(*n, ns, "tc")) {
-                        cells += 1;
-                        if cells > 10_000 {
-                            return Err(invalid("more than 10,000 table cells"));
-                        }
+                    for tc in visible(tr, ns, "tc") {
                         let mut content = String::new();
                         for (i, p) in visible(tc, ns, "p").enumerate() {
                             if i > 0 {

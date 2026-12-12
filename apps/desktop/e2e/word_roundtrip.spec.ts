@@ -172,6 +172,33 @@ test('Word reads visible ranges and their real tabs and keeps heading styles H4â
   expect(pageErrors).toEqual([]);
 });
 
+test('content controls keep visible blocks and wrapped table rows in order through two DOCX imports', async ({ page, pageErrors }) => {
+  await start(page);
+  const control = (text: string) => '<w:sdt><w:sdtPr>' + paragraph('Property') +
+    '</w:sdtPr><w:sdtContent>' + text + '</w:sdtContent></w:sdt>';
+  const cell = (text: string) => '<w:tc>' + paragraph(text) + '</w:tc>';
+  const table = '<w:tbl>' + control('<w:tr>' + control(cell('Visible cell')) + cell('Next cell') + '</w:tr>') + '</w:tbl>';
+  const result = 'The primary endpoint FAILED.';
+  let buffer = xml(paragraph('Introduction') + control(paragraph(result) +
+    '<w:del>' + paragraph('Deleted') + '</w:del><w:customXml>' + table + '</w:customXml>' +
+    '<w:ins>' + control(paragraph('Details')) + '</w:ins>') +
+    '<w:moveFrom>' + paragraph('Moved') + '</w:moveFrom>' + paragraph('Conclusion'));
+  for (let i = 0; i < 2; i++) {
+    await open(page, buffer);
+    await expect(page.locator('#ww-open')).toContainText('5 blocks');
+    await page.locator('[data-ww-replace]').click();
+    await expect(page.locator('[data-wact=doc-title]')).toBeFocused();
+    const blocks = (await draft(page)).blocks;
+    expect(blocks.map((b: { text?: string; rows?: string[][] }) => b.text ?? b.rows))
+      .toEqual(['Introduction', result, [['Visible cell', 'Next cell']], 'Details', 'Conclusion']);
+    const out = await download(page);
+    expect(out.source.split(result)).toHaveLength(2);
+    expect(out.source).not.toMatch(/Property|Deleted|Moved/);
+    buffer = out.buffer;
+  }
+  expect(pageErrors).toEqual([]);
+});
+
 test('table editing preserves runs, paragraph breaks, blank titles, whitespace and literal bullet characters', async ({ page, pageErrors }) => {
   await start(page);
   await open(page, xml('<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>A heading</w:t></w:r></w:p>' +
