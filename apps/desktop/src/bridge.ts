@@ -386,10 +386,10 @@ export interface NativeBootstrapPayload {
 }
 
 export interface NativeDocDetailPayload {
-  document: NativeDocumentDto;
+  document: NativeDocumentDto & { deleted_hlc?: string | null };
   tags: [string, string, number][];
   annotations: [
-    { id: string; body_md: string; color_argb: number; library_id?: string; suppress_in_report?: boolean; deleted_hlc?: string | null },
+    { id: string; body_md: string; color_argb: number; library_id?: string; anchor_id?: string; suppress_in_report?: boolean; deleted_hlc?: string | null },
     { id: string; quote: { exact: string } | null; locator: Record<string, unknown>; library_id?: string; target_id?: string; deleted_hlc?: string | null }
   ][];
   portals: { id: string; label: string; target_anchor_id: string }[];

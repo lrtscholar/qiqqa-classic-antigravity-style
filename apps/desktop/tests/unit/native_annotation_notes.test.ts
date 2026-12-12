@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { NativeDocDetailPayload } from '../../src/bridge.ts';
 import type { DocExtraUserMeta } from '../../src/qiqqa_doc_extra.ts';
-import { nativeMarginNotes, trackNativeHighlight } from '../../src/native_annotation_notes.ts';
+import { nativeMarginNotes, trackNativeHighlight, verifiedAnnotationRows } from '../../src/native_annotation_notes.ts';
 import { deleteAnnotationsByKey } from '../../src/reader_annot_core.ts';
 
 const quote = 'A shared opening. '.repeat(14) + 'Keep this ending.';
@@ -12,6 +12,33 @@ function row(id: string, body = ''): NativeDocDetailPayload['annotations'][numbe
     { id: 'anchor-' + id, target_id: 'paper', library_id: 'here', quote: { exact: quote }, locator: {} },
   ];
 }
+
+test('a verified empty native result is distinct from missing, malformed and wrong-library responses', () => {
+  const detail = { document: { library_id: 'here', id: 'paper' }, annotations: [] } as NativeDocDetailPayload;
+  const read = (value: NativeDocDetailPayload | null) => verifiedAnnotationRows('here', 'paper', value);
+  assert.deepEqual(read(detail), []);
+  assert.equal(read(null), null);
+  assert.equal(read({} as NativeDocDetailPayload), null);
+  assert.equal(read({ document: detail.document } as NativeDocDetailPayload), null);
+  assert.equal(read({ ...detail, document: { ...detail.document, deleted_hlc: 'trashed' } }), null);
+  assert.equal(read({ ...detail, document: { ...detail.document, library_id: 'other' } }), null);
+  assert.equal(read({ ...detail, document: { ...detail.document, id: 'wrong' } }), null);
+});
+
+test('one mismatched row invalidates the full native response', () => {
+  const detail = { document: { library_id: 'here', id: 'paper' }, annotations: [row('one'), row('two')] } as NativeDocDetailPayload;
+  const read = () => verifiedAnnotationRows('here', 'paper', detail);
+  assert.equal(read(), detail.annotations);
+  const [ann, anchor] = detail.annotations[1];
+  anchor.target_id = 'other';
+  assert.equal(read(), null);
+  anchor.target_id = 'paper';
+  ann.library_id = 'foreign';
+  assert.equal(read(), null);
+  ann.library_id = 'here';
+  ann.anchor_id = 'wrong-anchor';
+  assert.equal(read(), null);
+});
 
 test('a detail read racing a native save cannot bring back an erased mark, including after reload', async () => {
   let extra = { highlights: [{ id: 'h1', text: quote }] } as DocExtraUserMeta;

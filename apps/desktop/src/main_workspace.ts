@@ -54,6 +54,7 @@ import { applyMergeNow } from './main_library_actions';
 import { renderCrossLibrarySearchView, renderDualTabbedLayout, type DockTab } from './qiqqa_dock_layout';
 import {
   renderAnnotationReportViewerTab,
+  reportIncludesMarginNotes,
   renderQiqqaBibTexSnifferView,
   renderQiqqaWebBrowserView,
 } from './qiqqa_incite_sniffer_config';
@@ -70,7 +71,7 @@ import { mountSuite } from './suite_loader';
 import { saveLocalJson } from './local_store';
 import { mountPinnedToolsBar, refreshChordLabels } from './ui_customization';
 import { observeResearchGraph } from './research_bus';
-import { annotationExportNotes, loadNativeDocumentDetail, runGroundedSearchQa } from './main_doc_detail';
+import { loadNativeDocumentDetail, prepareAnnotationExport, runGroundedSearchQa } from './main_doc_detail';
 import { takePendingKnowledgeSub, takePendingOfficeSub, takePendingShelf3dSub } from './main_suite_openers';
 import type { KnowledgeSubSuite } from './knowledge_productivity_suites';
 import { localYmd } from './date_local';
@@ -252,6 +253,36 @@ export function renderWorkspace() {
   observeResearchGraph();
 }
 
+async function renderAnnotationReportPane(container: HTMLElement) {
+  const { annReportDocs: docs, annReportCfg: cfg } = state;
+  const canceled = () => !container.isConnected || state.annReportDocs !== docs || state.annReportCfg !== cfg;
+  if (state.usingNativeVaultDocs) setHtml(container, html`<p role="status">Loading saved annotations…</p>`);
+  const snapshot = await prepareAnnotationExport(docs, (doc) => reportIncludesMarginNotes(doc, cfg), canceled);
+  if (canceled()) return;
+  if (!snapshot.ok) {
+    setToast(snapshot.error);
+    setHtml(container, html`<p role="alert">${snapshot.error}</p>
+      <button class="aug-small-btn" id="rep-retry">Retry loading annotations</button>`);
+    container.querySelector('#rep-retry')?.addEventListener('click', () => void renderAnnotationReportPane(container));
+    return;
+  }
+  renderAnnotationReportViewerTab(
+    container, docs, cfg, snapshot.notesFor, getDocExtra,
+    (docId, page) => openDocInReader(docId, page),
+    (text, expired) => void saveAnnotationFile(text, 'md', () => expired() || snapshot.expired()),
+    (report) => {
+      const button = container.querySelector('#rep-word');
+      void withSuite('office', (office) => {
+        if (!button?.isConnected || snapshot.expired()) return setToast('Reopen the report to export it.');
+        const bytes = office.buildReportDocx(report);
+        triggerBrowserDownload('Qiqqa_Annotation_Report.docx', bytes, 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
+        setToast('Prepared the Word report for download.');
+      }).catch(() => setToast('Could not prepare the report. Try again or choose Save Markdown.'));
+    },
+    setToast
+  );
+}
+
 function renderPaneByDockTab(container: HTMLElement, tab: DockTab) {
   // Lets the Clipboard Stack attribute copies made in this pane to its paper.
   if (tab.docId) container.dataset.clipDoc = tab.docId;
@@ -353,30 +384,9 @@ function renderPaneByDockTab(container: HTMLElement, tab: DockTab) {
         }
       );
       break;
-    case 'annreport': {
-      const current = new Set(state.docs);
-      const library = state.activeLibraryId;
-      renderAnnotationReportViewerTab(
-        container,
-        state.annReportDocs.filter((doc) => current.has(doc)),
-        state.annReportCfg,
-        annotationExportNotes,
-        getDocExtra,
-        (docId, page) => openDocInReader(docId, page),
-        (text, expired) => void saveAnnotationFile(text, 'md', () => expired() || library !== state.activeLibraryId),
-        (report) => {
-          const button = container.querySelector('#rep-word');
-          void withSuite('office', (office) => {
-            if (!button?.isConnected || state.activeLibraryId !== library) return setToast('Reopen the report to export it.');
-            const bytes = office.buildReportDocx(report);
-            triggerBrowserDownload('Qiqqa_Annotation_Report.docx', bytes, 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
-            setToast('Prepared the Word report for download.');
-          }).catch(() => setToast('Could not prepare the report. Try again or choose Save Markdown.'));
-        },
-        setToast
-      );
+    case 'annreport':
+      void renderAnnotationReportPane(container);
       break;
-    }
     case 'crosssearch':
       renderCrossLibrarySearchView(
         container,

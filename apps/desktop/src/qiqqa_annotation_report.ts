@@ -242,6 +242,11 @@ function annotationMarkdown(report: WordDocumentModelDto): string {
   return ['# ' + report.title, ...entries].join('\n\n') + '\n';
 }
 
+/** A tag on another mark cannot expose the paper's independent margin notes. */
+export function reportIncludesMarginNotes(doc: DocRecord, cfg: AnnotationReportConfig): boolean {
+  return cfg.includeHighlights && (!cfg.selectedTags.size || doc.tags.some((tag) => cfg.selectedTags.has(tag)));
+}
+
 export function renderAnnotationReportViewerTab(
   container: HTMLElement,
   reportDocs: DocRecord[],
@@ -253,10 +258,7 @@ export function renderAnnotationReportViewerTab(
   onExportWord: (report: WordDocumentModelDto) => void,
   onToast: (message: string) => void = () => {}
 ) {
-  // Margin notes have no annotation tags. A tag on a different mark cannot make them visible.
-  const reportNotes = (doc: DocRecord) =>
-    cfg.includeHighlights && (!cfg.selectedTags.size || doc.tags.some((tag) => cfg.selectedTags.has(tag)))
-      ? getMarginNotes(doc) : [];
+  const reportNotes = (doc: DocRecord) => reportIncludesMarginNotes(doc, cfg) ? getMarginNotes(doc) : [];
   if (cfg.includeAllDocs === false) {
     reportDocs = reportDocs.filter((doc) => {
       const ex = ensureDocExtraNormalized(getExtra(doc));

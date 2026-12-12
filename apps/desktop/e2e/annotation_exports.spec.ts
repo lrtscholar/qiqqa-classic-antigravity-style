@@ -206,8 +206,9 @@ for (const count of [1, 2]) {
   });
 }
 
-test('desktop refresh after erasing a Reader highlight keeps the full independent note and its privacy settings', async ({ page, pageErrors }) => {
-  const independent = 'Shared opening with a Reader passage. '.repeat(6) + 'Keep the entire quote.';
+const independent = 'Shared opening with a Reader passage. '.repeat(6) + 'Keep the entire quote.';
+
+async function nativeLibrary(page: Page) {
   await page.addInitScript((independent) => {
     const library = { id: 'native', title: 'Test library', description: '', watch_folders: [], created_at_ms: 1 };
     const paper = {
@@ -215,26 +216,58 @@ test('desktop refresh after erasing a Reader highlight keeps the full independen
       title: 'Reader export test', authors_display: 'Test author', year: 2024, venue: 'Test journal',
       citekey: 'sample', reading_stage: 'Unread', rating: 0, page_or_spine_cnt: 1, abstract_text: '',
     };
-    const row = (id: string, exact: string, body_md = '', suppress_in_report = false) => [
-      { id, body_md, suppress_in_report, color_argb: 0, library_id: library.id },
-      { id: 'anchor-' + id, target_id: paper.id, quote: { exact }, locator: {} },
+    const catalog = [
+      paper,
+      { ...paper, id: 'doc-cold', title: 'Unopened paper', citekey: 'unopened' },
+      { ...paper, id: 'doc-other', title: 'Unselected paper', citekey: 'unselected' },
+    ];
+    const row = (docId: string, id: string, exact: string, body_md = '', suppress_in_report = false) => [
+      { id, anchor_id: 'anchor-' + id, body_md, suppress_in_report, color_argb: 0, library_id: library.id },
+      { id: 'anchor-' + id, target_id: docId, library_id: library.id, quote: { exact }, locator: {} },
     ];
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
       writeText: async () => { document.body.dataset.copied = 'yes'; },
     } });
+    let handler = 0;
+    const listeners = new Map<number, string>();
+    Object.assign(window, {
+      __TAURI_EVENT_PLUGIN_INTERNALS__: {
+        unregisterListener(event: string, id: number) {
+          if (listeners.get(id) !== event) throw new Error('Unexpected listener cleanup');
+          listeners.delete(id);
+        },
+      },
+    });
     Object.assign(window, { __TAURI_INTERNALS__: {
       metadata: { currentWindow: { label: 'main' }, currentWebview: { label: 'main', windowLabel: 'main' } },
-      transformCallback: () => 1,
-      invoke: async (cmd: string, args: { quote: string; content: string }) => {
+      transformCallback: () => ++handler,
+      invoke: async (cmd: string, args: { quote: string; content: string; docId: string; event: string; handler: number; eventId: number }) => {
+        if (cmd === 'plugin:event|listen') {
+          listeners.set(args.handler, args.event);
+          return args.handler;
+        }
+        if (cmd === 'plugin:event|unlisten' && listeners.has(args.eventId)) throw new Error('Listener was not released');
         if (cmd === 'bootstrap_library_state') return {
-          active_library_id: library.id, libraries: [library], documents: [{ document: paper, tags: [] }],
+          active_library_id: library.id, libraries: [library], documents: catalog.map((document) => ({ document, tags: [] })),
           notebooks: [], default_notebook_id: 'scratchpad', due_cards: [],
         };
         if (cmd === 'get_document_detail') {
+          const { docId } = args;
+          const selected = catalog.find((doc) => doc.id === docId);
+          if (!selected) throw new Error('Unexpected paper');
+          const audit = document.body.dataset;
+          audit.reads = [audit.reads, docId].filter(Boolean).join(',');
+          if (docId !== paper.id) {
+            if (audit.failure === 'refuse') throw new Error('Saved notes unavailable');
+            if (audit.failure === 'missing') return null;
+            const owner = audit.failure === 'foreign' ? { ...selected, library_id: 'foreign' } : selected;
+            const body = docId === 'doc-cold' ? 'Saved unopened note' : 'Unselected secret';
+            return { document: owner, annotations: [row(docId, docId + '-note', '', body)], portals: [], epub_chapters: [] };
+          }
           const mirror = sessionStorage.getItem('test-mirror');
-          const annotations = [row('note', independent, 'My own note'), row('private', 'Hidden passage', 'Private', true)];
+          const annotations = [row(docId, 'note', independent, audit.note || 'My own note'), row(docId, 'private', 'Hidden passage', 'Private', true)];
           if (mirror) {
-            annotations.push(row('mirror', mirror));
+            annotations.push(row(docId, 'mirror', mirror));
             document.body.dataset.reloadedMirror = mirror;
           }
           return { document: paper, annotations, portals: [], epub_chapters: [] };
@@ -243,13 +276,101 @@ test('desktop refresh after erasing a Reader highlight keeps the full independen
           sessionStorage.setItem('test-mirror', args.quote);
           return { id: 'mirror', library_id: library.id };
         }
-        if (cmd === 'plugin:dialog|save') return 'test-output';
+        if (cmd === 'plugin:dialog|save') { document.body.dataset.dialog = 'yes'; return 'test-output'; }
         if (cmd === 'write_text_file') { document.body.dataset.written = args.content; return args.content.length; }
         return null;
       },
     } });
   }, independent);
   await boot(page);
+}
+
+async function nativeJson(page: Page) {
+  await clickToolbarButton(page, '#lc-btn-export');
+  await page.getByText('Export Code Annotations (.json)', { exact: true }).click();
+}
+
+async function nativeReport(page: Page) {
+  await clickToolbarButton(page, '#lc-btn-report');
+  await page.locator('#ar-all-docs').uncheck();
+  await page.locator('#ar-generate').click();
+}
+
+test('desktop exports read saved notes for a checked paper before its first Reader visit', async ({ page, pageErrors }) => {
+  await nativeLibrary(page);
+  await runPaletteAction(page, 'Open Active Research Library');
+  await page.locator('[data-cat-chk="doc-fsrs"]').check();
+  const body = page.locator('body');
+  expect(await body.getAttribute('data-reads')).toBeNull();
+  await nativeJson(page);
+  await expect(body).toHaveAttribute('data-written', /My own note/);
+  const docs = JSON.parse((await body.getAttribute('data-written'))!).documents;
+  expect(docs.map((d: { notes: string[] }) => d.notes)).toEqual([[`"${independent}" — My own note`]]);
+  await nativeReport(page);
+  await expect(page.getByText(/My own note/)).toBeVisible();
+  await clickToolbarButton(page, '#rep-md');
+  await expect(body).toHaveAttribute('data-written', /^# Qiqqa Annotation Report/);
+  const markdown = await body.getAttribute('data-written');
+  expect(markdown).toContain('My own note');
+  expect(markdown).not.toMatch(/Hidden passage|Private|Unselected secret|Saved unopened note/);
+  await expect(body).toHaveAttribute('data-reads', 'doc-fsrs,doc-fsrs');
+  expect(pageErrors).toEqual([]);
+});
+
+test('desktop report and JSON refresh opened and unopened papers together without reading other records', async ({ page, pageErrors }) => {
+  await nativeLibrary(page);
+  await openMarkedPaper(page);
+  await runPaletteAction(page, 'Open Active Research Library');
+  const body = page.locator('body');
+  await body.evaluate((el) => { el.dataset.note = 'Updated since Reader'; delete el.dataset.reads; });
+  await page.locator('[data-cat-chk="doc-fsrs"]').check();
+  await page.locator('[data-cat-chk="doc-cold"]').check();
+  await nativeJson(page);
+  await expect(body).toHaveAttribute('data-written', /Saved unopened note/);
+  const json = (await body.getAttribute('data-written'))!;
+  expect(json).toContain('Updated since Reader');
+  expect(json).not.toMatch(/My own note|Hidden passage|Private|Unselected secret/);
+  await nativeReport(page);
+  await expect(page.getByText('Saved unopened note', { exact: true })).toBeVisible();
+  await clickToolbarButton(page, '#rep-md');
+  await expect(body).toHaveAttribute('data-written', /^# Qiqqa Annotation Report/);
+  const markdown = await body.getAttribute('data-written');
+  expect(markdown).toContain('Saved unopened note');
+  expect(markdown).toContain('Updated since Reader');
+  expect(markdown).not.toMatch(/My own note|Hidden passage|Private|Unselected secret/);
+  expect((await body.getAttribute('data-reads'))?.split(',').sort()).toEqual(['doc-cold', 'doc-cold', 'doc-fsrs', 'doc-fsrs']);
+  expect(pageErrors).toEqual([]);
+});
+
+test('a failed or mismatched native read stops the whole export and the report offers retry', async ({ page, pageErrors }) => {
+  await nativeLibrary(page);
+  await runPaletteAction(page, 'Open Active Research Library');
+  const body = page.locator('body');
+  await page.locator('[data-cat-chk="doc-fsrs"]').check();
+  await page.locator('[data-cat-chk="doc-cold"]').check();
+  await body.evaluate((el) => { el.dataset.failure = 'refuse'; });
+  await nativeJson(page);
+  await expect(page.locator('#status-toast')).toContainText('Saved notes unavailable');
+  await body.evaluate((el) => { el.dataset.failure = 'missing'; });
+  await nativeJson(page);
+  await expect(page.locator('#status-toast')).toContainText('Could not verify the saved annotations');
+  await body.evaluate((el) => { el.dataset.failure = 'foreign'; });
+  await nativeReport(page);
+  await expect(page.locator('#rep-retry')).toBeVisible();
+  await expect(page.locator('#rep-md, #rep-word')).toHaveCount(0);
+  await expect(page.getByText(/Could not verify the saved annotations/).first()).toBeVisible();
+  expect(await body.getAttribute('data-dialog')).toBeNull();
+  expect(await body.getAttribute('data-written')).toBeNull();
+  await body.evaluate((el) => { delete el.dataset.failure; });
+  await page.locator('#rep-retry').click();
+  await expect(page.getByText('Saved unopened note', { exact: true })).toBeVisible();
+  await expect(page.locator('#rep-md')).toBeAttached();
+  expect(await body.getAttribute('data-copied')).toBeNull();
+  expect(pageErrors).toEqual([]);
+});
+
+test('desktop refresh after erasing a Reader highlight keeps the full independent note and its privacy settings', async ({ page, pageErrors }) => {
+  await nativeLibrary(page);
   await openMarkedPaper(page);
   const erased = 'Shared opening with a Reader passage. Erased end.';
   await markReaderPassages(page, [erased]);
@@ -270,6 +391,7 @@ test('desktop refresh after erasing a Reader highlight keeps the full independen
   expect(paper.notes).toEqual([`"${independent}" — My own note`]);
   await clickToolbarButton(page, '#lc-btn-report');
   await page.locator('#ar-generate').click();
+  await expect(page.locator('#rep-md')).toBeAttached();
   await clickToolbarButton(page, '#rep-md');
   await expect(body).toHaveAttribute('data-written', /^# Qiqqa Annotation Report/);
   const markdown = await body.getAttribute('data-written');

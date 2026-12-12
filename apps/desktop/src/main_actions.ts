@@ -41,7 +41,7 @@ import { describeDesktopError } from './desktop_step';
 import { describeImport, importBibliographyFiles, importParsedRecords } from './library_import';
 import { openIdentifierLookupDialog } from './identifier_lookup_ui';
 import { findBrowserDuplicateClusters } from './main_library_actions';
-import { annotationExportNotes } from './main_doc_detail';
+import { prepareAnnotationExport } from './main_doc_detail';
 import { trackNativeHighlight } from './native_annotation_notes';
 import { doiUrl } from './doi_url';
 
@@ -380,23 +380,22 @@ export async function saveAnnotationFile(content: string, format: 'md' | 'json',
   }
 }
 
-export function exportAnnotationsJson(docs: DocRecord[]) {
-  const current = new Set(state.docs);
-  if (!docs.length || docs.some((doc) => !current.has(doc))) {
+export async function exportAnnotationsJson(docs: DocRecord[]) {
+  if (!docs.length) {
     return setToast('Choose papers in the active library before exporting annotations.');
   }
-  const libraryId = state.activeLibraryId;
-  const rows = docs.map((doc) => {
+  const selected = [...docs];
+  const snapshot = await prepareAnnotationExport(selected);
+  if (!snapshot.ok) return setToast(snapshot.error);
+  const rows = selected.map((doc) => {
     const extra = shell.getDocExtra(doc);
     return {
       id: doc.id, title: doc.title, citekey: doc.citekey,
       comments: extra.comments, highlights: extra.highlights ?? [], boxes: extra.boxAnnotations,
-      ink: extra.inkStrokes ?? {}, notes: annotationExportNotes(doc),
+      ink: extra.inkStrokes ?? {}, notes: snapshot.notesFor(doc),
     };
   });
-  const catalog = state.docs;
-  void saveAnnotationFile(JSON.stringify({ version: 1, documents: rows }, null, 2), 'json',
-    () => libraryId !== state.activeLibraryId || catalog !== state.docs);
+  await saveAnnotationFile(JSON.stringify({ version: 1, documents: rows }, null, 2), 'json', snapshot.expired);
 }
 
 export async function handleOpenDocRefsSplit(docId: string) {

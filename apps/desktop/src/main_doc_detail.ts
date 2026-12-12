@@ -12,13 +12,45 @@ import {
   type SearchHitDto,
 } from './bridge';
 import { shell } from './app_shell';
-import { nativeMarginNotes } from './native_annotation_notes';
+import { nativeMarginNotes, verifiedAnnotationRows } from './native_annotation_notes';
 
 const latestDetail = new WeakMap<DocRecord, symbol>();
-const nativeReportNotes = new WeakMap<DocRecord, string[]>();
 
-export function annotationExportNotes(doc: DocRecord): string[] {
-  return nativeReportNotes.get(doc) ?? (state.usingNativeVaultDocs ? [] : state.marginNotes[doc.id] ?? []);
+/** Read the exact selection afresh. The Reader cache can be empty, stale or contain private notes. */
+export async function prepareAnnotationExport(
+  docs: readonly DocRecord[],
+  includeNotes: (doc: DocRecord) => boolean = () => true,
+  canceled: () => boolean = () => false,
+) {
+  const { activeLibraryId: libraryId, docs: catalog, usingNativeVaultDocs: native } = state;
+  const current = new Set(catalog);
+  const expired = () => canceled() || state.activeLibraryId !== libraryId ||
+    state.docs !== catalog || state.usingNativeVaultDocs !== native;
+  const failed = (error: string) => ({ ok: false as const, error });
+  const changed = 'The selection changed. Reopen the annotation export.';
+  if (docs.some((doc) => !current.has(doc))) return failed(changed);
+  const notes = new Map<DocRecord, string[]>();
+  // Read sequentially so abandoning a report stops further native reads.
+  for (const doc of docs) {
+    if (!includeNotes(doc) || notes.has(doc)) continue;
+    if (expired()) return failed(changed);
+    if (!native) {
+      notes.set(doc, state.marginNotes[doc.id] ?? []);
+      continue;
+    }
+    const docId = doc.id;
+    const read = await desktopStep<NativeDocDetailPayload | null>(
+      'get_document_detail', { docId }, 'load saved annotations', () => {}
+    );
+    if (expired() || docId !== doc.id) return failed(changed);
+    if (!read.ok) return failed(`Could not load saved annotations. ${read.error}`);
+    const rows = verifiedAnnotationRows(libraryId, docId, read.value);
+    if (!rows) return failed('Could not verify the saved annotations for a selected paper. Check the library and retry.');
+    const { exportable } = await nativeMarginNotes(libraryId, docId, rows, () => shell.getDocExtra(doc, null));
+    notes.set(doc, exportable);
+  }
+  if (expired()) return failed(changed);
+  return { ok: true as const, notesFor: (doc: DocRecord) => notes.get(doc) ?? [], expired };
 }
 
 export async function loadNativeDocumentDetail(docId: string) {
@@ -34,7 +66,6 @@ export async function loadNativeDocumentDetail(docId: string) {
   const notes = await nativeMarginNotes(libraryId, docId, detail.annotations ?? [], () => shell.getDocExtra(doc));
   if (!current()) return;
   state.marginNotes[docId] = notes.visible;
-  nativeReportNotes.set(doc, notes.exportable);
   if (detail.epub_chapters && detail.epub_chapters.length > 0) {
     doc.epubChapters = detail.epub_chapters;
   }
