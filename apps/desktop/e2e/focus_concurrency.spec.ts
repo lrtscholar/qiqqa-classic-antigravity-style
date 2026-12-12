@@ -435,6 +435,136 @@ for (const change of ['delete', 'edit', 'retain', 'retry insert'] as const) {
   });
 }
 
+const syncedTitles = (page: Page) => page.evaluate((key) => {
+  const dbs = JSON.parse(localStorage.getItem(key)!).notion.databases;
+  return dbs.find((db: { id: string }) => db.id === 'db-research-todos')
+    .rows.map((row: { cells: { title: string } }) => row.cells.title);
+}, knowledge);
+
+test('Home retries a missing transfer by task id after Quick Capture closes, crediting it just once', async ({ page, pageErrors }) => {
+  await boot(page);
+  const line = 'Revisit the coding decision';
+  await page.keyboard.press('Alt+n');
+  await page.locator('#qcm-editor').fill(line);
+  await expect(page.locator('#qcm-wc')).toContainText('Saved locally');
+  await blockWrites(page);
+  await page.locator('#qcm-to-todo').click();
+  await expect(page.locator('#qcm-to-todo')).toHaveText('Retry board copy');
+  await page.locator('#qcm-done').click();
+  await allow(page);
+  await page.reload();
+  const retry = page.locator('[data-transfer-action=retry]');
+  await expect(retry).toBeVisible();
+  expectAccessible(await audit(page), 'A pending Home task');
+  await retry.click();
+  await expect(retry).toHaveCount(0);
+  await expect.poll(() => getPoints(page)).toEqual(1);
+  await page.reload();
+  await expect(page.locator('[data-hub-card=todos]')).toContainText(line);
+  const ids = await page.evaluate((key) => {
+    const rows = JSON.parse(localStorage.getItem(key)!).notion.databases.flatMap((db: { rows: unknown[] }) => db.rows);
+    const todos = JSON.parse(localStorage.getItem('folio_home_hub_v10')!).todos;
+    return [rows.map((r: { id: string }) => r.id), todos.map((t: { id: string }) => t.id)];
+  }, knowledge);
+  expect(ids[0]).toHaveLength(1);
+  expect(ids[0]).toEqual(ids[1]);
+  expect(pageErrors).toEqual([]);
+});
+
+test('Home only prevents automatic creation, then explicitly resumes a missing Research To-Dos row', async ({ page, pageErrors }) => {
+  await boot(page);
+  const line = 'Assess study quality';
+  await page.keyboard.press('Alt+n');
+  await page.locator('#qcm-editor').fill(line);
+  await expect(page.locator('#qcm-wc')).toContainText('Saved locally');
+  await blockWrites(page);
+  await page.locator('#qcm-to-todo').click();
+  await expect(page.locator('#qcm-to-todo')).toHaveText('Retry board copy');
+  await page.locator('#qcm-keep-home').click();
+  await expect(page.locator('#qcm-result')).toContainText('Kept on Home only');
+  await page.locator('#qcm-done').click();
+  await allow(page);
+  const resume = page.locator('[data-transfer-action=resume]');
+  await expect(resume).toBeVisible();
+  await resume.click();
+  await expect(page.locator('#status-toast')).toContainText('Turn on Research To-Dos sync');
+  await page.locator('#sp-todo-sync-on').click();
+  await expect(page.locator('#sp-todo-sync-now')).toBeVisible();
+  await page.locator('#sp-todo-sync-now').click();
+  expect(await syncedTitles(page)).toEqual([]);
+  await resume.click();
+  const dialog = page.locator('#home-resume-task');
+  await expect(dialog).toContainText('Create board row and resume');
+  expectAccessible(await audit(page), 'Initial Home-only task sync');
+  await dialog.locator('[data-stay-local]').click();
+  await page.reload();
+  await expect(resume).toBeVisible();
+  expect(await syncedTitles(page)).toEqual([]);
+  await resume.click();
+  await dialog.locator('[data-accept-sync]').click();
+  await expect(resume).toHaveCount(0);
+  await expect.poll(() => syncedTitles(page)).toEqual([line]);
+  await page.reload();
+  await expect(page.locator('[data-hub-card=todos]')).toContainText(line);
+  expect(await syncedTitles(page)).toEqual([line]);
+  expect(pageErrors).toEqual([]);
+});
+
+test('resuming Home sync checks an edited row again and only uses values explicitly reviewed', async ({ page, pageErrors }) => {
+  const [mine, board] = await tabs(page, pageErrors);
+  await board.locator('#sp-todo-sync-on').click();
+  await board.locator('#sp-todo-board').click();
+  await board.locator('[data-not-view=table]').click();
+  await mine.keyboard.press('Alt+n');
+  const original = 'Specify the causal mechanism';
+  await mine.locator('#qcm-editor').fill(original);
+  await expect(mine.locator('#qcm-wc')).toContainText('Saved locally');
+  await mine.evaluate((text) => {
+    const write = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (key === 'folio_home_hub_v10' && JSON.parse(value).todos.some(
+        (t: { text: string; quickCaptureBoardPending?: true }) => t.text === text && !t.quickCaptureBoardPending)) {
+        Storage.prototype.setItem = write;
+        throw new DOMException('Confirmation rejected', 'QuotaExceededError');
+      }
+      write.call(this, key, value);
+    };
+  }, original);
+  await mine.locator('#qcm-to-todo').click();
+  await expect(mine.locator('#qcm-to-todo')).toHaveText('Retry confirmation');
+  await mine.locator('#qcm-done').click();
+  const edit = async (title: string) => {
+    const field = board.locator('input[data-db-cell$="::title"]').first();
+    await field.fill(title);
+    await field.blur();
+    await expect.poll(() => syncedTitles(mine)).toEqual([title]);
+  };
+  await edit('First edit on the board');
+  await mine.locator('[data-transfer-action=keep]').click();
+  const resume = mine.locator('[data-transfer-action=resume]');
+  await expect(resume).toBeVisible();
+  await mine.locator('#sp-todo-sync-now').click();
+  await resume.click();
+  const dialog = mine.locator('#home-resume-task');
+  await expect(dialog).toContainText(original);
+  await expect(dialog).toContainText('First edit on the board');
+  expectAccessible(await audit(mine), 'Resuming an edited Research To-Dos row');
+  await edit('Last edit on the board');
+  await dialog.locator('[data-accept-sync]').click();
+  await expect(mine.locator('#status-toast')).toContainText('Review the latest values');
+  await expect(resume).toBeVisible();
+  expect(await syncedTitles(mine)).toEqual(['Last edit on the board']);
+  await resume.click();
+  await expect(dialog).toContainText('Last edit on the board');
+  await dialog.locator('[data-accept-sync]').click();
+  await expect(resume).toHaveCount(0);
+  await mine.reload();
+  await expect(mine.locator('[data-hub-card=todos]')).toContainText('Last edit on the board');
+  expect(await syncedTitles(mine)).toEqual(['Last edit on the board']);
+  await board.close();
+  expect(pageErrors).toEqual([]);
+});
+
 test('retry a denied activity credit without duplicating the saved note', async ({ page, pageErrors }) => {
   await boot(page);
   const entry = 'Check the comparison group.';

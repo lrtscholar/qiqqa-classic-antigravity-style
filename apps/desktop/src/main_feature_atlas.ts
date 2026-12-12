@@ -1,7 +1,7 @@
 // Feature Atlas (every suite and tool in one searchable list) and global Quick Capture.
 
 import { setToast, state } from './app_state';
-import { captureHomeTask } from './focus_tasks';
+import { captureHomeTask, keepTaskOnHome } from './focus_tasks';
 import {
   LEAD_CORE_FEATURE_CATALOG,
   openFeatureAtlasModal,
@@ -169,6 +169,11 @@ export function openQuickCaptureNow() {
     docs: state.docs,
     onSendToObsidian: (md) => appendQuickCaptureToVaultLazy(md, 'fleeting_note'),
     onRecordActivity: recordResearchActivityPulse,
+    onKeepHomeOnly: async (id, text) => {
+      const result = await keepTaskOnHome(id, text);
+      if (state.tab === 'start') shell.renderWorkspace();
+      return result;
+    },
     onAddTodo: async (taskText, retryId, confirmationOnly) => {
       const result = await captureHomeTask(taskText, (task) =>
         appendQuickCaptureToVaultLazy(task.text, 'kanban_task', task), retryId, confirmationOnly);

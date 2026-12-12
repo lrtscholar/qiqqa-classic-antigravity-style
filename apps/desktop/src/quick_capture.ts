@@ -27,9 +27,14 @@ const missedCredits = new Set<MissedCredit>();
 let refreshActions: (() => void) | undefined;
 
 export type CaptureTaskResult =
-  | { status: 'saved' | 'home-failed' | 'home-changed' | 'board-changed' }
+  | { status: 'saved' | 'home-failed' | 'home-changed' | 'home-only' }
   | { status: 'activity-failed'; taskId: string; day: string }
-  | { status: 'board-failed' | 'confirmation-failed'; taskId: string };
+  | { status: 'board-failed' | 'confirmation-failed' | 'board-changed'; taskId: string };
+
+export function rememberTaskCredit(text: string, day: string): void {
+  missedCredits.add({ kind: 'task', text, day });
+  refreshActions?.();
+}
 
 function setSending(active: boolean): void {
   sending = active;
@@ -62,6 +67,7 @@ export function openGlobalQuickCaptureModal(opts: {
   onSendToObsidian: (markdown: string) => Promise<boolean>;
   onRecordActivity: (points: 1 | 2, day: string) => Promise<boolean>;
   onAddTodo: (taskText: string, retryId?: string, confirmationOnly?: boolean) => Promise<CaptureTaskResult>;
+  onKeepHomeOnly: (id: string, text: string) => Promise<'saved' | 'changed' | 'failed'>;
   onToast: (msg: string) => void;
 }) {
   const existing = document.getElementById('folio-quick-capture-modal');
@@ -86,6 +92,10 @@ export function openGlobalQuickCaptureModal(opts: {
         </div>
         <textarea id="qcm-editor" aria-label="Quick research scratchpad" placeholder="What would you like to follow up?"></textarea>
         <div id="qcm-result" role="status" hidden></div>
+        <div id="qcm-transfer" hidden>
+          <button class="aug-small-btn" id="qcm-keep-home">Keep Home only</button>
+          Leave the board unchanged and pause sync for this task.
+        </div>
         <div id="qcm-credits" hidden></div>
         <div class="ff-scratch-row">
           <span id="qcm-wc"></span>
@@ -208,6 +218,8 @@ export function openGlobalQuickCaptureModal(opts: {
   };
   const toTask = wrap.querySelector<HTMLButtonElement>('#qcm-to-todo')!;
   const toNote = wrap.querySelector<HTMLButtonElement>('#qcm-to-obsidian')!;
+  const transfer = wrap.querySelector<HTMLElement>('#qcm-transfer')!;
+  const keep = wrap.querySelector<HTMLButtonElement>('#qcm-keep-home')!;
   const retryHost = wrap.querySelector<HTMLElement>('#qcm-credits')!;
   const addLabel = toTask.textContent;
   const sendLabel = toNote.textContent;
@@ -222,6 +234,8 @@ export function openGlobalQuickCaptureModal(opts: {
     const noteSent = credits.some((c) => c.kind === 'note' && c.text === ed.value.trim());
     const taskSent = credits.some((c) => c.kind === 'task' && c.text === taskLine());
     toNote.disabled = sending || noteSent;
+    keep.disabled = sending;
+    transfer.hidden = !retryTask;
     toTask.disabled = sending || taskSent;
     toNote.textContent = noteSent ? 'Note already saved' : sendLabel;
     toTask.textContent = taskSent ? 'Task already saved' : !retryTask ? addLabel
@@ -262,6 +276,18 @@ export function openGlobalQuickCaptureModal(opts: {
   };
   refreshActions();
 
+  keep.addEventListener('click', () => {
+    const pending = retryTask;
+    if (!pending) return;
+    void deliver(async () => {
+      const result = await opts.onKeepHomeOnly(pending.id, pending.line);
+      if (result === 'failed') return report('Could not update Home. Check storage and retry.');
+      if (retryTask === pending) retryTask = undefined;
+      if (result === 'changed') return report('This task changed elsewhere. Check Home before retrying.');
+      report('Kept on Home only. Use Resume sync on Home to include this task in Research To-Dos.');
+    });
+  });
+
   toTask.addEventListener('click', () => {
     const line = taskLine();
     if (!line) return report('Enter a task or select some text first.');
@@ -274,10 +300,11 @@ export function openGlobalQuickCaptureModal(opts: {
         retryTask = undefined;
         return report(taskCreditFailed);
       }
-      if (result.status === 'board-failed' || result.status === 'confirmation-failed') {
+      if (result.status === 'board-failed' || result.status === 'confirmation-failed' || result.status === 'board-changed') {
         if (ed.value === draft) {
-          retryTask = { line, id: result.taskId, confirmationOnly: result.status === 'confirmation-failed' };
+          retryTask = { line, id: result.taskId, confirmationOnly: result.status !== 'board-failed' };
         }
+        if (result.status === 'board-changed') return report('The original board row changed or was removed. No new row was added.');
         return report(result.status === 'board-failed'
           ? 'Task saved on Home. The board copy failed. Retry to copy only the missing row.'
           : 'Task saved on Home and on the board. Retry to confirm the same task.');
@@ -285,7 +312,7 @@ export function openGlobalQuickCaptureModal(opts: {
       if (result.status === 'home-failed') return report('Task not saved on Home. Check storage and retry.');
       retryTask = undefined;
       if (result.status === 'home-changed') return report('The Home task changed. Check Home and the board before adding it again.');
-      if (result.status === 'board-changed') return report('The original board row changed or was removed. Check Home and the board. No new row was added.');
+      if (result.status === 'home-only') return report('This task is Home only. Use Resume sync on Home to include it in Research To-Dos.');
       report(`Added to Home and the board. “${line.slice(0, 48)}”`);
     });
   });

@@ -70,7 +70,7 @@ export default defineConfig({
             ['shell-views', ['qiqqa_start', 'deep_ocr_settings_ui', 'qiqqa_library', 'qiqqa_incite_sniffer_config', 'qiqqa_incite', 'qiqqa_sniffer', 'qiqqa_web_browser',
               'qiqqa_annotation_report', 'qiqqa_speed_read', 'qiqqa_configuration', 'qiqqa_discovery_modules',
               'qiqqa_start_hub_state', 'qiqqa_start_hub', 'qiqqa_start_hub_cards', 'qiqqa_start_format', 'home_todo_sync_wiring',
-              'focus_panel', 'focus_goal', 'focus_tasks', 'home_quick_drafts',
+              'focus_panel', 'focus_goal', 'focus_tasks', 'home_quick_drafts', 'home_task_transfer',
               'qiqqa_library_filters', 'qiqqa_library_explorer', 'qiqqa_library_layout', 'qiqqa_library_toolbar',
               'qiqqa_incite_state', 'qiqqa_incite_editors', 'qiqqa_incite_popup_core', 'qiqqa_incite_popup',
               'qiqqa_expedition', 'qiqqa_brainstorm', 'qiqqa_pivot', 'qiqqa_pivot_core', 'qiqqa_duplicates',

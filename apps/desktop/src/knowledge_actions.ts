@@ -15,7 +15,8 @@ import type { AnkiCardExtraMeta, DbCellValue, ResearchDatabase, VaultNote } from
 import { offsetIsoDate, todayIsoDate, uid, DEFAULT_ANKI_DECK } from './knowledge_util';
 import { mergeDatabaseInPlace } from './notion_db_merge';
 import { RESEARCH_TODOS_DB_ID, rowFromTodo } from './home_todo_sync';
-import { inspectBoardTask, pendingBoardTasks, rememberBoardTask, type BoardTask } from './focus_board';
+import { inspectBoardTask, pendingBoardTasks, rememberBoardTask } from './focus_board';
+import type { ResearchTodoItem } from './qiqqa_start_hub_state';
 import { reportLocalStoreProblem } from './local_store';
 import { conflictReason, mergeImported, noteImportHash, stableHash, type ConflictReason } from './import_merge_core';
 
@@ -362,7 +363,7 @@ export function captureKnowledgeItem(...args: Parameters<typeof appendQuickCaptu
 export function appendQuickCaptureToVault(
   text: string,
   kind: 'fleeting_note' | 'kanban_task' | 'anki_card',
-  homeTask?: BoardTask,
+  homeTask?: ResearchTodoItem,
 ): boolean {
   const trimmed = text.trim();
   if (!trimmed) return false;

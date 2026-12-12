@@ -334,6 +334,16 @@ export function renderHomeHubCardHtml(hc: HubCardRenderCtx, cardId: HomeHubCardI
                                   : html`<span class="is-2c71f71">@${ck}</span>`;
                               })}
                           </div>
+                          ${t.quickCaptureBoardPending ? html`<div class="ff-task-transfer">
+                            <span>Board transfer pending</span>
+                            <button class="aug-small-btn" data-transfer-task="${t.id}" data-transfer-action="retry">Retry transfer</button>
+                            <button class="aug-small-btn" data-transfer-task="${t.id}" data-transfer-action="keep"
+                              title="Leave existing rows unchanged and pause sync for this task">Keep Home only</button>
+                          </div>` : t.quickCaptureHomeOnly && html`<div class="ff-task-transfer">
+                            <span>Home only</span>
+                            <button class="aug-small-btn" data-transfer-task="${t.id}" data-transfer-action="resume"
+                              title="Review this task before syncing with Research To-Dos">Resume sync</button>
+                          </div>`}
                         </div>
                         <button aria-label="Delete task" class="is-55a41d1 aug-small-btn" data-todo-del="${t.id}" title="Delete task">✕</button>
                       </div>`;

@@ -6,8 +6,6 @@ import type { DbRowRecord, NotionSuiteState } from './knowledge_types';
 import { isLocalStoreLocked, readLocal } from './local_store';
 import type { ResearchTodoItem } from './qiqqa_start_hub_state';
 
-export type BoardTask = ResearchTodoItem & { quickCaptureBoardId?: string };
-
 /** Only call these readers inside the shared Home/Knowledge writer. */
 export function readCaptureBoard(): NotionSuiteState | null | undefined {
   const raw = readLocal(KNOWLEDGE_KEY, undefined, 'the knowledge suite');
@@ -23,19 +21,19 @@ export function readCaptureBoard(): NotionSuiteState | null | undefined {
   }
 }
 
-export function pendingBoardTasks(): Map<string, BoardTask> | null {
+export function pendingBoardTasks(): Map<string, ResearchTodoItem> | null {
   const key = 'folio_home_hub_v10';
   const raw = readLocal(key, undefined, 'Home');
   if (isLocalStoreLocked(key) || !raw) return null;
   try {
-    const tasks: BoardTask[] = JSON.parse(raw).todos;
+    const tasks: ResearchTodoItem[] = JSON.parse(raw).todos;
     return new Map(tasks.filter((t) => t.quickCaptureBoardPending).map((t) => [t.id, t]));
   } catch {
     return null;
   }
 }
 
-export function inspectBoardTask(board: NotionSuiteState | undefined, task: BoardTask): 'copy' | 'saved' | 'conflict' {
+export function inspectBoardTask(board: NotionSuiteState | undefined, task: ResearchTodoItem): 'copy' | 'saved' | 'conflict' {
   if (!board) return task.quickCaptureBoardId ? 'conflict' : 'copy';
   const receipt = board.pendingHomeRows?.[task.id];
   const expectedId = receipt?.databaseId ?? task.quickCaptureBoardId;
@@ -57,7 +55,7 @@ export function inspectBoardTask(board: NotionSuiteState | undefined, task: Boar
 /** Reap earlier receipts once Home has acknowledged them. No article, note
  * or task text is copied into the receipt, including for deleted rows. */
 export function rememberBoardTask(
-  board: NotionSuiteState, live: Map<string, BoardTask>, task: BoardTask, databaseId: string, row: DbRowRecord,
+  board: NotionSuiteState, live: Map<string, ResearchTodoItem>, task: ResearchTodoItem, databaseId: string, row: DbRowRecord,
 ): void {
   const pending = Object.entries(board.pendingHomeRows ?? {}).filter(([id]) => live.has(id));
   board.pendingHomeRows = {

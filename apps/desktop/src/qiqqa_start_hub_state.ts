@@ -100,6 +100,10 @@ export interface ResearchTodoItem {
   notionPriority?: string;
   /** Retry Quick Capture's board copy with the same row id after a partial save. */
   quickCaptureBoardPending?: true;
+  /** The selected database at capture. An empty id means a new profile's first database. */
+  quickCaptureBoardId?: string;
+  /** Explicitly keep the task out of two-way sync until its owner resumes it. */
+  quickCaptureHomeOnly?: true;
 }
 
 export interface HomeHubPersistedState {

@@ -1,7 +1,7 @@
 // Home and the Notion-style board use separate stores. Keep a retry marker on
 // the Home task until both destinations have acknowledged this exact task id.
 import { withHomeKnowledgeWrite } from './knowledge_store_lock';
-import { inspectBoardTask, readCaptureBoard, type BoardTask } from './focus_board';
+import { inspectBoardTask, readCaptureBoard } from './focus_board';
 import { stableHash } from './import_merge_core';
 import { localYmd } from './date_local';
 import { isStillParked, recordResearchActivityPulse, unparkDistraction, type ParkedDistraction } from './focus_productivity';
@@ -9,7 +9,25 @@ import { newId } from './new_id';
 import { loadHomeHubState, saveHomeHubState, type ResearchTodoItem } from './qiqqa_start_hub_state';
 import type { CaptureTaskResult } from './quick_capture';
 
-interface Prepared { task: BoardTask; copy: boolean }
+interface Prepared { task: ResearchTodoItem; copy: boolean }
+
+/** The user's explicit resolution changes only the Home task. Existing board
+ * edits stay untouched and a removed row cannot return through auto-sync. */
+export function keepTaskOnHome(id: string, text: string): Promise<'saved' | 'changed' | 'failed'> {
+  return withHomeKnowledgeWrite(() => {
+    const home = loadHomeHubState();
+    if (home.focusHistoryUnavailable) return 'failed';
+    const task = home.todos.find((item) => item.id === id);
+    if (!task?.quickCaptureBoardPending || task.text !== text) return 'changed';
+    delete task.quickCaptureBoardPending;
+    delete task.quickCaptureBoardId;
+    task.quickCaptureHomeOnly = true;
+    home.todoSync.detachedRows = [...new Set([...(home.todoSync.detachedRows ?? []), id])];
+    delete home.todoSync.base[id];
+    home.todoSync.conflicts = home.todoSync.conflicts.filter((conflict) => conflict.id !== id);
+    return saveHomeHubState(home) ? 'saved' : 'failed';
+  }, 'failed');
+}
 
 export async function captureHomeTask(
   text: string,
@@ -44,10 +62,11 @@ export async function captureHomeTask(
 function prepareTask(line: string, retryId: string | undefined, confirmationOnly: boolean): Prepared | CaptureTaskResult {
   const hub = loadHomeHubState();
   if (!line || hub.focusHistoryUnavailable) return { status: 'home-failed' };
-  let task: BoardTask | undefined = retryId
+  let task: ResearchTodoItem | undefined = retryId
     ? hub.todos.find((t) => t.id === retryId)
-    : hub.todos.find((t) => t.quickCaptureBoardPending && t.text === line);
+    : hub.todos.find((t) => (t.quickCaptureBoardPending || t.quickCaptureHomeOnly) && t.text === line);
   if ((retryId || confirmationOnly) && (!task || task.text !== line)) return { status: 'home-changed' };
+  if (task?.quickCaptureHomeOnly) return { status: 'home-only' };
   const board = readCaptureBoard();
   if (board === null) {
     return task ? { status: confirmationOnly ? 'confirmation-failed' : 'board-failed', taskId: task.id }
@@ -71,25 +90,26 @@ function prepareTask(line: string, retryId: string | undefined, confirmationOnly
   if (receipt && task.quickCaptureBoardPending && receipt.taskHash !== stableHash(task)) return { status: 'home-changed' };
   const status = inspectBoardTask(board, task);
   if (status === 'conflict' || (status === 'copy' && (confirmationOnly || !task.quickCaptureBoardPending))) {
-    return { status: 'board-changed' };
+    return { status: 'board-changed', taskId: task.id };
   }
   if (!task.quickCaptureBoardPending) return { status: 'saved' };
   return { task, copy: status === 'copy' };
 }
 
-function confirmTask(task: BoardTask, confirmed: boolean): CaptureTaskResult | 'credit' {
+function confirmTask(task: ResearchTodoItem, confirmed: boolean): CaptureTaskResult | 'credit' {
   // Re-read Home after the async import. Never restore an older list or a removed task.
   const latest = loadHomeHubState();
   const failed: CaptureTaskResult = { status: confirmed ? 'confirmation-failed' : 'board-failed', taskId: task.id };
   if (latest.focusHistoryUnavailable) return failed;
-  const stored: BoardTask | undefined = latest.todos.find((t) => t.id === task.id);
+  const stored: ResearchTodoItem | undefined = latest.todos.find((t) => t.id === task.id);
   if (!stored || stored.text !== task.text) return { status: 'home-changed' };
+  if (stored.quickCaptureHomeOnly) return { status: 'home-only' };
   if (stored.quickCaptureBoardPending && stableHash(stored) !== stableHash(task)) return { status: 'home-changed' };
   const board = readCaptureBoard();
   if (board === null) return failed;
   const status = inspectBoardTask(board, stored);
   if (status === 'copy' && !confirmed) return failed;
-  if (status !== 'saved') return { status: 'board-changed' };
+  if (status !== 'saved') return { status: 'board-changed', taskId: task.id };
   if (stored.quickCaptureBoardPending) {
     delete stored.quickCaptureBoardPending;
     delete stored.quickCaptureBoardId;

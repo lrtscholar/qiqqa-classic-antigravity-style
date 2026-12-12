@@ -1,6 +1,7 @@
 // Modular 12-column Home Hub grid: card rendering, Focus Sprint timer and card wiring.
 
 import { bindHomeDraft } from './home_quick_drafts';
+import { bindTaskTransfers } from './home_task_transfer';
 import { openExternal } from './open_external';
 import { localYmd } from './date_local';
 import { newId } from './new_id';
@@ -441,6 +442,7 @@ export function renderHomeHubGrid(
     await recordResearchActivityPulse(1);
     return true;
   }, ctx.onRerender);
+  bindTaskTransfers(host, hub.todos, ctx);
   host.querySelectorAll<HTMLButtonElement>('[data-todo-flt]').forEach((b) =>
     b.addEventListener('click', async () => {
       hub.todoFilter = b.dataset.todoFlt as HomeHubPersistedState['todoFilter'];
