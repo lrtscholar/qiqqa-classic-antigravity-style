@@ -73,6 +73,8 @@ test('empty Notes graph preserves link search and rapid pinning cannot undo a fi
   });
   await expect(page.locator('[data-gnode-id="paper:doc-fsrs"]')).toHaveCount(0);
   await expect(page.locator('[data-gnode-id="note:a"]')).toHaveAttribute('data-pinned', 'true');
+  await page.locator('#obs-graph-list-mode').click();
+  await expect(find).toHaveValue('Beta');
   expect(pageErrors).toEqual([]);
 });
 
