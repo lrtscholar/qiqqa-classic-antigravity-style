@@ -276,6 +276,87 @@ test('duplicate literal examples remain protected without hiding the unrelated l
   }
 });
 
+test('adding and removing a repeated key preserves a live citation, its literal twin and the bibliography', async () => {
+  const library = [{ ...papers[0], title: 'The verified study' }, papers[1]];
+  const changed = [{ ...library[0], citekey: 'Changed' }, { ...papers[1], citekey: 'Ann' }];
+  for (const [example, live, extra] of [
+    ['Use [@Ann] as an example.', 'Compare [@Ann] for details.', 'See [@Ann] again.'],
+    ['Use [@Ann] as text.', 'Use [@Ann] for details.', 'Use [@Ann] again.'],
+    ['Example [@Ann].', 'Compare [@Ann].', 'See [@Ann].'],
+  ]) {
+    const prior = example + ' ' + live;
+    for (const next of [live + ' ' + example + ' ' + extra, extra + ' ' + prior, example + ' ' + extra + ' ' + live]) {
+      const doc = importedWordDraft(model(''), model(example), false, false);
+      const block = doc.blocks[0];
+      assert.ok(block.kind === 'paragraph');
+      const change = edited(block);
+      change(example.length, example.length, prior, 'insertText');
+      pinWordReferences(doc, library);
+      for (const [text, type] of [[next, 'insertText'], [prior, 'historyUndo'], [next, 'historyRedo'],
+        [prior, 'insertText'], [next, 'historyUndo'], [prior, 'historyRedo']]) {
+        change(0, block.text.length, text, type);
+        pinWordReferences(doc, library);
+        const plan = wordCitationPlan(doc, library);
+        const linked = text === prior ? [live] : [live, extra];
+        const positions = linked.map((s) => text.indexOf(s) + s.indexOf(marker)).sort((a, b) => a - b);
+        assert.deepEqual(block.captured, [{ start: text.indexOf(example) + example.indexOf(marker), text: marker }]);
+        assert.deepEqual(plan.issues, []);
+        assert.deepEqual(plan.spans.map((s) => s.start), positions);
+        assert.deepEqual(plan.cited, [library[0]]);
+        const swapped = wordCitationPlan(doc, changed);
+        assert.deepEqual(swapped.unresolved.map((s) => [s.start, s.owners]), positions.map((at) => [at, ['a']]));
+        assert.throws(() => buildQuickWordFile(doc, swapped, true));
+        const file = await readZip(buildQuickWordFile(doc, plan, true));
+        const xml = new TextDecoder().decode(file.get('word/document.xml'));
+        assert.ok(xml.includes(example) && xml.includes(live.replace(marker, '[1]')) && xml.includes('The verified study'));
+        assert.equal(xml.includes(extra.replace(marker, '[1]')), text === next);
+      }
+    }
+  }
+});
+
+test('an abbreviated locator is part of the passage when similar citations move between sentences', () => {
+  for (const suffix of [', p. 4]', '] (p. 4)']) {
+    const sample = 'Use [@Ann' + suffix + ' as text.';
+    const live = 'Use [@Ann' + suffix.replace('4', '7') + ' as evidence.';
+    const more = 'Use [@Ann' + suffix.replace('4', '9') + ' again.';
+    const doc = importedWordDraft(model(''), model(sample), false, false);
+    const block = doc.blocks[0];
+    assert.ok(block.kind === 'paragraph');
+    setWordText(block, sample + ' ' + live);
+    pinWordReferences(doc, papers);
+    const revised = live + ' ' + sample + ' ' + more;
+    edited(block)(0, block.text.length, revised, 'insertText');
+    pinWordReferences(doc, papers);
+    const plan = wordCitationPlan(doc, papers);
+    assert.deepEqual(plan.issues, []);
+    assert.deepEqual(plan.spans.map((s) => s.cluster?.items[0].locatorValue), ['7', '9']);
+    assert.equal(block.captured?.[0].start, revised.indexOf(sample) + sample.indexOf(block.captured![0].text));
+  }
+});
+
+test('indistinguishable live and literal survivors require review instead of suppressing the bibliography', () => {
+  const prior = 'Use [@Ann] as an example. Cite [@Ann] for details.';
+  for (const count of [1, 2, 3]) {
+    const doc = model(prior, { captured: [{ start: prior.indexOf(marker), text: marker }] });
+    pinWordReferences(doc, papers);
+    const block = doc.blocks[0];
+    assert.ok(block.kind === 'paragraph');
+    const next = Array(count).fill('Revised [@Ann].').join(' ');
+    edited(block)(0, prior.length, next, 'insertText');
+    pinWordReferences(doc, papers);
+    const plan = wordCitationPlan(doc, papers);
+    assert.equal(plan.unresolved.length, count);
+    assert.ok(plan.unresolved.every((s) => s.owners?.[0] === ''));
+    assert.throws(() => buildQuickWordFile(doc, plan, true));
+    const accepted = reviewedWord(doc, plan.unresolved[0], papers, 'current', true)!;
+    const revised = wordCitationPlan(accepted, papers);
+    assert.deepEqual(revised.cited, [papers[0]]);
+    assert.equal(revised.unresolved.length, count - 1);
+    assert.equal(revised.spans[0].start, next.indexOf(marker));
+  }
+});
+
 test('Writer keeps moved DOCX markers selectable while an already matched twin keeps its paper', async () => {
   const changed = [{ ...papers[0], citekey: 'Changed' }, { ...papers[1], citekey: 'Ann' }];
   for (const match of [true, false]) for (const reverse of [true, false]) {
@@ -294,6 +375,50 @@ test('Writer keeps moved DOCX markers selectable while an already matched twin k
       bindWriter(writer, writingCatalog(changed, 'library'), true);
       assert.deepEqual(writer.bindings?.map((b) => [b.start, b.docId]) ?? [], match ? [[after.indexOf(live) + live.indexOf('@'), 'a']] : []);
       assert.equal(matchImportedKeys(writer, changed, 0, after.length), match ? 1 : 2);
+    }
+  }
+});
+
+test('a quote typed after a provisional source requires review, and only explicit approval survives later edits', async () => {
+  for (const example of [marker, '[@Ann, p. 4]', '@Ann']) for (const incremental of [true, false]) {
+    const prefix = 'The instructions read "Use a 12" display ' + example + ' in Trial 2';
+    const suffix = '" and cite [@Ben].';
+    const doc = model('');
+    const block = doc.blocks[0];
+    assert.ok(block.kind === 'paragraph');
+    const change = edited(block);
+    for (const part of [prefix, suffix]) {
+      for (const chunk of incremental ? [...part] : [part]) {
+        change(block.text.length, block.text.length, block.text + chunk, 'insertText');
+        pinWordReferences(doc, papers);
+      }
+      if (part === prefix) {
+        assert.deepEqual(wordCitationPlan(doc, papers).cited, [papers[0]]);
+        assert.deepEqual(block.formatted?.[0].docIds, ['a']);
+        assert.equal(block.formatted?.[0].quoteApproved, undefined);
+      }
+    }
+    const plan = wordCitationPlan(doc, papers);
+    assert.deepEqual(plan.cited, [papers[1]]);
+    assert.deepEqual(plan.unresolved.map((s) => [s.text, s.possibleQuote, s.owners]), [[example, true, ['a']]]);
+    assert.throws(() => buildQuickWordFile(doc, plan, true));
+    const changed = [{ ...papers[0], citekey: 'Changed' }, papers[1], { ...papers[0], id: 'new' }];
+    assert.deepEqual(wordCitationPlan(doc, changed).unresolved[0].owners, ['a']);
+    for (const choice of ['literal', 'current'] as const) {
+      const site = plan.unresolved[0];
+      const checked = reviewedWord(doc, site, papers, choice, true, site.cluster)!;
+      const copy = structuredClone(checked);
+      const revised = copy.blocks[0];
+      assert.ok(revised.kind === 'paragraph');
+      setWordText(revised, 'Intro. ' + revised.text);
+      pinWordReferences(copy, papers);
+      const result = wordCitationPlan(copy, papers);
+      assert.deepEqual(result.issues, []);
+      assert.deepEqual(result.cited, choice === 'current' ? papers : [papers[1]]);
+      const file = await readZip(buildQuickWordFile(copy, result, true));
+      const xml = new TextDecoder().decode(file.get('word/document.xml'));
+      assert.ok(xml.includes(choice === 'current' ? 'and cite [2].' : 'and cite [1].'));
+      assert.ok(xml.includes('display ' + (choice === 'literal' ? example : site.cluster ? '[1, page 4]' : '[1]') + ' in Trial 2'));
     }
   }
 });
