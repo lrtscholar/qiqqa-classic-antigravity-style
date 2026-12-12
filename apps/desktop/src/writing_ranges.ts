@@ -290,18 +290,14 @@ export function quotedText(body: string, uncertain?: (start: number, end: number
     const start = pending.get(mark)!.at(-1)!;
     close(mark, first);
     if (!uncertain) return;
+    // A locator such as "p. 4" and even a whole sentence can precede
+    // another plausible end. Only a new opening mark rules that end out.
+    const last = candidate.at(-1)!;
+    if (last !== first) return uncertain(first, last);
+    // Allow a lone chapter number or single-word heading to close normally.
+    if (mark === '"' || /^[\p{L}\p{M}\p{N}-]+$/u.test(body.slice(start + 1, first - 1))) return;
     const stop = body.slice(first, until).search(/[.!?](?:["”’']|\s|$)/);
-    const end = stop < 0 ? until : first + stop;
-    let last = first;
-    for (const at of candidate) {
-      if (at > end) break;
-      last = at;
-    }
-    const competing = last !== first;
-    // A quoted heading or a chapter number can end in s or a digit. A
-    // second plausible end in the same sentence merits an explicit choice.
-    if (!competing && (mark === '"' || /^[\p{L}\p{M}\p{N}-]+$/u.test(body.slice(start + 1, first - 1)))) return;
-    uncertain(first, competing ? last : end);
+    uncertain(first, stop < 0 ? until : first + stop);
   }
   const letter = /[\p{L}\p{N}]/u;
   for (const m of body.matchAll(/\\[\s\S]|[“”‘’«»「」『』"']/gu)) {
@@ -552,6 +548,64 @@ function survivingWordTokens(before: string, after: string, pins: readonly (Gene
   return locations;
 }
 
+/** A reviewed literal or unmatched DOCX marker can travel with its sentence
+ * through a single replacement. Reuse the same occurrence mapping as live
+ * citations. A source excerpt still loses its attribution when replaced. */
+function moveWordCaptures(
+  before: string, after: string, entries: TextRange[], edits: Replacement[],
+  locations: () => Map<number, WordSpelling>, pins: GeneratedReference[] | undefined, proseEdits: Replacement[],
+) {
+  const spans = verifiedCaptures(before, entries);
+  const edit = edits[0];
+  if (edits.length !== 1 || edit.start === edit.end || !/[@{\\]/.test(edit.replacement)) {
+    return moveCaptures(before, after, spans, proseEdits);
+  }
+  const until = edit.start + edit.replacement.length;
+  const moved: TextRange[] = [];
+  const ambiguous = new Set<string>();
+  const linked = Array.isArray(pins) ? pins.filter((pin) => typeof pin?.text === 'string') : [];
+  const retained = spans.filter((span) => {
+    if (span.source || span.markdownEscaped || span.start >= edit.end || span.start + span.text.length <= edit.start) return true;
+    let relocated = false;
+    for (const token of wordSpellings(span.text)) {
+      const old = span.start + token.start;
+      if (old >= edit.end || old + token.text.length <= edit.start) continue;
+      // Quoted Writer passages can also contain a temporarily hidden live
+      // citation. Its own source has priority when the passage is edited.
+      if (overlaps(linked, old, old + token.text.length)) continue;
+      const found = locations().get(old);
+      if (!found) {
+        ambiguous.add(token.key.toLowerCase());
+        continue;
+      }
+      if (found.start >= until || found.start + found.text.length <= edit.start) continue;
+      const start = found.start - token.start;
+      if (start >= 0 && after.startsWith(span.text, start)) {
+        moved.push({ ...span, start });
+        return false;
+      }
+      // Delimiters or a locator may have changed around an intact key.
+      moved.push({ ...span, start: found.start, text: found.text });
+      relocated = true;
+    }
+    return !relocated;
+  });
+  if (ambiguous.size) {
+    // An ordinal is insufficient for duplicate examples. Protect every
+    // uncertain copy in the replacement, leaving unedited citations alone.
+    const known = new Set(Array.from(locations().values(), (t) => t.start));
+    for (const token of wordSpellings(after)) {
+      if (token.start < until && token.start + token.text.length > edit.start &&
+          ambiguous.has(token.key.toLowerCase()) && !known.has(token.start)) {
+        moved.push({ start: token.start, text: token.text });
+      }
+    }
+  }
+  const kept = moveCaptures(before, after, retained, proseEdits);
+  if (!moved.length) return kept;
+  return compactCaptures(after, [...kept ?? [], ...moved].sort((a, b) => a.start - b.start));
+}
+
 // A minimal diff may trim an unchanged final marker from a whole-paragraph
 // replacement. If a second copy was rewritten inside that replacement,
 // retaining the final pin is insufficient to authorize the other copy.
@@ -706,20 +760,41 @@ export function setWordText(
       return 'unverified' in restored ? 'unverified' : undefined;
     }
   }
+  let retained: Map<number, WordSpelling> | undefined;
+  const locations = () => retained ??= survivingWordTokens(prior, next, Array.isArray(block.formatted) ? block.formatted : []);
+  const proseEdits = edits;
+  // A shared leading or trailing marker can hide the other half of a
+  // sentence swap in a minimal diff. Recheck both occurrences together,
+  // without widening the edit for captured prose or an explicit paste.
+  if (!transfer && !rename && block.captured?.length && edits.length === 1) {
+    const keys = replacedKeys(prior, edits);
+    let { start, end } = edits[0];
+    if (keys.size) for (const token of wordSpellings(prior)) {
+      const stop = token.start + token.text.length;
+      if (selectedRange && (selectedRange.start > token.start || selectedRange.end < stop)) continue;
+      if (!keys.has(token.key.toLowerCase()) || token.start >= start && stop <= end) continue;
+      const projected = token.start + (token.start >= end ? next.length - prior.length : 0);
+      if (locations().get(token.start)?.start === projected) continue;
+      start = Math.min(start, token.start);
+      end = Math.max(end, stop);
+    }
+    if (start !== edits[0].start || end !== edits[0].end) {
+      edits = [{ start, end, replacement: next.slice(start, end + next.length - prior.length) }];
+    }
+  }
   if (transfer) {
     if (event?.target && !(event as InputEvent).inputType && 'setRangeText' in event.target) useWordHistory(event.target as Field);
     block.captured = editCaptures(prior, next, block.captured, event, transfer);
-  } else if (block.captured) block.captured = moveCaptures(prior, next, block.captured, edits);
+  } else if (block.captured) block.captured = moveWordCaptures(prior, next, block.captured, edits, locations, block.formatted, proseEdits);
   if (block.formatted) {
     const renames: readonly WordRename[] = !rename ? [] : 'from' in rename ? [rename] : rename;
     const moved: GeneratedReference[] = [];
-    let retained: Map<number, WordSpelling> | undefined;
     const uncertain = new Set<string>();
     const replaced = !rename && !transfer && replacedKeys(prior, edits);
     const ambiguousLabels = new Map<string, GeneratedReference[]>();
     const recover = (start: number, token?: string) => {
       if (transfer) return;
-      const match = (retained ??= survivingWordTokens(prior, next, block.formatted!)).get(start);
+      const match = locations().get(start);
       if (match === undefined && token) uncertain.add(token.toLowerCase());
       return match;
     };
@@ -797,7 +872,7 @@ export function setWordText(
       // Scan the whole token, even if the minimal edit ended inside its key.
       for (const { start, key, text } of wordSpellings(next)) {
         const name = key.toLowerCase(), end = start + text.length;
-        if (!uncertain.has(name) || overlaps(moved, start, end) ||
+        if (!uncertain.has(name) || overlaps(moved, start, end) || overlaps(block.captured ?? [], start, end) ||
             !changes.some((change) => change.start < end && change.end > start)) continue;
         const labels = ambiguousLabels.get(name);
         const token: GeneratedReference = { start, text, keys: [key], docIds: [''], markerOnly: true };
