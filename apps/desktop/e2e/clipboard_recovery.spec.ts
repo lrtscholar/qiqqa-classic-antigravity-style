@@ -1,0 +1,172 @@
+import type { Page } from '@playwright/test';
+import { audit, boot, expect, expectAccessible, test } from './fixtures';
+
+const saved = (page: Page) => page.evaluate(() => JSON.parse(localStorage.getItem('folio_clip_stack_v1') ?? '{"clips":[]}'));
+const pending = (page: Page) => page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('folio_clip_pending/')).length);
+async function stack(page: Page) {
+  await page.keyboard.press('Control+Alt+v');
+  await expect(page.locator('.cs-pane')).toBeVisible();
+}
+async function hold(page: Page) {
+  await page.evaluate(() => new Promise<void>((resolve, reject) => {
+    void navigator.locks.request('folio-clip-stack', () => new Promise<void>((release) => {
+      window.addEventListener('release-test-stack', () => release(), { once: true });
+      resolve();
+    })).catch(reject);
+  }));
+  return () => page.evaluate(() => window.dispatchEvent(new Event('release-test-stack')));
+}
+
+test('tagging an annotated excerpt retains both lines, its rectangle and the second same-page color', async ({ page, pageErrors }) => {
+  await boot(page);
+  const raw = 'First line\r\nSecond line';
+  const links = ['folio://doc/doc-fsrs?page=2&rect=0.1%2C0.2%2C0.3%2C0.1&ann=first',
+    'folio://doc/doc-fsrs?page=2&rect=0.1%2C0.5%2C0.3%2C0.1&ann=second'];
+  const release = await hold(page);
+  try {
+    const queued = await page.evaluate(({ note, links }) => {
+      const accepted = links.map((link, i) => !window.dispatchEvent(new CustomEvent('folio:clip', {
+        cancelable: true,
+        detail: { text: 'Same-page note', contentType: 'quote', sourceDocId: 'doc-fsrs', page: 2, note,
+          highlightColor: i ? '#0000ff' : '#ff0000', provenanceUrl: link },
+      })));
+      const copies = Object.keys(localStorage).filter((k) => k.startsWith('folio_clip_pending/')).map((k) =>
+        JSON.parse(localStorage.getItem(k)!).provenanceUrl);
+      return { accepted, copies };
+    }, { note: raw, links });
+    expect(queued.accepted).toEqual([true, true]);
+    expect(queued.copies.sort()).toEqual([...links].sort());
+  } finally { await release(); }
+  await expect.poll(() => pending(page)).toBe(0);
+  await stack(page);
+  await expect(page.locator('.cs-card')).toHaveCount(2);
+  await page.locator('[data-act=edit]').first().click();
+  await expect(page.locator('.cs-edit-note')).toHaveValue('First line\nSecond line');
+  await page.locator('.cs-edit-tags').fill('method');
+  await page.locator('.cs-edit-tags').press('Control+Enter');
+  await expect(page.locator('.cs-edit')).toHaveCount(0);
+  await page.reload();
+  await expect(page.locator('.qiqqa-statusbar')).toBeVisible();
+  expect((await saved(page)).clips).toMatchObject([
+    { note: raw, tags: ['method'], provenanceUrl: links[0], highlightColor: '#ff0000' },
+    { note: raw, provenanceUrl: links[1], highlightColor: '#0000ff' },
+  ]);
+  expect(pageErrors).toEqual([]);
+});
+
+test('automatic capture stops on opt-out, before the writer lock is granted', async ({ page, pageErrors }) => {
+  await boot(page);
+  await stack(page);
+  const release = await hold(page);
+  try {
+    await page.locator('#cs-capture').press('Space');
+    await expect(page.locator('#cs-capture')).not.toBeChecked();
+    await expect(page.getByText('Saving capture settings…')).toBeVisible();
+    await page.evaluate(() => {
+      const clipboardData = new DataTransfer();
+      clipboardData.setData('text/plain', 'Private test passage');
+      document.dispatchEvent(new ClipboardEvent('copy', { bubbles: true, clipboardData }));
+    });
+    expect(await pending(page)).toBe(0);
+    expectAccessible(await audit(page), 'Saving clipboard preference');
+  } finally { await release(); }
+  await expect.poll(async () => (await saved(page)).captureAll).toBe(false);
+  expect((await saved(page)).clips).toEqual([]);
+  await expect(page.locator('#cs-capture')).toBeFocused();
+  expect(pageErrors).toEqual([]);
+});
+
+test('a paste while the queue start waits for the writer advances exactly once', async ({ page, pageErrors }) => {
+  await boot(page);
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
+      writeText: async (value: string) => { document.body.dataset.queueText = value; },
+    } });
+    for (const text of ['First item', 'Second item']) {
+      window.dispatchEvent(new CustomEvent('folio:clip', { detail: { text }, cancelable: true }));
+    }
+  });
+  await expect.poll(() => pending(page)).toBe(0);
+  await stack(page);
+  await page.locator('#cs-format').selectOption('plain');
+  await expect.poll(async () => (await saved(page)).format).toBe('plain');
+  for (let i = 0; i < 2; i++) await page.locator('[data-act=check]').nth(i).click();
+  const release = await hold(page);
+  try {
+    await page.locator('#cs-queue').click();
+    await expect(page.locator('body')).toHaveAttribute('data-queue-text', 'First item');
+    await page.evaluate(() => {
+      const clipboardData = new DataTransfer();
+      clipboardData.setData('text/plain', document.body.dataset.queueText!);
+      document.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, clipboardData }));
+    });
+    await expect(page.locator('body')).toHaveAttribute('data-queue-text', 'Second item');
+  } finally { await release(); }
+  await expect.poll(async () => (await saved(page)).queue?.index).toBe(1);
+  expect(pageErrors).toEqual([]);
+});
+
+test('snapshot refusal leaves fallback available for blank, mismatched and corrupt bytes', async ({ page, pageErrors }) => {
+  await boot(page);
+  const accepted = await page.evaluate(() => {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 12;
+    const png = canvas.toDataURL('image/png');
+    const wrong = png.replace('image/png', 'image/jpeg');
+    return ['', undefined, 'data:image/png;base64,@@@@@', wrong, png.slice(0, -4), png, canvas.toDataURL('image/jpeg'),
+      canvas.toDataURL('image/webp')].map((imageDataUrl, i) => !window.dispatchEvent(new CustomEvent('folio:clip', {
+        detail: { contentType: 'image', text: 'Image ' + i, imageDataUrl }, cancelable: true,
+      })));
+  });
+  expect(accepted).toEqual([false, false, false, false, false, true, true, true]);
+  await expect.poll(() => pending(page)).toBe(0);
+  expect((await saved(page)).clips).toHaveLength(3);
+  expect(pageErrors).toEqual([]);
+});
+test('a rejected desktop restore cannot clear a new peer capture when neither snapshot had clips', async ({ page, context, pageErrors }) => {
+  await boot(page);
+  const peer = await context.newPage();
+  peer.on('pageerror', (error) => pageErrors.push(error.message));
+  await peer.route(/^https?:\/\/(?!127\.0\.0\.1|localhost)/, (route) => route.abort('internetdisconnected'));
+  await boot(peer);
+  await page.evaluate(() => {
+    Object.assign(window, {
+      __TAURI_INTERNALS__: {
+        invoke: async (name: string) => {
+          if (name === 'list_suite_backups') return [];
+          if (name === 'save_studio_suite_snapshot') {
+            document.body.dataset.restoring = 'yes';
+            await new Promise<void>((resolve) => window.addEventListener('deny-save', () => resolve(), { once: true }));
+            throw new Error('Simulated vault save failure');
+          }
+          throw new Error('Unexpected desktop call ' + name);
+        },
+      },
+    });
+  });
+  await page.keyboard.press('Control+Alt+b');
+  const bundle = {
+    format: 'folio-studio-suites', version: 1, device_id: 'test', hlc: '', saved_at_ms: 1,
+    entries: { folio_word_doc_v8: JSON.stringify({ blocks: [] }) },
+  };
+  await page.locator('#svm-restore-file').setInputFiles({
+    name: 'before.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(bundle)),
+  });
+  await page.locator('#svm-restore-confirm').click();
+  await expect(page.locator('body')).toHaveAttribute('data-restoring', 'yes');
+  try {
+    const accepted = await peer.evaluate(() => !window.dispatchEvent(new CustomEvent('folio:clip', {
+      detail: { text: 'Saved during restore' }, cancelable: true,
+    })));
+    expect(accepted).toBe(true);
+    await expect.poll(() => pending(peer)).toBe(0);
+    await expect.poll(async () => (await saved(page)).clips.length).toBe(1);
+  } finally { await page.evaluate(() => window.dispatchEvent(new Event('deny-save'))); }
+  await expect(page.locator('#studio-vault-modal')).toContainText(/Restore undone|Restore stopped/);
+  await peer.reload();
+  await expect(peer.locator('.qiqqa-statusbar')).toBeVisible();
+  expect((await saved(peer)).clips).toMatchObject([{ text: 'Saved during restore' }]);
+  expect(await pending(peer)).toBe(0);
+  await peer.close();
+  expect(pageErrors).toEqual([]);
+});
