@@ -1,0 +1,469 @@
+/* Project writing follows the active Research Studio palette. Keep the editor and its
+   source list independently scrollable in wide panes. In a split, put the draft first. */
+.rs-writing {
+  container: rs-writing / inline-size;
+  --writing-small: max(12px, calc(12px * var(--q-fs, 1)));
+  --writing-type: max(13px, calc(13px * var(--q-fs, 1)));
+  --writing-prose: max(16px, calc(16px * var(--q-fs, 1)));
+  --writing-height: clamp(480px, calc(100dvh - 232px), 940px);
+  color: var(--rs-ink);
+  font-size: var(--writing-type);
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+}
+
+.rs-writing [hidden] {
+  display: none !important;
+}
+
+.rs-writing-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(314px, 32%, 412px);
+  align-items: stretch;
+  gap: 16px;
+}
+
+.rs-writing.is-focused .rs-writing-grid {
+  grid-template-columns: minmax(0, 940px);
+  justify-content: center;
+}
+
+.rs-writing-sheet,
+.rs-writing-rail {
+  min-width: 0;
+  border: 1px solid var(--rs-line);
+  border-radius: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: clamp(12px, 1.5cqi, 22px);
+  background: var(--rs-surface);
+}
+
+.rs-writing-sheet {
+  min-height: var(--writing-height);
+}
+
+.rs-writing-rail {
+  max-height: var(--writing-height);
+  gap: 12px;
+  padding: 14px;
+}
+
+.rs-writing-tools,
+.rs-writing-contact,
+.rs-writing-goal,
+.rs-writing-actions,
+.rs-writing-row,
+.rs-writing-save,
+.rs-writing-switch {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+.rs-writing .rs-button {
+  min-height: 32px;
+  gap: 6px;
+  font-size: var(--writing-type);
+}
+
+.rs-writing-switch {
+  border-radius: 10px;
+  gap: 3px;
+  padding: 3px;
+  background: var(--rs-tint);
+}
+
+.rs-writing-switch .rs-button {
+  background: transparent;
+  border-color: transparent;
+  color: var(--rs-ink);
+  box-shadow: none;
+  padding: 5px 10px;
+}
+
+.rs-writing-switch .rs-button:is(:hover, [aria-pressed="true"]) {
+  border-color: var(--rs-line);
+  color: var(--rs-ink);
+  background: var(--rs-surface);
+}
+
+.rs-writing-switch .rs-button[aria-pressed="true"] {
+  font-weight: 650;
+}
+
+.rs-writing-save {
+  margin-left: auto;
+  color: var(--rs-muted);
+  font-size: var(--writing-small);
+}
+
+.rs-writing-contact {
+  justify-content: space-between;
+  padding-inline: 2px;
+  color: var(--rs-muted);
+  font-size: var(--writing-small);
+  font-variant-numeric: tabular-nums;
+}
+
+.rs-writing-goal {
+  flex: 1 1 270px;
+  gap: 10px;
+}
+
+.rs-writing-goal strong {
+  font-size: var(--writing-type);
+  color: var(--rs-ink);
+}
+
+.rs-writing-goal label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.rs-writing-goal input[type="number"] {
+  box-sizing: border-box;
+  width: 12ch;
+  min-height: 32px;
+  padding: 4px 6px;
+  font-size: var(--writing-type);
+  font-variant-numeric: tabular-nums;
+  color: var(--rs-ink);
+  background: var(--rs-paper);
+  border: 1px solid var(--rs-line);
+  border-radius: 7px;
+}
+
+.rs-writing progress {
+  width: min(100%, 112px);
+  min-width: 48px;
+  height: 6px;
+  flex: 1 1 54px;
+  max-width: 150px;
+  border: 0;
+  border-radius: 4px;
+  background: var(--rs-tint);
+  accent-color: var(--rs-accent);
+  appearance: none;
+}
+
+.rs-writing progress::-webkit-progress-bar {
+  border-radius: 4px;
+  background: var(--rs-tint);
+}
+
+.rs-writing progress::-webkit-progress-value {
+  border-radius: 4px;
+  background: var(--rs-accent);
+}
+
+.rs-writing progress::-moz-progress-bar {
+  border-radius: 4px;
+  background: var(--rs-accent);
+}
+
+.rs-writing-content {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: clamp(250px, calc(100dvh - 436px), 720px);
+  border-block: 1px solid var(--rs-line);
+  padding: 6px 4px;
+}
+
+.rs-writing-content textarea.rs-writing-editor,
+.rs-writing-content .rs-writing-preview {
+  width: 100%;
+  min-width: 0;
+  max-width: 78ch;
+  margin: 0 auto;
+  padding: 12px clamp(6px, 2.5cqi, 38px);
+  background: var(--rs-surface);
+  color: var(--rs-ink);
+  border: 0;
+  border-radius: 4px;
+  box-shadow: none;
+  box-sizing: border-box;
+  font-size: var(--writing-prose);
+  font-family: Georgia, Cambria, "Times New Roman", serif;
+  line-height: 1.75;
+  letter-spacing: normal;
+  overflow-wrap: anywhere;
+  user-select: text;
+  resize: vertical;
+}
+
+.rs-writing-content textarea.rs-writing-editor {
+  caret-color: var(--rs-accent);
+  min-height: 230px;
+}
+
+.rs-writing-content .rs-writing-preview {
+  max-height: max(300px, calc(var(--writing-height) - 182px));
+  overflow: auto;
+}
+
+.rs-writing-preview :is(h3, p, blockquote, ul, pre),
+.rs-writing-plan-preview :is(h3, p, blockquote, ul, pre) {
+  margin: 0 0 1em;
+  color: inherit;
+}
+
+.rs-writing-preview blockquote,
+.rs-writing-plan-preview blockquote {
+  border-left: 3px solid var(--rs-accent);
+  padding-left: 16px;
+}
+
+.rs-writing :is(pre, code) {
+  font-size: 0.9em;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.rs-writing .rs-writing-citation {
+  display: inline;
+  min-width: 28px;
+  max-width: 100%;
+  min-height: 26px;
+  padding: 0 5px;
+  color: var(--rs-ink);
+  background: var(--rs-tint);
+  border: 0;
+  border-radius: 5px;
+  font: inherit;
+  line-height: 1.5;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.rs-writing-actions {
+  justify-content: flex-end;
+}
+
+.rs-writing-actions button:first-child {
+  margin-right: auto;
+}
+
+.rs-writing .rs-writing-warning,
+.rs-writing .rs-writing-issues {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 6px;
+  padding: 12px;
+  border-left: 3px solid var(--rs-accent);
+  background: var(--rs-tint);
+  border-radius: 6px;
+  color: var(--rs-ink);
+}
+
+.rs-writing .rs-writing-warning p {
+  margin: 0;
+  flex: 1 1 220px;
+}
+
+.rs-writing-key {
+  width: 100%;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px;
+}
+
+.rs-writing-repair {
+  padding: 8px;
+  background: var(--rs-tint);
+  border-radius: 8px;
+}
+
+.rs-writing-repair span {
+  flex: 1 1 140px;
+}
+
+.rs-writing-rail .rs-writing-switch .rs-button {
+  flex: 1 1 auto;
+  padding-inline: 7px;
+}
+
+.rs-writing-rail input[type="search"] {
+  width: 100%;
+  min-height: 36px;
+  box-sizing: border-box;
+  border: 1px solid var(--rs-line);
+  border-radius: 8px;
+  background: var(--rs-paper);
+  color: var(--rs-ink);
+  padding: 7px 10px;
+  font-size: var(--writing-type);
+}
+
+.rs-writing-rail input[type="search"]::placeholder,
+.rs-writing-content textarea.rs-writing-editor::placeholder {
+  color: var(--rs-muted);
+  opacity: 1;
+}
+
+.rs-writing-filters {
+  justify-content: space-between;
+  color: var(--rs-muted);
+  font-size: var(--writing-small);
+  font-variant-numeric: tabular-nums;
+}
+
+.rs-writing-filters label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--rs-ink);
+  min-height: 32px;
+  cursor: pointer;
+}
+
+.rs-writing-filters input[type="checkbox"] {
+  margin: 0;
+  width: 24px;
+  height: 24px;
+  accent-color: var(--rs-accent);
+}
+
+.rs-writing-results {
+  flex: 1 1 auto;
+  min-height: 120px;
+  overflow: auto;
+  padding: 4px;
+  margin: -4px;
+  scrollbar-gutter: stable;
+}
+
+.rs-writing-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.rs-writing-results p {
+  margin: 0;
+}
+
+.rs-writing-card,
+.rs-writing-paragraph {
+  display: grid;
+  gap: 7px;
+  min-width: 0;
+  padding-block: 14px;
+  border-bottom: 1px solid var(--rs-line);
+  user-select: text;
+}
+
+.rs-writing-card:last-child,
+.rs-writing-paragraph:last-child {
+  border-bottom: none;
+}
+
+.rs-writing-origin,
+.rs-writing-source,
+.rs-writing-hint,
+.rs-writing-caption p,
+.rs-writing-plan > p {
+  color: var(--rs-muted);
+  font-size: var(--writing-small);
+}
+
+.rs-writing-origin {
+  font-weight: 600;
+}
+
+.rs-writing-passage {
+  font-family: Georgia, Cambria, "Times New Roman", serif;
+  font-size: max(15px, calc(15px * var(--q-fs, 1)));
+  line-height: 1.55;
+}
+
+.rs-writing-interpretation {
+  padding-left: 10px;
+  border-left: 2px solid var(--rs-line);
+}
+
+.rs-writing-hint,
+.rs-writing-links,
+.rs-writing-caption,
+.rs-writing-plan > p {
+  padding-block: 8px;
+}
+
+.rs-writing-problem {
+  color: var(--rs-ink);
+  font-weight: 650;
+}
+
+.rs-writing-plan-preview {
+  padding-top: 16px;
+  user-select: text;
+}
+
+.rs-writing .rs-writing-jump {
+  display: block;
+  width: 100%;
+  min-height: 32px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  color: var(--rs-ink);
+  background: transparent;
+  padding: 7px 8px;
+  text-align: left;
+  font: inherit;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.rs-writing .rs-writing-jump:is(:hover, :focus-visible) {
+  border-color: var(--rs-line);
+  background: var(--rs-tint);
+}
+
+.rs-writing .rs-writing-jump small {
+  display: block;
+  margin-top: 4px;
+  color: var(--rs-muted);
+  font-size: var(--writing-small);
+  font-variant-numeric: tabular-nums;
+}
+
+@container rs-writing (max-width: 775px) {
+  .rs-writing-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .rs-writing-rail {
+    max-height: min(620px, 80dvh);
+  }
+}
+
+@container rs-writing (max-width: 440px) {
+  .rs-writing-actions button:first-child,
+  .rs-writing-save {
+    margin: 0;
+  }
+
+  .rs-writing-sheet,
+  .rs-writing-rail {
+    gap: 10px;
+    padding: 10px;
+  }
+
+  .rs-writing-actions {
+    justify-content: flex-start;
+  }
+
+  .rs-writing-actions .rs-button {
+    flex: 1 1 auto;
+  }
+}
