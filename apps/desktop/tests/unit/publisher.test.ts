@@ -339,6 +339,66 @@ test('native save dialogs cannot commit a stale PDF or source, or overwrite the 
   assert.equal(commands[0].cmd, 'format_docx_file');
   assert.equal(commands[0].args.inputPath, 'existing.docx');
   assert.equal(commands[0].args.outputPath, 'copy.docx');
+  assert.deepEqual(Array.from(commands[0].args.docIds), ['p1', 'p2']);
+});
+
+test('Word checks paper identities and source checks citation keys after the save dialog', async () => {
+  for (const id of ['btn-format-docx', 'btn-save-pub-file']) {
+    const { get, io, state, commands, toasts } = session();
+    await get('typst-editor').fire('input', 'See @Paper:1.');
+    io.save = async () => {
+      if (id === 'btn-format-docx') state.docs[0] = { ...state.docs[0], id: 'p3' };
+      else state.docs[0].citekey = 'renamed';
+      return 'stale.file';
+    };
+    await get(id).fire();
+    assert.equal(commands.length, 0, id);
+    assert.match(toasts.at(-1)!, /library/);
+  }
+});
+
+test('metadata changes in library.bib retire a compiled PDF even when the timestamp is unchanged', async () => {
+  const { get, state, commands } = session();
+  const paper = Object.assign(state.docs[0], { tags: ['first'], abstract_text: 'Before' });
+  await get('typst-editor').fire('input', '#read("library.bib")');
+  for (const edit of [() => paper.tags.push('second'), () => { paper.abstract_text = 'After'; }]) {
+    await get('btn-compile-typst').fire();
+    edit();
+    await get('btn-export-typst-pdf').fire();
+    assert.ok(get('btn-export-typst-pdf').hidden);
+  }
+  assert.deepEqual(commands.map((c) => c.cmd), ['compile_typst_manuscript', 'compile_typst_manuscript']);
+});
+
+test('Typst examples and comments do not suppress the real bibliography', async () => {
+  const { get, commands } = session();
+  const custom = '#bibliography("my-old.bib")';
+  for (const example of ['// ' + custom, '/* ' + custom + ' */', '`' + custom + '`', '```typ\n' + custom + '\n```', custom]) {
+    await get('typst-editor').fire('input', example + '\nSee @Paper:1.');
+    await get('btn-compile-typst').fire();
+    const source = commands.at(-1)!.args.typstSource;
+    assert.ok(source.includes(example));
+    assert.equal(source.includes('#bibliography("library.bib"'), example !== custom, example);
+  }
+});
+
+test('dotted keys retain a single pair of brackets and LaTeX escapes prose around active citations', async () => {
+  const { get, downloads } = session(false);
+  await get('typst-editor').fire('input', '= Main 50%\nSee [@foo.bar]. More @foo.bar. A & B_1 #2 {x} \u0060@code\u0060');
+  await get('csl-select').fire('change', 'nature');
+  for (const format of ['docx', 'pandoc', 'latex']) {
+    await get('pub-format-select').fire('change', format);
+    await get('btn-save-pub-file').fire();
+    const { bytes } = downloads.at(-1)!;
+    const source = new TextDecoder().decode(format === 'docx' ? (await readZip(bytes)).get('word/document.xml') : bytes);
+    if (format === 'latex') {
+      assert.ok(source.includes('\\section{Main 50\\%}'));
+      assert.ok(source.includes('See \\cite{foo.bar}. More \\cite{foo.bar}. A \\& B\\_1 \\#2 \\{x\\} `@code`'));
+      assert.match(source, /style=nature\]/);
+    } else {
+      assert.ok(source.includes('See [@foo.bar]. More [@foo.bar].'), format);
+    }
+  }
 });
 
 test('an old bibliography cannot supersede a style change or disturb the active editor', async () => {

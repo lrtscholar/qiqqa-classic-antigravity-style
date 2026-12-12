@@ -19,7 +19,7 @@ const numeric = () => state.cslStyle === 'ieee' || state.cslStyle === 'nature';
 // A catalog refresh can reuse the same paper objects and update their metadata in place.
 function bibliographyVersion(docs: AppState['docs']) {
   return JSON.stringify(docs.map((d) => [d.id, d.citekey, d.modified_at_ms, d.title, d.authors_display,
-    d.year, d.venue, d.doi, d.csl]));
+    d.year, d.venue, d.doi, d.csl, d.tags, d.abstract_text]));
 }
 
 // InCite uses a library sample. Never substitute it for the manuscript's own references,
@@ -61,15 +61,28 @@ function typstText(text: string) {
   return text.replace(/[\\$#@*_<>[\]`~]/g, (c) => '\\' + c);
 }
 
-function citationKeys(body: string) {
-  return new Set(writingCitationGroups(body).flatMap((part) => part.citations!.map((c) => c.key)));
+// Ignore comments and raw examples when deciding whether a draft already
+// supplies a bibliography. Keep the original manuscript intact for export.
+function typstReferences(body: string) {
+  const markup = body.replace(/\\[#`/]|(?<!:)\/\/[^\r\n]*|\/\*[\s\S]*?\*\/|(`+)[\s\S]*?\1/g, ' ');
+  const keys = new Set(writingCitationGroups(markup).flatMap((part) => part.citations!.map((c) => c.key)));
+  return { keys, supplied: /#bibliography\s*\(/.test(markup) };
 }
 
-function typstSource(d: Draft, keys = citationKeys(d.manuscriptBody)) {
+// Both the compiler and the native save dialog may outlive an in-place catalog edit.
+function checkReferences({ docs, manuscriptBody }: Draft, keys: Set<string>) {
+  const full = /#(?:bibliography|cite)\s*\(|library\.bib/.test(manuscriptBody);
+  const references = () => full ? bibliographyVersion(docs) :
+    keys.size ? bibliographyVersion(docs.filter((d) => keys.has(d.citekey))) : '';
+  const version = references();
+  return () => references() === version;
+}
+
+function typstSource(d: Draft, { keys, supplied } = typstReferences(d.manuscriptBody)) {
   const body = d.manuscriptBody;
   // The desktop compiler supplies library.bib as a virtual file. Leave a user's
   // own bibliography alone, and don't add one for a link to a Typst label.
-  const bibliography = keys.size > 0 && !/#bibliography\s*\(/.test(body) && d.docs.some((doc) => keys.has(doc.citekey));
+  const bibliography = keys.size > 0 && !supplied && d.docs.some((doc) => keys.has(doc.citekey));
   const style = d.cslStyle === 'chicago' ? 'chicago-author-date' : d.cslStyle;
   return `#set page(paper: "a4", margin: 2.2cm)
 #set text(size: 11pt)
@@ -89,15 +102,18 @@ ${bibliography ? `\n#bibliography("library.bib", style: "${style}")\n` : ''}`;
 // bracketed markers survive conversion. Leave more complex syntax for its author.
 function convertMarkers(text: string, latex = false) {
   let body = '', cursor = 0;
+  const prose = (fragment: string) => latex ? latexText(fragment) : fragment;
   for (const part of writingCitationGroups(text)) {
     if (part.locator || !part.citations?.length ||
         part.citations.some((c) => !/^[\w:.-]+$/.test(c.key))) continue;
-    if (!latex && !part.text.startsWith('@')) continue;
-    body += text.slice(cursor, part.start) + (latex
+    // Writer treats dotted keys as bare tokens even inside brackets.
+    const wrapped = part.text.startsWith('@') && text[part.start - 1] === '[' && text[part.end] === ']';
+    if (!latex && (wrapped || !part.text.startsWith('@'))) continue;
+    body += prose(text.slice(cursor, wrapped ? part.start - 1 : part.start)) + (latex
       ? `\\cite{${part.citations.map((c) => c.key).join(',')}}` : `[${part.text}]`);
-    cursor = part.end;
+    cursor = wrapped ? part.end + 1 : part.end;
   }
-  return body + text.slice(cursor);
+  return body + prose(text.slice(cursor));
 }
 
 function latexText(value: string) {
@@ -119,7 +135,7 @@ function textSource(d: Draft, format: Exclude<Format, 'docx'>) {
   const body = convertMarkers(manuscriptBody, true).replace(/^= (.+)$/gm, '\\section{$1}');
   return `\\documentclass[11pt]{article}
 \\usepackage[utf8]{inputenc}
-\\usepackage[backend=biber,style=${cslStyle === 'ieee' ? 'ieee' : 'authoryear'}]{biblatex}
+\\usepackage[backend=biber,style=${cslStyle === 'chicago' ? 'chicago-authordate' : cslStyle}]{biblatex}
 \\addbibresource{library.bib}
 \\title{${latexText(title)}}
 \\author{${latexText(author)}}
@@ -167,19 +183,14 @@ async function compile(root: HTMLElement) {
   state.publishFormat = 'typst';
   const input = draft();
   const { docs, activeLibraryId: libraryId, manuscriptBody } = input;
-  const keys = citationKeys(manuscriptBody);
-  // Ordinary manuscripts only need a copy of the cited metadata. Hand-written
-  // Typst can access the whole virtual file, including uncited entries.
-  const full = /#(?:bibliography|cite)\s*\(|library\.bib/.test(manuscriptBody);
-  const references = () => full ? bibliographyVersion(docs) :
-    keys.size ? bibliographyVersion(docs.filter((d) => keys.has(d.citekey))) : '';
-  const version = references();
-  const run = { input, pending: true, current: () => unchanged(input) && references() === version };
+  const references = typstReferences(manuscriptBody);
+  const referencesMatch = checkReferences(input, references.keys);
+  const run = { input, pending: true, current: () => unchanged(input) && referencesMatch() };
   compilations.set(docs, run);
   root.dataset.source = 'false';
   paintPreview(root);
   const result = await desktopStep<CompiledTypstResult>('compile_typst_manuscript', {
-    libraryId, typstSource: typstSource(input, keys),
+    libraryId, typstSource: typstSource(input, references),
   }, 'compile the manuscript', (message) => {
     if (compilations.get(docs) === run && run.current()) setToast(message);
   });
@@ -234,12 +245,13 @@ async function saveManuscript() {
       else triggerBrowserDownload(defaultPath, file, docxType);
       return setToast(`Prepared ${defaultPath} for download.`);
     }
+    const referencesMatch = checkReferences(input, typstReferences(input.manuscriptBody).keys);
     const outputPath = await pickNativeSavePath({
       title: `Save ${formats[format]} manuscript`, defaultPath, extensions: [extension],
     });
     if (!outputPath) return;
-    if (!unchanged(input) || format !== state.publishFormat) {
-      return setToast('The manuscript or format changed. Review it and save again.');
+    if (!unchanged(input) || format !== state.publishFormat || !referencesMatch()) {
+      return setToast('The manuscript, library or format changed. Review it and save again.');
     }
     const result = typeof file === 'string'
       ? await desktopStep<number>('write_text_file', { outputPath, content: file }, 'save the source', setToast)
@@ -253,8 +265,10 @@ async function saveManuscript() {
 
 async function formatDocx() {
   const { docs, activeLibraryId: libraryId, cslStyle } = state;
-  const current = () => docs === state.docs && libraryId === state.activeLibraryId && cslStyle === state.cslStyle;
   const citekeys = docs.map((doc) => doc.citekey);
+  const docIds = docs.map((doc) => doc.id);
+  const current = () => docs === state.docs && libraryId === state.activeLibraryId && cslStyle === state.cslStyle &&
+    docs.length === citekeys.length && docs.every((d, i) => d.citekey === citekeys[i] && d.id === docIds[i]);
   const picked = await pickNativeFiles({ title: 'Select a Word manuscript', extensions: ['docx'] });
   if (!picked?.length) return;
   if (!current()) return setToast('The library or style changed. Choose the Word file again.');
@@ -262,13 +276,13 @@ async function formatDocx() {
     title: 'Save a formatted Word copy', defaultPath: 'formatted-manuscript.docx', extensions: ['docx'],
   });
   if (!outputPath) return;
-  if (!current() || docs.length !== citekeys.length || docs.some((d, i) => d.citekey !== citekeys[i])) {
+  if (!current()) {
     return setToast('The library or style changed. Choose the Word file again.');
   }
   const normalize = (path: string) => path.replaceAll('\\', '/').toLowerCase();
   if (normalize(picked[0]) === normalize(outputPath)) return setToast('Choose a different filename to keep the original Word file.');
   const count = await desktopStep<number>('format_docx_file',
-    { libraryId, inputPath: picked[0], outputPath, citekeys, numeric: numeric() }, 'format the Word file', setToast);
+    { libraryId, inputPath: picked[0], outputPath, citekeys, docIds, numeric: numeric() }, 'format the Word file', setToast);
   if (count.ok) setToast(`Formatted ${count.value} citations and added the library bibliography to ${outputPath}`);
 }
 
