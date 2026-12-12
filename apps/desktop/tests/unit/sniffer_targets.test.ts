@@ -3,6 +3,8 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import vm from 'node:vm';
 import ts from 'typescript';
+import type { DocRecord } from '../../src/bridge';
+import { withFullTextDocuments } from '../../src/fulltext_search';
 import { SEED_DOCUMENTS } from '../../src/data';
 import { createDefaultLibraryFilters } from '../../src/qiqqa_library_filters';
 import { reconcileTreeSelection, selectTreeRows } from '../../src/zotero_layout_core';
@@ -39,7 +41,7 @@ function fixture() {
   filters.treeSelection = reconcileTreeSelection(ids, a.id, 'reading', 'library');
   const state = {
     docs: [a, b], activeLibraryId: 'reading', tab: 'library', selectedDocId: a.id,
-    libFilters: filters, searchQuery: 'Display',
+    libFilters: filters, searchQuery: 'Display', srsCards: [], libraries: [],
     dockLayout: { focusedGroup: 'left', activeTabByGroup: { left: 'reader' }, tabs: [{ id: 'reader', kind: 'reader', docId: b.id }] },
     snifferState: {
       libraryId: 'reading', poolHasPdfOnly: true, currentDocId: a.id, loading: true,
@@ -51,7 +53,7 @@ function fixture() {
   const app = { state, getSelectedDoc: () => a, setToast: (s: string) => toasts.push(s) };
   const selection = loadSelection({
     './app_state': app,
-    './fulltext_search': { fullTextResultFor: (q: string, library: string) => q === 'Display' && library === 'reading'
+    './fulltext_search': { withFullTextDocuments, fullTextResultFor: (q: string, library: string) => q === 'Display' && library === 'reading'
       ? { documents: new Map([[b.id, b]]) } : null },
   });
   const { openSnifferForDoc } = loadActions({
@@ -66,7 +68,7 @@ function fixture() {
     './bib_details': { setBibDetailsLookup() {} },
     './research_power_tools': { openBibtexLinterModal: (opts: Linter) => { linter = opts; } },
   }).openBibtexLinterNow();
-  return { state, a, b, ids, filters, opened, toasts, linter, openSnifferForDoc };
+  return { state, a, b, ids, filters, opened, toasts, linter, openSnifferForDoc, app, selection };
 }
 
 test('linter targets ignore an unrelated catalog highlight, empty selection and multiple selection', () => {
@@ -132,4 +134,151 @@ test('implicit commands resolve visible Classic and search-only records without 
   filters.classicCurrent.libraryId = 'peer';
   openSnifferForDoc();
   assert.deepEqual(opened, ['sniffer']);
+});
+
+const loadCite = load<typeof import('../../src/main_cite')>('main_cite');
+
+// Keep the real Quick Copy and selected=1 connector flows. Capture the IDs
+// at the formatter boundary and stub only local I/O and the response formats.
+function citationFixture() {
+  const f = fixture();
+  const copied: string[] = [];
+  const replies: { status: number; body: string }[] = [];
+  let receive!: (event: object) => void;
+  const cite = loadCite({
+    './app_state': f.app,
+    './main_paper_selection': f.selection,
+    './main_shell_actions': { getDocExtra: () => ({}) },
+    './csl_style_store': { loadCitePrefs: () => ({ quickCopy: 'export:bibtex' }) },
+    './csl_style_core': { parseQuickCopy: () => ({ kind: 'export', format: 'bibtex' }), EXPORT_FORMATS: [] },
+    './csl_items_core': { exportDocs: (rows: { doc: DocRecord }[]) => rows.map((r) => r.doc.id).join(',') },
+    './copy_text': { copyText: async (s: string) => { copied.push(s); return { ok: true }; } },
+    './auto_export': { setAutoExportSource() {}, readConnectorCitationSource: async () => ({ docs: [f.a, f.b] }) },
+    './local_store': { onLocalStoreChange() {} },
+    './quick_copy_drag': { setQuickCopyDragProvider() {} },
+    './browser_catalog': { catalogKey: () => 'reading' },
+    './bridge': {
+      isTauriRuntime: () => false,
+      listenDesktopEvent: (_: string, cb: typeof receive) => { receive = cb; },
+      invokeDesktopOrThrow: async (_: string, reply: typeof replies[number]) => { replies.push(reply); return true; },
+    },
+    './cayw_picker': { caywPickFor: (d: DocRecord) => d.id },
+    './cayw_core': { caywKeyCounts: () => new Map(), isRenderedCayw: () => false },
+    './cayw_answer': { textCaywAnswer: (ids: string[]) => ({ status: 200, body: ids.join(',') }) },
+  });
+  cite.installCiteWiring();
+  const verify = async (expected?: string) => {
+    const n = copied.length;
+    await cite.quickCopyNow('bibliography');
+    assert.deepEqual(copied.slice(n), expected ? [expected] : []);
+    receive({ id: 1, request: { kind: 'cayw', format: 'pandoc', selected: true } });
+    await new Promise<void>((done) => setImmediate(done));
+    const reply = replies.shift();
+    assert.equal(reply?.status, expected ? 200 : 404);
+    if (expected) assert.equal(reply?.body, expected);
+  };
+  return { ...f, verify };
+}
+
+test('Quick Copy and editor selection follow the filtered Classic row and scoped checks', async () => {
+  const { a, b, filters, state, verify } = citationFixture();
+  filters.treeSelection = undefined;
+  filters.classicCurrent = { libraryId: 'reading', id: b.id };
+  filters.checkedLibraryId = 'reading';
+  assert.equal(state.selectedDocId, a.id);
+  await verify(b.id);
+  filters.checkedDocIds = [a.id];
+  await verify(a.id);
+  filters.scope = { kind: 'trash' };
+  await verify();
+  filters.scope = { kind: 'library' };
+  filters.checkedLibraryId = 'another';
+  await verify();
+  filters.checkedDocIds = [];
+  filters.classicCurrent = undefined;
+  await verify();
+  filters.classicCurrent = { libraryId: 'another', id: b.id };
+  await verify();
+});
+
+test('Quick Copy includes Classic full-text results without retaining them or overriding a Reader', async () => {
+  const { a, b, state, filters, verify } = citationFixture();
+  filters.treeSelection = undefined;
+  filters.classicCurrent = { libraryId: 'reading', id: b.id };
+  state.docs.pop();
+  await verify(b.id);
+  assert.deepEqual(state.docs, [a]);
+  state.docs.push(b);
+  state.tab = 'reader';
+  filters.checkedLibraryId = 'reading';
+  filters.checkedDocIds = [a.id];
+  await verify(b.id);
+});
+
+test('Quick Copy respects tree order and empty selection despite an earlier global selection', async () => {
+  const { a, b, filters, verify } = citationFixture();
+  const ids = [b.id, a.id];
+  filters.treeSelection = selectTreeRows(ids, filters.treeSelection!, b.id, 'all');
+  await verify(ids.join(','));
+  filters.treeSelection = reconcileTreeSelection([], a.id, 'reading', 'library', filters.treeSelection);
+  await verify();
+});
+
+const loadPalette = load<typeof import('../../src/main_palette')>('main_palette');
+const loadLookup = load<typeof import('../../src/main_metadata_lookup')>('main_metadata_lookup');
+
+test('palette lookup and references use the current paper and reject missing or ambiguous selections', () => {
+  const { a, b, ids, state, app, filters, selection } = fixture();
+  const invoked: string[] = [];
+  const palette = loadPalette({
+    './app_state': app,
+    './app_shell': { shell: { handleOpenDocRefsSplit: (id: string) => invoked.push(id) } },
+    './main_paper_selection': selection,
+    './main_metadata_lookup': { openReferenceLookup: (doc: DocRecord) => invoked.push(doc.id) },
+    './theme_and_layout': { ALL_THEMES: [] },
+    './ui_customization_core': { TOOLBAR_MODES: [] },
+    './ui_customization': { chordLabel: () => '', filterHiddenSuiteActions: (items: unknown) => items, loadNamedLayouts: () => [] },
+    './quick_search_core': { QUICK_SEARCH_MODES: [] },
+    './zotero_layout_core': { loadZoteroLayoutPrefs: () => ({ layout: 'folio' }) },
+  }).buildPaletteActions();
+  const invoke = () => {
+    for (const id of ['v11:lookup-details', 'split:same-refs']) {
+      palette.find((item) => item.id === id)!.onExecute({ shiftKey: false, altKey: false });
+    }
+  };
+  filters.treeSelection = selectTreeRows(ids, filters.treeSelection!, b.id, 'all');
+  invoke();
+  filters.treeSelection = reconcileTreeSelection([], a.id, 'reading', 'library', filters.treeSelection);
+  invoke();
+  filters.treeSelection = undefined;
+  invoke();
+  assert.deepEqual(invoked, []);
+  filters.classicCurrent = { libraryId: 'reading', id: b.id };
+  invoke();
+  assert.deepEqual(invoked, [b.id, b.id]);
+  state.tab = 'reader';
+  filters.classicCurrent.id = a.id;
+  invoke();
+  assert.deepEqual(invoked, [b.id, b.id, b.id, b.id]);
+});
+
+test('metadata confirmation cannot change or persist a replaced record', () => {
+  const { b, state, app, selection, toasts } = fixture();
+  type Dialog = Parameters<typeof import('../../src/metadata_lookup_ui').openReferenceLookupDialog>[0];
+  let dialog!: Dialog;
+  const lookup = loadLookup({
+    './app_state': app,
+    './main_paper_selection': selection,
+    './app_shell': { shell: { getDocExtra: () => ({}), persistDocMutation: () => assert.fail('unexpected write') } },
+    './metadata_lookup_ui': { openReferenceLookupDialog: (opts: Dialog) => { dialog = opts; } },
+  });
+  const title = b.title;
+  lookup.openReferenceLookup(b);
+  assert.equal(dialog.docTitle, title);
+  state.docs[1] = structuredClone(b);
+  dialog.onApply([{ field: 'title', proposed: 'Unexpected edit' }] as Parameters<Dialog['onApply']>[0],
+    {} as Parameters<Dialog['onApply']>[1]);
+  assert.equal(b.title, title);
+  assert.equal(state.docs[1].title, title);
+  assert.match(toasts.at(-1)!, /paper changed/);
 });
