@@ -56,7 +56,7 @@ export default defineConfig({
               'synthesis_matrix', 'matrix_column_fill', 'citation_refs_core', 'citation_refs', 'cpu_lab_model', 'cpu_lab_state', 'cpu_lab_prompts', 'discourse_ledger', 'bib_linter', 'reading_queue',
               'focus_soundscape', 'focus_productivity', 'focus_draft_guard', 'quick_capture', 'library_pro', 'reader_pro_inspector', 'feature_atlas',
               'focus_clock', 'focus_revision', 'focus_music', 'research_project', 'bundle_archive', 'research_store_lock', 'research_renames', 'submission_desk_core',
-              'clip_stack_list', 'clip_stack_view', 'clip_stack_picker',
+              'clip_stack_list', 'clip_stack_view', 'clip_stack_picker', 'clip_stack_settings',
               'csl_style_store', 'csl_render', 'cite_output', 'bibliography_dialog', 'cite_settings_ui', 'auto_export', 'cayw_picker', 'cayw_answer', 'manuscript_scan_ui',
               'fulltext_search', 'feeds_store', 'feeds_panel', 'retraction_cited', 'cite_csl_bridge']],
             ['shell-office', ['office_panes', 'office_word_pane', 'office_sheet_pane', 'word_workspace', 'word_sources',
