@@ -15,7 +15,7 @@ import type {
   PersistedKnowledgeSuitesState,
   VaultNote,
 } from './knowledge_types';
-import { literaturePrefix } from './literature_source';
+import { vaultRecord } from './note_sources';
 import { moveBindings, moveCaptures } from './writing_ranges';
 import { DEFAULT_ANKI_DECK, uid } from './knowledge_util';
 import { reportLocalStoreProblem } from './local_store';
@@ -264,17 +264,7 @@ export function appendToActiveVaultNote(markdown: string, fallbackTitle: string)
 
 /** Vault notes in the shape the split-workspace note pane uses. */
 export function vaultNoteRecords(): NoteRecord[] {
-  return loadSuiteState().obsidian.notes.map((n) => ({
-    id: n.id, title: n.title, markdown_cache: n.body,
-    ...(n.frontmatter.docId && { doc_id: n.frontmatter.docId }),
-    ...(n.frontmatter.citekey && { source_citekey: n.frontmatter.citekey }),
-    ...(n.citationLibraryId && { source_library_id: n.citationLibraryId }),
-    ...(n.citationSource && { source_kind: n.citationSource }),
-    ...(n.literatureSource && { generated_prefix: literaturePrefix(n.literatureSource) }),
-    ...(n.capturedPapers && { captured_papers: n.capturedPapers }),
-    ...(n.captured && { captured: n.captured }),
-    ...(n.bindings && { bindings: n.bindings }),
-  }));
+  return loadSuiteState().obsidian.notes.map(vaultRecord);
 }
 
 /** A pane can remain mounted while other windows edit or remove the same note.

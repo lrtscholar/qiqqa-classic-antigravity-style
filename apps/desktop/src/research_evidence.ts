@@ -1,4 +1,5 @@
 import { studioForm } from './research_dialogs';
+import { literalNoteText as literal } from './literature_source';
 import { isChapterSource } from './source_metadata';
 import { locatorIssue, pdfPageWarning, pdfSourceAvailable, UNAVAILABLE_PDF } from './pdf_file_details';
 import { html, setHtml, type SafeHtml } from './html_util';
@@ -35,17 +36,17 @@ export function evidenceRows(entries: Evidence[], byId: Map<string, DocRecord>):
 }
 
 export function evidenceNote(project: ResearchProject, entries: Evidence[], byId: Map<string, DocRecord>, libraryId?: string): string {
-  const parts = [`# ${project.title} — Evidence`, project.question];
+  const parts = [`# ${literal(project.title)} — Evidence`, literal(project.question)];
   for (const [claim, items] of groupEvidence(entries)) {
-    parts.push(`## ${claim || 'Unassigned evidence'}`);
+    parts.push(`## ${literal(claim || 'Unassigned evidence')}`);
     for (const e of items) {
       const doc = byId.get(e.docId);
       const issue = doc ? locatorIssue(doc, e)?.label.toLowerCase() ?? 'original PDF unavailable' : 'source unavailable';
       const source = doc && pdfSourceAvailable(doc, e) ? sourceLink(doc, e.page, libraryId)
-        : `${e.title}${e.page ? `, ${sourceLocator(e.page, e.locator === 'chapter' || isChapterSource(doc))}` : ''} (${issue})`;
-      parts.push(`**${STANCES[e.stance]}** · ${source} · ${e.kind} · ${e.checked ? 'Checked' : 'Needs checking'}`);
-      parts.push(e.text.split('\n').map((line) => `> ${line}`).join('\n'));
-      if (e.interpretation) parts.push(`My interpretation — ${e.interpretation}`);
+        : `${literal(e.title)}${e.page ? `, ${sourceLocator(e.page, e.locator === 'chapter' || isChapterSource(doc))}` : ''} (${issue})`;
+      parts.push(`**${STANCES[e.stance]}** · ${source} · ${literal(e.kind)} · ${e.checked ? 'Checked' : 'Needs checking'}`);
+      parts.push(e.text.split(/\r\n?|\n/).map((line) => `> ${literal(line)}`).join('\n'));
+      if (e.interpretation) parts.push(`My interpretation — ${literal(e.interpretation)}`);
     }
   }
   return parts.filter(Boolean).join('\n\n');

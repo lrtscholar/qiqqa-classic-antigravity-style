@@ -1,6 +1,7 @@
 // The brief presents a researcher's observations and unanswered questions.
 // Counts describe recorded work. They never assign a strength or quality score.
 import type { DocRecord } from './bridge';
+import { literalNoteText as literal } from './literature_source';
 import type { DocExtraUserMeta } from './qiqqa_doc_extra';
 import { portableCitation } from './bundle_archive';
 import { itemOf, type CslItem } from './csl_item';
@@ -64,17 +65,6 @@ export interface BriefExport {
 export const DEFAULT_BRIEF_EXPORT: BriefExport = {
   evidence: 'summary', references: 'included', links: false, ideas: false, draft: false, practice: false,
 };
-
-/** Treat user-entered and imported material as literal text. Link destinations
- * are made by Folio from source identities, never taken from note content. */
-function literal(text: string): string {
-  return text.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '')
-    .split(/\r\n?|\n/g).map((line) => line.trim()
-      .replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
-      .replace(/([\\`*_{}\[\]()#!|~$^@])/g, '\\$1')
-      .replace(/={2,}/g, (run) => '\\='.repeat(run.length))
-      .replace(/^([+=-])/, '\\$1').replace(/^(\d+)\./, '$1\\.')).join('  \n');
-}
 
 const count = (n: number, singular: string, plural = singular + 's') => `${n} ${n === 1 ? singular : plural}`;
 const oneLine = (s: string) => literal(s.replace(/\s+/g, ' ').trim());

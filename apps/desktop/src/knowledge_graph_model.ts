@@ -3,7 +3,7 @@
 import type { DocRecord } from './bridge';
 import type { ObsidianVaultState } from './knowledge_types';
 import { findNoteByTarget } from './knowledge_md_frontmatter';
-import { notePaperIndex, wikiTargets } from './note_sources';
+import { linkedNotePapers, noteBody, notePaperIndex, vaultRecord, wikiTargets } from './note_sources';
 
 // --- Interactive Force-Directed SVG Graph Engine ---
 
@@ -45,9 +45,23 @@ export function buildVaultGraphModel(
     });
   }
 
+  const sources = new Map<string, Set<string>>();
   if (obs.graphShowPapers) {
-    for (const d of docs.slice(0, 24)) {
-      if (!index.byId(d.id)) continue;
+    for (const note of obs.notes) sources.set(note.id, linkedNotePapers(vaultRecord(note), index, libraryId));
+    // Keep the bounded layout, but never let the first page of a large
+    // library crowd a cited paper out of the active note's graph.
+    const visible = new Set<string>();
+    const include = (ids: Iterable<string>) => {
+      for (const id of ids) {
+        if (visible.size === 24) break;
+        if (index.byId(id)) visible.add(id);
+      }
+    };
+    include(sources.get(obs.activeNoteId) ?? []);
+    for (const ids of sources.values()) include(ids);
+    if (visible.size < 24) include(docs.map((doc) => doc.id));
+    for (const id of visible) {
+      const d = index.byId(id)!;
       const ck = d.citekey || d.id.slice(0, 8);
       nodeMap.set(`paper:${d.id}`, {
         id: `paper:${d.id}`,
@@ -64,29 +78,13 @@ export function buildVaultGraphModel(
 
   for (const n of obs.notes) {
     const srcKey = `note:${n.id}`;
-    // Frontmatter doc/citekey link
-    if (obs.graphShowPapers && (n.frontmatter.docId || n.frontmatter.citekey)) {
-      const doc = index.resolve(n);
-      if (doc && nodeMap.has(`paper:${doc.id}`)) {
-        edges.push({ source: srcKey, target: `paper:${doc.id}`, kind: 'cite' });
-      }
+    for (const id of sources.get(n.id) ?? []) {
+      if (nodeMap.has(`paper:${id}`)) edges.push({ source: srcKey, target: `paper:${id}`, kind: 'cite' });
     }
-
-    // Body [[links]]
-    for (const rawTarget of wikiTargets(n.body)) {
-      if (rawTarget.startsWith('@')) {
-        if (obs.graphShowPapers) {
-          const doc = index.resolve(n, rawTarget);
-          if (doc && nodeMap.has(`paper:${doc.id}`)) {
-            edges.push({ source: srcKey, target: `paper:${doc.id}`, kind: 'cite' });
-          }
-        }
-      } else {
-        const dstNote = findNoteByTarget(obs.notes, rawTarget);
-        if (dstNote && dstNote.id !== n.id) {
-          edges.push({ source: srcKey, target: `note:${dstNote.id}`, kind: 'wikilink' });
-        }
-      }
+    for (const target of wikiTargets(noteBody(n))) {
+      if (target.startsWith('@')) continue;
+      const dst = findNoteByTarget(obs.notes, target);
+      if (dst && dst.id !== n.id) edges.push({ source: srcKey, target: `note:${dst.id}`, kind: 'wikilink' });
     }
 
     // Tags

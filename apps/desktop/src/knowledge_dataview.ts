@@ -3,7 +3,7 @@
 import type { DocRecord } from './bridge';
 import type { VaultNote } from './knowledge_types';
 import { escapeHtml } from './knowledge_util';
-import { notePaperIndex, wikiTargets } from './note_sources';
+import { noteBody, notePaperIndex, wikiTargets } from './note_sources';
 
 // --- Live Obsidian Dataview Query Engine ---
 
@@ -158,7 +158,7 @@ export function executeDataviewQueryHtml(
         if (!n.folder.toLowerCase().includes(fromClean.toLowerCase())) continue;
       }
       const words = n.body.trim().split(/\s+/).filter(Boolean).length;
-      const outlinks = wikiTargets(n.body).length;
+      const outlinks = wikiTargets(noteBody(n)).length;
       pool.push({
         kind: 'note',
         id: n.id,

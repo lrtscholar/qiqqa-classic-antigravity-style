@@ -252,6 +252,38 @@ test('Save to Notes transfers a linked draft with its originating library and le
   expect(pageErrors).toEqual([]);
 });
 
+test('Evidence to Notes preserves literal examples and follows only the selected paper', async ({ page, pageErrors }) => {
+  const text = 'a * b * c, where x == y and p == q. See [[@ahrens2022smart]].';
+  await page.addInitScript((quote) => {
+    const key = 'folio_research_projects_v1';
+    if (localStorage.getItem(key)) return;
+    const project = {
+      id: 'origins', title: 'Compare models', question: 'Which study?', archived: false, paperIds: ['doc-fsrs'],
+      draft: '', wordTarget: 1000, updatedAt: '', ideas: [], reviews: [],
+      evidence: [{ id: 'quote', docId: 'doc-fsrs', kind: 'Direct quote', text: quote, claim: 'Study design',
+        title: '', interpretation: '', page: 2, stance: 'context', checked: true, createdAt: '' }],
+    };
+    localStorage.setItem(key, JSON.stringify({ version: 1, libraries: [{
+      libraryId: 'default', activeId: project.id, projects: [project],
+    }] }));
+  }, text);
+  await boot(page);
+  await runPaletteAction(page, 'Research Studio · Evidence');
+  await page.locator('[data-to-note]').click();
+  const preview = page.locator('#obs-live-preview');
+  const check = async () => {
+    await expect(preview.locator('blockquote')).toHaveText(text);
+    await expect(preview.locator('blockquote a, blockquote em, blockquote mark')).toHaveCount(0);
+    await expect(preview.locator('[data-folio-prov]')).toHaveAttribute('data-folio-prov', /doc-fsrs\?page=2&library=default/);
+    await expect(page.locator('[data-fks-open-doc="doc-epub-book"]')).toHaveCount(0);
+  };
+  await check();
+  await page.reload();
+  await runPaletteAction(page, 'Open Markdown Research Notes');
+  await check();
+  expect(pageErrors).toEqual([]);
+});
+
 test('a manual matrix citation records the active library without assigning imported cells', async ({ page, pageErrors }) => {
   await boot(page);
   await runPaletteAction(page, 'Synthesis Matrix');

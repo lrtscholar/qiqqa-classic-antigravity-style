@@ -1,4 +1,5 @@
 import { noteSourceUrl } from './reader_clip_events';
+import { literalNoteText as literal } from './literature_source';
 import { activePdfId } from './pdf_file_details';
 import { isChapterSource } from './source_metadata';
 import type { DocRecord } from './bridge';
@@ -172,7 +173,7 @@ export function formError(host: HTMLElement, message: string): void {
 
 /** Keep notes portable while preserving an exact Folio source link in the vault. */
 export function sourceLink(doc: DocRecord, page?: number, libraryId?: string): string {
-  const title = paperTitle(doc).replace(/[\\[\]]/g, '\\$&').replace(/[\r\n]+/g, ' ');
+  const title = literal(paperTitle(doc).replace(/[\r\n]+/g, ' '));
   return `[${title}${page ? `, ${sourceLocator(page, isChapterSource(doc))}` : ''}](${noteSourceUrl(doc.id, page, libraryId, activePdfId(doc))})`;
 }
 

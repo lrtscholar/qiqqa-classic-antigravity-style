@@ -2,6 +2,7 @@
 // A library ID and document ID together identify a paper. A title never does.
 import type { DocRecord, NoteRecord } from './bridge';
 import type { VaultNote } from './knowledge_types';
+import { literaturePrefix } from './literature_source';
 import { writingLines } from './writing_citations';
 import { literalMask, verifiedCaptures } from './writing_ranges';
 
@@ -82,20 +83,53 @@ export function notePaperIndex(docs: DocRecord[], libraryId?: string) {
   return { byId, resolve };
 }
 
+/** Use one note projection for the library, HTTP read API and local graph. */
+export function vaultRecord(n: VaultNote): NoteRecord {
+  return {
+    id: n.id, title: n.title, markdown_cache: n.body,
+    ...(n.frontmatter.docId && { doc_id: n.frontmatter.docId }),
+    ...(n.frontmatter.citekey && { source_citekey: n.frontmatter.citekey }),
+    ...(n.citationLibraryId && { source_library_id: n.citationLibraryId }),
+    ...(n.citationSource && { source_kind: n.citationSource }),
+    ...(n.literatureSource && { generated_prefix: literaturePrefix(n.literatureSource) }),
+    ...(n.capturedPapers && { captured_papers: n.capturedPapers }),
+    ...(n.captured && { captured: n.captured }),
+    ...(n.bindings && { bindings: n.bindings }),
+  };
+}
+
+/** Omit copied passages without shifting the offsets of the author's prose. */
+export function noteBody(note: VaultNote): string {
+  const body = literalMask(note.body, note.captured, '\uFFFC');
+  // A saved Evidence quotation is already escaped for display. It must
+  // never receive a one-click replacement from Unlinked mentions.
+  return note.citationSource === 'snapshot' ? body.replace(/^>.*$/gm, (line) => ' '.repeat(line.length)) : body;
+}
+
 /** Keep source offsets unchanged. Code examples and literal escaped links
  * cannot become backlinks, search matches or one-click link suggestions. */
-export function noteProse(body: string): string {
+export function noteProse(body: string, onSource?: (url: string) => void): string {
   const hide = (text: string) => ' '.repeat(text.length);
   return writingLines(body).map(({ raw, code, start }) => {
     const line = code ? hide(raw) : raw.replace(
-      /\\!?\[\[[^\]\n]*\]\]|\\\(\([^)\n]*\)\)|\\.|(`+)(?!`).*?\1(?!`)|(?<!\[)\[(?!\[)[^\]\n]*\]\([^\n)]*\)/g, hide,
+      /\\!?\[\[[^\]\n]*\]\]|\\\(\([^)\n]*\)\)|\\.|(`+)(?!`).*?\1(?!`)|(?<!\[)\[(?!\[)(?:\\.|[^\]\\\n])*\]\(([^\n)]*)\)/g,
+      (match, _ticks, url?: string) => {
+        // Find actual Markdown links in source order. Do not turn an example
+        // inside code or an escaped label into a paper or a wiki target.
+        if (url?.startsWith('folio://doc/')) onSource?.(url);
+        return hide(match);
+      },
     );
     return line + (body[start + raw.length] === '\r' ? '\r' : '');
   }).join('\n');
 }
 
 export function wikiTargets(body: string): string[] {
-  return Array.from(noteProse(body).matchAll(/!?\[\[([^\]\n]+)\]\]/g),
+  return targetsFromProse(noteProse(body));
+}
+
+function targetsFromProse(prose: string) {
+  return Array.from(prose.matchAll(/!?\[\[([^\]\n]+)\]\]/g),
     (match) => match[1].split('|', 1)[0].trim()).filter(Boolean);
 }
 
@@ -125,13 +159,14 @@ export function linkedNotePapers(
     if (b.docId && b.libraryId === libraryId && record.source_library_id === libraryId) add(index.byId(b.docId));
     protectedText.push({ start: b.start, text: b.text });
   }
-  const masked = literalMask(record.markdown_cache, protectedText.sort((a, b) => a.start - b.start));
+  const masked = literalMask(record.markdown_cache, protectedText.sort((a, b) => a.start - b.start), '\uFFFC');
   const body = record.source_kind === 'literature'
     ? record.generated_prefix && record.markdown_cache.startsWith(record.generated_prefix)
       ? masked.slice(record.generated_prefix.length) : ''
     : masked;
-  for (const key of wikiTargets(body)) if (key.startsWith('@')) add(index.resolve(note, key));
-  const prose = noteProse(body).replace(/!?\[\[[^\]\n]*\]\]|^\s*(?:>|#\s).*$/gm, '');
+  const visible = noteProse(body, (url) => add(index.resolve(note, '@' + url)));
+  for (const key of targetsFromProse(visible)) if (key.startsWith('@')) add(index.resolve(note, key));
+  const prose = visible.replace(/!?\[\[[^\]\n]*\]\]|^\s*(?:>|#\s).*$/gm, '');
   for (const m of prose.matchAll(/(?<![\w@./:])@([\w:.-]*[\w])/g)) add(index.resolve(note, m[1]));
   return out;
 }
