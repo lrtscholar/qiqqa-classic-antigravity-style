@@ -1,4 +1,5 @@
 import type { DocRecord } from './bridge';
+import type { TopicView } from './research_topics_core';
 import type { Evidence } from './research_project';
 
 export const DIMENSIONS = {
@@ -12,6 +13,8 @@ export interface AtlasFilter {
   right: Dimension;
   row?: string;
   column?: string;
+  view?: 'topics' | 'flow';
+  topics?: TopicView;
 }
 
 const STAGES = ['To read', 'In progress', 'Skimmed', 'Read or cited', 'Other'];

@@ -20,6 +20,7 @@ import './styles/focus_panel.css';
 import './styles/research_studio.css';
 import './styles/research_dashboard.css';
 import './styles/research_charts.css';
+import './styles/research_topics.css';
 import './styles/research_workshop.css';
 import './styles/research_map.css';
 import './styles/research_papers.css';
