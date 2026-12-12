@@ -4,7 +4,8 @@
 
 import type { SrsCardItem } from './bridge';
 import { clozeifySentence } from './knowledge_actions';
-import { loadSuiteState, refreshActiveMountIfConnected, getActiveMountCtx, saveSuiteState } from './knowledge_state';
+import { loadSuiteState, saveSuiteState, withKnowledgeWrite } from './knowledge_state';
+import { showSavedTransfer } from './knowledge_legacy_bridge';
 import type { VaultNote } from './knowledge_types';
 import { todayIsoDate, uid } from './knowledge_util';
 
@@ -17,12 +18,28 @@ export interface ClipPaperRef {
 const LIT_FOLDER = '10 Literature Notes';
 const INBOX_FOLDER = '00 Inbox / Fleeting';
 
+/** Stage changes on the private transaction snapshot. No UI, card count or activity
+ * callback is published for an unavailable destination or an unsuccessful write. */
+function transfer<T>(stage: () => T | null, cards = false): Promise<T | null> {
+  return withKnowledgeWrite(() => {
+    const result = stage();
+    const state = loadSuiteState();
+    if (result === null || !saveSuiteState(state)) return null;
+    showSavedTransfer(cards ? state : undefined);
+    return result;
+  }, null);
+}
+
 /**
  * Adds the formatted clips to the vault. With one source paper they go under a dated
  * "Clipped excerpts" heading in that paper's literature note (created if missing); clips from
  * several papers become a new excerpt-collection note in the inbox.
  */
-export function appendClipsToVault(markdown: string, papers: ClipPaperRef[], clipCount: number, libraryId?: string): { noteTitle: string; created: boolean } {
+export function appendClipsToVault(markdown: string, papers: ClipPaperRef[], clipCount: number, libraryId?: string) {
+  return transfer(() => stageVaultClips(markdown, papers, clipCount, libraryId));
+}
+
+function stageVaultClips(markdown: string, papers: ClipPaperRef[], clipCount: number, libraryId?: string) {
   const state = loadSuiteState();
   const now = new Date().toISOString();
   const day = todayIsoDate();
@@ -36,8 +53,6 @@ export function appendClipsToVault(markdown: string, papers: ClipPaperRef[], cli
       existing.body = `${existing.body.replace(/\s+$/, '')}\n\n${section}`;
       existing.updatedAt = now;
       state.obsidian.activeNoteId = existing.id;
-      saveSuiteState(state);
-      refreshActiveMountIfConnected();
       return { noteTitle: existing.title, created: false };
     }
     const shortTitle = single.title.length > 58 ? `${single.title.slice(0, 55)}...` : single.title;
@@ -62,8 +77,6 @@ export function appendClipsToVault(markdown: string, papers: ClipPaperRef[], cli
     if (!state.obsidian.folders.includes(LIT_FOLDER)) state.obsidian.folders.push(LIT_FOLDER);
     state.obsidian.notes.unshift(note);
     state.obsidian.activeNoteId = note.id;
-    saveSuiteState(state);
-    refreshActiveMountIfConnected();
     return { noteTitle: note.title, created: true };
   }
 
@@ -81,8 +94,6 @@ export function appendClipsToVault(markdown: string, papers: ClipPaperRef[], cli
   if (!state.obsidian.folders.includes(INBOX_FOLDER)) state.obsidian.folders.push(INBOX_FOLDER);
   state.obsidian.notes.unshift(note);
   state.obsidian.activeNoteId = note.id;
-  saveSuiteState(state);
-  refreshActiveMountIfConnected();
   return { noteTitle: note.title, created: true };
 }
 
@@ -103,22 +114,25 @@ export function listNotionRowTargets(): NotionRowTarget[] {
 
 /**
  * Appends the clips to a row's memo (its page body). `rowId` null adds a new row titled `newTitle`.
- * Returns the row title, or null when the database no longer exists.
+ * Returns the confirmed row title. A lost row, database or save returns null.
  */
-export function appendClipsToNotionRow(dbId: string, rowId: string | null, markdown: string, newTitle: string): string | null {
+export function appendClipsToNotionRow(dbId: string, rowId: string | null, markdown: string, newTitle: string) {
+  return transfer(() => stageRowClips(dbId, rowId, markdown, newTitle));
+}
+
+function stageRowClips(dbId: string, rowId: string | null, markdown: string, newTitle: string) {
   const state = loadSuiteState();
   const db = state.notion.databases.find((d) => d.id === dbId);
   if (!db) return null;
   const block = `### Clipped excerpts — ${todayIsoDate()}\n\n${markdown.trim()}`;
   let row = rowId ? db.rows.find((r) => r.id === rowId) : undefined;
+  if (rowId && !row) return null;
   if (!row) {
     row = { id: uid('dbrow'), cells: { title: newTitle }, notesMd: '', checklist: [], createdAt: new Date().toISOString() };
     db.rows.unshift(row);
   }
   row.notesMd = row.notesMd.trim() ? `${row.notesMd.replace(/\s+$/, '')}\n\n${block}` : block;
   state.notion.activeDbId = db.id;
-  saveSuiteState(state);
-  refreshActiveMountIfConnected();
   return String(row.cells.title ?? '') || 'Untitled row';
 }
 
@@ -135,7 +149,12 @@ export interface ClipCardSource {
  * already contains {{c1::…}} is kept; otherwise the longest content word is masked. Equations
  * become basic cards (front: the citation context, back: the equation).
  */
-export function addClipClozeCards(clips: ClipCardSource[]): { count: number; deck: string } {
+export function addClipClozeCards(clips: ClipCardSource[]) {
+  if (!clips.some((c) => c.text.trim())) return Promise.resolve({ count: 0, deck: '' });
+  return transfer(() => stageCards(clips), true);
+}
+
+function stageCards(clips: ClipCardSource[]) {
   const state = loadSuiteState();
   const keys = Array.from(new Set(clips.map((c) => c.citekey).filter(Boolean)));
   const deck = keys.length === 1 ? `Clipboard::${keys[0]}` : 'Clipboard::Mixed';
@@ -166,9 +185,6 @@ export function addClipClozeCards(clips: ClipCardSource[]): { count: number; dec
     state.anki.cardMeta[id] = { tags: ['clipboard'], flag: 'none', suspended: false, buriedUntilDay: null, createdAtMs: now };
     count++;
   }
-  if (count === 0) return { count, deck };
-  getActiveMountCtx()?.onMutateSrsCards?.([...state.anki.cards]);
-  saveSuiteState(state);
-  refreshActiveMountIfConnected();
+  if (!state.anki.decks.includes(deck)) state.anki.decks.push(deck);
   return { count, deck };
 }

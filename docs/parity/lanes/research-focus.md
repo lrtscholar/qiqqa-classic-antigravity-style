@@ -1,6 +1,6 @@
 # Research focus sessions
 
-Implemented on `codex/research-focus`. The fourth independent review found two blockers, three major issues and two minor issues. The changes below need a fresh review after integration with the Home persistence fixes.
+Implemented on `codex/research-focus`. The fifth independent review found two blockers, five major issues and one minor issue. This branch addresses the Knowledge, Quick Capture and transfer findings. The Home changes are on the integration branch. A fresh review is pending.
 
 | Area | Behavior | Desktop files |
 | --- | --- | --- |
@@ -36,6 +36,12 @@ The shell imports `styles/focus_panel.css` and mounts `mountFocusStatus`. Dashbo
 - `knowledge_productivity_suites.ts` retains the capture text and destination across failures and redraws. The editor clears only the confirmed version. `main_research.ts` awaits linked project drafts, ideas, evidence and flashcards. Live Markdown edits address the original note by id. A failed edit can be retried. A competing edit offers to save a separate copy. The board drawer keeps its row references across captures.
 - `reader_equation.ts` leaves the latest LaTeX editable after a failed or delayed clip. `cpu_lab_wire_tools.ts` delegates save confirmations to the destination. `focus_productivity.ts` serializes activity and parking together. `quick_capture.ts` can retry a missing activity point without repeating either destination. `focus_panel.ts` refreshes both open activity charts after local and remote writes.
 
+## Fifth review fixes
+
+- `knowledge_state.ts` and `knowledge_obsidian_wiring.ts` restore pending Markdown by note ID across Pin and redraws. An editor compares its own last displayed or confirmed text. The note title, board title and board memo use the same field checks. Competing edits show both versions and recheck the chosen version before saving. Failed checklist changes stay out of subsequent saves.
+- `quick_capture.ts` keeps each missing activity credit with its original transfer and day. A separate action retries only the points, even after editing, inserting a citekey or reopening the dialog.
+- `knowledge_legacy_bridge.ts` and `knowledge_clip_targets.ts` commit through the shared writer. Home and Clipboard Stack wait for confirmation from Notes, board memos and Anki before showing success. Rejected transfers retain the clips and memo title. `knowledge_productivity_suites.ts` handles + Anki clicks on new live previews without requiring a redraw.
+
 ## Verification
 
 Node 22 typecheck, the Vite build, the npm license gate and 382 targeted unit and guardrail checks passed. Storage tests cover competing edits, interrupted saves, both legacy Home sources, failed destination writes, a lost Home confirmation after a board save and concurrent note revisions.
@@ -44,4 +50,6 @@ Offline Chrome passed 110 Focus checks across ten personas. After strengthening 
 
 Round four added 130 passing offline Chrome checks across all ten personas. These include simultaneous project and Quick Capture transfers with and without Web Locks, denied and delayed equation clips, live charts, competing Markdown edits and both Copilot exports. After adding the task credit and receipt failure paths, 90 targeted checks passed across the same personas. A final rebuild passed 50 checks on Mateo and Arthur, covering the focused board drawer, Home, Knowledge, the project catalog and Writing. The runs overlap.
 
-Timer writes use Web Locks where available, fresh reads and a completion ID to prevent repeat credit. Protected edits require local IndexedDB access. Unconfirmed drafts are held in this window. Copy them before reloading or closing the app. Activity-only retries are available while the capture dialog is open. Browser clocks simulated sleep. Physical audio devices and native WebViews still need desktop testing.
+Round five passed Node 22 typecheck, the Vite build, the npm license gate and 445 targeted unit and guardrail checks. Offline Chrome passed 120 targeted checks across all ten personas. After extending the title protection, 90 checks passed on Mateo and Arthur, including Home, Knowledge, the project catalog and Writing. A final 12 checks on both personas covered board edits, note titles and denied checklist changes. The runs overlap.
+
+Timer writes use Web Locks where available, fresh reads and a completion ID to prevent repeat credit. Protected edits require local IndexedDB access. Unconfirmed drafts and pending activity credits stay in this window until resolved or reloaded. Copy drafts before reloading or closing the app. Browser clocks simulated sleep. Physical audio devices and native WebViews still need desktop testing.

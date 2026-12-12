@@ -67,7 +67,7 @@ export function renderNotionViewBodyHtml({
                 const summary = computeColumnAggregation(db, visibleRows, p);
                 return `<td>
                   <div class="is-5db90ce">
-                    <select class="is-13bb896 fks-select" data-db-agg="${escapeHtml(p.id)}">
+                    <select class="is-13bb896 fks-select" data-db-agg="${escapeHtml(p.id)}" aria-label="Summary for ${escapeHtml(p.name)}">
                       ${aggOptions.map((ao) => `<option value="${ao.k}" ${(p.aggregation || 'none') === ao.k ? 'selected' : ''}>${ao.label}</option>`).join('')}
                     </select>
                     ${summary ? `<span class="is-b30ef68">${escapeHtml(summary)}</span>` : ''}
@@ -391,14 +391,14 @@ export function renderNotionPeekDrawerHtml({
           ${peekRow.checklist
             .map(
               (item) => `<div class="is-ae4c434">
-                <input type="checkbox" data-peek-chk="${escapeHtml(item.id)}" ${item.done ? 'checked' : ''} />
+                <input type="checkbox" data-peek-chk="${escapeHtml(item.id)}" aria-label="${escapeHtml(item.text)}" ${item.done ? 'checked' : ''} />
                 <span class="fks-chk-text${item.done ? ' is-done' : ''}">${escapeHtml(item.text)}</span>
                 <button class="fks-btn fks-btn-xs" data-peek-del-chk="${escapeHtml(item.id)}" aria-label="Remove checklist item" title="Remove checklist item">×</button>
               </div>`
             )
             .join('')}
           <div class="is-18c18b3">
-            <input class="is-97445a8 fks-input" id="not-peek-new-chk" placeholder="Add action step…" />
+            <input class="is-97445a8 fks-input" id="not-peek-new-chk" aria-label="New action step" placeholder="Add action step…" />
             <button class="fks-btn fks-btn-xs fks-btn-primary" id="not-peek-add-chk">+ Step</button>
           </div>
         </div>
@@ -406,7 +406,7 @@ export function renderNotionPeekDrawerHtml({
 
       <div class="is-44becf7">
         <div class="fks-section-title"><span>📝 Rich Page Markdown &amp; KaTeX Memo</span></div>
-        <textarea class="fks-textarea" id="not-peek-md" rows="5" placeholder="Markdown notes, equations, [[WikiLinks]]…">${escapeHtml(peekRow.notesMd)}</textarea>
+        <textarea class="fks-textarea" id="not-peek-md" rows="5" aria-label="Page memo" placeholder="Markdown notes, equations, [[WikiLinks]]…">${escapeHtml(peekRow.notesMd)}</textarea>
         <div class="is-e770dc0">
           ${renderedMemo}
         </div>

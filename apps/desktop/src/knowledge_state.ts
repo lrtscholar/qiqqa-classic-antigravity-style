@@ -121,13 +121,17 @@ export function saveSuiteState(
 
 // An insertion from another pane can change the active note while this pane is
 // still typing. Commit just the edited fields by id, never a whole old snapshot.
-interface NoteEdit {
+interface NoteEditor {
   view: PersistedKnowledgeSuitesState;
   visible: VaultNote;
+  /** The fields as last displayed or acknowledged in this specific editor. */
+  base: string;
+  yaml: boolean;
+}
+interface NoteEdit {
+  editor: NoteEditor;
   draft: VaultNote;
   text: string;
-  yaml: boolean;
-  base: string;
   status: 'saving' | 'conflict' | 'unsaved';
 }
 
@@ -147,12 +151,34 @@ function editableValue(note: VaultNote, yaml: boolean): string {
   return yaml ? JSON.stringify([note.body, note.title, note.frontmatter]) : note.body;
 }
 
+/** A remount must inherit the in-flight text and its original comparison base.
+ * Never infer the displayed text from a mutable note after the user starts typing. */
+export function openNoteEditor(view: PersistedKnowledgeSuitesState, visible: VaultNote, yaml: boolean) {
+  const pending = edits.get(visible.id);
+  const editor = pending?.editor ?? { view, visible, yaml, base: editableValue(visible, yaml) };
+  editor.view = view;
+  editor.visible = visible;
+  return { editor, pending };
+}
+
+export function hasPendingNote(id: string): boolean {
+  return edits.has(id);
+}
+
+export function displayedNote(note: VaultNote): VaultNote {
+  return edits.get(note.id)?.draft ?? note;
+}
+
 export function saveLiveNote(
   view: PersistedKnowledgeSuitesState, visible: VaultNote, draft: VaultNote, text: string, yaml: boolean,
+  editor = openNoteEditor(view, visible, yaml).editor,
 ): Promise<boolean> {
   const previous = edits.get(visible.id);
-  const base = previous?.base ?? editableValue(visible, yaml);
-  const edit: NoteEdit = { view, visible, draft, text, yaml, base, status: 'saving' };
+  if (previous && previous.editor !== editor) {
+    reportLocalStoreProblem('Another editor has an unsaved draft of this note. Resolve it before continuing.');
+    return Promise.resolve(false);
+  }
+  const edit: NoteEdit = { editor, draft, text, status: 'saving' };
   edits.set(visible.id, edit);
   if (previous && previous.status !== 'saving') showRecovery?.();
   return commitNoteEdit(edit, false);
@@ -167,10 +193,11 @@ export function retryNoteEdit(id: string, asCopy: boolean): Promise<boolean> {
 }
 
 async function commitNoteEdit(edit: NoteEdit, asCopy: boolean): Promise<boolean> {
-  const { visible, draft, view, yaml } = edit;
-  const id = visible.id;
+  const { draft, editor } = edit;
+  const id = editor.visible.id;
   const result = await withKnowledgeWrite<'saved' | 'conflict' | 'unsaved'>(() => {
     if (edits.get(id) !== edit) return 'unsaved'; // a later input superseded this queued keystroke
+    const { visible, view, yaml, base } = editor;
     const latest = loadSuiteState();
     const sameView = latest.knowledgeRevision === view.knowledgeRevision;
     const target = latest.obsidian.notes.find((n) => n.id === id);
@@ -181,7 +208,7 @@ async function commitNoteEdit(edit: NoteEdit, asCopy: boolean): Promise<boolean>
       latest.obsidian.notes.unshift(copy);
       latest.obsidian.activeNoteId = copy.id;
     } else {
-      if (!target || editableValue(target, yaml) !== edit.base) return 'conflict';
+      if (!target || editableValue(target, yaml) !== base) return 'conflict';
       target.body = draft.body;
       target.updatedAt = draft.updatedAt;
       if (yaml) {
@@ -194,6 +221,7 @@ async function commitNoteEdit(edit: NoteEdit, asCopy: boolean): Promise<boolean>
     edits.delete(id);
     if (!asCopy) {
       Object.assign(visible, target);
+      editor.base = editableValue(visible, yaml);
       if (sameView) view.knowledgeRevision = latest.knowledgeRevision;
     }
     return 'saved';
@@ -205,11 +233,134 @@ async function commitNoteEdit(edit: NoteEdit, asCopy: boolean): Promise<boolean>
   return result === 'saved';
 }
 
+// The drawer, table and note header can outlive a remote refresh. Compare
+// against the actual displayed field, separate from the mutable record.
+type KnowledgeField = 'title' | 'memo';
+interface FieldEditor {
+  key: string;
+  /** Null identifies a vault note. A database id identifies a board row. */
+  dbId: string | null;
+  recordId: string;
+  field: KnowledgeField;
+  base: string;
+}
+export interface FieldEdit {
+  editor: FieldEditor;
+  text: string;
+  reviewed?: string;
+  status: 'editing' | 'saving' | 'conflict' | 'unsaved' | 'removed';
+}
+type FieldChoice = 'retry' | 'mine' | 'saved' | 'both' | 'discard';
+const fieldEdits = new Map<string, FieldEdit>();
+let showFieldRecovery: (() => void) | undefined;
+
+export function openFieldEditor(dbId: string | null, recordId: string, field: KnowledgeField, displayed: string) {
+  const key = JSON.stringify([dbId, recordId, field]);
+  const pending = fieldEdits.get(key);
+  const editor = pending?.editor ?? { key, dbId, recordId, field, base: displayed };
+  return { editor, text: pending?.text ?? displayed };
+}
+
+export function bindKnowledgeField(
+  input: HTMLInputElement | HTMLTextAreaElement, dbId: string | null, recordId: string, field: KnowledgeField,
+): void {
+  const { editor, text } = openFieldEditor(dbId, recordId, field, input.value);
+  input.value = text;
+  let draft: FieldEdit | undefined;
+  input.addEventListener('input', () => {
+    draft = stageFieldEdit(editor, input.value);
+  });
+  input.addEventListener('change', () => {
+    const value = dbId === null ? input.value.trim() : input.value;
+    const edit = draft?.text === value ? draft : stageFieldEdit(editor, value);
+    draft = undefined;
+    void commitFieldEdit(edit);
+  });
+}
+
+export function stageFieldEdit(editor: FieldEditor, text: string): FieldEdit {
+  const pending: FieldEdit = { editor, text, status: 'editing' };
+  fieldEdits.set(editor.key, pending);
+  showFieldRecovery?.();
+  return pending;
+}
+
+export function watchFieldRecovery(refresh: () => void): void {
+  // A workspace rebuild can detach a focused field without sending change or
+  // blur. Keep that exact input available to retry from the replacement view.
+  for (const edit of fieldEdits.values()) {
+    if (edit.status === 'editing') edit.status = 'unsaved';
+  }
+  showFieldRecovery = refresh;
+  refresh();
+}
+
+export function failedFieldEdits(): Readonly<FieldEdit>[] {
+  return Array.from(fieldEdits.values()).filter((edit) => edit.status !== 'saving' && edit.status !== 'editing');
+}
+
+export function hasPendingBoardEdit(dbId: string, rowId: string): boolean {
+  return Array.from(fieldEdits.values()).some(({ editor }) => editor.dbId === dbId && editor.recordId === rowId);
+}
+
+export async function commitFieldEdit(edit: FieldEdit, choice: FieldChoice = 'retry'): Promise<boolean> {
+  const { editor, text, reviewed } = edit;
+  const { key, dbId, recordId, field } = editor;
+  if (fieldEdits.get(key) !== edit || edit.status === 'saving') return false;
+  if (choice === 'discard') {
+    if (edit.status !== 'removed') return false;
+    fieldEdits.delete(key);
+    showFieldRecovery?.();
+    return true;
+  }
+  if (choice !== 'retry' && reviewed === undefined) return false;
+  const expected = choice === 'retry' ? editor.base : reviewed;
+  edit.status = 'saving';
+  showFieldRecovery?.();
+  const result = await withKnowledgeWrite<'saved' | 'conflict' | 'unsaved' | 'removed'>(() => {
+    if (fieldEdits.get(key) !== edit) return 'unsaved';
+    const state = loadSuiteState();
+    const note = dbId === null ? state.obsidian.notes.find((item) => item.id === recordId) : undefined;
+    const db = dbId !== null ? state.notion.databases.find((item) => item.id === dbId) : undefined;
+    const row = db?.rows.find((item) => item.id === recordId);
+    if (!row && !note) return 'removed';
+    const current = note ? note.title : field === 'title' ? String(row?.cells.title ?? '') : row?.notesMd ?? '';
+    // A third edit while comparing two versions requires another review.
+    if (current !== expected && !(choice === 'retry' && current === text)) {
+      edit.reviewed = current;
+      return 'conflict';
+    }
+    const desired = choice === 'saved' ? current : choice === 'both'
+      ? [current, text].filter(Boolean).join(field === 'memo' ? '\n\n' : ' · ') : text;
+    if (current !== desired) {
+      if (note) {
+        note.title = desired || 'Untitled note';
+        note.updatedAt = new Date().toISOString();
+      } else if (row) {
+        if (field === 'title') row.cells.title = desired;
+        else row.notesMd = desired;
+      }
+      if (!saveSuiteState(state)) return 'unsaved';
+    }
+    editor.base = note?.title ?? desired;
+    fieldEdits.delete(key);
+    return 'saved';
+  }, 'unsaved');
+  if (result !== 'saved' && fieldEdits.get(key) === edit) edit.status = result;
+  showFieldRecovery?.();
+  if (result === 'saved') {
+    // 'Use saved' may not write anything, but must still paint the value just reviewed.
+    if (choice === 'saved') invalidateKnowledgeSuiteCache();
+    refreshActiveMountUnlessEditing();
+  }
+  return result === 'saved';
+}
+
 // Another window (a popped-out pane) saved the suites: drop the cache so this window does not
 // write its older copy back over that change.
 if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
   window.addEventListener('beforeunload', (ev) => {
-    if (edits.size === 0) return;
+    if (edits.size === 0 && fieldEdits.size === 0) return;
     ev.preventDefault();
     ev.returnValue = true;
   });

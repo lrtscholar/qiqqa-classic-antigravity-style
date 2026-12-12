@@ -165,11 +165,15 @@ export function renderQiqqaStartTab(container: HTMLElement) {
     onMountHome3dShelf: (hostEl) =>
       mountSuite(hostEl, 'shelf3d', (m) => m.renderHome3dCoverFlowStrip(hostEl, shell.buildShelf3dCtx())),
     onAddJournalWorkToLibrary: (work) => void shell.importCrossrefJournalWork(work),
-    onAppendQuoteToNotes: (quoteText, author) => {
-      void withSuite('knowledge', (k) => {
-        const title = k.appendToActiveVaultNote(`> “${quoteText}”\n> — **${author}**`, 'Quotes');
-        setToast(`Added the quote by ${author} to the note "${title}".`);
-      });
+    onAppendQuoteToNotes: async (quoteText, author) => {
+      try {
+        const title = await withSuite('knowledge', (k) => k.appendToActiveVaultNote(`> “${quoteText}”\n> — **${author}**`, 'Quotes'));
+        setToast(title === null
+          ? 'Quote not saved. Check storage and retry Clip to Note.'
+          : `Added the quote by ${author} to the note "${title}".`);
+      } catch (error) {
+        setToast(`Could not confirm the quote. Check Notes before retrying. ${String(error)}`);
+      }
     },
     onOpenDocTab: (docId) => shell.openDocInReader(docId),
     onOpenDocSplitRight: (docId) => shell.openDocInReader(docId, undefined, 'top-right'),

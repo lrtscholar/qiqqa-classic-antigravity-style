@@ -229,14 +229,18 @@ test('Quick Capture retries only the failed task point, never either destination
     return [tasks.length, rows.length, (Object.values(days) as number[]).reduce((a, b) => a + b, 0)];
   });
   await denyWrites(page, 'folio_focus_productivity_v10');
+  const retry = page.locator('[data-retry-credit=task]');
   for (let i = 0; i < 2; i++) {
-    await send.click();
+    await (i ? retry : send).click();
     await expect(page.locator('#qcm-result')).toContainText('Task saved on Home and on the board. Retry activity only');
-    await expect(send).toHaveText('Retry task activity only');
+    await expect(retry).toHaveText('Retry task activity only');
+    await expect(send).toBeDisabled();
     expect(await saved()).toEqual([1, 1, 0]);
   }
   await allowWrites(page);
-  await send.click();
+  await page.locator('#qcm-insert-cite').selectOption({ index: 1 });
+  await expect(send).toHaveText('Add to Home and board');
+  await retry.click();
   await expect(page.locator('#qcm-result')).toHaveText('Activity recorded for the saved task.');
   expect(await saved()).toEqual([1, 1, 1]);
   await expect(page.getByRole('img', { name: /1 activity point from/ })).toHaveCount(1);
