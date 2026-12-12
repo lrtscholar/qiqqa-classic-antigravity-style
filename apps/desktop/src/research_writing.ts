@@ -23,7 +23,7 @@ export interface ResearchWritingOptions {
   paperIds: string[];
   evidence: WritingEvidence[];
   savePending?: boolean;
-  onSave: (draft: string, wordTarget: number) => boolean;
+  onSave: (draft: string, wordTarget: number) => Promise<boolean>;
   onWriter: (markdown: string) => void;
   onNote: (markdown: string) => void;
   onOpen: (docId: string, page?: number) => void;
@@ -338,8 +338,12 @@ export function mountResearchWriting(host: HTMLElement, opts: ResearchWritingOpt
     status.classList.toggle('rs-writing-problem', !saved);
   }
 
-  function save() {
-    updateSaveStatus(opts.onSave(editor.value, wordTarget));
+  let revision = 0;
+  async function save() {
+    const writing = ++revision;
+    status.textContent = 'Saving…';
+    const saved = await opts.onSave(editor.value, wordTarget);
+    if (writing === revision) updateSaveStatus(saved);
   }
 
   function showResults() {

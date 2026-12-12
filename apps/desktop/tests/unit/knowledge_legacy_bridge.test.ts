@@ -7,6 +7,7 @@ import { invalidateKnowledgeSuiteCache, loadSuiteState, saveSuiteState } from '.
 import {
   BRAINSTORM_CANVAS_ID,
   addCardsToStudio,
+  createResearchNote,
   adoptLegacyBrainstorm,
   adoptLegacyCards,
   adoptLegacyNotes,
@@ -228,4 +229,26 @@ test('a card an earlier build copied in gets its deck name and details filled in
   assert.deepEqual(after.anki.cardMeta.b1.tags, []);
   assert.equal(after.anki.cardMeta.b1.suspended, true);
   assert.equal(after.anki.cardMeta.b1.ankiGuid, 'g-b1');
+});
+
+test('Research Studio note and flashcard writes leave the shared cache unchanged on failure', () => {
+  const st = loadSuiteState();
+  assert.ok(createResearchNote('Existing', 'Earlier note'));
+  const previous = st.obsidian;
+  const deck = st.anki;
+  const save = localStorage.setItem;
+  try {
+    localStorage.setItem = () => { throw new Error('Storage quota'); };
+    assert.equal(createResearchNote('Other work', 'Not committed'), false);
+    assert.throws(() => addCardsToStudio([card('research-failed')]), /could not be saved/);
+    assert.equal(st.obsidian, previous);
+    assert.equal(st.anki, deck);
+  } finally {
+    localStorage.setItem = save;
+  }
+  assert.ok(createResearchNote('New work', 'New material'));
+  assert.notEqual(st.obsidian.activeNoteId, previous.activeNoteId);
+  assert.deepEqual(st.obsidian.notes.slice(1), previous.notes);
+  assert.equal(addCardsToStudio([card('research-failed')]), 1);
+  assert.equal(addCardsToStudio([card('research-failed')]), 0);
 });

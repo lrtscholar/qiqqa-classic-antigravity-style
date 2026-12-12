@@ -108,9 +108,12 @@ export function mountPractice(host: HTMLElement, studio: Studio): void {
         if (doc) options.onCard(doc, prompt, recallAnswer(e, doc.doc_kind.startsWith('epub')), e.id);
       });
       solution.querySelectorAll<HTMLButtonElement>('button[data-rating]').forEach((button) =>
-        button.addEventListener('click', () => {
+        button.addEventListener('click', async () => {
+          if (solution.getAttribute('aria-busy') === 'true') return;
+          solution.setAttribute('aria-busy', 'true');
           const updated = rateRecall(reviews, e.id, button.dataset.rating as RecallRating, answer.value);
-          if (!studio.save({ reviews: updated })) {
+          if (!await studio.save({ reviews: updated })) {
+            solution.removeAttribute('aria-busy');
             formError(solution, 'Could not save this answer. It stays in this window until you close it.');
             return;
           }

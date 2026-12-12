@@ -41,7 +41,7 @@ export interface Studio {
   /** All current sources keyed by their immutable library id. */
   byId: Map<string, DocRecord>;
   paperDocs: DocRecord[];
-  save: (patch: ProjectPatch) => boolean;
+  save: (patch: ProjectPatch) => Promise<boolean>;
   refresh: () => void;
   navigate: (section: ResearchSection, docId?: string) => void;
   atlas: (filter: AtlasFilter) => void;

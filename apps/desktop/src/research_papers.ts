@@ -23,7 +23,7 @@ export interface ResearchPapersOptions {
   initialDocId?: string;
   onOpen: (docId: string, page?: number) => void;
   /** False means saving failed, so membership and ranks must remain unchanged. */
-  onTogglePaper: (docId: string, include: boolean) => boolean;
+  onTogglePaper: (docId: string, include: boolean) => Promise<boolean>;
   /** Opens an editor. A capture becomes evidence only after the user saves it. */
   onCapture: (source: PaperSource) => void;
   onFocus: (docId: string) => void;
@@ -280,9 +280,9 @@ export function mountResearchPapers(host: HTMLElement, options: ResearchPapersOp
     detail.querySelector<HTMLButtonElement>('[data-rp-compare]')?.focus();
   }
 
-  function toggleMember(id: string, fromList: boolean) {
+  async function toggleMember(id: string, fromList: boolean) {
     const include = !members.has(id);
-    const saved = options.onTogglePaper(id, include);
+    const saved = await options.onTogglePaper(id, include);
     error.hidden = saved;
     if (!saved) return;
     if (include) members.add(id);

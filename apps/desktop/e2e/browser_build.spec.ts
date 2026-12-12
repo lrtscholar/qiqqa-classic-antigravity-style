@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { audit, boot, expect, expectAccessible, runPaletteAction, test } from './fixtures';
+import { audit, boot, clickToolbarButton, expect, expectAccessible, runPaletteAction, test } from './fixtures';
 
 /** Builds a PDF with cross-reference offsets, with '\f' separating pages of text. */
 function pdfWithText(text: string): number[] {
@@ -286,6 +286,7 @@ declare global {
       watchIngested: () => void;
       finishSwitch: () => void;
       archiveTrashed: boolean;
+      bookReady: boolean;
     };
   }
 }
@@ -300,10 +301,10 @@ async function mockNativePdfProtocol(page: Page, pdf: string): Promise<void> {
   }));
 }
 
-async function mockNativeHydration(page: Page, large = false, remoteCatalogDetails = false): Promise<void> {
+async function mockNativeHydration(page: Page, large = false, remoteCatalogDetails = false, book = false): Promise<void> {
   const pdf = Buffer.from(pdfWithText('The archive has two pages.The archived basaltmarker is on page two.')).toString('base64');
   await mockNativePdfProtocol(page, pdf);
-  await page.addInitScript(({ pdf, large, remoteCatalogDetails }) => {
+  await page.addInitScript(({ pdf, large, remoteCatalogDetails, book }) => {
     const library = (id: string, title: string) => ({ id, title, description: '', watch_folders: [], created_at_ms: 1 });
     const libraryA = library('library-a', 'Original library');
     const libraryB = library('library-b', 'New native library');
@@ -321,6 +322,7 @@ async function mockNativeHydration(page: Page, large = false, remoteCatalogDetai
     });
     const archived = summary('library-a', 'old-native-paper', 'An archived study', 2, 'a'.repeat(64));
     const newest = summary('library-a', 'current-native-paper', 'Different current study');
+    if (book) Object.assign(newest.document, { doc_kind: 'epub_reflow', page_or_spine_cnt: 3, content_blake3: 'b'.repeat(64) });
     archived.document.citekey = '';
     archived.document.authors_display = 'Mira Sato';
     archived.document.year = 1982;
@@ -362,6 +364,7 @@ async function mockNativeHydration(page: Page, large = false, remoteCatalogDetai
       watchIngested: () => events.get('folio://watch-ingested')?.({ payload: 1 }),
       finishSwitch,
       archiveTrashed: false,
+      bookReady: false,
     };
     window.__folioHydrationTest = controls;
     Object.defineProperty(window, '__TAURI_INTERNALS__', {
@@ -382,6 +385,15 @@ async function mockNativeHydration(page: Page, large = false, remoteCatalogDetai
             const callback = callbacks.get(args.handler);
             if (callback) events.set(args.event, callback);
             return args.handler;
+          }
+          if (book && cmd === 'get_document_detail') {
+            if (!controls.bookReady) return null;
+            return {
+              annotations: [], portals: [], epub_chapters: [0, 1, 2].map((spine_index) => ({
+                spine_index, title: `Book part ${spine_index + 1}`, href: `chapter-${spine_index}.xhtml`, cfi_prefix: '',
+                plain_text: `Distinctive paragraph in part ${spine_index + 1}`,
+              })),
+            };
           }
           if (cmd === 'create_library') {
             const created = args.title === unavailable.title ? unavailable : libraryB;
@@ -455,7 +467,7 @@ async function mockNativeHydration(page: Page, large = false, remoteCatalogDetai
         },
       },
     });
-  }, { pdf, large, remoteCatalogDetails });
+  }, { pdf, large, remoteCatalogDetails, book });
 }
 
 async function createNativeTestLibrary(page: Page, title: string): Promise<void> {
@@ -857,5 +869,53 @@ test('desktop tag saves cannot resubmit a rejected title or overwrite a newer na
     title: 'A deliberate new title', abstractText: 'A native abstract newer than the window.',
   });
   expect(await page.evaluate(() => window.__folioHydrationTest.rawBibliographyWrites)).toEqual([null, null]);
+  expect(pageErrors).toEqual([]);
+});
+
+test('Research Studio waits for a complete catalog and retries without treating the first 500 as the library', async ({ page, pageErrors }) => {
+  await mockNativeHydration(page, true);
+  await boot(page);
+  await expect.poll(() => page.evaluate(() => window.__folioHydrationTest.catalogReads.length)).toBe(1);
+  await clickToolbarButton(page, '#sp-btn-research');
+  const loading = page.locator('[data-rs-loading]');
+  await expect(loading).toContainText('Loading your library');
+  await expect(page.locator('[data-section-nav]')).toHaveCount(0);
+  await page.evaluate(() => window.__folioHydrationTest.finishCatalog(false));
+  await expect(loading).toContainText('Could not load the full library');
+  await loading.getByRole('button', { name: 'Retry' }).click();
+  await expect.poll(() => page.evaluate(() => window.__folioHydrationTest.catalogReads.length)).toBe(2);
+  await page.evaluate(() => window.__folioHydrationTest.finishCatalog());
+  await page.locator('[data-section-nav=atlas]').click();
+  await expect(page.locator('[data-match-count]')).toContainText('501');
+  await page.locator('[data-matches] [data-text]').fill('archived study');
+  await expect(page.locator('[data-result]')).toHaveCount(1);
+  await expect(page.locator('[data-result]')).toContainText('An archived study');
+  await page.locator('[data-add-paper]').click();
+  await page.locator('[data-scope=project]').click();
+  await expect(page.locator('[data-result]')).toContainText('An archived study');
+  await expect(page.locator('[data-match-count]')).toContainText('1 matching paper');
+  expect(pageErrors).toEqual([]);
+});
+
+test('Research Studio keeps a cold EPUB chapter jump after a failed detail load and retry', async ({ page, pageErrors }) => {
+  await mockNativeHydration(page, false, false, true);
+  await boot(page);
+  await clickToolbarButton(page, '#sp-btn-research');
+  await page.locator('[data-section-nav=evidence]').click();
+  await page.locator('[data-add-evidence]').click();
+  const form = page.locator('#rs-editor form');
+  await form.locator('[name=paper]').selectOption('current-native-paper');
+  await expect(form.getByLabel('Chapter (optional)')).toBeVisible();
+  await form.locator('[name=text]').fill('A note about part three');
+  await form.locator('[name=page]').fill('3');
+  await form.getByRole('button', { name: 'Save evidence' }).click();
+  await expect(page.locator('[data-evidence]')).toContainText('ch. 3');
+  await page.locator('[data-act=source]').click();
+  const retry = page.getByRole('button', { name: 'Retry loading EPUB' });
+  await expect(retry).toBeVisible();
+  await page.evaluate(() => { window.__folioHydrationTest.bookReady = true; });
+  await retry.click();
+  await expect(page.getByText('Distinctive paragraph in part 3', { exact: true }).first()).toBeVisible();
+  await expect(page.getByText('Distinctive paragraph in part 1', { exact: true })).toHaveCount(0);
   expect(pageErrors).toEqual([]);
 });

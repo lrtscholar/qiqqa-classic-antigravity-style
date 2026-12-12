@@ -109,8 +109,8 @@ function removeEvidence(studio: Studio, entry: Evidence): void {
         <div class="rs-actions"><button class="rs-button" data-cancel>Cancel</button>
           <button class="rs-button" data-remove>Remove evidence</button></div>`);
       body.querySelector('[data-cancel]')!.addEventListener('click', dialog.close);
-      body.querySelector('[data-remove]')!.addEventListener('click', () => {
-        if (!studio.save({
+      body.querySelector('[data-remove]')!.addEventListener('click', async () => {
+        if (!await studio.save({
           evidence: studio.project.evidence.filter((e) => e.id !== entry.id),
           reviews: studio.project.reviews.filter((r) => r.evidenceId !== entry.id),
         })) return;

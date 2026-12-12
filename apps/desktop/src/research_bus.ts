@@ -22,6 +22,7 @@ import {
   type ResearchSnapshot,
   type SnapshotExtraInput,
 } from './research_bus_core';
+import { projectWrite } from './research_store_lock';
 import { renameProjectCitations, unambiguousChanges } from './research_renames';
 import { collectSuiteEntries } from './studio_vault_core';
 import { getLoadedSuite, withSuite } from './suite_loader';
@@ -186,7 +187,8 @@ async function propagate(events: ResearchEvent[], previous: ResearchSnapshot, li
   const verified = rules.citekeyRewrite && renames.length
     ? unambiguousChanges(Object.entries(previous).map(([id, d]) => ({ id, citekey: d.citekey })), docs, renames) : [];
   const eligible = new Set(verified.map((ev) => ev.docId));
-  const projects = renameProjectCitations(libraryId, verified);
+  const projects = verified.length ? await projectWrite(() => renameProjectCitations(libraryId, verified), 0) : 0;
+  if (ctx.getLibraryId() !== libraryId) return;
   if (projects) journal.push({ ts: Date.now(), summary: 'Updated draft citations', targets: [`${projects} Research Studio project(s)`] });
   for (const ev of events) {
     if (ev.type !== 'doc.citekey') continue;

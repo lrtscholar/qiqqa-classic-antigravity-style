@@ -124,16 +124,19 @@ async function refreshFromOtherTab(deleted: string[]): Promise<void> {
     const { docs } = await loadStoredDocs();
     const hadUnsaved = fingerprint() !== lastFingerprint;
     const gone = new Set(deleted);
-    const before = state.docs.length;
-    state.docs = mergeRestoredDocs(state.docs.filter((d) => !gone.has(d.id)), splitTrashed(docs as DocRecord[])).filter((d) => typeof d.trashed_at_ms !== 'number');
+    const merged = mergeRestoredDocs(state.docs.filter((d) => !gone.has(d.id)), splitTrashed(docs as DocRecord[]));
     // A record the other tab moved to the trash leaves this tab's live list too.
     const trashed = new Set(browserTrashDocs().map((d) => d.id));
-    state.docs = state.docs.filter((d) => !trashed.has(d.id));
+    const next = merged.filter((d) => typeof d.trashed_at_ms !== 'number' && !trashed.has(d.id));
+    // Preserve the active catalog's identity on a notification with no changes.
+    // A removal and addition can balance out, so length alone is insufficient.
+    const changed = next.length !== state.docs.length || next.some((doc, i) => doc !== state.docs[i]);
+    if (changed) state.docs = next;
     for (const d of docs) knownIds.add(d.id);
     for (const id of gone) knownIds.delete(id);
     // Keep unsaved edits of this tab pending; otherwise the merged list is what the browser holds.
     if (!hadUnsaved) lastFingerprint = fingerprint();
-    if (state.docs.length !== before || gone.size) shell.renderApp();
+    if (changed || gone.size) shell.renderApp();
   } catch (err) {
     // This tab's own records still save; only the other tab's changes are not shown yet.
     setToast(
