@@ -17,6 +17,12 @@ The default paper treatment now covers Library search, the scholarly browser, Pu
 - Twelve Chromium tests for search and Publisher passed across Mateo and Arthur. The tests include an actual downloaded Word package, a simulated native compilation, a slow catalog, out-of-order responses, an unknown document and an immediate Ask. The additional loading hint at `7e5a137` distinguishes verification from an empty result.
 - The integrated Node run passed all 1,544 tests. All 55 shipped npm dependencies passed the license check. The four CI shards list 7,120 distinct tests across ten personas. Listing verifies coverage only. See GitHub Actions for pass and failure results.
 
+## Final integration checks
+
+The [first integration review](judge-looseleaf-workspace-integration.md) found four issues when the desktop catalog or journal metadata arrived late. [Independent verification](judge-looseleaf-workspace-integration-r2.md) covered the fixes at `3b81ec43`. A mounted Notes graph reconnects to late papers and keeps its filter and pins without replacing a neighboring draft. Fallback search scores the completed catalog with the submitted query and preserves the next draft. Publisher waits for the full bibliography before formatting a Word copy. Journal import reports the citation key actually saved.
+
+All 1,545 frontend unit tests passed. Nine Chromium checks across Mateo, Samira and Arthur passed for a delayed Notes graph, failed-index fallback and an underlined passage sent to Matrix and a literature note. The final four-way test listing includes 7,140 unique cases across ten personas. See the PR checks for execution results.
+
 ## Preview boundaries
 
-Use a test library in a single preview window. Earlier ambiguous Markdown snapshots stay untouched. Verify their source before citing. Publisher keeps the draft in memory for this session. Save a copy before closing. Citations inserted with its picker have an associated paper ID. Manually typed keys resolve against the current library. The native print dialog, a live institutional proxy and third-party word processors still need hands-on verification.
+Use a test library in a single preview window. If the index fails during catalog loading, press Library’s Ask button again when the catalog finishes to include new abstracts. Earlier ambiguous Markdown snapshots stay untouched. Verify their source before citing. Publisher keeps the draft in memory for this session. Save a copy before closing. Citations inserted with its picker have an associated paper ID. Manually typed keys resolve against the current library. The native print dialog, a live institutional proxy and third-party word processors still need hands-on verification.
