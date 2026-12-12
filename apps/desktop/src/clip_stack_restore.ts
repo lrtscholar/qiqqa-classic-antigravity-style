@@ -8,7 +8,7 @@ type Entries = Record<string, string>;
 export function restoredRevisions(before: Entries, after: Entries): RestoreRevision[] {
   const previous = before[CLIP_STACK_KEY] ?? null;
   const next = after[CLIP_STACK_KEY] ?? null;
-  if (previous === null && next === null) return [];
+  if (previous === next) return [];
   return [{ name: 'folio-clip-stack', before: stableHash(previous), after: stableHash(next) }];
 }
 

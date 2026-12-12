@@ -9,6 +9,7 @@ import {
   applyBundleToStore,
   buildStudioBundle,
   restoreSuiteEntries,
+  sameSuiteEntries,
   collectSuiteEntries,
   isSyncableSuiteKey,
   summarizeSuiteEntries,
@@ -373,14 +374,19 @@ export async function restoreUnifiedBackup(
   library: unknown
 ): Promise<{ ok: true } | { ok: false; message: string }> {
   const before = collectSuiteEntries(localStorage);
-  return protectClipRestore(before, bundle.entries, () => applyUnifiedBackup(bundle, library, before));
+  return protectClipRestore(before, bundle.entries, async () => {
+    if (!sameSuiteEntries(before, collectSuiteEntries(localStorage))) {
+      return { ok: false as const, message: 'Saved work changed while preparing the restore. Check the latest changes before retrying.' };
+    }
+    return applyUnifiedBackup(bundle, library, before);
+  });
 }
 
 async function applyUnifiedBackup(
   bundle: StudioSuitesBundle, library: unknown, before: Record<string, string>,
 ): Promise<{ ok: true } | { ok: false; message: string }> {
   const undo = (): string =>
-    restoreSuiteEntries(localStorage, before)
+    restoreSuiteEntries(localStorage, before, bundle.entries)
       ? 'Your current suites are unchanged.'
       : 'Some suites could not be put back; export a backup now and restart the app.';
   const applied = applyBundleToStore(localStorage, bundle, 'replace');

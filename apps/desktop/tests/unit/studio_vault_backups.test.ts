@@ -89,3 +89,25 @@ test('the confirm names the suites and when the backup was saved', () => {
   assert.match(q, /2026/);
   assert.match(q, /keeps a backup copy/);
 });
+
+test('rollback never removes a new peer capture or overwrites another window’s note after a delayed save', async () => {
+  for (const throws of [false, true]) {
+    const store = seeded();
+    const res = await restoreSuiteBackup('removed-1.json', {
+      store,
+      read: async () => ({ ok: true, value: backup }),
+      flush: async () => {
+        store.setItem('folio_clip_stack_v1', '{"clips":[{"id":"peer","text":"Retain me"}]}');
+        store.setItem('folio_knowledge_suites_v1', '{"note":"peer edit"}');
+        store.setItem('folio_workbook_v8', '{"sheets":[2]}');
+        if (throws) throw new Error('desktop unavailable');
+        return false;
+      },
+    });
+    assert.equal(res.ok, false);
+    assert.equal(store.getItem('folio_word_doc_v8'), '{"blocks":["current"]}');
+    assert.equal(store.getItem('folio_knowledge_suites_v1'), '{"note":"peer edit"}');
+    assert.equal(store.getItem('folio_workbook_v8'), '{"sheets":[2]}');
+    assert.match(store.getItem('folio_clip_stack_v1')!, /Retain me/);
+  }
+});

@@ -211,6 +211,7 @@ export function applyBundleToStore(
   mode: 'merge' | 'replace'
 ): ApplyBundleResult {
   const before = collectSuiteEntries(store);
+  const applied = { ...before };
   let written = 0;
   let removed = 0;
   try {
@@ -218,6 +219,7 @@ export function applyBundleToStore(
       for (const k of Object.keys(before)) {
         if (!(k in bundle.entries)) {
           store.removeItem(k);
+          delete applied[k];
           removed++;
         }
       }
@@ -226,38 +228,47 @@ export function applyBundleToStore(
       if (!isSyncableSuiteKey(k)) continue;
       if (store.getItem(k) !== v) {
         store.setItem(k, v);
+        applied[k] = v;
         written++;
       }
     }
     return { written, removed };
   } catch (err) {
     const error = err instanceof Error && err.name === 'QuotaExceededError' ? 'the storage area is full' : String((err as Error)?.message ?? err);
-    return { written: 0, removed: 0, error, rollbackIncomplete: !restoreSuiteEntries(store, before) };
+    return { written: 0, removed: 0, error, rollbackIncomplete: !restoreSuiteEntries(store, before, applied) };
   }
 }
 
 /**
- * Puts the syncable entries of `store` back to exactly `snapshot` (removing keys added since).
- * Returns false if any write or remove failed.
+ * Restore only values this operation wrote if an expected state is supplied.
+ * A later edit from another window always wins over a delayed rollback.
  */
-export function restoreSuiteEntries(store: KeyValueStore, snapshot: Record<string, string>): boolean {
+export function restoreSuiteEntries(store: KeyValueStore, snapshot: Record<string, string>, applied?: Record<string, string>): boolean {
   let ok = true;
-  for (const k of Object.keys(collectSuiteEntries(store))) {
+  for (const k of Object.keys(applied ?? collectSuiteEntries(store))) {
     if (k in snapshot) continue;
     try {
+      if (applied && store.getItem(k) !== applied[k]) continue;
       store.removeItem(k);
     } catch {
       ok = false;
     }
   }
   for (const [k, v] of Object.entries(snapshot)) {
+    if (!isSyncableSuiteKey(k)) continue;
     try {
-      if (store.getItem(k) !== v) store.setItem(k, v);
+      const current = store.getItem(k);
+      if (applied && current !== (applied[k] ?? null)) continue;
+      if (current !== v) store.setItem(k, v);
     } catch {
       ok = false;
     }
   }
   return ok;
+}
+
+export function sameSuiteEntries(left: Record<string, string>, right: Record<string, string>): boolean {
+  return Object.keys(left).length === Object.keys(right).length && Object.keys(left).every((key) => left[key] === right[key]);
 }
 
 export interface SuiteInventoryRow {

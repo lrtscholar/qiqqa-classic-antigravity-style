@@ -8,6 +8,7 @@ import {
   applyBundleToStore,
   collectSuiteEntries,
   restoreSuiteEntries,
+  sameSuiteEntries,
   SUITE_REGISTRY,
   type KeyValueStore,
   type StudioSuitesBundle,
@@ -75,6 +76,9 @@ async function applySuiteBackup(
   deps: RestoreSuiteBackupDeps, entries: Record<string, string>, before: Record<string, string>,
 ): Promise<{ ok: true; count: number } | { ok: false; message: string }> {
   const keys = Object.keys(entries);
+  if (!sameSuiteEntries(before, collectSuiteEntries(deps.store))) {
+    return { ok: false, message: 'Saved work changed while preparing the restore. Check the latest changes before retrying.' };
+  }
   const applied = applyBundleToStore(deps.store, { entries }, 'merge');
   if (applied.error) {
     return {
@@ -82,8 +86,14 @@ async function applySuiteBackup(
       message: `Restore stopped: ${applied.error}. ${applied.rollbackIncomplete ? 'Some suites could not be put back; export a backup now.' : 'Your current suites are unchanged.'}`,
     };
   }
-  if (!(await deps.flush(keys))) {
-    const back = restoreSuiteEntries(deps.store, before);
+  let flushed = false;
+  try {
+    flushed = await deps.flush(keys);
+  } catch {
+    // A rejected native save must also roll back only our own writes.
+  }
+  if (!flushed) {
+    const back = restoreSuiteEntries(deps.store, before, { ...before, ...entries });
     return {
       ok: false,
       message: `Restore undone: the desktop vault did not save it. ${back ? 'Your current suites are unchanged.' : 'Some suites could not be put back; export a backup now.'}`,
