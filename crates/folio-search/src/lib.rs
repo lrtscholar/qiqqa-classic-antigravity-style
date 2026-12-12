@@ -312,6 +312,16 @@ impl CompactVectorIndex {
     }
 
     pub fn search(&self, query: &[f32], top_k: usize) -> Vec<(String, f32)> {
+        self.search_where(query, top_k, |_| true)
+    }
+
+    /// Apply the caller's scope before scoring or taking the first k neighbors.
+    pub fn search_where(
+        &self,
+        query: &[f32],
+        top_k: usize,
+        include: impl Fn(&str) -> bool,
+    ) -> Vec<(String, f32)> {
         if self.ids.is_empty() || query.len() != self.dim {
             return Vec::new();
         }
@@ -325,6 +335,7 @@ impl CompactVectorIndex {
             .vectors_i8
             .chunks_exact(self.dim)
             .enumerate()
+            .filter(|(idx, _)| include(&self.ids[*idx]))
             .map(|(idx, row)| {
                 let dot: i32 = row
                     .iter()

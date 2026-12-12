@@ -197,7 +197,7 @@ impl StudioEngine {
             tags: String::new(),
             notes: String::new(),
             body: body_text.to_string(),
-            location: "page:1".into(),
+            location: "record".into(),
             year: doc.year.unwrap_or(0) as i64,
         };
         self.search.index_chunks(&[chunk])?;
@@ -212,16 +212,39 @@ impl StudioEngine {
     /// Runs hybrid BM25F + static vector Reciprocal Rank Fusion (RRF `k=60`) search.
     pub fn search_hybrid(
         &self,
-        _library_id: &str,
+        library_id: &str,
         query: &str,
         limit: usize,
     ) -> Result<Vec<SearchHit>> {
-        let bm25_hits = self.search.search_bm25(query, limit * 2)?;
+        if limit == 0 {
+            return Ok(Vec::new());
+        }
+        let live = self.store.live_search_document_ids(library_id)?;
+        if live.is_empty() {
+            return Ok(Vec::new());
+        }
+        let candidates = limit.saturating_mul(2);
+        let mut bm25_hits = self
+            .search
+            .search_bm25_in_library(library_id, query, candidates)?;
+        bm25_hits.retain(|hit| live.contains(&hit.doc_id));
+        for hit in &mut bm25_hits {
+            // Older indexes called document-level metadata "page:1".
+            if hit.chunk_id.ends_with(":0") {
+                hit.location = "record".into();
+            }
+        }
         if self.vectors.is_empty() {
             return Ok(bm25_hits.into_iter().take(limit).collect());
         }
+        // Document chunks are <id>:0, <id>:pN or <id>:sN. Only the last
+        // colon is structural. Ink transcripts have a separate search path.
         let q_vec = self.embedder.embed(query);
-        let dense_hits = self.vectors.search(&q_vec, limit * 2);
+        let dense_hits = self.vectors.search_where(&q_vec, candidates, |key| {
+            key.rsplit_once(':').is_some_and(|(id, suffix)| {
+                (suffix == "0" || suffix.starts_with(['p', 's'])) && live.contains(id)
+            })
+        });
         let fused = reciprocal_rank_fusion(&bm25_hits, &dense_hits, 60.0);
 
         let mut by_chunk: BTreeMap<String, SearchHit> = BTreeMap::new();
@@ -235,8 +258,13 @@ impl StudioEngine {
                 hit.score = score;
                 out.push(hit);
             } else {
-                let doc_id = chunk_id.split(':').next().unwrap_or(&chunk_id).to_string();
-                if let Ok(Some(doc)) = self.store.get_document(&doc_id) {
+                let Some((doc_id, _)) = chunk_id.rsplit_once(':') else {
+                    continue;
+                };
+                if let Some(doc) = self.store.get_document(doc_id)?
+                    && doc.library_id == library_id
+                    && doc.deleted_hlc.is_none()
+                {
                     out.push(SearchHit {
                         chunk_id,
                         doc_id: doc.id,
@@ -286,6 +314,74 @@ impl StudioEngine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hybrid_results_and_excerpts_stay_in_the_live_library() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut engine = StudioEngine::open(dir.path()).unwrap();
+        let local = engine.ensure_default_library().unwrap();
+        let other = engine.create_library("Second", "").unwrap();
+        let mut paper = Document::new_minimal(&local.id, DocKind::Pdf, "Local paper");
+        paper.id = "sample:local".into();
+        paper.abstract_text = "A different sentence comes from this abstract.".into();
+        engine.store.upsert_document(&paper).unwrap();
+        let mut deleted = Document::new_minimal(&local.id, DocKind::Pdf, "Removed");
+        deleted.deleted_hlc = Some("10:0:test".into());
+        engine.store.upsert_document(&deleted).unwrap();
+        let peer = Document::new_minimal(&other.id, DocKind::Pdf, "Foreign");
+        engine.store.upsert_document(&peer).unwrap();
+        let query = "cobaltsample";
+        let chunk = |d: &Document, n: usize, text: &str| IndexableChunk {
+            chunk_id: format!("{}:p{n}", d.id),
+            doc_id: d.id.clone(),
+            library_id: d.library_id.clone(),
+            doc_kind: "pdf".into(),
+            title: d.title.clone(),
+            authors: String::new(),
+            tags: String::new(),
+            notes: String::new(),
+            body: text.into(),
+            location: format!("page:{n}"),
+            year: 0,
+        };
+        let mut chunks: Vec<_> = (1..=52).map(|n| chunk(&peer, n, query)).collect();
+        chunks.push(chunk(&deleted, 1, "cobaltsample from a deleted paper."));
+        chunks.push(chunk(
+            &paper,
+            9,
+            "A cobaltsample & another result share this page.",
+        ));
+        engine.search.index_chunks(&chunks).unwrap();
+
+        let verify = |e: &StudioEngine| {
+            let (hits, excerpts) = e.search_and_answer_grounded(&local.id, query, 3).unwrap();
+            assert_eq!(hits.len(), 1);
+            assert_eq!(hits[0].doc_id, paper.id);
+            assert_eq!(excerpts.len(), 1);
+            assert_eq!(excerpts[0].doc_id, paper.id);
+            assert_eq!(excerpts[0].location, "page:9");
+            assert!(excerpts[0].sentence.contains("cobaltsample & another"));
+        };
+        verify(&engine);
+        let vector = engine.embedder.embed(query);
+        for c in &chunks {
+            engine.vectors.insert(c.chunk_id.clone(), &vector);
+        }
+        verify(&engine);
+        let dense_only = engine.search_hybrid(&local.id, "unindexedterm", 1).unwrap();
+        assert_eq!(dense_only.len(), 1);
+        assert_eq!(dense_only[0].doc_id, paper.id);
+        assert!(
+            engine
+                .search_hybrid("missing", query, 5)
+                .unwrap()
+                .is_empty()
+        );
+        let (hits, _) = engine
+            .search_and_answer_grounded(&other.id, query, 3)
+            .unwrap();
+        assert!(!hits.is_empty() && hits.iter().all(|h| h.doc_id == peer.id));
+    }
 
     #[test]
     fn everything_materializes_index_hits_beyond_the_initial_library_page() {
