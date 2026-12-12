@@ -1,4 +1,5 @@
 import { html, setHtml, type SafeHtml } from './html_util';
+import { literalNoteText as literal } from './literature_source';
 import { icon } from './icons';
 import { isSampleDoc } from './sample_library';
 import { safeSpreadsheetText } from './research_map_core';
@@ -343,7 +344,7 @@ export function mountTimeline(host: HTMLElement, studio: Studio, actions: Timeli
     bind('[data-time-csv]', () => actions.csv(rows()));
     bind('[data-time-note]', (verify) => {
       const selected = [
-        context, `${allEntries(items.length)} · ${plural(sourceIds.size, 'source')} · ${sampleCount} sample · ${missingCount} unavailable`,
+        literal(context), `${allEntries(items.length)} · ${plural(sourceIds.size, 'source')} · ${sampleCount} sample · ${missingCount} unavailable`,
         'Source counts describe the entries selected here. They cannot establish quality or effect.',
       ];
       if (pair) {

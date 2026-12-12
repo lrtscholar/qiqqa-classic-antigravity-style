@@ -1,4 +1,5 @@
 import type { DocRecord } from './bridge';
+import { literalNoteText as literal } from './literature_source';
 import { html, setHtml } from './html_util';
 import { icon } from './icons';
 import { newId } from './new_id';
@@ -89,14 +90,14 @@ export function ideaEditor(studio: Studio, input: IdeaInput = {}, existing?: Ide
   });
 }
 
-function ideaNote(idea: Idea, studio: Studio): string {
+export function ideaNote(idea: Idea, studio: Studio): string {
   const sources = idea.paperIds.map((id) => {
     const doc = studio.byId.get(id);
     return doc ? `- ${sourceLink(doc, undefined, studio.options.libraryId)}` : '- Source unavailable';
   });
   return [
-    `# ${studio.project.title} — Idea`, studio.project.question, idea.prompt ? `Prompt — ${idea.prompt}` : '',
-    idea.text, idea.nextStep ? `## Next test\n\n${idea.nextStep}` : '', sources.length ? `## Sources\n\n${sources.join('\n')}` : '',
+    `# ${literal(studio.project.title)} — Idea`, literal(studio.project.question), idea.prompt ? `Prompt — ${literal(idea.prompt)}` : '',
+    literal(idea.text), idea.nextStep ? `## Next test\n\n${literal(idea.nextStep)}` : '', sources.length ? `## Sources\n\n${sources.join('\n')}` : '',
   ].filter(Boolean).join('\n\n');
 }
 

@@ -18,8 +18,8 @@ import { renderObsidianEmptyVault } from './knowledge_obsidian_empty';
 import { html, rawHtml, setHtml } from './html_util';
 import { icon } from './icons';
 import { notesReferencingBlocksOf } from './knowledge_block_refs';
-import { inNoteLibrary, notePaperIndex, wikiTargets } from './note_sources';
-import { literalMask } from './writing_ranges';
+import { inNoteLibrary, linkedNotePapers, noteBody, notePaperIndex, vaultRecord, wikiTargets } from './note_sources';
+import { noteSourceUrl } from './reader_clip_events';
 
 /** Canvas or graph with no notes in the vault yet. */
 function renderNoteFreeBoard(
@@ -132,11 +132,9 @@ export function renderObsidianSubSuite(
   const primary = papers.resolve(activeNote);
   const backlinks = obs.notes.filter((other) => {
     if (other.id === activeNote.id) return false;
-    for (const token of wikiTargets(other.body)) {
-      if (token.startsWith('@')) {
-        if (primary && papers.resolve(other, token) === primary) return true;
-        continue;
-      }
+    if (primary && linkedNotePapers(vaultRecord(other), papers, ctx.libraryId).has(primary.id)) return true;
+    for (const token of wikiTargets(noteBody(other))) {
+      if (token.startsWith('@')) continue;
       const target = findNoteByTarget(obs.notes, token);
       if (target && target.id === activeNote.id) return true;
     }
@@ -147,7 +145,15 @@ export function renderObsidianSubSuite(
     if (!backlinks.includes(n)) backlinks.push(n);
   }
 
-  const uniqueOutgoing = Array.from(new Set(wikiTargets(literalMask(activeNote.body, activeNote.captured))));
+  const uniqueOutgoing = Array.from(new Set(wikiTargets(noteBody(activeNote))));
+  if (activeNote.citationLibraryId && activeNote.citationLibraryId === ctx.libraryId) {
+    const sources = linkedNotePapers(vaultRecord(activeNote), papers, ctx.libraryId);
+    for (const target of uniqueOutgoing) {
+      const linked = target.startsWith('@') && papers.resolve(activeNote, target);
+      if (linked) sources.delete(linked.id);
+    }
+    for (const id of sources) uniqueOutgoing.push('@' + noteSourceUrl(id, undefined, ctx.libraryId));
+  }
   const unlinkedHits = computeUnlinkedMentions(activeNote, obs.notes, ctx.docs, ctx.libraryId);
 
   const pinnedNotes = filteredNotes.filter((n) => n.pinned);

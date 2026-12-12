@@ -1,8 +1,9 @@
 // Backlinks, outgoing links and the unlinked mentions detector for vault notes.
 
 import type { DocRecord } from './bridge';
+import { moveBindings, moveCaptures } from './writing_ranges';
 import type { VaultNote } from './knowledge_types';
-import { inNoteLibrary, notePaperIndex, noteProse } from './note_sources';
+import { inNoteLibrary, noteBody, notePaperIndex, noteProse } from './note_sources';
 
 // --- Backlinks, Outgoing Links & Unlinked Mentions Detector ---
 
@@ -37,7 +38,7 @@ export function computeUnlinkedMentions(
 
   for (const other of allNotes) {
     if (other.id === activeNote.id) continue;
-    const masked = stripWikiLinksForPlainScan(other.body);
+    const masked = stripWikiLinksForPlainScan(noteBody(other));
     for (const term of activeTerms) {
       const re = new RegExp(`\\b${escapeRegExp(term)}\\b`, 'i');
       const m = re.exec(masked);
@@ -63,7 +64,7 @@ export function computeUnlinkedMentions(
   }
 
   // 2. Scan activeNote's own body for unlinked mentions of other notes or library paper citekeys
-  const activeMasked = stripWikiLinksForPlainScan(activeNote.body);
+  const activeMasked = stripWikiLinksForPlainScan(noteBody(activeNote));
   for (const other of allNotes) {
     if (other.id === activeNote.id) continue;
     const candidateTerms = [other.title, ...other.frontmatter.aliases]
@@ -124,11 +125,15 @@ export function linkUnlinkedMentionInNote(
 ): boolean {
   // Locate in the same masked view used by the detector. Never edit code,
   // an escaped example or a link destination just because it appeared first.
-  const masked = stripWikiLinksForPlainScan(note.body);
+  const masked = stripWikiLinksForPlainScan(noteBody(note));
   const re = new RegExp(`\\b${escapeRegExp(matchedTerm)}\\b`, 'g');
   const match = Array.from(masked.matchAll(re)).find((m) => masked[m.index! - 1] !== '@');
   if (!match) return false;
-  note.body = note.body.slice(0, match.index) + replacementLink + note.body.slice(match.index + matchedTerm.length);
+  const edits = [{ start: match.index, end: match.index + matchedTerm.length, replacement: replacementLink }];
+  const updated = note.body.slice(0, match.index) + replacementLink + note.body.slice(match.index + matchedTerm.length);
+  if (note.bindings) note.bindings = moveBindings(note.body, updated, note.bindings, edits);
+  if (note.captured) note.captured = moveCaptures(note.body, updated, note.captured, edits);
+  note.body = updated;
   note.updatedAt = new Date().toISOString();
   return true;
 }

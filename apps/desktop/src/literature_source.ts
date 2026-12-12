@@ -4,6 +4,17 @@ import type { VaultNote } from './knowledge_types';
 import { moveCaptures, verifiedCaptures, type TextRange } from './writing_ranges';
 import { noteSourceUrl } from './reader_clip_events';
 
+/** Treat user-entered and imported material as literal text. Link destinations
+ * are made by Folio from source identities, never taken from note content. */
+export function literalNoteText(text: string): string {
+  return text.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '')
+    .split(/\r\n?|\n/g).map((line) => line.trim()
+      .replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
+      .replace(/([\\`*_{}\[\]()#!|~$^@])/g, '\\$1')
+      .replace(/={2,}/g, (run) => '\\='.repeat(run.length))
+      .replace(/^([+=-])/, '\\$1').replace(/^(\d+)\./, '$1\\.')).join('  \n');
+}
+
 // Titles and passages can contain example links. Only the source links
 // generated independently by Folio should navigate from a captured text.
 export function literatureText(text: string): string {
