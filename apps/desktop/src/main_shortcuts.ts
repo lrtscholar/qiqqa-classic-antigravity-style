@@ -138,6 +138,8 @@ function focusScopedSearchBox(): boolean {
 }
 
 export function handleGlobalKeydown(e: KeyboardEvent) {
+  // Escape and arrow keys belong to the native modal and its controls.
+  if (document.querySelector('dialog.ff-room[open]')) return;
   const activeEl = document.activeElement;
   const isTyping =
     activeEl instanceof HTMLInputElement ||

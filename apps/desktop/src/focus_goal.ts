@@ -47,6 +47,14 @@ function paintGoal(panel: HTMLElement, saved: string, force: boolean): void {
     if (input.value !== text) input.value = text;
     displayed.set(input, pending?.base ?? saved);
   }
+  const reminder = panel.querySelector<HTMLButtonElement>('[data-ff-goal-display]');
+  if (reminder) {
+    const text = input.value.trim();
+    const runes = Array.from(text);
+    reminder.textContent = runes.length > 96 ? runes.slice(0, 95).join('') + '…' : text;
+    reminder.title = text;
+    reminder.hidden = !text || !panel.querySelector<HTMLInputElement>('[data-fr-keep-goal]')?.checked;
+  }
   failed.hidden = pending?.status !== 'unsaved';
   conflict.hidden = pending?.status !== 'conflict';
   if (!conflict.hidden) {

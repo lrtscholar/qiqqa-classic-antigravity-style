@@ -161,7 +161,7 @@ export function renderHomeHubCardHtml(hc: HubCardRenderCtx, cardId: HomeHubCardI
               <div class="is-fdf33f2 weblib-banner" data-lib-banner="${lib.id}">
                 <div class="weblib-title-panel" data-open-lib="${lib.id}" title="Click to open this library.">
                   <div class="weblib-icon-box">${icon('library', 26)}</div>
-                  <div class="is-59eddc6">
+                  <div class="is-59eddc6 weblib-meta">
                     <div class="weblib-header-title">${lib.title}</div>
                     <div class="is-c8f3c7b">${lib.description || 'Local Portable Qiqqa / SQLite Research Library'}</div>
                     <div class="is-799c276">

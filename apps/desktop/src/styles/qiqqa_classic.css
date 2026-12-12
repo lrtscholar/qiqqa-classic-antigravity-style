@@ -826,6 +826,7 @@ select option {
 }
 
 .weblib-banner {
+  container: home-library / inline-size;
   border: 1px solid var(--q-veryverydark);
   background: linear-gradient(180deg, var(--q-light) 0%, var(--q-base) 100%);
   border-radius: 2px;
@@ -840,6 +841,28 @@ select option {
   background: linear-gradient(180deg, var(--q-verydark) 0%, var(--q-base) 100%);
   cursor: pointer;
   border-bottom: 1px solid var(--q-veryverydark);
+}
+
+/* Keep the title, description, tools and reading queue usable in a
+   narrow Home card, even on a large split desktop. */
+@container home-library (max-width: 520px) {
+  .weblib-title-panel {
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 10px;
+  }
+  .weblib-title-panel > .weblib-meta {
+    flex: 1 1 min(185px, 100%) !important;
+    overflow-wrap: anywhere;
+  }
+  .weblib-title-panel > [data-stop-open] {
+    flex-wrap: wrap;
+    margin-inline-start: auto;
+  }
+  .weblib-rec-area .weblib-rec-cards {
+    grid-template-columns: repeat(auto-fill, minmax(min(210px, 100%), 1fr));
+    overflow-wrap: anywhere;
+  }
 }
 
 .weblib-title-panel:hover {
@@ -1977,6 +2000,15 @@ button.q-hyperlink {
   min-height: 0;
   min-width: 0;
   overflow: hidden;
+}
+
+#sp-adaptive-stage :is(.q-resizable-sidebar-box, .q-sidebar-splitter-v, .q-collapsed-sidebar-rail)[hidden] {
+  display: none;
+}
+
+#sp-adaptive-stage .q-collapsed-sidebar-rail {
+  min-width: 24px;
+  overflow-wrap: anywhere;
 }
 
 .q-adaptive-top-row {

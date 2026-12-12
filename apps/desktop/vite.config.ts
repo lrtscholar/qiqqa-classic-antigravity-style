@@ -54,7 +54,7 @@ export default defineConfig({
               'knowledge_store_lock', 'focus_board',
               'matrix_store', 'matrix_authorship', 'matrix_highlights',
               'synthesis_matrix', 'matrix_column_fill', 'citation_refs_core', 'citation_refs', 'cpu_lab_model', 'cpu_lab_state', 'cpu_lab_prompts', 'discourse_ledger', 'bib_linter', 'reading_queue',
-              'focus_soundscape', 'focus_productivity', 'focus_draft_guard', 'quick_capture', 'library_pro', 'reader_pro_inspector', 'feature_atlas',
+              'focus_soundscape', 'focus_playlist', 'focus_productivity', 'focus_draft_guard', 'quick_capture', 'library_pro', 'reader_pro_inspector', 'feature_atlas',
               'focus_clock', 'focus_revision', 'focus_music', 'research_project', 'bundle_archive', 'research_store_lock', 'research_renames', 'submission_desk_core',
               'clip_stack_list', 'clip_stack_view', 'clip_stack_picker', 'clip_stack_settings',
               'csl_style_store', 'csl_render', 'cite_output', 'bibliography_dialog', 'cite_settings_ui', 'auto_export', 'cayw_picker', 'cayw_answer', 'manuscript_scan_ui',
@@ -86,6 +86,8 @@ export default defineConfig({
               'attachment_viewer', 'attachments_ui', 'fulltext_ui', 'file_rename_ui', 'file_rename_on_edit', 'files_settings_ui',
               'quick_search_ui', 'adv_search_ui', 'integration_settings_ui', 'zotero_import_ui', 'zotero_layout_ui',
               'library_item_pane_links', 'preprint_upgrade_ui']],
+            // The illustrated room is optional. Only its launcher belongs in the Home chunk.
+            ['shell-room', ['focus_room', 'focus_scene', 'focus_insights', 'focus_room_music']],
             // Opened on demand by Home. Keep the atlas, explorer and editor out of the boot path.
             ['shell-research', ['bundle_reader', 'research_studio', 'research_shared', 'research_dialogs', 'research_dashboard',
               'research_atlas_core', 'research_atlas', 'research_charts', 'research_timeline_core', 'research_timeline', 'research_flow', 'research_topics', 'research_topics_core',

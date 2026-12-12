@@ -17,6 +17,7 @@ import './styles/journal_radar.css';
 import './styles/cite.css';
 import './styles/citation_intent.css';
 import './styles/focus_panel.css';
+import './styles/focus_room.css';
 import './styles/research_studio.css';
 import './styles/research_dashboard.css';
 import './styles/research_guide.css';
