@@ -882,15 +882,14 @@ export function wireObsidianGraphControls({
     rerender();
     const next = owner?.querySelector<HTMLElement>('.fks-note-graph');
     if (!next) return;
-    if (list) {
-      const listButton = next.querySelector<HTMLButtonElement>('#obs-graph-list-mode');
-      // The empty view has no switch or input. Hold these on this pane
-      // alone until the next nonempty graph replaces it.
-      if (!listButton) {
-        next.dataset.resumeList = 'true';
-        next.dataset.resumeSearch = search ?? '';
-      }
-      listButton?.click();
+    const listButton = next.querySelector<HTMLButtonElement>('#obs-graph-list-mode');
+    // An empty view has no switch or input. Keep its settings on this
+    // pane alone until the next nonempty graph replaces it.
+    if (!listButton) {
+      next.dataset.resumeList = String(list);
+      next.dataset.resumeSearch = search ?? '';
+    } else {
+      if (list) listButton.click();
       const field = next.querySelector<HTMLInputElement>('#obs-graph-find');
       if (field && search) {
         field.value = search;
