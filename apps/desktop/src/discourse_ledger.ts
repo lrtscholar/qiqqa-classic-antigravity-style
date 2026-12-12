@@ -106,7 +106,7 @@ function sampleDiscourseClaims(docs: DocRecord[]): DiscourseClaimItem[] {
 }
 
 export function saveDiscourseClaims(claims: DiscourseClaimItem[]) {
-  saveLocalJson(DISCOURSE_STORAGE_KEY, claims, 'the discourse claims');
+  return saveLocalJson(DISCOURSE_STORAGE_KEY, claims, 'the discourse claims');
 }
 
 /** Emit Word blocks while the exact source boundaries are known. Re-parsing
@@ -148,7 +148,22 @@ export function renderDiscourseLedgerTab(
     onToast: (msg: string) => void;
   }
 ) {
-  const claims = loadDiscourseClaims(opts.docs);
+  let claims = loadDiscourseClaims(opts.docs);
+  // Only replace the cards after a verified save. A full or locked store must
+  // leave the user's quote editable and the exported outline unchanged.
+  const commit = (next: DiscourseClaimItem[], linkedClaimId?: string): boolean => {
+    if (!saveDiscourseClaims(next)) {
+      opts.onToast('Could not save the evidence ledger. Your changes are unsaved. Keep this tab open and try again.');
+      return false;
+    }
+    claims = next;
+    render(linkedClaimId);
+    return true;
+  };
+  const updateEvidence = (target: DiscourseClaimItem, evidence: DiscourseEvidenceItem[], linkedClaimId?: string) =>
+    commit(claims.map((claim) => claim === target ? { ...claim, evidence } : claim), linkedClaimId);
+  let pendingQuestion = '';
+  let pendingClaim = '';
 
   const counts = new Map<string, number>();
   for (const d of opts.docs) counts.set(d.id, (counts.get(d.id) ?? 0) + 1);
@@ -166,7 +181,7 @@ export function renderDiscourseLedgerTab(
     container.querySelectorAll('.dl-fields').forEach((group) => {
       const values = controls(group);
       const id = values[0]?.dataset.dlEvDoc;
-      if (id && id !== linkedClaimId && values.some((el, i) => i !== 1 && el.value)) {
+      if (id && id !== linkedClaimId) {
         pending.set(id, values.map((el) => el.value));
       }
     });
@@ -289,19 +304,20 @@ export function renderDiscourseLedgerTab(
     }
 
     container.querySelector('#dl-add-claim')?.addEventListener('click', () => {
-      const rq = window.prompt('Research question') || '';
+      const rq = window.prompt('Research question', pendingQuestion) || '';
       if (!rq.trim()) return;
-      const clm = window.prompt('Testable claim or hypothesis') || '';
+      const clm = window.prompt('Testable claim or hypothesis', pendingClaim) || '';
       if (!clm.trim()) return;
-      claims.unshift({
+      pendingQuestion = rq;
+      pendingClaim = clm;
+      if (!commit([{
         sourceLibraryId: opts.libraryId,
         id: `clm-${Date.now()}`,
         questionText: rq.trim(),
         claimText: clm.trim(),
         evidence: [],
-      });
-      saveDiscourseClaims(claims);
-      render();
+      }, ...claims])) return;
+      pendingQuestion = pendingClaim = '';
       const target = container.querySelector<HTMLSelectElement>('#dl-harvest-target');
       if (target) target.selectedIndex = 0;
       container.querySelector('.dl-claims')!.scrollTop = 0;
@@ -313,11 +329,12 @@ export function renderDiscourseLedgerTab(
       let added = 0;
       const targetId = container.querySelector<HTMLSelectElement>('#dl-harvest-target')?.value;
       const target = claims.find((c) => c.id === targetId) ?? claims[0];
+      const collected = target.evidence.slice();
       for (const d of opts.docs) {
         const ex = opts.getExtra(d);
         for (const hl of ex.highlights ?? []) {
-          if (!target.evidence.some((e) => e.sourceLibraryId === opts.libraryId && e.docId === d.id && e.quote === hl.text)) {
-            target.evidence.push({
+          if (!collected.some((e) => e.sourceLibraryId === opts.libraryId && e.docId === d.id && e.quote === hl.text)) {
+            collected.push({
               sourceLibraryId: opts.libraryId,
               id: `ev-${Date.now()}-${added}`,
               docId: d.id,
@@ -330,17 +347,14 @@ export function renderDiscourseLedgerTab(
           }
         }
       }
-      saveDiscourseClaims(claims);
+      if (added && !updateEvidence(target, collected)) return;
       opts.onToast(added > 0 ? `Harvested ${added} highlighted passage(s) into Discourse Ledger` : 'All current highlights are already linked');
-      render();
     });
 
     container.querySelectorAll<HTMLButtonElement>('[data-dl-del-clm]').forEach((b) =>
       b.addEventListener('click', () => {
         const idx = claims.findIndex((c) => c.id === b.dataset.dlDelClm);
-        if (idx >= 0) claims.splice(idx, 1);
-        saveDiscourseClaims(claims);
-        render();
+        if (idx >= 0) commit(claims.filter((_, i) => i !== idx));
       })
     );
 
@@ -349,11 +363,7 @@ export function renderDiscourseLedgerTab(
         const cid = b.dataset.claim;
         const eid = b.dataset.dlDelEv;
         const clm = claims.find((c) => c.id === cid);
-        if (clm) {
-          clm.evidence = clm.evidence.filter((e) => e.id !== eid);
-          saveDiscourseClaims(claims);
-          render();
-        }
+        if (clm) updateEvidence(clm, clm.evidence.filter((e) => e.id !== eid));
       })
     );
 
@@ -374,7 +384,7 @@ export function renderDiscourseLedgerTab(
         }
         const intent = fields.querySelector<HTMLSelectElement>('[data-dl-ev-intent]')!.value as CitationIntentKind;
         const locVal = fields.querySelector<HTMLInputElement>('[data-dl-ev-loc]')!.value.trim() || 'location not recorded';
-        clm.evidence.push({
+        updateEvidence(clm, [...clm.evidence, {
           sourceLibraryId: opts.libraryId,
           id: `ev-${Date.now()}`,
           docId: doc.id,
@@ -382,9 +392,7 @@ export function renderDiscourseLedgerTab(
           pageOrLoc: locVal,
           quote,
           intent,
-        });
-        saveDiscourseClaims(claims);
-        render(cid);
+        }], cid);
       })
     );
 

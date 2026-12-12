@@ -121,7 +121,7 @@ export function normalizeDockActiveTabs(d: DockLayoutState) {
 export interface DualTabbedLayoutCallbacks {
   isTauri: boolean;
   onActivateTab: (tab: DockTab) => void;
-  onFocusTab?: (tab: DockTab) => void;
+  onFocusTab?: (tab: DockTab, cause: 'layout' | 'interaction') => void;
   onMoveTab: (tabId: string, dest: DockLocation) => void;
   onUnsplitAll?: () => void;
   onFloatTab: (tab: DockTab) => void;
@@ -144,6 +144,9 @@ export function renderDualTabbedLayout(
   cb: DualTabbedLayoutCallbacks
 ) {
   normalizeDockActiveTabs(d);
+  // A close, move or layout restore can reveal another tab without a click.
+  const focused = d.tabs.find((tab) => tab.id === d.activeTabByGroup[d.focusedGroup]);
+  if (focused) cb.onFocusTab?.(focused, 'layout');
   const tl = d.tabs.filter((t) => t.location === 'top-left');
   const tr = d.tabs.filter((t) => t.location === 'top-right');
   const bl = d.tabs.filter((t) => t.location === 'bottom-left');
@@ -604,10 +607,12 @@ export function renderDualTabbedLayout(
     const activeId = d.activeTabByGroup[loc];
     const activeTab = d.tabs.find((t) => t.id === activeId);
     if (paneEl && activeTab) {
-      paneEl.addEventListener('pointerdown', () => {
+      const focusPane = () => {
         d.focusedGroup = loc;
-        cb.onFocusTab?.(activeTab);
-      });
+        cb.onFocusTab?.(activeTab, 'interaction');
+      };
+      paneEl.addEventListener('pointerdown', focusPane);
+      paneEl.addEventListener('focusin', focusPane);
       cb.onRenderPaneContent(paneEl, activeTab);
     }
   }

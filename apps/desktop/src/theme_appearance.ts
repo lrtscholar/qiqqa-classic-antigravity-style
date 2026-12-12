@@ -112,15 +112,26 @@ export function resolveActivePalette(s: AppearanceSettings): ThemePaletteTokens 
   return harmonizePaletteContrast(raw, raw.skin ? [raw.verydark] : []);
 }
 
+// A custom desk and paper may start on opposite sides of the contrast scale.
+// Keep the chosen hue as close as possible and only adjust the displayed
+// stocks. Settings retain all the original swatches, including the accent.
+function readableStock(color: string, dark: boolean): string {
+  return ensureContrast(color, [dark ? '#ffffff' : '#000000'], 5.3);
+}
+
 function resolveRawPalette(s: AppearanceSettings): ThemePaletteTokens {
   if (s.themeId !== 'custom') {
     return findTheme(s.themeId) ?? CURATED_THEMES[0];
   }
   const c = s.customColors;
-  const isDark = relativeLuminance(c.surface) < 0.42;
+  const isLl = c.looseleafMode !== false;
+  const isDark = isLl ? contrastRatio('#ffffff', c.surface) > contrastRatio('#000000', c.surface)
+    : relativeLuminance(c.surface) < 0.42;
   const pole = isDark ? '#ffffff' : '#000000';
   const oppPole = isDark ? '#000000' : '#ffffff';
-  const isLl = c.looseleafMode !== false;
+  const stock = (color: string) => isLl ? readableStock(color, isDark) : color;
+  const base = stock(c.base);
+  const surface = stock(c.surface);
   return {
     id: 'custom',
     name: 'Custom User Theme',
@@ -128,18 +139,18 @@ function resolveRawPalette(s: AppearanceSettings): ThemePaletteTokens {
     scheme: isDark ? 'dark' : 'light',
     looseleafStyle: isLl,
     llMarker: c.accent,
-    llHi: isDark ? mixHex(c.accent, c.surface, 0.65) : '#f8dc4c',
-    base: c.base,
-    light: mixHex(c.base, oppPole, isDark ? 0.12 : 0.42),
-    verylight: mixHex(c.base, oppPole, isDark ? 0.2 : 0.72),
-    verydark: mixHex(c.base, pole, 0.12),
-    veryverydark: mixHex(c.base, pole, 0.34),
-    surface: c.surface,
+    llHi: isDark ? stock(mixHex(c.accent, surface, 0.65)) : '#f8dc4c',
+    base,
+    light: stock(mixHex(base, oppPole, isDark ? 0.12 : 0.42)),
+    verylight: stock(mixHex(base, oppPole, isDark ? 0.2 : 0.72)),
+    verydark: stock(mixHex(base, pole, 0.12)),
+    veryverydark: mixHex(base, pole, 0.34),
+    surface,
     text: c.text,
     muted: mixHex(c.text, c.surface, 0.32),
     link: c.accent,
     bibtexOk: isDark ? '#163826' : '#dcfce7',
-    bibtexMissing: mixHex(c.surface, c.base, 0.5),
+    bibtexMissing: stock(mixHex(surface, base, 0.5)),
     bibtexErr: isDark ? '#451d23' : '#fee2e2',
   };
 }
@@ -154,13 +165,16 @@ export function looseleafColors(pal: ThemePaletteTokens): Record<string, string>
   const sage = pal.id === 'looseleaf';
   const marker = pal.llMarker ?? pal.link;
   const paper = pal.surface;
-  const shade = sage ? '#ece6da' : mixHex(paper, pal.text, 0.08);
+  const stock = (color: string) => pal.id === 'custom' ? readableStock(color, dark) : color;
+  const shade = sage ? '#ece6da' : stock(mixHex(paper, pal.text, 0.08));
   const card = sage ? '#fbf6e9' : mixHex(paper, pal.light, 0.35);
-  const photo = sage ? '#fffdf6' : mixHex(paper, '#ffffff', dark ? 0.05 : 0.65);
+  const photo = sage ? '#fffdf6' : stock(mixHex(paper, '#ffffff', dark ? 0.05 : 0.65));
   const hi = pal.llHi ?? (dark ? mixHex(marker, paper, 0.68) : '#f8dc4c');
   const hover = sage ? '#fdf2ba' : mixHex(hi, dark ? paper : '#ffffff', dark ? 0.38 : 0.55);
-  const sticky = sage ? '#f7e38a' : dark ? mixHex('#fbbf24', paper, 0.72) : mixHex(hi, '#ffffff', 0.25);
+  const sticky = sage ? '#f7e38a' : dark ? stock(mixHex('#fbbf24', paper, 0.72)) : mixHex(hi, '#ffffff', 0.25);
+  const deep = sage ? '#93b4a7' : stock(mixHex(pal.base, dark ? '#000000' : '#1f2937', 0.14));
   const surfaces = [pal.base, paper, shade, pal.light, pal.verylight, card, photo, hi, hover, sticky];
+  if (pal.id === 'custom') surfaces.push(pal.bibtexOk, deep);
   const ink = ensureContrast(pal.text, surfaces, 5);
   const pencil = sage ? '#6b6660' : mixHex(ink, paper, dark ? 0.45 : 0.42);
   const actionInk = contrastRatio(ink, marker) >= 4.55
@@ -169,7 +183,7 @@ export function looseleafColors(pal: ThemePaletteTokens): Record<string, string>
 
   return {
     '--ll-desk': pal.base,
-    '--ll-desk-deep': sage ? '#93b4a7' : mixHex(pal.base, dark ? '#000000' : '#1f2937', 0.14),
+    '--ll-desk-deep': deep,
     '--ll-paper': paper,
     '--ll-paper-shade': shade,
     '--ll-slip': pal.verylight,

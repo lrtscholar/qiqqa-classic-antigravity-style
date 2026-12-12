@@ -1,7 +1,7 @@
 // Paper memberships and related links use the same live-catalog indices as Expedition.
 import type { DocRecord, ExpeditionThemeDto } from './bridge';
 import { html } from './html_util';
-import { expeditionLinks } from './qiqqa_expedition_core';
+import { expeditionLinks, expeditionTitle } from './qiqqa_expedition_core';
 
 export function readerExpeditionSections(
   paperId: string,
@@ -10,8 +10,7 @@ export function readerExpeditionSections(
 ) {
   const selected = docs.findIndex(d => d.id === paperId);
   const { memberships, related } = expeditionLinks(themes, selected);
-  const label = (i: number) => themes[i].label ||
-    themes[i].top_terms.slice(0, 5).map(([term]) => term).join(', ') || `Theme ${i + 1}`;
+  const label = (i: number) => expeditionTitle(themes[i], i);
   const unavailable = !themes.length
     ? 'Run Expedition on the desktop to see themes for this paper.'
     : 'No themes included this paper in the last run.';

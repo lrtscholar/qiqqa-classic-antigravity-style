@@ -236,6 +236,7 @@
   background-color: var(--ll-pad);
   background-image: var(--ll-lines), var(--ll-paper-grain);
   background-size: var(--ll-line-size), auto;
+  background-position: 0 8px, 0 0;
   border-inline-start-color: var(--ll-rule-red);
   border-radius: var(--ll-corner);
   box-shadow: var(--ll-shadow-sticky);

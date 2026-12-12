@@ -37,6 +37,17 @@ test('Knowledge and Office preserve keyboard focus and apply paper only in Loose
     } else {
       expect(surface.suiteType).toBe('');
     }
+    if (suite === '.fks-root') {
+      const browse = root.locator('[data-ank-view=browse]');
+      await browse.press('Enter');
+      await expect(browse).toHaveAttribute('aria-pressed', 'true');
+      await expect(browse).toBeFocused();
+      await root.locator('[data-fks-suite=notion]').press('Enter');
+      const kanban = root.locator('[data-not-view=kanban]');
+      await kanban.press('Enter');
+      await expect(kanban).toHaveAttribute('aria-pressed', 'true');
+      await expect(kanban).toBeFocused();
+    }
   }
   expect(pageErrors).toEqual([]);
 });

@@ -9,7 +9,7 @@ import {
 import { copyTextReporting } from './copy_text';
 import { html, rawHtml, setHtml } from './html_util';
 import { openStudioModal } from './ui_modal';
-import { catalogThemes, expeditionLinks, normalizeAutoTagRules, type QiqqaExpeditionState } from './qiqqa_expedition_core';
+import { catalogThemes, expeditionLinks, expeditionTitle, normalizeAutoTagRules, type QiqqaExpeditionState } from './qiqqa_expedition_core';
 
 export interface QiqqaExpeditionCtx {
   libraryTitle: string;
@@ -74,8 +74,7 @@ export function renderQiqqaExpeditionView(container: HTMLElement, ctx: QiqqaExpe
   const selected = requested >= 0 ? requested : (themes.find(t => t.doc_indices.length)?.doc_indices[0] ?? 0);
   const selDoc = docs[selected];
   const { memberships, related } = expeditionLinks(themes, selected);
-  const label = (index: number) => themes[index].top_terms.slice(0, 5).map(([term]) => term).join(', ') ||
-    themes[index].label || `Theme ${index + 1}`;
+  const label = (index: number) => expeditionTitle(themes[index], index);
   const paperLink = (i: number) => html`
     <button class="exp-link" data-exp-pick-doc="${docs[i].id}" aria-current="${String(i === selected)}">
       ${docs[i].title || docs[i].citekey || docs[i].id}
@@ -273,7 +272,7 @@ export function renderQiqqaExpeditionView(container: HTMLElement, ctx: QiqqaExpe
       const i = Number(b.dataset.expBs);
       const t = themes[i];
       if (!t) return;
-      ctx.onShowTopicInBrainstorm(i, t.label || label(i), t.doc_indices.map(index => docs[index]));
+      ctx.onShowTopicInBrainstorm(i, label(i), t.doc_indices.map(index => docs[index]));
     })
   );
   container.querySelectorAll<HTMLButtonElement>('[data-exp-pick-doc]').forEach((b) =>

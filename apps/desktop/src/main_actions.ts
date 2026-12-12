@@ -233,8 +233,13 @@ export async function handleExportBibOrRis(format: 'bib' | 'ris') {
 
 /** Opens the identifier lookup dialog (DOI / ISBN / PubMed ID / arXiv ID, field-by-field merge). */
 export function openIdentifierLookupNow(targetDoc?: DocRecord | null, initial?: string) {
+  const libraryId = state.activeLibraryId;
+  const source = targetDoc ? { doc: targetDoc, libraryId, fromCatalog: true } : undefined;
+  if (source && !resolvePaper(source)) return setToast('Select one available paper in the active library first.');
   openIdentifierLookupDialog({
     doc: targetDoc ?? null,
+    isCurrent: () => state.activeLibraryId === libraryId &&
+      (!source || (state.docs.includes(source.doc) && resolvePaper(source) === source.doc)),
     initial,
     getExtra: shell.getDocExtra,
     onApplied: (doc, changed) => {
@@ -244,6 +249,7 @@ export function openIdentifierLookupNow(targetDoc?: DocRecord | null, initial?: 
     },
     onCreate: async (rec) => {
       const res = await importParsedRecords([rec]);
+      if (state.activeLibraryId !== libraryId) return;
       setToast(res.skipped ? `"${rec.title.slice(0, 40)}" is already in the library.` : describeImport(res, 'the identifier lookup'));
       if (res.lastId) state.selectedDocId = res.lastId;
       shell.renderApp();

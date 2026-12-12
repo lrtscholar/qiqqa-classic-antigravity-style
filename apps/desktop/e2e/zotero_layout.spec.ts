@@ -400,9 +400,9 @@ test('palette lookup follows the filtered Classic row and rejects empty or ambig
   const search = page.locator('#lc-quick-search');
   const zone = page.locator('#lc-catalog-zone');
   const dialog = page.locator('#reference-lookup-modal');
-  const lookup = async (valid: boolean) => {
+  const lookup = async (valid: boolean, refocus = true) => {
     // Escape in a focused native search field would reset the query.
-    await zone.focus();
+    if (refocus) await zone.focus();
     await runPaletteAction(page, 'Look up details of the selected record');
     if (valid) {
       await expect(dialog.getByRole('dialog')).toHaveAccessibleName(/The Visual Display of Quantitative Information/);
@@ -416,7 +416,11 @@ test('palette lookup follows the filtered Classic row and rejects empty or ambig
   await search.fill('Quantitative Information');
   await expect(book).toHaveAttribute('aria-current', 'true');
   await expect(review).toHaveCount(0);
-  await lookup(true);
+  await page.keyboard.press('Shift+F1');
+  await page.locator('[data-dtl-close="tool:settings"]').click();
+  await expect(book).toHaveAttribute('aria-current', 'true');
+  // No click or focus in Library between closing the tool and the command.
+  await lookup(true, false);
   await search.fill('no-matching-paper-here');
   await expect(page.locator('[data-cat-id]')).toHaveCount(0);
   await lookup(false);
@@ -436,6 +440,25 @@ test('palette lookup follows the filtered Classic row and rejects empty or ambig
   await lookup(false);
   await book.click();
   await lookup(true);
+  expect(pageErrors).toEqual([]);
+});
+
+test('keyboard focus back into a split Library sends lookup to its visible paper', async ({ page, pageErrors }) => {
+  await boot(page);
+  await page.route(/^https:\/\/api\.(?:crossref|openalex)\.org\//, (route) =>
+    route.fulfill({ status: 200, json: { message: { items: [] }, results: [] } }));
+  await runPaletteAction(page, 'Open Active Research Library');
+  await page.locator('[data-cat-id="doc-asreview"]').first().dblclick();
+  const reader = page.locator('[data-dtl-tab="doc:doc-asreview"]');
+  await reader.click({ button: 'right' });
+  await page.getByText('Move pane to top-right-hand group (Split Side-by-Side)').click();
+  const search = page.locator('#lc-quick-search');
+  await search.fill('Quantitative Information');
+  await expect(page.locator('[data-cat-id="doc-vanilla"]')).toHaveAttribute('aria-current', 'true');
+  await page.locator('[data-dtl-content="top-right"]').dispatchEvent('pointerdown');
+  await page.locator('#lc-catalog-zone').focus();
+  await runPaletteAction(page, 'Look up details of the selected record');
+  await expect(page.locator('#reference-lookup-modal').getByRole('dialog')).toHaveAccessibleName(/Quantitative Information/);
   expect(pageErrors).toEqual([]);
 });
 

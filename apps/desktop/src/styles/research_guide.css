@@ -123,12 +123,15 @@
   .rs-goals button[aria-pressed=true] { outline: 2px solid Highlight; outline-offset: -4px; }
 }
 
-:is(#rs-guide, #rs-editor) .qiqqa-modal-window {
+:is(#rs-guide, #rs-editor, #rs-clip-picker, #rs-draft-recovery) .qiqqa-modal-window {
   border: 0;
   border-radius: 16px;
   box-shadow: 0 20px 85px #0004;
 }
-:is(#rs-guide, #rs-editor) .qiqqa-modal-titlebar.rs-scope {
+:is(#rs-guide, #rs-editor, #rs-clip-picker, #rs-draft-recovery) .qiqqa-modal-titlebar.rs-scope {
+  /* Gallery skins draw the title with --sk-head-bg and the Studio ink.
+     Keep both on the same stock even when the two palettes differ. */
+  --sk-head-bg: var(--rs-surface);
   padding: 9px 14px 9px 22px;
   gap: 14px;
   flex-shrink: 0;
@@ -138,8 +141,8 @@
   font-size: var(--rs-md);
   color: var(--rs-ink);
 }
-:is(#rs-guide, #rs-editor) .rs-close { padding: 5px; flex-shrink: 0; }
+:is(#rs-guide, #rs-editor, #rs-clip-picker, #rs-draft-recovery) .rs-close { padding: 5px; flex-shrink: 0; }
 #rs-guide .rs-guide { padding: 0; background-color: var(--rs-paper); scrollbar-gutter: stable; }
 @media (width < 560px) {
-  :is(#rs-guide, #rs-editor) .qiqqa-modal-titlebar.rs-scope { padding: 6px 10px 6px 15px; }
+  :is(#rs-guide, #rs-editor, #rs-clip-picker, #rs-draft-recovery) .qiqqa-modal-titlebar.rs-scope { padding: 6px 10px 6px 15px; }
 }

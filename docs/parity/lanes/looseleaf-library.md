@@ -53,6 +53,13 @@
 - The Classic keyboard test checks the original selected ID, stage, both tags and an unaffected second paper. It no longer depends on a notification that a follow-up synchronization can replace. `a415dd2` adds a three-pane regression for a missing DOI on a specific book with an unrelated, multiple or empty selection and an active PDF-only pool.
 - `sniffer_targets.test.ts` exercises the shell and linter callback under Node, including a reused ID in another library, a replaced or deleted paper, a Reader text selection and a search-only paper. All 98 Node 22 tests passed in the ten second-round suites plus `research_power_tools` and `sniffer_targets`. Browser execution, full typecheck and production build for this follow-up are with integration.
 
+## Fifth review follow-up
+
+- `8191ede` centralizes the paper used by Sniffer, metadata lookup, Quick Copy, the selected-item connector and Reader commands in `main_paper_selection.ts`. Classic checks belong to the active library and override the current row for bulk commands. Both layouts respect Trash, an empty selection and full-text results. A connector response uses its captured library snapshot. A focused Reader takes precedence over background panes.
+- `4e4f73b` exercises palette lookup through both layouts. `dec8693` checks actual IDs reaching the Quick Copy formatter and connector response, including scoped Classic checks, an empty tree, full-text-only results and a Reader. It also checks palette targets and cancels metadata writes to replaced records.
+- `4f2090e` checks Ctrl+L responses and field merges against the original selection, library, live record and current query. The Reader test exercises the active dock and cancels a delayed OCR click after navigation.
+- All 144 targeted Node 22 tests passed in the twelve fourth-round suites plus `cayw_rendered`, `fulltext_search`, `metadata_lookup_order`, `metadata_resolve_core`, `library_import_formats`, `library_pro` and `auto_export_library`. The tests use in-memory callbacks for clipboard, connector, Reader and metadata I/O. This lane left the build, typecheck and Playwright execution to integration.
+
 ## Integration and limits
 
 - Implementation commits `a0657dd` and `1401265` build on the shared Looseleaf foundation and shell at `5c0158a`. The integration branch owns the import in `boot.ts`.

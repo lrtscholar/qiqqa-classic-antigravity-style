@@ -414,7 +414,13 @@ export function renderKnowledgeProductivitySuiteTab(
 
   const rerender = () => {
     if (!container.isConnected || (ctx.isCurrent && !ctx.isCurrent())) return;
+    const active = document.activeElement;
+    const view = active && container.contains(active) &&
+      ['data-ank-view', 'data-not-view', 'data-obs-mode'].find((attr) => active.hasAttribute(attr));
     renderKnowledgeProductivitySuiteTab(container, ctx);
+    if (view && document.activeElement === document.body) {
+      container.querySelector<HTMLButtonElement>(`[${view}][aria-pressed=true]`)?.focus({ preventScroll: true });
+    }
   };
 
   const metrics = getKnowledgeSuiteSummaryMetrics();
