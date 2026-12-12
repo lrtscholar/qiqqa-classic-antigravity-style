@@ -1,4 +1,6 @@
 import { rebaseComments, type CommentAnchor } from './writing_changes';
+import { quotedText, texCitationCalls, wordMarkerRanges, wordMarkerTokens, wordSpellings, type WordSpelling } from './writing_markers';
+export { citationGroupPattern, citationKeyAt, quotedText, wordMarkerRanges, wordMarkerTokens, wordSpellings } from './writing_markers';
 
 // Browser selections and Markdown offsets use UTF-16. A stored offset alone
 // never proves that we can restyle an author's text.
@@ -115,6 +117,7 @@ export function editCaptures(
   const transfer = supplied ?? transferAt(event, prior, next);
   const edit = transfer?.edit ?? inputReplacement(prior, next, event, ranges);
   const field = event?.target;
+  const selected = field && selections.get(field);
   if (field) selections.delete(field);
   if (transfer) {
     // A replacement has its own source. Never transfer the attribution of
@@ -124,6 +127,13 @@ export function editCaptures(
     const retained = [...sliceCaptures(previous, 0, start),
       ...sliceCaptures(previous, end, prior.length).map((entry) => ({ ...entry, start: start + replacement.length + entry.start }))];
     return includeTransfer(retained, transfer, next);
+  }
+  if (Array.isArray(ranges) && ranges.some((r) => r?.imported === 'docx')) {
+    const changes = edit ? [edit] : textEdit(prior, next);
+    let retained: Map<number, WordSpelling> | undefined;
+    const locations = () => retained ??= survivingWordTokens(prior, next, []);
+    const markers = markerEdits(prior, next, changes, locations, selected);
+    return moveWordCaptures(prior, next, ranges, markers, locations, changes, { importedOnly: true });
   }
   if (ranges) return moveCaptures(prior, next, ranges, edit && [edit]);
 }
@@ -267,78 +277,6 @@ export function portableMarkdown(body: string, ranges?: TextRange[]) {
     text.replace(/[\\`*_[\]<>$~#@^|]/g, (c) => '\\' + c).replace(/(^|\n)([ \t]*)([-+])(?=[ \t])/g, '$1$2\\$3'));
 }
 
-/** Extra protection for older user-entered quotes with no recorded ranges.
- * These spans can only suppress edits. They never authorize one. */
-export function quotedText(body: string, uncertain?: (start: number, end: number) => void): TextRange[] {
-  // Pair across soft breaks. Scan once even for a file containing many
-  // unclosed quotation marks. Apostrophes in words never close a quotation.
-  const ends: Record<string, string> = { '“': '”', '‘': '’', '«': '»', '「': '」', '『': '』', '"': '"', "'": "'" };
-  const pending = new Map<string, number[]>();
-  // Defer possessives and inch marks until a definite close or the next
-  // opening mark. A later possessive cannot erase an earlier possible end.
-  const possible = new Map<string, number[]>();
-  const pairs: { start: number; end: number }[] = [];
-  function close(mark: string, end: number) {
-    const start = pending.get(mark)?.pop();
-    if (start !== undefined) pairs.push({ start, end });
-    possible.delete(mark);
-  }
-  function finish(mark: string, until: number) {
-    const candidate = possible.get(mark);
-    if (!candidate) return;
-    const first = candidate[0];
-    const start = pending.get(mark)!.at(-1)!;
-    close(mark, first);
-    if (!uncertain) return;
-    // A locator such as "p. 4" and even a whole sentence can precede
-    // another plausible end. Only a new opening mark rules that end out.
-    const last = candidate.at(-1)!;
-    if (last !== first) return uncertain(first, last);
-    // Allow a lone chapter number or single-word heading to close normally.
-    if (mark === '"' || /^[\p{L}\p{M}\p{N}-]+$/u.test(body.slice(start + 1, first - 1))) return;
-    const stop = body.slice(first, until).search(/[.!?](?:["”’']|\s|$)/);
-    uncertain(first, stop < 0 ? until : first + stop);
-  }
-  const letter = /[\p{L}\p{N}]/u;
-  for (const m of body.matchAll(/\\[\s\S]|[“”‘’«»「」『』"']/gu)) {
-    const mark = m[0], at = m.index!;
-    if (mark.startsWith('\\')) continue;
-    const left = letter.test(body[at - 1] ?? ''), right = letter.test(body[at + 1] ?? '');
-    const single = mark === "'" || mark === '’';
-    if (left && right && single) continue;
-    if (mark === '‘' || (mark === "'" || mark === '"') &&
-        /[\s([{—]/.test(body[at - 1] ?? '') && /\S/.test(body[at + 1] ?? '')) {
-      finish(ends[mark], at);
-    }
-    const open = pending.get(mark);
-    if (open?.length && (mark !== "'" || !right)) {
-      const possessive = single && /[sS]/.test(body[at - 1] ?? '') && /\s/.test(body[at + 1] ?? '');
-      const inches = mark === '"' && /\p{Nd}/u.test(body[at - 1] ?? '');
-      if (possessive || inches) {
-        const candidates = possible.get(mark) ?? [];
-        candidates.push(at + 1);
-        possible.set(mark, candidates);
-      } else close(mark, at + 1);
-    } else if (ends[mark] && (mark !== "'" || !left)) {
-      // An inch mark cannot open a quotation. A quotation already open
-      // can still end with a number, as in "see chapter 12".
-      if (mark === '"' && /\p{Nd}/u.test(body[at - 1] ?? '')) continue;
-      const starts = pending.get(ends[mark]) ?? [];
-      starts.push(at);
-      pending.set(ends[mark], starts);
-    }
-  }
-  for (const mark of possible.keys()) finish(mark, body.length);
-  const spans: TextRange[] = [];
-  for (const { start, end } of pairs.sort((a, b) => a.start - b.start)) {
-    const prev = spans.at(-1);
-    if (prev && start < prev.start + prev.text.length) {
-      if (end > prev.start + prev.text.length) prev.text = body.slice(prev.start, end);
-    } else spans.push({ start, text: body.slice(start, end) });
-  }
-  return spans;
-}
-
 type WordSnapshot = WritingOrigins & { text: string; selection?: { start: number; end: number } };
 type WordRename = { from: string; to: string; docId?: string };
 interface WordHistory {
@@ -428,53 +366,6 @@ function wordUndo(event: Event, block: WordSnapshot, next: string, edit?: Replac
   }
 }
 
-interface WordSpelling { start: number; text: string; key: string }
-
-/** Share the renderer's token boundaries even when a quote, escape or
- * code fence temporarily hides the marker. Delimiters make keys exact. */
-export const citationGroupPattern = /\[(?<group>[^\S\r\n]*@[A-Za-z0-9_:-]+(?:[^\S\r\n]*[,;][^\S\r\n]*@[A-Za-z0-9_:-]+)*[^\S\r\n]*)\]/;
-export function citationKeyAt(body: string, start: number, key: string) {
-  const end = start + key.length + 1;
-  if (body[start - 1] === '[' && (body[end] === ']' || /^,\s*(?:pp?|ch)\./.test(body.slice(end, end + 48)))) return key;
-  return key.replace(/[.:]+$/, '');
-}
-
-const markerPattern = new RegExp(citationGroupPattern.source + '|' + /\{@?[A-Za-z0-9_:-]+\}|@[A-Za-z0-9_:-]+/.source, 'gu');
-export function* wordMarkerRanges(body: string) {
-  for (const m of body.matchAll(markerPattern)) {
-    const text = m[0].startsWith('@') ? '@' + citationKeyAt(body, m.index!, m[0].slice(1)) : m[0];
-    if (text !== '@') yield { start: m.index!, text };
-  }
-}
-
-export function* wordSpellings(body: string): Generator<WordSpelling> {
-  for (const { start, text } of wordMarkerRanges(body)) {
-    if (text.startsWith('{') && text[1] !== '@') yield { start, text, key: text.slice(1, -1) };
-    else for (const m of text.matchAll(/@([A-Za-z0-9_:-]+)/g)) {
-      yield { start: start + m.index!, text: m[0], key: m[1] };
-    }
-  }
-}
-
-/** A grouped citation is a presentation choice. Its unchanged tokens own
- * the source IDs even while punctuation or quoting disables the group. */
-export function wordMarkerTokens(ref: Pick<GeneratedReference, 'start' | 'text' | 'keys' | 'docIds' | 'source' | 'damaged'>): GeneratedReference[] {
-  const suffix = ref.keys.map((key) => '[@' + key + ']').join(' ');
-  const offset = ref.text.endsWith(' ' + suffix) ? ref.text.length - suffix.length : 0;
-  // A detached token from a bracketed group has already been parsed.
-  // Its final colon, if present, still belongs to that exact key.
-  const all = ref.keys.length === 1 && ref.text === '@' + ref.keys[0]
-    ? [{ start: 0, text: ref.text, key: ref.keys[0] }] : [...wordSpellings(ref.text.slice(offset))];
-  // Even if the closing bracket was removed, an @name in the display
-  // prefix cannot displace the saved key at the end of a damaged label.
-  const matches = ref.damaged ? all.slice(-ref.keys.length) : all;
-  if (matches.length !== ref.keys.length || !matches.every((m, i) => m.key === ref.keys[i])) return [];
-  return matches.map((m, i) => ({
-    start: ref.start + offset + m.start, text: m.text, markerOnly: true, keys: [ref.keys[i]],
-    docIds: [ref.docIds?.[i] ?? ''], ...(ref.source && ref.keys.length === 1 && { source: ref.source }),
-  }));
-}
-
 // A select-all transformation can retain whole markers even when the
 // minimal string diff trims a coincidentally identical part of a key.
 function survivingWordTokens(before: string, after: string, pins: readonly (GeneratedReference | CitationBinding)[]) {
@@ -548,12 +439,37 @@ function survivingWordTokens(before: string, after: string, pins: readonly (Gene
   return locations;
 }
 
+// A shared leading or trailing marker can hide the other half of a
+// sentence swap in a minimal diff. Recheck both occurrences together,
+// without widening the edit for captured prose or an explicit paste.
+function markerEdits(
+  before: string, after: string, edits: Replacement[], locations: () => Map<number, WordSpelling>,
+  selected?: { start: number; end: number } | null,
+) {
+  if (edits.length !== 1) return edits;
+  const keys = replacedKeys(before, edits);
+  if (!keys.size) return edits;
+  let { start, end } = edits[0];
+  for (const token of wordSpellings(before)) {
+    const stop = token.start + token.text.length;
+    if (selected && (selected.start > token.start || selected.end < stop)) continue;
+    if (!keys.has(token.key.toLowerCase()) || token.start >= start && stop <= end) continue;
+    const projected = token.start + (token.start >= end ? after.length - before.length : 0);
+    if (locations().get(token.start)?.start === projected) continue;
+    start = Math.min(start, token.start);
+    end = Math.max(end, stop);
+  }
+  if (start === edits[0].start && end === edits[0].end) return edits;
+  return [{ start, end, replacement: after.slice(start, end + after.length - before.length) }];
+}
+
 /** A reviewed literal or unmatched DOCX marker can travel with its sentence
  * through a single replacement. Reuse the same occurrence mapping as live
  * citations. A source excerpt still loses its attribution when replaced. */
 function moveWordCaptures(
   before: string, after: string, entries: TextRange[], edits: Replacement[],
-  locations: () => Map<number, WordSpelling>, pins: GeneratedReference[] | undefined, proseEdits: Replacement[],
+  locations: () => Map<number, WordSpelling>, proseEdits: Replacement[],
+  { pins, importedOnly }: { pins?: GeneratedReference[]; importedOnly?: boolean },
 ) {
   const spans = verifiedCaptures(before, entries);
   const edit = edits[0];
@@ -562,10 +478,10 @@ function moveWordCaptures(
   }
   const until = edit.start + edit.replacement.length;
   const moved: TextRange[] = [];
-  const ambiguous = new Set<string>();
+  const ambiguous = new Map<string, TextRange['imported']>();
+  const commands = new Map<string, TextRange['imported']>();
   const linked = Array.isArray(pins) ? pins.filter((pin) => typeof pin?.text === 'string') : [];
-  const retained = spans.filter((span) => {
-    if (span.source || span.markdownEscaped || span.start >= edit.end || span.start + span.text.length <= edit.start) return true;
+  function keepOriginal(span: TextRange) {
     let relocated = false;
     for (const token of wordSpellings(span.text)) {
       const old = span.start + token.start;
@@ -575,7 +491,7 @@ function moveWordCaptures(
       if (overlaps(linked, old, old + token.text.length)) continue;
       const found = locations().get(old);
       if (!found) {
-        ambiguous.add(token.key.toLowerCase());
+        if (span.imported || /^[\[@{]/.test(span.text)) ambiguous.set(token.key.toLowerCase(), span.imported);
         continue;
       }
       if (found.start >= until || found.start + found.text.length <= edit.start) continue;
@@ -585,25 +501,62 @@ function moveWordCaptures(
         return false;
       }
       // Delimiters or a locator may have changed around an intact key.
+      if (!span.imported && !/^[\[@{]/.test(span.text)) continue;
       moved.push({ ...span, start: found.start, text: found.text });
       relocated = true;
     }
     return !relocated;
-  });
+  }
+  const retained: TextRange[] = [];
+  for (const span of spans) {
+    if (span.source || span.markdownEscaped || importedOnly && !span.imported ||
+        span.start >= edit.end || span.start + span.text.length <= edit.start) {
+      retained.push(span);
+      continue;
+    }
+    for (const call of texCitationCalls(span.text)) {
+      const start = span.start + call.start;
+      if (start < edit.end && start + call.text.length > edit.start) commands.set(call.text, span.imported);
+    }
+    if (!span.imported) {
+      if (keepOriginal(span)) retained.push(span);
+      continue;
+    }
+    // Writer captures entire imported paragraphs. Move individual markers
+    // and use the original edit boundaries for all surrounding text.
+    let from = 0;
+    const keep = (to: number) => {
+      if (to > from) retained.push({ ...span, start: span.start + from, text: span.text.slice(from, to) });
+    };
+    for (const marker of wordMarkerRanges(span.text, true)) {
+      if (keepOriginal({ ...marker, start: span.start + marker.start, imported: span.imported })) continue;
+      keep(marker.start);
+      from = marker.start + marker.text.length;
+    }
+    keep(span.text.length);
+  }
+  if (commands.size) for (const { start, text } of texCitationCalls(after)) {
+    if (start >= until || start + text.length <= edit.start || !commands.has(text)) continue;
+    const imported = commands.get(text);
+    moved.push({ start, text, ...(imported && { imported }) });
+  }
   if (ambiguous.size) {
     // An ordinal is insufficient for duplicate examples. Protect every
     // uncertain copy in the replacement, leaving unedited citations alone.
     const known = new Set(Array.from(locations().values(), (t) => t.start));
-    for (const token of wordSpellings(after)) {
-      if (token.start < until && token.start + token.text.length > edit.start &&
-          ambiguous.has(token.key.toLowerCase()) && !known.has(token.start)) {
-        moved.push({ start: token.start, text: token.text });
+    for (const range of wordMarkerRanges(after, true)) {
+      if (range.start >= until || range.start + range.text.length <= edit.start) continue;
+      for (const token of wordSpellings(range.text)) {
+        const name = token.key.toLowerCase();
+        if (!ambiguous.has(name) || known.has(range.start + token.start)) continue;
+        const imported = ambiguous.get(name);
+        moved.push(imported ? { ...range, imported } : { start: range.start + token.start, text: token.text });
       }
     }
   }
   const kept = moveCaptures(before, after, retained, proseEdits);
   if (!moved.length) return kept;
-  return compactCaptures(after, [...kept ?? [], ...moved].sort((a, b) => a.start - b.start));
+  return compactCaptures(after, [...(kept ?? []), ...moved].sort((a, b) => a.start - b.start));
 }
 
 // A minimal diff may trim an unchanged final marker from a whole-paragraph
@@ -612,7 +565,7 @@ function moveWordCaptures(
 function replacedKeys(before: string, edits: readonly Replacement[]) {
   const keys = new Set<string>();
   for (const edit of edits) {
-    if (edit.end - edit.start < 2 || !edit.replacement.includes('@')) continue;
+    if (edit.end - edit.start < 2 || !/[@{]/.test(edit.replacement)) continue;
     for (const token of wordSpellings(before.slice(edit.start, edit.end))) keys.add(token.key.toLowerCase());
   }
   return keys;
@@ -763,29 +716,11 @@ export function setWordText(
   let retained: Map<number, WordSpelling> | undefined;
   const locations = () => retained ??= survivingWordTokens(prior, next, Array.isArray(block.formatted) ? block.formatted : []);
   const proseEdits = edits;
-  // A shared leading or trailing marker can hide the other half of a
-  // sentence swap in a minimal diff. Recheck both occurrences together,
-  // without widening the edit for captured prose or an explicit paste.
-  if (!transfer && !rename && block.captured?.length && edits.length === 1) {
-    const keys = replacedKeys(prior, edits);
-    let { start, end } = edits[0];
-    if (keys.size) for (const token of wordSpellings(prior)) {
-      const stop = token.start + token.text.length;
-      if (selectedRange && (selectedRange.start > token.start || selectedRange.end < stop)) continue;
-      if (!keys.has(token.key.toLowerCase()) || token.start >= start && stop <= end) continue;
-      const projected = token.start + (token.start >= end ? next.length - prior.length : 0);
-      if (locations().get(token.start)?.start === projected) continue;
-      start = Math.min(start, token.start);
-      end = Math.max(end, stop);
-    }
-    if (start !== edits[0].start || end !== edits[0].end) {
-      edits = [{ start, end, replacement: next.slice(start, end + next.length - prior.length) }];
-    }
-  }
+  if (!transfer && !rename && block.captured?.length) edits = markerEdits(prior, next, edits, locations, selectedRange);
   if (transfer) {
     if (event?.target && !(event as InputEvent).inputType && 'setRangeText' in event.target) useWordHistory(event.target as Field);
     block.captured = editCaptures(prior, next, block.captured, event, transfer);
-  } else if (block.captured) block.captured = moveWordCaptures(prior, next, block.captured, edits, locations, block.formatted, proseEdits);
+  } else if (block.captured) block.captured = moveWordCaptures(prior, next, block.captured, edits, locations, proseEdits, { pins: block.formatted });
   if (block.formatted) {
     const renames: readonly WordRename[] = !rename ? [] : 'from' in rename ? [rename] : rename;
     const moved: GeneratedReference[] = [];
@@ -932,7 +867,12 @@ export function editBindings(
   transfer ??= transferAt(event, before, after);
   const edit = transfer?.edit ?? inputReplacement(before, after, event, ranges);
   if (!bindings?.length && !transfer?.bindings?.length) return;
-  const changes = edit ? [edit] : textEdit(before, after);
+  let changes = edit ? [edit] : textEdit(before, after);
+  let relocated: Map<number, WordSpelling> | undefined;
+  const positions = () => relocated ??= survivingWordTokens(before, after, Array.isArray(bindings) ? bindings : []);
+  if (!transfer && Array.isArray(ranges) && ranges.some((r) => r?.imported === 'docx')) {
+    changes = markerEdits(before, after, changes, positions, event?.target && selections.get(event.target));
+  }
   const kept = moveBindings(before, after, bindings, changes);
   // A whole-sentence revision in Writer or Project Writing can leave a
   // marker intact inside the replacement. Reuse its paper and PDF. A
@@ -943,7 +883,7 @@ export function editBindings(
     const affected = bindings.filter((b) => typeof b?.text === 'string' && b.text.startsWith('@') && before.startsWith(b.text, b.start) &&
       changes.some((e) => e.start < b.start + b.text.length && e.end > b.start));
     if (affected.length || replaced.size) {
-      const moved = affected.length ? survivingWordTokens(before, after, bindings) : new Map<number, WordSpelling>();
+      const moved = affected.length ? positions() : new Map<number, WordSpelling>();
       const byStart = new Map(kept?.map((b) => [b.start, b]));
       const ambiguous = new Map<string, string>();
       if (replaced.size) for (const b of kept ?? []) {

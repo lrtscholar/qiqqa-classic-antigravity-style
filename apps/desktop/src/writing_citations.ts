@@ -1,3 +1,5 @@
+import { citationLocator } from './writing_markers';
+export { citationLocator, texCitationCalls } from './writing_markers';
 // Parse the source before formatting or injecting metadata. Keep absolute UTF-16
 // offsets so diagnostics, one-key repairs, renames and exports agree with the textarea.
 import { citationGroupPattern, citationKeyAt, compactCaptures, quotedText, sliceCaptures, verifiedCaptures, type TextRange } from './writing_ranges';
@@ -29,14 +31,6 @@ export interface WritingLine {
 }
 
 export const WRITER_KEY = /^[A-Za-z0-9_:-]+$/;
-
-/** The same spellings that the Inspector can rename must be protected
- * when an external Word document is imported without citation matching. */
-export function* texCitationCalls(text: string) {
-  for (const m of text.matchAll(/\\(?:cite[a-zA-Z]*|parencite|textcite|autocite)(?:\[[^\]]*\])*\{([^{}]+)\}/g)) {
-    yield { start: m.index!, text: m[0], keys: m[1] };
-  }
-}
 
 /** A standalone {key} is InCite syntax. TeX commands may separate any of
  * their arguments with spaces, comments or a soft break. Read balanced
@@ -189,21 +183,6 @@ export function commandArguments(body: string, captured?: TextRange[], quotes?: 
 /** Use the same literal spans for the source list, preview and export. */
 export function writingLiterals(body: string, captured?: TextRange[], lines?: WritingLine[], quotes?: TextRange[]) {
   return writingProtection(body, captured, lines, quotes).literals;
-}
-
-/** Parse the end of one authored citation. Studio appends a parenthetical
- * locator, whereas Clipboard Stack puts it inside the closing bracket.
- * Offsets include that bracket, so neither a bare key nor a cluster can
- * acquire an unrelated location. A page range opens at its first page. */
-export function citationLocator(suffix: string) {
-  const inside = suffix.startsWith(',');
-  const match = inside ? /^, (p|ch|pp)\. ([1-9]\d*)(?:–([1-9]\d*))?\]/.exec(suffix)
-    : /^\] \((p|ch)\. ([1-9]\d*)\)/.exec(suffix);
-  if (!match || (match[1] === 'pp') !== !!match[3]) return null;
-  const page = Number(match[2]);
-  const last = Number(match[3] ?? match[2]);
-  if (!Number.isSafeInteger(page) || !Number.isSafeInteger(last) || last < page) return null;
-  return { page, last, chapter: match[1] === 'ch', inside, length: match[0].length };
 }
 
 export function locatorValue({ page, last }: NonNullable<WritingPart['locator']>) {

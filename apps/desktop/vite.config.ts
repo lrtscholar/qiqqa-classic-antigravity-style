@@ -32,7 +32,7 @@ export default defineConfig({
           // Layered so every chunk only imports from layers below it (no circular chunks).
           const layers: [string, string[]][] = [
             // Text offsets and citation scanning are pure functions used by both editors.
-            ['shell-text', ['writing_changes', 'writing_ranges', 'writing_citations']],
+            ['shell-text', ['writing_markers', 'writing_changes', 'writing_ranges', 'writing_citations']],
             ['shell-core', ['bridge', 'native_document_writes', 'open_external', 'sample_library', 'doi_url', 'reader_evidence', 'desktop_step', 'copy_text', 'local_store', 'new_id', 'home_counts', 'deep_ocr_core', 'deep_ocr', 'icons', 'data', 'settings', 'html_util', 'style_sheets', 'ui_modal', 'qiqqa_widgets', 'synthetic_pdf', 'theme_and_layout', 'theme_palettes', 'theme_gallery', 'theme_skin', 'theme_appearance',
               'sidebar_layouts', 'adaptive_sidebar_stage', 'quick_appearance_drawer', 'theme_picker', 'a11y_contrast', 'svg_text_scale', 'crossref_core', 'citation_format',
               'pdf_reader', 'epub_reader', 'ink', 'discovery', 'scroll_cue',
