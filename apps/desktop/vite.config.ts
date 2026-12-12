@@ -97,6 +97,20 @@ export default defineConfig({
               'research_brief', 'research_brief_core', 'research_brief_links', 'research_guide', 'research_guide_core',
               'research_map', 'research_map_core', 'research_recovery', 'research_evidence', 'research_ideas', 'research_recall', 'research_practice',
               'research_papers_core', 'research_papers_detail', 'research_papers', 'research_writing_core', 'research_writing']],
+            // Loaded with the Knowledge suite. Keep undo and snapshot validation
+            // in the same dependency layer as the store that owns them.
+            ['shell-knowledge', ['fsrs6_core', 'knowledge_util', 'knowledge_sample_purge', 'knowledge_db_templates',
+              'knowledge_seed', 'knowledge_snapshot', 'knowledge_changes', 'knowledge_insert_drafts', 'knowledge_state',
+              'knowledge_anki_ui_state', 'knowledge_anki_rating', 'knowledge_backup']],
+            // Entry-point adapters depend on views. Keep research and reading
+            // callbacks here so feature chunks never import the app entry.
+            ['shell-workspace', ['app_shell', 'app_state', 'qiqqa_dock_layout', 'browser_library',
+              'main_doc_detail', 'main_shell_actions', 'bib_details', 'command_palette', 'main_journal_import',
+              'main_journal_import_core', 'library_import', 'main_palette', 'main_metadata_lookup', 'metadata_lookup_ui',
+              'metadata_resolve', 'pdf_text_probe', 'research_bus', 'research_bus_core', 'ui_customization', 'keymap_core',
+              'ui_customization_core', 'main_zotero_layout', 'main_clip_stack', 'main_publish_view', 'main_study_views',
+              'screening_core', 'screening_panel', 'review_workflow', 'review_panels', 'main_feature_atlas', 'main_bundles',
+              'main_reader_annotations', 'main_research']],
           ];
           for (const [chunk, mods] of layers) if (mods.includes(mod)) return chunk;
           return undefined;
