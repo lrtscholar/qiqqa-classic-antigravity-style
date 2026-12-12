@@ -3,9 +3,14 @@
 
 import { shell } from './app_shell';
 import { saveWordDocToStorage, setToast, state } from './app_state';
-import type { DocRecord, WordBlockDto } from './bridge';
+import type { DocRecord } from './bridge';
+import { clipWordBlocks } from './word_transfer';
+import { parseProvenanceUrl } from './research_bus_core';
+import { capturedNoteMarkdown } from './literature_source';
+import { clipInputEvent, type TextRange } from './writing_ranges';
 import {
   clipsToRows,
+  clipCaptures,
   collectionClips,
   formatClips,
   paperLabel,
@@ -80,16 +85,27 @@ function rememberField(el: HTMLElement) {
   setLastField({ el, label: fieldLabel(el), range: null });
 }
 
-function insertIntoField(text: string): boolean {
+function insertIntoField(text: string, captured: TextRange[] = [], clips: Clip[] = []): boolean | 'blocked' {
   const f = lastField;
   if (!f || !f.el.isConnected) return false;
   const el = f.el;
+  if (el.matches('#aos-w-body-ta, [data-wblock]') && !checkWritingSources(clips)) return 'blocked';
+  // A note can belong to another library even in this window. Use the
+  // explicit note destination to create links with a recorded paper ID.
+  if (el.matches('#obs-md-textarea')) text = capturedNoteMarkdown(text);
   if (el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement) {
+    // Single-line Word headings and bullets strip newlines. Retain the
+    // resulting passage as one literal span if the field normalizes it.
+    const normalized = text.replace(/\r\n?|\n/g, el instanceof HTMLInputElement ? '' : '\n');
+    if (normalized !== text) {
+      text = normalized;
+      captured = [{ start: 0, text }];
+    }
     const start = el.selectionStart ?? el.value.length;
     const end = el.selectionEnd ?? start;
     el.focus();
     el.setRangeText(text, start, end, 'end');
-    el.dispatchEvent(new Event('input', { bubbles: true }));
+    el.dispatchEvent(clipInputEvent({ start, end, replacement: text }, captured));
     return true;
   }
   el.focus();
@@ -126,9 +142,10 @@ const ORIGIN_BY_KIND: Record<string, string> = {
 };
 
 function docProvenance(docId: string | null | undefined): Partial<ClipInput> {
-  const doc: DocRecord | undefined = docId ? state.docs.find((d) => d.id === docId) : undefined;
+  const matches = docId ? state.docs.filter((d) => d.id === docId) : [];
+  const doc: DocRecord | undefined = matches.length === 1 ? matches[0] : undefined;
   if (!doc) return {};
-  return { sourceDocId: doc.id, citekey: doc.citekey, authors: doc.authors_display, year: doc.year, title: doc.title, venue: doc.venue };
+  return { sourceDocId: doc.id, sourceLibraryId: state.activeLibraryId, citekey: doc.citekey, authors: doc.authors_display, year: doc.year, title: doc.title, venue: doc.venue };
 }
 
 function looksLikeCitation(t: string): boolean {
@@ -267,8 +284,15 @@ function onClipEvent(e: Event): void {
   const d = (e as CustomEvent<ReaderClipDetail>).detail;
   if (!d || typeof d !== 'object') return;
   const type = clipTypeFromEvent(d.contentType);
-  const docId = str(d.sourceDocId) ?? null;
-  const prov = docProvenance(docId);
+  const url = str(d.provenanceUrl);
+  const source = url && parseProvenanceUrl(url) || undefined;
+  const docId = str(d.sourceDocId) ?? source?.docId ?? null;
+  const owner = str(d.sourceLibraryId) ?? source?.libraryId;
+  const conflict = url && (!source || source.docId !== docId || (source.libraryId && source.libraryId !== owner));
+  // A delayed Reader response can arrive after switching libraries. Never fill
+  // in authors or keys from a matching local ID when its origin disagrees.
+  const prov: Partial<ClipInput> = conflict ? {} : owner && owner !== state.activeLibraryId
+    ? { sourceLibraryId: owner } : docProvenance(docId);
   const page = typeof d.page === 'number' && Number.isFinite(d.page) ? d.page : null;
   let text = (type === 'equation' ? str(d.latex) : undefined) ?? str(d.text) ?? '';
   if (!text.trim() && Array.isArray(d.tableRows)) {
@@ -343,34 +367,13 @@ function onPasteEvent(e: ClipboardEvent): void {
 // Paste targets
 // ---------------------------------------------------------------------------------------------
 
-function markdownToWordBlocks(md: string, format: string): WordBlockDto[] {
-  if (format === 'tsv' || format === 'mdtable') {
-    const rows =
-      format === 'tsv'
-        ? md.split('\n').map((l) => l.split('\t'))
-        : md
-            .split('\n')
-            .filter((l) => l.startsWith('|') && !/^\|\s*-/.test(l))
-            .map((l) => l.replace(/^\||\|$/g, '').split(/(?<!\\)\|/).map((c) => c.trim().replace(/\\\|/g, '|')));
-    return [{ kind: 'table', rows }];
-  }
-  const blocks: WordBlockDto[] = [];
-  for (const para of md.split(/\n{2,}/)) {
-    const lines = para.split('\n');
-    if (lines.every((l) => l.startsWith('- '))) for (const l of lines) blocks.push({ kind: 'bullet', text: l.slice(2) });
-    else if (lines.every((l) => l.startsWith('>'))) blocks.push({ kind: 'quote', text: lines.map((l) => l.replace(/^>\s?/, '')).join('\n') });
-    else if (/^References$/.test(para.trim())) blocks.push({ kind: 'heading', level: 3, text: 'References' });
-    else blocks.push({ kind: 'paragraph', text: para });
-  }
-  return blocks;
-}
 
 function papersOf(clips: Clip[]) {
-  const seen = new Map<string, { docId: string | null; citekey: string; title: string }>();
+  const seen = new Map<string, { libraryId?: string; docId: string | null; citekey: string; title: string }>();
   for (const c of clips) {
-    const k = c.sourceDocId ?? (c.citekey ? `@${c.citekey}` : '');
-    if (!k || seen.has(k)) continue;
-    seen.set(k, { docId: c.sourceDocId, citekey: c.citekey, title: c.title });
+    const k = JSON.stringify([c.sourceLibraryId, c.sourceDocId, c.citekey]);
+    if ((!c.sourceDocId && !c.citekey) || seen.has(k)) continue;
+    seen.set(k, { libraryId: c.sourceLibraryId, docId: c.sourceDocId, citekey: c.citekey, title: c.title });
   }
   return [...seen.values()];
 }
@@ -443,9 +446,11 @@ function chooseNotionRow(clips: Clip[], formatted: string): void {
 // to a different paper just because its old key is available here.
 function checkWritingSources(clips: Clip[]): boolean {
   const mismatch = clips.some((clip) => {
-    if (!clip.sourceDocId || !clip.citekey) return false;
-    const record = state.docs.find((doc) => doc.id === clip.sourceDocId);
-    return !record || record.citekey.toLowerCase() !== clip.citekey.toLowerCase();
+    if (!clip.sourceDocId && !clip.citekey) return false;
+    if (clip.sourceLibraryId !== state.activeLibraryId || !clip.sourceDocId) return true;
+    const records = state.docs.filter((doc) => doc.id === clip.sourceDocId);
+    const keys = state.docs.filter((doc) => doc.citekey.toLowerCase() === clip.citekey.toLowerCase());
+    return records.length !== 1 || !!clip.citekey && (keys.length !== 1 || keys[0] !== records[0]);
   });
   if (mismatch) setToast('One or more source papers have moved or changed key. Open their original library or copy the text without citations.');
   return !mismatch;
@@ -456,14 +461,16 @@ const TARGETS: ClipTarget[] = [
     id: 'vault',
     label: '💎 Obsidian note',
     title: 'One paper: append to its literature note. Several papers: a new excerpt-collection note.',
-    run: (clips, formatted) => {
+    run: (clips, formatted, format) => {
       const libraryId = state.activeLibraryId;
       const papers = papersOf(clips);
-      const linked = papers.length === 1 && state.docs.some((doc) => doc.id === papers[0].docId
-        && (!papers[0].citekey || doc.citekey.toLowerCase() === papers[0].citekey.toLowerCase()));
+      const captured = clipCaptures(clips, format, formatted, getClipStack().separator);
+      const linked = papers.length > 0 && papers.every((p) => p.libraryId === libraryId && p.docId &&
+        state.docs.filter((doc) => doc.id === p.docId &&
+          (!p.citekey || doc.citekey.toLowerCase() === p.citekey.toLowerCase())).length === 1);
       return withSuite('knowledge', async (k) => {
         if (libraryId !== state.activeLibraryId) return;
-        const res = await k.appendClipsToVault(formatted, papers, clips.length, linked ? libraryId : undefined);
+        const res = await k.appendClipsToVault(formatted, papers, clips.length, linked ? libraryId : undefined, captured);
         if (res === null) return setToast('Note not saved. Your clips remain in the stack. Check storage and retry.');
         setToast(`${res.created ? 'Created' : 'Appended to'} "${res.noteTitle}" in the Obsidian vault.`);
         if (libraryId === state.activeLibraryId) shell.openKnowledgeSuiteNow('obsidian', 'top-right');
@@ -474,13 +481,14 @@ const TARGETS: ClipTarget[] = [
     id: 'writer',
     label: '✍ Writer Pro',
     title: 'Append to the end of the Academic Writer Pro manuscript',
-    run: (clips, formatted) => {
+    run: (clips, formatted, format) => {
       if (!checkWritingSources(clips)) return;
       const libraryId = state.activeLibraryId;
+      const captures = clipCaptures(clips, format, formatted, getClipStack().separator);
       const docs = state.docs;
       return import('./academic_office_and_stats_lab').then(async (o) => {
         const isCurrent = () => libraryId === state.activeLibraryId && docs === state.docs;
-        const res = await o.appendToWriterProManuscript(docs, formatted, libraryId, { isCurrent });
+        const res = await o.appendToWriterProManuscript(docs, formatted, libraryId, { isCurrent, captures });
         if (!isCurrent()) return;
         setToast(`Appended ${plural(clips.length)} (${res.words} words) to "${res.title}" in Writer Pro.`);
         shell.openOfficeStatsLabNow('writer', 'top-right');
@@ -494,7 +502,7 @@ const TARGETS: ClipTarget[] = [
     run: async (clips, formatted, format) => {
       if (!checkWritingSources(clips)) return;
       const copy = structuredClone(state.wordDoc);
-      copy.blocks.push(...markdownToWordBlocks(formatted, format));
+      copy.blocks.push(...clipWordBlocks(formatted, format, clipCaptures(clips, format, formatted, getClipStack().separator)));
       if (!await saveWordDocToStorage(copy)) return;
       shell.openToolMdiTab('word', undefined, 'word', 'top-right');
       setToast(`Appended ${plural(clips.length)} to the Word (.docx) document.`);
@@ -531,7 +539,12 @@ const TARGETS: ClipTarget[] = [
 function clipCtx(): ClipStackCtx {
   return {
     onToast: setToast,
-    onJump: (docId, page) => shell.openDocInReader(docId, page ?? undefined),
+    onJump: (docId, page, libraryId) => {
+      if (!libraryId || libraryId !== state.activeLibraryId || state.docs.filter((doc) => doc.id === docId).length !== 1) {
+        return setToast('Open the source library or recapture the passage to follow this link.');
+      }
+      shell.openDocInReader(docId, page ?? undefined);
+    },
     copy: async (text, success) => {
       const ok = await writeInternal(text);
       if (ok && success) setToast(success);

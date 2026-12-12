@@ -161,7 +161,7 @@ export function renderQiqqaInCiteView(container: HTMLElement, ctx: QiqqaInCiteCt
             id: 'inc-reformat',
             iconName: 'sync',
             caption: 'Reformat\nDocument',
-            tooltip: 'Refresh all citations and CSL bibliography in the active manuscript.',
+            tooltip: 'Refresh InCite references and format {CiteKey} placeholders in Quick Word. Quotations and data are preserved.',
           })}
           <span class="aug-spacer"></span>
 
