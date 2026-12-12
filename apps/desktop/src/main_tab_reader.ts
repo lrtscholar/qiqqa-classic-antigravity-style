@@ -142,7 +142,7 @@ export function renderQiqqaReaderTab(container: HTMLElement, tab: DockTab) {
         sb.innerHTML = `OCR/Text: <strong>${escapeHtml(shell.computeOcrStatusSummary())}</strong>`;
       }
     },
-    onOpenSniffer: (d, initialQuery) => shell.openSnifferForDoc(d, initialQuery),
+    onOpenSniffer: (d, initialQuery) => shell.openSnifferForDoc({ doc: d, libraryId, initialQuery }),
     onAutoFindBibtex: (d) => void shell.handleEnrichDoi(d),
     onOpenWebSearch: (query, engine) => {
       state.webState.searchQuery = query;

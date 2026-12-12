@@ -213,6 +213,7 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
     : undefined;
   const sel = f.treeSelection ? filteredDocs.find((d) => d.id === f.treeSelection?.current) ?? null
     : filteredDocs.find((d) => d.id === ctx.selectedDocId) ?? filteredDocs[0] ?? null;
+  f.classicCurrent = !zotero && sel ? { libraryId: ctx.libraryId, id: sel.id } : undefined;
   let currentSelDoc = sel;
   const currentDoc = () => currentSelDoc && container.isConnected && f.scope?.kind !== 'trash'
     ? ctx.resolveDocument(currentSelDoc.id) : null;
@@ -420,6 +421,7 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
     const doc = filteredDocs.find((x) => x.id === id);
     if (!doc || !container.isConnected) return;
     currentSelDoc = doc;
+    f.classicCurrent = { libraryId: ctx.libraryId, id };
     f.metaPanel.previewPage = 1;
     container.querySelectorAll<HTMLElement>('[data-cat-id]').forEach((el) => {
       const current = el.dataset.catId === id;

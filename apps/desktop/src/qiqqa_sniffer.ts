@@ -14,6 +14,7 @@ import { markRawBibtexEdit } from './native_document_writes';
 // ============================================================================
 
 export interface QiqqaSnifferState {
+  libraryId?: string;
   currentDocId: string;
   /** Keep an explicitly opened Library item until the user navigates or edits the pool. */
   libraryTargetId?: string;
@@ -102,6 +103,12 @@ function invalidateResults(st: QiqqaSnifferState) {
 
 export function renderQiqqaBibTexSnifferView(container: HTMLElement, ctx: QiqqaSnifferCtx) {
   const st = ctx.snState;
+  if (st.libraryId !== undefined && st.libraryId !== ctx.libraryId) {
+    invalidateResults(st);
+    setHtml(container, html`<div class="is-010cbaa" role="status">This session belongs to another library. Choose a paper from the active Library.</div>`);
+    return;
+  }
+  st.libraryId = ctx.libraryId;
   if (st.request && (st.request.libraryId !== ctx.libraryId || st.request.docId !== st.currentDocId ||
     st.request.query !== st.query)) invalidateResults(st);
   const pool = ctx.docs.filter((d) => {

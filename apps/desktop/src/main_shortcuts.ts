@@ -9,7 +9,7 @@ import {
   openToolMdiTab,
   openUniversalCommandPaletteNow,
 } from './main_shell_actions';
-import { getSelectedDoc, saveWordDocToStorage, state } from './app_state';
+import { saveWordDocToStorage, state } from './app_state';
 import { shell } from './app_shell';
 import { openPopupInCiteModal } from './qiqqa_incite_sniffer_config';
 import { getActiveKeymap } from './ui_customization';
@@ -62,7 +62,7 @@ function runShortcutAction(action: ShortcutActionId, isTyping: boolean): boolean
       return true;
     case 'sniffer':
       if (isTyping) return false;
-      openSnifferForDoc(getSelectedDoc());
+      openSnifferForDoc();
       return true;
     case 'closeTab': {
       const focusedTabId = state.dockLayout.activeTabByGroup[state.dockLayout.focusedGroup];
