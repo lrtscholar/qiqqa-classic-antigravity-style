@@ -250,6 +250,25 @@ test('Then by Creator determines the displayed order, arrow keys and Shift range
   await page.locator('#lc-catalog-zone').press('Delete');
   await expect(page.locator('#lc-delete-confirm')).toHaveCount(0);
   await expect(page.locator('#zl-item-pane')).toContainText('0 items in this view');
+
+  // A layout preference can change in a second window while the old
+  // confirmation remains mounted on document.body. Recreate that refresh.
+  await page.locator('[data-lm-scope="library"]').click();
+  await rows.first().click();
+  await rows.nth(1).click({ modifiers: ['Control'] });
+  await zone.press('Delete');
+  await expect(confirmation).toContainText('2 papers');
+  await page.evaluate(() => {
+    const key = 'folio_library_layout_v1';
+    const prefs = JSON.parse(localStorage.getItem(key) ?? '{}');
+    localStorage.setItem(key, JSON.stringify({ ...prefs, layout: 'folio' }));
+    document.querySelector<HTMLElement>('[data-lm-scope="unfiled"]')!.click();
+  });
+  await expect(page.locator('[data-zotero-layout]')).toHaveCount(0);
+  await page.locator('#del-ok').click();
+  await expect(page.locator('#status-toast')).toContainText('The selected papers changed');
+  await expect(page.locator('#lc-listview')).toContainText('Firm Resources');
+  await expect(page.locator('#lc-listview')).toContainText('The Resource-Based');
   expect(pageErrors).toEqual([]);
 });
 
