@@ -27,12 +27,13 @@ export async function peerOf(page: Page, errors: string[]) {
   return peer;
 }
 
-export async function capture(page: Page, text: string, source = 'ye2022stochastic', library = 'default') {
-  expect(await page.evaluate(({ text, source, library }) => !window.dispatchEvent(new CustomEvent('folio:clip', {
+export async function capture(page: Page, text: string, source = 'ye2022stochastic', library = 'default',
+  { docId = 'doc-fsrs', note = '' }: { docId?: string; note?: string } = {}) {
+  expect(await page.evaluate(({ text, source, library, docId, note }) => !window.dispatchEvent(new CustomEvent('folio:clip', {
     cancelable: true, detail: source ? {
-      text, contentType: 'quote', sourceLibraryId: library, sourceDocId: 'doc-fsrs', citekey: source, page: 3,
+      text, contentType: 'quote', sourceLibraryId: library, sourceDocId: docId, citekey: source, note, page: 3,
     } : { text },
-  })), { text, source, library })).toBe(true);
+  })), { text, source, library, docId, note })).toBe(true);
   await expect.poll(() => page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('folio_clip_pending/')))).toEqual([]);
 }
 
@@ -48,7 +49,7 @@ export async function select(page: Page, ...texts: string[]) {
 type ApiReply = { status: number; body: { notes: { id: string; markdown: string }[] } };
 export async function installLocalNotesRequest(page: Page) {
   await page.addInitScript(() => {
-    const host = window as { __TAURI_INTERNALS__?: unknown; requestTestNotes?: () => Promise<unknown> };
+    const host = window as { __TAURI_INTERNALS__?: unknown; requestTestNotes?: (docId: string) => Promise<unknown> };
     let send: ((event: unknown) => void) | undefined;
     let reply: (result: unknown) => void;
     const wire = {
@@ -70,18 +71,18 @@ export async function installLocalNotesRequest(page: Page) {
       },
     };
     host.__TAURI_INTERNALS__ = wire;
-    host.requestTestNotes = () => new Promise((resolve, reject) => {
+    host.requestTestNotes = (docId) => new Promise((resolve, reject) => {
       reply = resolve;
       if (!send) return reject(new Error('Local read handler was not installed.'));
       host.__TAURI_INTERNALS__ = wire;
-      send({ payload: { id: 93, request: { kind: 'itemNotes', id: 'doc-fsrs' } } });
+      send({ payload: { id: 93, request: { kind: 'itemNotes', id: docId } } });
     });
   });
 }
 
-export async function linkedNotes(page: Page) {
-  const result = await page.evaluate(() =>
-    (window as Window & { requestTestNotes?: () => Promise<ApiReply> }).requestTestNotes!());
+export async function linkedNotes(page: Page, docId = 'doc-fsrs') {
+  const result = await page.evaluate((id) =>
+    (window as Window & { requestTestNotes?: (id: string) => Promise<ApiReply> }).requestTestNotes!(id), docId);
   expect(result.status).toBe(200);
   return result.body.notes;
 }
