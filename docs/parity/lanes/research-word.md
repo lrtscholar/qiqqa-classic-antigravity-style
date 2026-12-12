@@ -1,6 +1,6 @@
 # Quick Word and source-linked writing
 
-Local branch `codex/research-native` for `codex/research-studio`. This lane addresses findings 5 and 6 of the sixth writing review and the [first independent Quick Word review](judge-research-word-r1.md). The repairs await independent review.
+Local branch `codex/research-native` for `codex/research-studio`. This lane covers findings 5 and 6 of the sixth writing review, the [first Quick Word review](judge-research-word-r1.md), the [second Quick Word review](judge-research-word-r2.md) and the Quick Word paths in findings 4 and 7 of the eighth Project Writing review. The latest repairs await independent review.
 
 ## Workflow
 
@@ -10,6 +10,31 @@ Local branch `codex/research-native` for `codex/research-studio`. This lane addr
 - **Open** previews a local DOCX before appending or replacing the draft. External bracketed keys stay literal unless explicitly recognized. Only supported text, headings, lists, quotations, basic paragraph formatting and simple tables are intended for exchange. Keep the original for media, comments, tracked changes, mixed formatting and advanced layout. Browser import selects the main XML part, limits compressed and expanded sizes, checks integrity, rejects document types and does not follow external relationships.
 - Desktop export uses the existing native citation renderer. Browser export uses plain author–year or numeric text, identified in the UI. Neither produces live Word field codes. Generated reference blocks refresh only while intact. A separately authored bibliography is never automatically removed.
 - To exchange editable markers, turn citation formatting off and leave **Markers only** checked. This copy omits verified InCite display labels, including custom locators, and an unchanged generated bibliography when markers remain. To preserve all visible text instead, clear **Markers only** too. When reopening such a verbatim copy, leave matching off. Quick Word cannot infer whether a number beside an external marker was typed by an author.
+- Choose **Cited → Edit citation** to change a locator or affix. For a repeated source, jump to the desired occurrence first. Hand-editing a generated label or its separator pauses formatted export. Select **to check** in the footer, then **Review label**. Check the saved fields against the current text before applying them, or keep the exact passage as literal text.
+- If a key now identifies another paper, review the source titles. Restore the saved source under its current unique key or explicitly accept the current key owner. Missing or ambiguous sources can also be left literal. Text inside quotation marks or captured ranges stays literal.
+- **Annotation Report → Export to Word** writes a separate DOCX of the selected text. It leaves the Quick Word draft unchanged. The export includes requested comments, abstracts, visible box text, ink counts, highlights and BibTeX. Use Print / Save PDF for snapshots.
+
+## Second Word review repairs
+
+| Findings | Status and implementation |
+| --- | --- |
+| 1 | Repaired in `office_word_state.ts`, `office_word_pane.ts`, the dock, split and portal hosts. Live edits update other mounted views of the same file. Document replacements also invalidate superseded controls and pending imports. Save checks include the exact file and model under the writing lock. Pop-outs keep their own recoverable edits on conflicts. |
+| 2 | Repaired in `qiqqa_annotation_report.ts`, `main_workspace.ts` and `saveWordCopy`. The viewer builds a filtered report snapshot. Browser download and native file export share a separate save path. An empty selection stays empty. |
+| 3 and Writing 8.7 | Repaired in `writing_ranges.ts`, `word_citation_plan.ts` and `word_review.ts`. Original IDs follow the surviving tokens across quoting, whitespace changes and regrouping. A verified rename affects only the specific edited tokens. Reformat Document ignores TeX arguments while accepting standalone placeholders. |
+| 4 and Writing 8.4 | Repaired in `writing_ranges.ts` and `office_word_pane.ts`. A continuous run of typing or deletion uses one history entry with its original metadata and selection. Unknown native restorations keep their text literal. Select-all replacement clears a fully replaced capture even when the new prose shares a suffix. |
+| 5 and 8 | Repaired in `word_xml.ts`, `word_browser.ts`, `word_package.ts`, `office_docx.ts`, `word_transfer.ts` and `crates/folio-office`. Visible runs supply text and control characters. Paragraph settings, deleted runs and hidden runs are excluded. Both encoders define nine heading styles with outline levels 0–8. Writer retains deeper heading markers for Word exchange. |
+| 6 | Repaired in the citation plan, Word editor, sources and review dialog. Damaged labels remain attached to the original papers and cannot silently become a second citation. The review dialog edits individual locators, prefixes, suffixes and author options. It checks the draft and source identity again before applying. |
+| 7 | Repaired in `writing_versions.ts`, `writing_recovery.ts` and the main and portal recovery actions. Numeric changes are listed and saved. Style-only recovery relabels the latest paragraphs so newer text and titles survive. |
+
+Undo is scoped to a mounted text field and bounded to 80 operations with a text budget of two million UTF-16 units, retaining at least two operations. A sibling refresh or switching panes starts a new field history. Writer’s seven- through nine-hash headings are for Word exchange. Standard Markdown supports six heading levels. Live field codes, tracked revision history and advanced DOCX layout remain outside this lane.
+
+## Second review checks
+
+- Local changes are in `465a615`, `0843e47`, `4279f77` and `de413b7`. This branch also includes `f32eab3`, a cherry-pick of the shared clipboard layer adjustment `5f270a6`.
+- Node 22.24.0 ran all 1,267 frontend tests serially with zero failures, skips or cancellations. The final build passed TypeScript and Vite. The production shell-core file is 476,210 bytes. Vite reported the existing mixed static and dynamic import of `main_library_actions.ts`. The license check passed all 55 shipped npm packages.
+- Offline locked Rust checks passed all nine `folio-office` tests, four `folio-app engine_word_citations` tests, formatting and all-target Clippy with warnings denied for `folio-office`. The new codec tests inspect actual XML styles, numeric ranges and two successive encodings of visible text.
+- Chrome ran `word_citation_plan.spec.ts` and `word_roundtrip.spec.ts` serially against the production build on loopback port 45761. All 50 eligible cases passed across Mateo and Arthur at `4279f77`. The suite checks reloads, stale detached controls, recovery proposals, filtered report downloads, review dialogs, citation identity, Undo and Redo, visible run text, deep heading styles and downloaded DOCX XML. After the final bulk-edit safeguard in `de413b7`, both layouts passed all 14 targeted citation ownership and history reruns.
+- Tests used private profiles, blocked external requests and disabled the InCite clipboard API. The existing OS copy/cut/paste case was deliberately excluded in both profiles. The checks did not launch Tauri, native file dialogs, Microsoft Word or LibreOffice. No release artifacts were produced.
 
 ## First Word review repairs
 
