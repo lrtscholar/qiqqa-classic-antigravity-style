@@ -161,17 +161,14 @@ export async function readAnnotationReportSource(docs: DocRecord[]): Promise<Ann
   }
 }
 
-let drawerRequest = 0;
-
 export async function runGroundedSearchQa(stayOnCrossSearch = false, query = state.searchQuery) {
   const q = query.trim();
   const libraryId = state.activeLibraryId;
   const sheet: LibrarySearchSheet = { query: q, libraryId, source: 'pending', hits: [], excerpts: [] };
-  const request = stayOnCrossSearch ? 0 : ++drawerRequest;
   const current = () => libraryId === state.activeLibraryId && (stayOnCrossSearch
-    ? state.searchSheet === sheet : request === drawerRequest && state.searchQuery.trim() === q);
+    ? state.searchSheet === sheet : state.askAnswer === sheet && state.searchQuery.trim() === q);
   if (stayOnCrossSearch) state.searchSheet = q ? sheet : undefined;
-  else state.groundedDrawerOpen = false;
+  else state.askAnswer = q ? sheet : undefined;
   const render = (submitted = false) => {
     const root = document.querySelector<HTMLElement>('.cls-workspace');
     if (!root) return;
@@ -184,8 +181,7 @@ export async function runGroundedSearchQa(stayOnCrossSearch = false, query = sta
   const show = (hits: SearchHitDto[], excerpts: GroundedExcerptDto[], source: 'index' | 'catalog') => {
     if (!current()) return;
     if (!stayOnCrossSearch) {
-      state.groundedExcerpts = excerpts;
-      state.groundedDrawerOpen = true;
+      Object.assign(sheet, { excerpts, source });
       if (state.tab === 'library') openToolMdiTab('library');
       return;
     }

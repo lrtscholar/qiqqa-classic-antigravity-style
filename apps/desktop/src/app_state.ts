@@ -12,7 +12,6 @@ import type {
   DocRecord,
   DuplicateClusterDto,
   ExpeditionDto,
-  GroundedExcerptDto,
   InkNotebookRecord,
   InkStrokeItem,
   LibraryRecord,
@@ -173,8 +172,7 @@ export interface AppState {
   splitWorkspace: SplitWorkspaceState;
 
   searchQuery: string;
-  groundedDrawerOpen: boolean;
-  groundedExcerpts: GroundedExcerptDto[];
+  askAnswer?: Pick<LibrarySearchSheet, 'query' | 'libraryId' | 'source' | 'excerpts'>;
   duplicateDrawerOpen: boolean;
   duplicateClusters: DuplicateClusterDto[];
 
@@ -327,8 +325,6 @@ export const state: AppState = {
   ),
 
   searchQuery: '',
-  groundedDrawerOpen: false,
-  groundedExcerpts: [],
   duplicateDrawerOpen: false,
   duplicateClusters: [],
 

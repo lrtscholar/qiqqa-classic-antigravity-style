@@ -1,7 +1,8 @@
 // Backlinks, outgoing links and the unlinked mentions detector for vault notes.
 
 import type { DocRecord } from './bridge';
-import { moveBindings, moveCaptures } from './writing_ranges';
+import { literalMask, moveBindings, moveCaptures } from './writing_ranges';
+import { literaturePrefix } from './literature_source';
 import type { VaultNote } from './knowledge_types';
 import { inNoteLibrary, noteBody, notePaperIndex, noteProse } from './note_sources';
 
@@ -16,12 +17,23 @@ export interface UnlinkedMentionHit {
   snippet: string;
 }
 
-function stripWikiLinksForPlainScan(body: string): string {
+function mentionText(note: VaultNote): string {
+  // The detector and Link action must agree on exactly which text is editable.
+  // Keep offsets when hiding source fields, captured quotes and bound keys.
+  let body = noteBody(note);
+  if (note.bindings?.length) body = literalMask(body, note.bindings, '\uFFFC');
+  if (note.literatureSource) {
+    const prefix = literaturePrefix(note.literatureSource);
+    if (note.body.startsWith(prefix)) body = body.slice(0, prefix.length).replace(/[^\r\n]/g, '\uFFFC') + body.slice(prefix.length);
+  }
   // Generated snapshots escape the brackets and the at-sign. Hiding
   // punctuation alone leaves the word inside a literal example editable.
   const visible = body.replace(/\\\[\\\[[^\n]{0,1024}?\\\]\\\]|\\@[\p{L}\p{N}_.:-]+/gu,
     (s) => '\uFFFC'.repeat(s.length));
-  return noteProse(visible).replace(/!?\[\[[^\]]+\]\]|^#{1,6} .*$/gm, (m) => ' '.repeat(m.length));
+  // A key like @alpha.2026 can also be a literature note alias. Neither
+  // the key nor any of its parts is a plain mention of another note.
+  return noteProse(visible).replace(/!?\[\[[^\]]+\]\]|^#{1,6} .*$|@[\p{L}\p{N}\p{M}_.:+/-]+/gmu,
+    (m) => '\uFFFC'.repeat(m.length));
 }
 
 export function escapeRegExp(s: string): string {
@@ -42,7 +54,7 @@ export function computeUnlinkedMentions(
 
   for (const other of allNotes) {
     if (other.id === activeNote.id) continue;
-    const masked = stripWikiLinksForPlainScan(noteBody(other));
+    const masked = mentionText(other);
     for (const term of activeTerms) {
       const re = new RegExp(`\\b${escapeRegExp(term)}\\b`, 'i');
       const m = re.exec(masked);
@@ -68,7 +80,7 @@ export function computeUnlinkedMentions(
   }
 
   // 2. Scan activeNote's own body for unlinked mentions of other notes or library paper citekeys
-  const activeMasked = stripWikiLinksForPlainScan(noteBody(activeNote));
+  const activeMasked = mentionText(activeNote);
   for (const other of allNotes) {
     if (other.id === activeNote.id) continue;
     const candidateTerms = [other.title, ...other.frontmatter.aliases]
@@ -129,7 +141,7 @@ export function linkUnlinkedMentionInNote(
 ): boolean {
   // Locate in the same masked view used by the detector. Never edit code,
   // an escaped example or a link destination just because it appeared first.
-  const masked = stripWikiLinksForPlainScan(noteBody(note));
+  const masked = mentionText(note);
   const re = new RegExp(`\\b${escapeRegExp(matchedTerm)}\\b`, 'g');
   const match = Array.from(masked.matchAll(re)).find((m) => masked[m.index! - 1] !== '@');
   if (!match) return false;

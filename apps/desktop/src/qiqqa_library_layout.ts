@@ -241,14 +241,17 @@ export function renderLibraryCatalogHtml({
           ${
             ctx.groundedDrawerOpen
               ? `
-            <div class="is-ca9a786">
+            <div class="is-ca9a786" role="region" aria-label="Ask results">
               <div class="is-50c1f5a">
                 <strong>Grounded Extractive Passages for "${escapeHtml(ctx.searchQuery)}"</strong>
                 <button class="aug-small-btn" id="lc-close-qa">Close</button>
               </div>
               ${
                 ctx.groundedExcerpts.length === 0
-                  ? `<div class="is-81b933e">No matching indexed passages yet.</div>`
+                  ? html`<div class="is-81b933e" role="status">${ctx.catalogLoad === 'loading'
+                    ? 'Checking the rest of this library…'
+                    : ctx.catalogLoad === 'error' ? 'Some records are unavailable. Retry the library load.'
+                      : 'No matching passages found.'}</div>`
                   : ctx.groundedExcerpts
                       .map((ex) => {
                         const dt =

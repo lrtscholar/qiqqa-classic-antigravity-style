@@ -126,6 +126,42 @@ test('A failed native index search includes papers from the rest of the catalog'
   expect(pageErrors).toEqual([]);
 });
 
+for (const indexed of [false, true]) {
+  test(`Ask ${indexed ? 'keeps indexed page links' : 'finds newly loaded abstracts after an index failure'} when a catalog finishes`, async ({ page, pageErrors }) => {
+    await mockNativeHydration(page, true, true);
+    await boot(page);
+    await page.evaluate((indexed) => {
+      const { __TAURI_INTERNALS__: tauri } = window as unknown as {
+        __TAURI_INTERNALS__: { invoke: (cmd: string, args: object) => Promise<unknown> };
+      };
+      const original = tauri.invoke;
+      tauri.invoke = async (cmd, args) => {
+        if (cmd !== 'search_grounded_qa') return original(cmd, args);
+        if (!indexed) throw new Error('Index unavailable');
+        const passage = { doc_id: 'old-native-paper', title: 'An archived study', location: 'page:2',
+          score: 1, sentence: 'Another device in the archived study.' };
+        return [[], [passage, { ...passage, doc_id: 'new-library-paper', sentence: 'Wrong library' }]];
+      };
+    }, indexed);
+    await runPaletteAction(page, 'Open Active Research Library');
+    await page.locator('#lc-quick-search').fill('another device');
+    await page.locator('#lc-ask-qa').click();
+    const drawer = page.getByRole('region', { name: 'Ask results' });
+    await expect(drawer).toContainText('Checking the rest of this library');
+    await expect(drawer.locator('[data-qa-open]')).toHaveCount(0);
+    await page.evaluate(() => window.__folioHydrationTest.finishCatalog());
+    const passage = drawer.locator('[data-qa-open]');
+    await expect(passage).toHaveCount(1);
+    await expect(passage).toHaveAttribute('data-qa-open', indexed ? 'old-native-paper' : 'current-native-paper');
+    await expect(passage).toHaveAttribute('data-qa-page', indexed ? '2' : '');
+    await expect(drawer).toContainText(indexed ? 'Another device in the archived study.' : 'Abstract updated by another device.');
+    await expect(drawer).not.toContainText('Wrong library');
+    await page.locator('#lc-close-qa').click();
+    await expect(drawer).toHaveCount(0);
+    expect(pageErrors).toEqual([]);
+  });
+}
+
 test('Ask immediately after typing leaves its answer open', async ({ page, pageErrors }) => {
   await boot(page);
   await runPaletteAction(page, 'Open Active Research Library');

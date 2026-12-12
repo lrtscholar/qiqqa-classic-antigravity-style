@@ -350,18 +350,15 @@ export function renderObsidianSubSuite(
         ${
           unlinkedHits.length === 0
             ? `<div class="is-d85a8c0">All detected mentions are already linked!</div>`
-            : unlinkedHits
-                .map(
-                  (hit, idx) => `<div class="is-240bed8">
-                    <div class="is-f480a3d">
-                      <strong class="is-29743f6">${escapeHtml(hit.sourceNoteTitle)}</strong>
-                      <button class="fks-btn fks-btn-xs fks-btn-primary" data-obs-link-hit="${idx}">[Link]</button>
-                    </div>
-                    <div class="is-fd64bad">Match: <code>${escapeHtml(hit.matchedTerm)}</code> → <code>${escapeHtml(hit.replacementLink)}</code></div>
-                    <div class="is-dbe7c7a">${escapeHtml(hit.snippet)}</div>
-                  </div>`
-                )
-                .join('')
+            : unlinkedHits.map((hit, idx) => html`<div class="is-240bed8">
+                <div class="fks-mention-heading">
+                  <strong>${hit.sourceNoteTitle}</strong>
+                  <button type="button" class="fks-btn fks-btn-xs fks-btn-primary" data-obs-link-hit="${idx}"
+                    aria-label="Link ${hit.matchedTerm} in ${hit.sourceNoteTitle}">Link</button>
+                </div>
+                <div class="is-fd64bad">Match: <code>${hit.matchedTerm}</code> → <code>${hit.replacementLink}</code></div>
+                <div class="is-dbe7c7a">${hit.snippet}</div>
+              </div>`).join('')
         }
       </div>
     </aside>

@@ -148,6 +148,14 @@ function adoptCatalog(docs: DocRecord[], complete: boolean): void {
   if (complete && sheet?.source === 'catalog' && sheet.libraryId === state.activeLibraryId) {
     Object.assign(sheet, catalogMatches(sheet.query, docs));
   }
+  // Ask can have a different submitted query from the search tab. Keep
+  // indexed excerpts and their page numbers, even after a catalog refresh.
+  const answer = state.askAnswer;
+  if (complete && answer?.source === 'catalog' && answer.libraryId === state.activeLibraryId &&
+      answer.query === state.searchQuery.trim()) {
+    answer.excerpts = sheet?.source === 'catalog' && sheet.libraryId === answer.libraryId && sheet.query === answer.query
+      ? sheet.excerpts : catalogMatches(answer.query, docs).excerpts;
+  }
   // A document ID survives primary attachment replacement. Project the
   // matching archive before rendering or establishing the Research Bus baseline.
   for (const doc of docs) {
@@ -267,8 +275,7 @@ async function applyNativeHydrationRead(silent: boolean, targetLibraryId: string
   }
   if (boot.active_library_id !== previousLibraryId) {
     state.searchSheet = undefined;
-    state.groundedDrawerOpen = false;
-    state.groundedExcerpts = [];
+    state.askAnswer = undefined;
     state.duplicateClusters = [];
     state.liveExpedition = null;
     state.expeditionState = createDefaultQiqqaExpeditionState('');

@@ -77,6 +77,8 @@ export function renderQiqqaLibraryTab(container: HTMLElement) {
   const libraryId = state.activeLibraryId;
   const activeLib = state.libraries.find((l) => l.id === libraryId);
   const expeditionOwner = state.expeditionState;
+  const answer = state.askAnswer?.libraryId === libraryId && state.askAnswer.query === state.searchQuery.trim()
+    && state.askAnswer.source !== 'pending' ? state.askAnswer : undefined;
   renderQiqqaLibraryScreen(container, {
     isNovice: state.qConfig.isNovice,
     activeLibrary: activeLib,
@@ -90,15 +92,15 @@ export function renderQiqqaLibraryTab(container: HTMLElement) {
     searchQuery: state.searchQuery,
     filters: state.libFilters,
     themes: catalogThemes(state.liveExpedition, state.docs),
-    groundedDrawerOpen: state.groundedDrawerOpen,
-    groundedExcerpts: state.groundedExcerpts.filter((ex) => state.docs.some((doc) => doc.id === ex.doc_id)),
+    groundedDrawerOpen: !!answer,
+    groundedExcerpts: answer?.excerpts.filter((ex) => state.docs.some((doc) => doc.id === ex.doc_id)) ?? [],
     marginNotes: state.marginNotes,
     getExtra: shell.getDocExtra,
 
     onRerender: () => shell.renderWorkspace(),
     onLibraryLookup: (doc) => libraryLookupNow(doc),
     onSearchChange: (q) => {
-      if (q !== state.searchQuery) state.groundedDrawerOpen = false;
+      if (q !== state.searchQuery) state.askAnswer = undefined;
       state.searchQuery = q;
       shell.renderWorkspace();
     },
@@ -107,7 +109,7 @@ export function renderQiqqaLibraryTab(container: HTMLElement) {
       void shell.runGroundedSearchQa(false);
     },
     onCloseQa: () => {
-      state.groundedDrawerOpen = false;
+      state.askAnswer = undefined;
       shell.renderWorkspace();
     },
     onSelectDoc: (docId, silent) => {

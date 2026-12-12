@@ -3,8 +3,8 @@ import { mockNativeHydration } from './native_library_fixture';
 import { audit, boot, expect, expectAccessible, runPaletteAction, test } from './fixtures';
 
 const key = 'folio_knowledge_suites_v1';
-async function graph(page: Page, unlinked = true, native = false) {
-  await page.addInitScript(({ key, unlinked, native }) => {
+async function graph(page: Page, { unlinked = true, native = false, mentionTitle = '' } = {}) {
+  await page.addInitScript(({ key, unlinked, native, mentionTitle }) => {
     if (localStorage.getItem(key)) return;
     const note = (id: string, title: string, body: string, tags: string[] = []) => ({
       id, title, body, citationLibraryId: native ? 'library-a' : 'default', folder: '00 Inbox / Fleeting', pinned: false,
@@ -12,22 +12,47 @@ async function graph(page: Page, unlinked = true, native = false) {
       frontmatter: { aliases: [], citekey: '', tags, status: 'seedling' },
     });
     localStorage.setItem(key, JSON.stringify({ version: 1, activeSubSuite: 'obsidian', obsidian: {
-      activeNoteId: 'a', workspaceMode: 'split', graphHops: '1', notes: [
+      activeNoteId: 'a', workspaceMode: 'split', graphHops: '1', notes: mentionTitle ? [
+        note('a', 'Reading log', '[@ye2022stochastic] and @ye2022stochastic. Connect research design.'),
+        { ...note('d', mentionTitle, ''), frontmatter: { aliases: ['ye2022stochastic', 'research design'],
+          citekey: '', tags: [], status: 'seedling' } },
+      ] : [
         note('a', 'Reading log', native ? '[[Beta]] and [source](folio://doc/old-native-paper?library=library-a)' :
           '[[Beta]] and [the source](folio://doc/doc-fsrs?library=default)', ['Questions']),
         note('b', 'Beta', '[[Gamma]]'), note('c', 'Gamma', ''), ...(unlinked ? [note('d', 'Unlinked', '')] : []),
       ],
     } }));
-  }, { key, unlinked, native });
+  }, { key, unlinked, native, mentionTitle });
   await boot(page);
   await runPaletteAction(page, 'Open Markdown Research Notes');
   await page.locator('[data-obs-mode=graph]').press('Enter');
   await expect(page.locator('#obs-force-svg')).toBeVisible();
 }
 
+test('Link keeps its full width beside a long title and only links an uncited alias', async ({ page, pageErrors }) => {
+  await page.setViewportSize({ width: 1456, height: 930 });
+  const title = 'Reading & methods — ' + 'QualitativeResearch'.repeat(6);
+  await graph(page, { mentionTitle: title });
+  const inspector = page.locator('.fks-inspector');
+  const link = inspector.locator('[data-obs-link-hit]');
+  await expect(link).toHaveCount(1);
+  await expect(link).toHaveAccessibleName('Link research design in This Note → ' + title);
+  await expect(inspector.locator('.fks-mention-heading strong')).toHaveText('This Note → ' + title);
+  expect(await link.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBeTruthy();
+  expect(await inspector.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBeTruthy();
+  expectAccessible(await audit(page), 'Long note title and Link action');
+  await link.press('Enter');
+  await expect.poll(() => page.evaluate((key) =>
+    JSON.parse(localStorage.getItem(key)!).obsidian.notes.find((note: { id: string }) => note.id === 'a').body, key))
+    .toBe('[@ye2022stochastic] and @ye2022stochastic. Connect [[' + title + '|research design]].');
+  await expect(link).toHaveCount(0);
+  await expect(inspector.locator('[data-fks-open-doc=doc-fsrs]')).toHaveCount(1);
+  expect(pageErrors).toEqual([]);
+});
+
 test('A late catalog refreshes graph links and preserves the live filter, controls and pins', async ({ page, pageErrors }) => {
   await mockNativeHydration(page, true);
-  await graph(page, true, true);
+  await graph(page, { native: true });
   await page.locator('#obs-graph-list-mode').click();
   const find = page.locator('#obs-graph-find');
   const older = page.locator('[data-graph-open="paper:old-native-paper"]');
@@ -81,7 +106,7 @@ test('Notes graph keeps the active note, link list, scope and paper keyboard act
 });
 
 test('empty Notes graph preserves link search and rapid pinning cannot undo a filter', async ({ page, pageErrors }) => {
-  await graph(page, false);
+  await graph(page, { unlinked: false });
   await page.locator('#obs-graph-list-mode').click();
   const find = page.locator('#obs-graph-find');
   await find.fill('uses paper');

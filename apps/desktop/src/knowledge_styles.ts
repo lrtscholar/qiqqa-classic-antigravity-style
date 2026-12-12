@@ -245,6 +245,7 @@ export function ensureKnowledgeSuiteStyles(): void {
       background: var(--q-surface, #f8f5ee);
     }
     .fks-inspector {
+      overflow-wrap: anywhere;
       width: 286px;
       min-width: 240px;
       display: flex;
@@ -254,6 +255,20 @@ export function ensureKnowledgeSuiteStyles(): void {
       overflow-y: auto;
       padding: 10px;
       gap: 10px;
+    }
+    .fks-inspector > div { min-width: 0; flex-shrink: 0; }
+    .fks-inspector .fks-btn { flex: none; }
+    .fks-inspector code { white-space: normal; overflow-wrap: anywhere; }
+    .fks-mention-heading {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .fks-mention-heading strong {
+      min-width: 0;
+      font-size: max(11px, calc(11px * var(--q-fs, 1)));
+      line-height: 1.5;
     }
     .fks-subbar {
       display: flex;

@@ -115,6 +115,35 @@ test('Writing to Notes shares one real paper across Preview, graph, linked notes
   assert.equal(notesLinkedTo([vaultRecord(n)], other, docs, library).length, 0);
 });
 
+test('mention suggestions skip citation tokens, generated source text and bound ranges in either direction', () => {
+  const citation = '[@Alpha.2026] @Alpha-Alpha [@Alpha]';
+  assert.ok(createResearchNote('Project', citation, library, 'draft'));
+  const obs = loadSuiteState().obsidian;
+  const n = obs.notes.find((note) => note.id === obs.activeNoteId)!;
+  const alias = { ...n, id: 'neighbor', title: 'Literature', body: '',
+    frontmatter: { ...n.frontmatter, aliases: ['Alpha'] } };
+  const suggestions = () => [n, alias].flatMap(active => computeUnlinkedMentions(active, [n, alias], docs, library));
+  assert.deepEqual(suggestions(), []);
+  assert.ok(!linkUnlinkedMentionInNote(n, 'Alpha', '[[Literature|Alpha]]'));
+  assert.equal(n.body, citation);
+  n.body += ' This Alpha matters.';
+  const hit = suggestions().find((hit) => hit.kind === 'outgoing_note')!;
+  assert.ok(hit.snippet.includes('This Alpha matters.'));
+  assert.ok(linkUnlinkedMentionInNote(n, hit.matchedTerm, hit.replacementLink));
+  assert.equal(n.body, citation + ' This [[Literature|Alpha]] matters.');
+  assert.deepEqual(suggestions(), []);
+
+  const prefix = { beforeKey: 'Alpha\r\n@', citekey: 'Beta', afterKey: '\n', aliases: [], tags: [], title: 'Record' };
+  const body = 'Alpha\r\n@Beta\nAlpha';
+  const generated = { ...n, body, literatureSource: prefix, citationSource: 'literature' as const };
+  assert.ok(linkUnlinkedMentionInNote(generated, 'Alpha', '[[Literature|Alpha]]'));
+  assert.equal(generated.body, 'Alpha\r\n@Beta\n[[Literature|Alpha]]');
+  const bound = { ...n, body: 'Alpha + Alpha', bindings: [{ text: 'Alpha', start: 0, libraryId: library, docId: source.id }] };
+  assert.ok(linkUnlinkedMentionInNote(bound, 'Alpha', '[[@Alpha]]'));
+  assert.equal(bound.body, 'Alpha + [[@Alpha]]');
+  assert.equal(bound.bindings?.[0]?.start, 0);
+});
+
 test('link suggestions cannot rewrite a quote or dislodge its protected ranges', () => {
   const quote = { ...item, text: 'UniqueTerm — ' + phrase };
   assert.ok(createResearchNote('Evidence', evidenceNote(project, [quote], byId, library), library));
