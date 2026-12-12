@@ -556,6 +556,42 @@ test('reviewing a changed locator and a deleted separator prevents duplicate for
   expect(pageErrors).toEqual([]);
 });
 
+test('a chart jump targets the selected occurrence for review and refuses a stale paragraph', async ({ page, pageErrors }) => {
+  await start(page);
+  await page.locator('[data-wact=toggle-num]').check();
+  await field(page).fill('First. ' + marker);
+  await page.locator('[data-wact=add-p]').click();
+  await field(page, 1).fill('Second. ' + marker);
+  const cite = page.locator('[data-ww-edit="0"]');
+  const reveal = async () => {
+    if (!await cite.isVisible()) await page.locator('[data-ww-toggle]').click();
+    await expect(cite).toBeVisible();
+  };
+  await expect(page.locator('[data-ww-count]')).toContainText('1 source');
+  await reveal();
+  await page.locator('[data-ww-bin="1"]').click();
+  await expect(field(page, 1)).toBeFocused();
+  await reveal();
+  await cite.click();
+  await expect(page.locator('#ww-review')).toContainText('Block 2');
+  await page.locator('[data-ww-locator]').fill('12');
+  await page.locator('[data-ww-choice=original]').click();
+  await expect(field(page, 1)).toHaveValue('Second. [1, page 12] ' + marker);
+  await expect(field(page)).toHaveValue('First. ' + marker);
+  const { source } = await download(page);
+  expect(source).toContain('First. [1]</w:t>');
+  expect(source).toContain('Second. [1, page 12]</w:t>');
+  await reveal();
+  await page.locator('[data-ww-bin="1"]').click();
+  await field(page, 1).press('Control+Home');
+  await field(page, 1).press('Space');
+  await reveal();
+  await cite.click();
+  await expect(page.locator('#status-toast')).toContainText('selected citation changed');
+  await expect(page.locator('#ww-review')).toHaveCount(0);
+  expect(pageErrors).toEqual([]);
+});
+
 test('Reformat Document distinguishes standalone placeholders from command arguments', async ({ page, pageErrors }) => {
   await start(page);
   const calls = '\\texttt{ye2022stochastic}, \\cite{ye2022stochastic}, \\cite[p. 2]{ye2022stochastic}';

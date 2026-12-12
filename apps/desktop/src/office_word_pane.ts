@@ -18,7 +18,7 @@ import { triggerBinaryDownload } from './office_download';
 import { canStartOutline, outlineBlocks } from './word_outlines';
 import { wordWorkspace } from './word_workspace';
 import { mountSources, type WordSourceState } from './word_sources';
-import { reviewWordCitation } from './word_review';
+import { reviewWordCitation, type ReviewSite } from './word_review';
 import { WRITER_KEY } from './writing_citations';
 import { quotedText, setWordText, useWordHistory, verifiedCaptures, watchWritingInput, type WordCluster } from './writing_ranges';
 import {
@@ -218,6 +218,7 @@ export function mountWordEditorPane(host: HTMLElement, ctx: WordPaneContext) {
         removed.length = 0;
         view.page = 0;
         view.last = undefined;
+        view.selected = undefined;
       }
       pristineOutline = undefined;
       resetPreview();
@@ -241,18 +242,23 @@ export function mountWordEditorPane(host: HTMLElement, ctx: WordPaneContext) {
     ctx.onMount?.(root);
     const sources = mountSources(root, model, ctx.docs, catalog, view, {
       insert: insertCitation,
+      changed: () => ctx.onToast('The selected citation changed. Go to the occurrence you want to edit.'),
       review: (site) => {
         const version = previewVersion;
         if (superseded()) return;
         const plan = wordCitationPlan(model, ctx.docs);
-        const latest = [...plan.unresolved, ...plan.spans].find((s) =>
-          s.block === site.block && s.start === site.start && s.text === site.text);
+        const latest = [...plan.unresolved, ...plan.spans].find((s: ReviewSite) =>
+          s.block === site.block && s.start === site.start && s.text === site.text &&
+          s.kind === site.kind && JSON.stringify(s.docIds ?? s.owners) === JSON.stringify(site.docIds ?? site.owners));
         if (!latest) return ctx.onToast('The citation changed. Select it again.');
         reviewWordCitation(model, latest, ctx.docs, numericStyle, () => !superseded() && version === previewVersion, (next) => {
           model.blocks = next.blocks;
           sources.returnToPaper();
           view.tab = 'cited';
           notifyEdit();
+          const updated = wordCitationPlan(model, ctx.docs).spans.find((s) => s.block === site.block && s.start === site.start);
+          const block = model.blocks[site.block];
+          if (updated && block.kind !== 'table') view.selected = { site: updated, block, text: block.text };
           render();
           focusBlock(site.block, site.start);
           ctx.onToast('Updated the citation in Quick Word.');
@@ -267,10 +273,11 @@ export function mountWordEditorPane(host: HTMLElement, ctx: WordPaneContext) {
         if (stale() || !target || target.kind === 'table' || !target.text.startsWith(text, start)) {
           ctx.onToast('This text changed. Select the citation again.');
           sources.refresh();
-          return;
+          return false;
         }
         sources.returnToPaper();
         focusBlock(block, start, start + text.length);
+        return true;
       },
     });
     updatePanel = sources.refresh;
@@ -460,6 +467,7 @@ export function mountWordEditorPane(host: HTMLElement, ctx: WordPaneContext) {
       sources.returnToPaper();
       view.page = 0;
       view.last = undefined;
+      view.selected = undefined;
       view.tab = 'cited';
       ctx.docModel = loaded;
       lastWordCursorState = wordCursor(loaded);
