@@ -6,7 +6,7 @@ import { STANCES, activeProject, researchLibrary, type BriefField, type Evidence
 import { projectWrite } from './research_store_lock';
 import { clipText, formError, paperTitle, plural, type Studio } from './research_shared';
 import { writingLocation } from './research_writing_core';
-import { pdfPageWarning, pdfSourceAvailable } from './pdf_file_details';
+import { locatorIssue, pdfSourceAvailable } from './pdf_file_details';
 
 export function pointTrail(studio: Studio, entries: Map<string, Evidence>, memo: ProjectBrief, field: BriefField) {
   const ids = memo.links?.[field] ?? [];
@@ -22,7 +22,7 @@ export function pointTrail(studio: Studio, entries: Map<string, Evidence>, memo:
       const short = clipText(name || title, 22);
       const place = writingLocation(doc, entry.page, entry.locator);
       const label = [STANCES[entry.stance], short, doc?.year, place, !doc ? 'Unavailable'
-        : pdfPageWarning(doc, entry) ? 'Printed locator' : !pdfSourceAvailable(doc, entry) ? 'Original PDF unavailable' : entry.checked ? '' : 'Unchecked']
+        : !pdfSourceAvailable(doc, entry) ? locatorIssue(doc, entry)?.label ?? 'Original PDF unavailable' : entry.checked ? '' : 'Unchecked']
         .filter(Boolean).join(' · ');
       return html`<button type="button" class="rs-filter" data-point-entry="${id}" title="${title}"
         aria-label="Review ${label} — ${clipText(entry.text, 90)}">${icon('quote', 13)} ${label}</button>`;
@@ -69,7 +69,7 @@ export function linkBriefEvidence(studio: Studio, field: BriefField, pending?: P
     const title = doc ? paperTitle(doc) : entry.title;
     const locator = writingLocation(doc, entry.page, entry.locator);
     const meta = [title, locator, !doc ? 'Source unavailable' : pdfSourceAvailable(doc, entry) ? '' :
-      pdfPageWarning(doc, entry) ? 'Printed locator' : 'Original PDF unavailable'].filter(Boolean).join(' · ');
+      locatorIssue(doc, entry)?.label ?? 'Original PDF unavailable'].filter(Boolean).join(' · ');
     const search = [title, doc?.authors_display, doc?.citekey, entry.claim, entry.text, entry.interpretation, STANCES[entry.stance]]
       .filter(Boolean).join(' ').toLowerCase();
     return { entry, meta, search };

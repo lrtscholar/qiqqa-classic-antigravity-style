@@ -203,7 +203,11 @@ export function wirePageNavigation(rv: ReaderSession) {
     if (e.key === 'Enter') {
       const target = Number(pageIn.value) || 1;
       if (isEpub) {
-        rs.epubChapterIdx = Math.max(0, Math.min(epubChapters.length - 1, target - 1));
+        if (!Number.isSafeInteger(Number(pageIn.value)) || Number(pageIn.value) < 1) {
+          pageIn.value = String(rs.epubChapterIdx + 1);
+          return ctx.onToast('Enter a whole chapter number starting at 1.');
+        }
+        rs.epubChapterIdx = target - 1;
         ctx.onRerender();
       } else {
         scrollReaderToPage(rv, target, 'primary');

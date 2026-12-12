@@ -91,6 +91,10 @@ function renderSplitStudioView(container: HTMLElement) {
   const docs = state.docs;
   mountSplitWorkspace(container, {
     libraryId: state.activeLibraryId,
+    passwordFor: (id, file) => {
+      const doc = docs.find((d) => d.id === id);
+      if (doc && activePdfId(doc) === file) return getDocExtra(doc).pdfPassword;
+    },
     theme: state.theme === 'dark' ? 'dark' : 'light',
     touchMode: state.touchMode,
     docs: state.docs,

@@ -28,6 +28,7 @@ import {
 import { SEED_DOCUMENTS } from './data';
 import { browserTrashDocs, setBrowserTrash, takeFromBrowserTrash } from './library_trash';
 import { localRevisionWrite } from './local_revision_lock';
+import type { DocExtraUserMeta } from './qiqqa_doc_extra';
 import { activePdfId, pdfRevision } from './pdf_file_details';
 import { guardNativeClose } from './native_close';
 import { reportLocalStoreProblem } from './local_store';
@@ -404,8 +405,9 @@ function refreshExtras() {
 
 /** Browser saves and permanent deletion share one lock per library. The receipt catches
  * a window whose local storage is still stale even though it obtained the writer lock. */
-export async function saveBrowserExtras(cleanup?: ReadonlySet<string>): Promise<boolean> {
-  const pending = commitBrowserExtras(cleanup);
+type StageDetails = () => Record<string, DocExtraUserMeta> | undefined;
+export async function saveBrowserExtras(cleanup?: ReadonlySet<string>, stage?: StageDetails): Promise<boolean> {
+  const pending = commitBrowserExtras(cleanup, stage);
   pendingDetails.add(pending);
   protectDetails();
   try {
@@ -416,7 +418,7 @@ export async function saveBrowserExtras(cleanup?: ReadonlySet<string>): Promise<
   }
 }
 
-async function commitBrowserExtras(cleanup?: ReadonlySet<string>): Promise<boolean> {
+async function commitBrowserExtras(cleanup?: ReadonlySet<string>, stage?: StageDetails): Promise<boolean> {
   let purged: ReadonlySet<string>;
   try {
     purged = cleanup ?? await retiredBrowserPapers();
@@ -433,9 +435,11 @@ async function commitBrowserExtras(cleanup?: ReadonlySet<string>): Promise<boole
     const input = editing();
     const editingNote = input?.id === 'dm-comments' ? input.dataset.catalogDoc : undefined;
     if (editingNote) input!.addEventListener('blur', refreshExtras, { once: true });
-    return docExtraStore.save({ purged, cleanup: !!cleanup, editingNote });
+    const replacements = stage?.();
+    if (stage && !replacements) return { saved: false, conflicts: new Set<string>(), changed: new Set<string>() };
+    return docExtraStore.save({ purged, cleanup: !!cleanup, editingNote, replacements });
   }, null);
-  if (!cleanup) detailsWriteFailed = !saved?.saved && !saved?.conflicts.size;
+  if (!cleanup && !stage) detailsWriteFailed = !saved?.saved && !saved?.conflicts.size;
   if (!cleanup || saved?.conflicts.size) protectDetails(detailsWriteFailed || !!saved?.conflicts.size);
   if (saved) redrawExtras(saved.changed);
   checkDeletedNotes(purged);

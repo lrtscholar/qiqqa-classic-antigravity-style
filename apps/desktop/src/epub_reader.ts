@@ -71,29 +71,34 @@ export function computeEpubCfiFromSelection(
   const flow = container.querySelector<HTMLElement>('.epub-flow-content');
   if (!flow) return null;
 
-  const spineIndex = Number(flow.dataset.spineIndex ?? '0');
+  const spineIndex = Number(flow.dataset.spineIndex);
+  if (!Number.isSafeInteger(spineIndex) || spineIndex < 0 || spineIndex >= 0xffffffff) return null;
   const cfiPrefix = flow.dataset.cfiPrefix || `/6/${(spineIndex + 1) * 2}!`;
 
   const range = sel.getRangeAt(0);
-  let node: Node | null = range.startContainer;
-  let paraEl: HTMLElement | null = null;
-  while (node && node !== flow) {
-    if (node instanceof HTMLElement && node.dataset.paraIdx !== undefined) {
-      paraEl = node;
-      break;
-    }
-    node = node.parentNode;
-  }
-  const paraIdx = paraEl ? Number(paraEl.dataset.paraIdx) : 0;
-  const paraText = paraEl?.textContent ?? flow.textContent ?? '';
-  const matchPos = Math.max(0, paraText.indexOf(exact));
-  const endPos = matchPos + exact.length;
-  const prefix = paraText.slice(Math.max(0, matchPos - 28), matchPos);
-  const suffix = paraText.slice(endPos, Math.min(paraText.length, endPos + 28));
-
-  // Even step numbers represent element children per EPUB CFI 1.1 specification
-  const elemStep = (paraIdx + 1) * 2;
-  const cfi = `epubcfi(${cfiPrefix}/4/${elemStep},/1:${matchPos},/1:${endPos})`;
+  if (!flow.contains(range.commonAncestorContainer)) return null;
+  // Count text before each endpoint, including any previously painted
+  // highlights. Searching by quote alone jumps to the first repeated phrase.
+  const endpoint = (node: Node, offset: number) => {
+    const para = (node instanceof Element ? node : node.parentElement)?.closest<HTMLElement>('[data-para-idx]');
+    if (!para || !flow.contains(para)) return;
+    const before = range.cloneRange();
+    before.selectNodeContents(para);
+    before.setEnd(node, offset);
+    return { step: (Number(para.dataset.paraIdx) + 1) * 2, pos: before.toString().length, text: para.textContent ?? '' };
+  };
+  const start = endpoint(range.startContainer, range.startOffset);
+  const end = endpoint(range.endContainer, range.endOffset);
+  if (!start || !end) return null;
+  const raw = sel.toString();
+  start.pos += raw.length - raw.trimStart().length;
+  end.pos -= raw.length - raw.trimEnd().length;
+  const prefix = start.text.slice(Math.max(0, start.pos - 28), start.pos);
+  const suffix = end.text.slice(end.pos, end.pos + 28);
+  const path = start.step === end.step
+    ? `/${start.step},/1:${start.pos},/1:${end.pos}`
+    : `,/${start.step}/1:${start.pos},/${end.step}/1:${end.pos}`;
+  const cfi = `epubcfi(${cfiPrefix}/4${path})`;
 
   return { cfi, exact, prefix, suffix, spineIndex };
 }

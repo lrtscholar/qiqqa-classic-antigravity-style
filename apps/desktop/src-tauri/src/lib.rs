@@ -356,6 +356,7 @@ pub fn run() {
             cmd_library::tag_library_documents,
             cmd_library::get_document_detail,
             cmd_library::add_document_annotation,
+            cmd_library::set_document_annotations_deleted,
             cmd_notes_ink::save_note_markdown,
             cmd_notes_ink::save_canvas_json,
             cmd_notes_ink::save_ink_stroke_points,

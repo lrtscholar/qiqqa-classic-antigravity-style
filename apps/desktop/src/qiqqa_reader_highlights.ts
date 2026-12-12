@@ -46,13 +46,17 @@ export function paintPageHighlightsInPlace(
       const hlId = rectEl.dataset.hlId!;
       const hl = (extra.highlights ?? []).find((x) => x.id === hlId);
       if (!hl) return;
-
+      const remove = async (message: string) => {
+        if (!await ctx.onChangeAnnotations(['hl:' + hlId])) return false;
+        if (sheet.isConnected) {
+          paintPageHighlightsInPlace(sheet, pageNum, ctx, extra, refreshRightMetadataInPlace);
+          refreshRightMetadataInPlace();
+        }
+        ctx.onToast(message);
+        return true;
+      };
       if (ctx.rState.toolMode === 'highlight' && ctx.rState.highlightEraseMode) {
-        extra.highlights = (extra.highlights ?? []).filter((x) => x.id !== hlId);
-        ctx.onMutateDoc(ctx.doc);
-        paintPageHighlightsInPlace(sheet, pageNum, ctx, extra, refreshRightMetadataInPlace);
-        refreshRightMetadataInPlace();
-        ctx.onToast('Erased highlight');
+        void remove('Erased highlight');
         return;
       }
 
@@ -90,13 +94,7 @@ export function paintPageHighlightsInPlace(
             hl.text
           ),
         onClipNote: () => ctx.onClipToNote(ctx.doc, hl.text, `p.${hl.page}`),
-        onDelete: () => {
-          extra.highlights = (extra.highlights ?? []).filter((x) => x.id !== hlId);
-          ctx.onMutateDoc(ctx.doc);
-          paintPageHighlightsInPlace(sheet, pageNum, ctx, extra, refreshRightMetadataInPlace);
-          refreshRightMetadataInPlace();
-          ctx.onToast('Deleted highlight');
-        },
+        onDelete: () => remove('Deleted highlight'),
       });
     });
   });
@@ -113,7 +111,7 @@ export function openHighlightInspectorPopover(
     onSendMatrixSlot: (colId: string, colName: string) => void;
     onMakeCard: () => void;
     onClipNote: () => void;
-    onDelete: () => void;
+    onDelete: () => Promise<boolean>;
   }
 ) {
   document.getElementById('qiqqa-hl-popover')?.remove();
@@ -229,9 +227,15 @@ export function openHighlightInspectorPopover(
     cb.onClipNote();
     cleanupPop();
   });
-  pop.querySelector('#hlp-del')?.addEventListener('click', () => {
-    cb.onDelete();
-    cleanupPop();
+  const erase = pop.querySelector<HTMLButtonElement>('#hlp-del')!;
+  erase.addEventListener('click', async () => {
+    erase.disabled = true;
+    if (await cb.onDelete()) cleanupPop();
+    else {
+      // A refused erase must not discard unsaved comments or tags.
+      erase.disabled = false;
+      erase.focus();
+    }
   });
   pop.querySelector('#hlp-save')?.addEventListener('click', () => {
     saveMeta();

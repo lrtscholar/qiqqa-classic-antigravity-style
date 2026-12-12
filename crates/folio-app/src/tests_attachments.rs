@@ -535,6 +535,182 @@ fn save_snapshot_endpoint_needs_the_token_and_stores_a_clean_snapshot() {
 }
 
 #[test]
+fn reader_erasure_keeps_the_other_page_and_replays_only_the_confirmed_changes() {
+    let (_d, mut engine, lib, id) = engine_with_doc();
+    let first = engine
+        .attach_bytes_to_vanilla_doc(&id, "paper.pdf", PDF_A)
+        .unwrap();
+    let hash = first.content_blake3.as_deref().unwrap();
+    let save = |engine: &mut StudioEngine, page| {
+        engine
+            .add_document_annotation_for_file(
+                &id,
+                AnnotationKind::Highlight,
+                Some(page),
+                None,
+                "repeat".into(),
+                String::new(),
+                0xffffff00,
+                Some(hash.to_owned()),
+                vec![NormRect::new(0.1, 0.2, 0.2, 0.04)],
+            )
+            .map(|mark| ReaderHighlightRef::from(&mark))
+    };
+    let one = save(&mut engine, 1).unwrap();
+    let two = save(&mut engine, 2).unwrap();
+    let change = |engine: &mut StudioEngine, marks: &[ReaderHighlightRef], deleted| {
+        engine.set_document_annotations_deleted(&lib, &id, hash, marks, deleted)
+    };
+    let single = std::slice::from_ref(&one);
+    let mut missing = two.clone();
+    missing.id = "not-an-annotation".into();
+    assert!(change(&mut engine, &[one.clone(), missing], true).is_err());
+    assert!(change(&mut engine, &[one.clone(), one.clone()], true).is_err());
+    let mut wrong = one.clone();
+    wrong.anchor_id = two.anchor_id.clone();
+    assert!(change(&mut engine, &[wrong], true).is_err());
+    assert!(
+        engine
+            .set_document_annotations_deleted("other", &id, hash, single, true)
+            .is_err()
+    );
+    assert!(
+        engine
+            .set_document_annotations_deleted(&lib, "other", hash, single, true)
+            .is_err()
+    );
+    assert!(
+        engine
+            .set_document_annotations_deleted(&lib, &id, "wrong", single, true)
+            .is_err()
+    );
+    // A failed log/SQLite commit must leave neither an extra row nor a tombstone.
+    crate::engine_io_sync::FAIL_ZOTERO_COMMIT.with(|f| f.set(true));
+    let failed_erase = change(&mut engine, single, true);
+    let failed_insert = save(&mut engine, 3);
+    crate::engine_io_sync::FAIL_ZOTERO_COMMIT.with(|f| f.set(false));
+    assert!(failed_erase.is_err() && failed_insert.is_err());
+    assert_eq!(
+        engine
+            .store
+            .list_annotations_for_document(&id)
+            .unwrap()
+            .len(),
+        2
+    );
+    assert_eq!(engine.store.list_anchors_for_target(&id).unwrap().len(), 2);
+    let peer_annotations = |engine: &StudioEngine| {
+        let peer = StudioStore::open_in_memory().unwrap();
+        let ops = folio_sync::OpLogDir::open(engine.root()).unwrap();
+        let mut clock = folio_sync::HlcClock::new("PEER");
+        folio_sync::replay_ops_into_store(&ops, &peer, &mut clock).unwrap();
+        peer.list_annotations_for_document(&id).unwrap()
+    };
+    assert_eq!(peer_annotations(&engine).len(), 2);
+    let erased = change(&mut engine, single, true).unwrap();
+    assert_eq!(erased.len(), 1);
+    assert!(change(&mut engine, single, true).is_err());
+    assert!(
+        change(&mut engine, single, false).is_err(),
+        "undo must match the tombstone version"
+    );
+    let (report, _) = engine
+        .generate_annotation_report("After", std::slice::from_ref(&id))
+        .unwrap();
+    assert_eq!(report.len(), 1);
+    assert_eq!(report[0].quote, "repeat");
+    for active in [
+        peer_annotations(&engine),
+        engine
+            .get_document_detail(&id)
+            .unwrap()
+            .unwrap()
+            .annotations,
+    ] {
+        assert_eq!(active.len(), 1);
+        assert_eq!(active[0].0.id, two.id);
+        assert_eq!(active[0].1.locator.page_or_index(), Some(2));
+    }
+    let restored = change(&mut engine, &erased, false).unwrap();
+    assert_eq!(restored[0].id, one.id);
+    assert_eq!(peer_annotations(&engine).len(), 2);
+    assert!(
+        change(&mut engine, single, true).is_err(),
+        "reject earlier Reader versions"
+    );
+    let extra = engine
+        .add_attachment_bytes(&id, "second.pdf", PDF_B, None, None)
+        .unwrap();
+    let other_hash = extra.content_blake3.clone().unwrap();
+    engine.set_attachment_primary(&extra.id, None).unwrap();
+    assert!(change(&mut engine, &restored, true).is_err());
+    assert!(
+        engine
+            .set_document_annotations_deleted(&lib, &id, &other_hash, &restored, true)
+            .is_err()
+    );
+}
+
+#[test]
+fn reader_epub_annotations_keep_the_cfi_and_zero_based_spine_index_separate() {
+    let (_d, mut engine, lib, id) = engine_with_doc();
+    let mut doc = engine.store.get_document(&id).unwrap().unwrap();
+    doc.doc_kind = DocKind::EpubReflow;
+    let hash = "a".repeat(64);
+    doc.content_blake3 = Some(hash.clone());
+    engine.store.upsert_document(&doc).unwrap();
+    let cfi = "epubcfi(/6/6!/4/2,/1:12,/1:31)";
+    let save = |engine: &mut StudioEngine, index, cfi: &str| {
+        engine.add_document_annotation_for_file(
+            &id,
+            AnnotationKind::Highlight,
+            index,
+            Some(cfi.into()),
+            "paragraph in part 3".into(),
+            String::new(),
+            0xffffff00,
+            Some(hash.clone()),
+            vec![],
+        )
+    };
+    assert!(save(&mut engine, None, cfi).is_err());
+    assert!(save(&mut engine, Some(2), "ch.3").is_err());
+    let mark = save(&mut engine, Some(2), cfi).unwrap();
+    let rows = engine.store.list_annotations_for_document(&id).unwrap();
+    assert_eq!(
+        rows[0].1.locator,
+        AnchorLocator::EpubCfi {
+            cfi: cfi.into(),
+            spine_idx: 2
+        }
+    );
+    engine
+        .set_document_annotations_deleted(
+            &lib,
+            &id,
+            &hash,
+            &[ReaderHighlightRef::from(&mark)],
+            true,
+        )
+        .unwrap();
+    assert!(
+        engine
+            .store
+            .list_annotations_for_document(&id)
+            .unwrap()
+            .is_empty()
+    );
+    save(&mut engine, Some(0), "epubcfi(/6/2!/4/2,/1:12,/1:31)").unwrap();
+    assert_eq!(
+        engine.store.list_annotations_for_document(&id).unwrap()[0]
+            .1
+            .locator
+            .page_or_index(),
+        Some(0)
+    );
+}
+
+#[test]
 fn annotations_and_portals_follow_the_file_across_primary_swaps() {
     let (_d, mut engine, lib, id) = engine_with_doc();
     let first = engine

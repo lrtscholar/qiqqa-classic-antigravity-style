@@ -205,10 +205,12 @@ export async function nativePdfPair(page: Page, primary = original) {
         expectedBlake3?: string; docId?: string; libraryId?: string;
         targetDocId?: string; fileId?: string; page?: number;
         sourcePage?: number; targetPage?: number; label?: string; caption?: string;
+        deleted?: boolean; marks?: { id: string; anchor_id: string; modified_at_ms: number }[];
         expected?: { doc_id: string; library_id: string; previous_blake3: string; next_blake3: string };
       }) => {
         if (cmd === 'bootstrap_library_state') return {
           active_library_id: library.id, libraries: [library], documents: [{ document: { ...doc }, tags: [] }],
+          document_count: 1,
           notebooks: [], default_notebook_id: 'notes', due_cards: [],
         };
         if (cmd === 'get_attachment_index') return { attachments: [attachment()], primary_bytes: { [id]: 600 } };
@@ -225,11 +227,31 @@ export async function nativePdfPair(page: Page, primary = original) {
         }
         if (cmd === 'read_cas_blob_base64') return files[args.blake3];
         if (cmd === 'add_document_annotation') {
-          if (args.expectedBlake3 !== doc.content_blake3 || args.docId !== id) throw new Error('Wrong annotation file');
+          if (args.expectedBlake3 !== doc.content_blake3 || args.docId !== id || args.libraryId !== library.id) {
+            throw new Error('Wrong annotation file');
+          }
           sessionStorage.setItem('annotation', JSON.stringify(args));
           const marks = JSON.parse(sessionStorage.getItem('annotations') || '[]');
           sessionStorage.setItem('annotations', JSON.stringify([...marks, args]));
-          return { id: 'mark-' + marks.length };
+          if (sessionStorage.getItem('hold-insert') && args.page === 1) {
+            await new Promise<void>((resolve) => window.addEventListener('finish-insert', () => resolve(), { once: true }));
+          }
+          return { id: 'mark-' + marks.length, anchor_id: 'anchor-' + marks.length, library_id: library.id, modified_at_ms: 1 };
+        }
+        if (cmd === 'set_document_annotations_deleted') {
+          if (args.libraryId !== library.id || args.docId !== id || args.expectedBlake3 !== doc.content_blake3 ||
+              !args.marks?.length || typeof args.deleted !== 'boolean') throw new Error('Wrong annotation change');
+          if (sessionStorage.getItem('reject-erase')) throw new Error('Vault refused annotation change');
+          const before = JSON.parse(sessionStorage.getItem('annotation-changes') || '[]');
+          sessionStorage.setItem('annotation-changes', JSON.stringify([...before, args]));
+          const deleted = new Set<string>(JSON.parse(sessionStorage.getItem('deleted-marks') || '[]'));
+          for (const mark of args.marks) {
+            if (deleted.has(mark.id) === args.deleted) throw new Error('Stale annotation');
+            if (args.deleted) deleted.add(mark.id);
+            else deleted.delete(mark.id);
+          }
+          sessionStorage.setItem('deleted-marks', JSON.stringify([...deleted]));
+          return args.marks.map((mark) => ({ ...mark, modified_at_ms: mark.modified_at_ms + 1 })).reverse();
         }
         if (cmd === 'pin_document_portal') {
           if (sessionStorage.getItem('reject-pin')) throw new Error('Pin refused by the vault');
@@ -237,6 +259,10 @@ export async function nativePdfPair(page: Page, primary = original) {
               !args.sourcePage || !args.targetPage || !args.label || !args.caption) throw new Error('Wrong portal target');
           sessionStorage.setItem('pin:' + doc.content_blake3, JSON.stringify(args));
           return { id: 'portal-user', library_id: library.id };
+        }
+        if (cmd === 'open_workspace_pane_window') {
+          sessionStorage.setItem('reader-window', JSON.stringify(args));
+          return true;
         }
         if (cmd === 'open_portal_window') {
           if (args.libraryId !== library.id || args.targetDocId !== id || args.fileId !== 'blake3-' + doc.content_blake3 ||

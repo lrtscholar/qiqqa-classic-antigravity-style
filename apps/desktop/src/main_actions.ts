@@ -1,5 +1,4 @@
 // Library and document actions behind the shell's buttons and menus: create/import/export, DOI enrichment, annotation reports, flashcards, read-aloud and expeditions.
-import type { NormalizedPageRect } from './qiqqa_doc_extra';
 import { openReferenceLookup } from './main_metadata_lookup';
 import { changeBrowserDirectory, catalogLibraries } from './browser_catalog';
 import { openBrowserCatalog } from './browser_library';
@@ -10,7 +9,6 @@ import {
   describeReferencesJump,
   desktopStep,
   findReferencesPage,
-  hexToArgb,
   invokeDesktopOrThrow,
   invokeDesktopReporting,
   isTauriRuntime,
@@ -396,44 +394,7 @@ export async function handleOpenDocRefsSplit(docId: string) {
   setToast(`Split Same Paper in DualTabbedLayout · ${describeReferencesJump(lookup, 'Right pane')}`);
 }
 
-export async function saveHighlightAndNote(
-  doc: DocRecord, quote: string, colorHex: string, loc: string, rects: NormalizedPageRect[] = [],
-  otherPages: { page: number; text: string; rects: NormalizedPageRect[] }[] = [],
-) {
-  if (!state.marginNotes[doc.id]) state.marginNotes[doc.id] = [];
-  const pageNum = Number(loc.replace(/[^0-9]/g, '')) || 1;
-  const pages = [{ page: pageNum, text: quote, rects }, ...otherPages];
-  const native = isTauriRuntime() && state.usingNativeVaultDocs;
-  for (const { page, text } of pages) {
-    state.marginNotes[doc.id].push(`[${page === pageNum ? loc : 'p.' + page}] "${text.slice(0, 160)}"`);
-  }
-  const saved = await shell.saveDocExtrasToStorage();
-  if (native) {
-    const results = await Promise.all(pages.map(({ page, text, rects }) => desktopStep(
-      'add_document_annotation',
-      {
-        docId: doc.id,
-        kind: 'highlight',
-        page,
-        epubCfi: doc.doc_kind.startsWith('epub') ? loc : null,
-        expectedBlake3: doc.content_blake3 ?? null,
-        quads: rects.map(({ left, top, width, height }) => ({ x: left, y: top, w: width, h: height })),
-        quote: text,
-        comment: '',
-        colorArgb: hexToArgb(colorHex),
-      },
-      `save the highlight on page ${page} to the library database`,
-      setToast
-    )));
-    if (results.some((step) => !step.ok)) return;
-  }
-  if (!saved) return;
-  const location = otherPages.length ? `pp.${pageNum}–${otherPages.at(-1)!.page}` : loc;
-  setToast(`Highlighted on @${doc.citekey} (${location}).`);
-  if (state.tab !== 'reader') {
-    shell.renderWorkspace();
-  }
-}
+export { saveHighlightAndNote } from './main_reader_annotations';
 
 export async function createFlashcardFromExcerpt(doc: DocRecord, front: string, back: string) {
   const card: SrsCardItem = {

@@ -37,6 +37,7 @@ export interface SplitWorkspaceState {
 
 export interface SplitWorkspaceHostCtx {
   libraryId: string;
+  passwordFor?: import('./saved_reader_pdf').PdfPasswordLookup;
   theme: 'light' | 'dark';
   touchMode: boolean;
   docs: DocRecord[];

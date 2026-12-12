@@ -177,10 +177,15 @@ export async function mockNativeHydration(page: Page, large = false, remoteCatal
             if (callback) events.set(args.event, callback);
             return args.handler;
           }
+          if (book && cmd === 'add_document_annotation') {
+            const marks = JSON.parse(sessionStorage.getItem('book-annotations') || '[]');
+            sessionStorage.setItem('book-annotations', JSON.stringify([...marks, args]));
+            return { id: 'book-' + marks.length, anchor_id: 'epub-' + marks.length, library_id: libraryA.id, modified_at_ms: 1 };
+          }
           if (book && cmd === 'get_document_detail') {
             if (!controls.bookReady) return null;
             return {
-              annotations: [], portals: [], epub_chapters: [0, 1, 2].map((spine_index) => ({
+              document: { ...newest.document }, annotations: [], portals: [], epub_chapters: [0, 1, 2].map((spine_index) => ({
                 spine_index, title: `Book part ${spine_index + 1}`, href: `chapter-${spine_index}.xhtml`, cfi_prefix: '',
                 plain_text: `Distinctive paragraph in part ${spine_index + 1}`,
               })),

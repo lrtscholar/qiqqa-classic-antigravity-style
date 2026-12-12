@@ -207,6 +207,7 @@ pub(crate) fn get_document_detail(
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn add_document_annotation(
     state: State<'_, AppState>,
+    library_id: String,
     doc_id: String,
     kind: String,
     page: Option<u32>,
@@ -218,6 +219,14 @@ pub(crate) fn add_document_annotation(
     quads: Option<Vec<folio_model::NormRect>>,
 ) -> Result<Annotation, String> {
     let mut engine = state.engine.lock().map_err(|e| e.to_string())?;
+    if engine
+        .store()
+        .get_document(&doc_id)
+        .map_err(|e| e.to_string())?
+        .is_none_or(|doc| doc.library_id != library_id)
+    {
+        return Err("The document no longer belongs to this library.".into());
+    }
     engine
         .add_document_annotation_for_file(
             &doc_id,
@@ -230,6 +239,21 @@ pub(crate) fn add_document_annotation(
             expected_blake3,
             quads.unwrap_or_default(),
         )
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub(crate) fn set_document_annotations_deleted(
+    state: State<'_, AppState>,
+    library_id: String,
+    doc_id: String,
+    expected_blake3: String,
+    marks: Vec<folio_app::ReaderHighlightRef>,
+    deleted: bool,
+) -> Result<Vec<folio_app::ReaderHighlightRef>, String> {
+    let mut engine = state.engine.lock().map_err(|e| e.to_string())?;
+    engine
+        .set_document_annotations_deleted(&library_id, &doc_id, &expected_blake3, &marks, deleted)
         .map_err(|e| e.to_string())
 }
 

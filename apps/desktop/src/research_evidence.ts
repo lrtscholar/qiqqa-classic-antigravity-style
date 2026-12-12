@@ -1,6 +1,6 @@
 import { studioForm } from './research_dialogs';
 import { isChapterSource } from './source_metadata';
-import { pdfPageWarning, pdfSourceAvailable, UNAVAILABLE_PDF } from './pdf_file_details';
+import { locatorIssue, pdfPageWarning, pdfSourceAvailable, UNAVAILABLE_PDF } from './pdf_file_details';
 import { html, setHtml, type SafeHtml } from './html_util';
 import { icon } from './icons';
 import { latestClipStack } from './clip_stack_store';
@@ -25,8 +25,9 @@ export function evidenceRows(entries: Evidence[], byId: Map<string, DocRecord>):
     ...entries.map((e) => {
       const doc = byId.get(e.docId);
       const location = sourceLocator(e.page, isChapterSource(doc) || e.locator === 'chapter');
+      const issue = doc && locatorIssue(doc, e);
       return [e.claim, STANCES[e.stance], doc ? paperTitle(doc) : e.title, doc?.citekey ?? '',
-        doc && pdfPageWarning(doc, e) ? `${location} · printed locator` :
+        issue ? `${location} · ${issue.label.toLowerCase()}` :
           doc && !pdfSourceAvailable(doc, e) ? `${location} · original PDF unavailable` : location,
         e.kind, e.text, e.interpretation, e.checked ? 'Yes' : 'No', e.docId].map(safeCell);
     }),
@@ -39,8 +40,9 @@ export function evidenceNote(project: ResearchProject, entries: Evidence[], byId
     parts.push(`## ${claim || 'Unassigned evidence'}`);
     for (const e of items) {
       const doc = byId.get(e.docId);
+      const issue = doc ? locatorIssue(doc, e)?.label.toLowerCase() ?? 'original PDF unavailable' : 'source unavailable';
       const source = doc && pdfSourceAvailable(doc, e) ? sourceLink(doc, e.page, libraryId)
-        : `${e.title}${e.page ? `, ${sourceLocator(e.page, e.locator === 'chapter')}` : ''} (${doc && pdfPageWarning(doc, e) ? 'printed locator' : doc ? 'original PDF unavailable' : 'source unavailable'})`;
+        : `${e.title}${e.page ? `, ${sourceLocator(e.page, e.locator === 'chapter' || isChapterSource(doc))}` : ''} (${issue})`;
       parts.push(`**${STANCES[e.stance]}** · ${source} · ${e.kind} · ${e.checked ? 'Checked' : 'Needs checking'}`);
       parts.push(e.text.split('\n').map((line) => `> ${line}`).join('\n'));
       if (e.interpretation) parts.push(`My interpretation — ${e.interpretation}`);

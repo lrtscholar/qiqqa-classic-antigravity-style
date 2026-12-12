@@ -567,7 +567,7 @@ impl StudioEngine {
         &mut self,
         doc_id: &str,
         kind: AnnotationKind,
-        page_1based: Option<u32>,
+        page_or_spine: Option<u32>,
         epub_cfi: Option<String>,
         quote: String,
         comment: String,
@@ -589,14 +589,30 @@ impl StudioEngine {
             return Err(AppError::InvalidInput("Invalid highlight geometry.".into()));
         }
         let locator = if let Some(cfi) = epub_cfi {
+            if !matches!(doc.doc_kind, DocKind::EpubReflow | DocKind::EpubFixed)
+                || !cfi.starts_with("epubcfi(")
+                || !cfi.ends_with(')')
+            {
+                return Err(AppError::InvalidInput(
+                    "Invalid EPUB highlight location.".into(),
+                ));
+            }
             AnchorLocator::EpubCfi {
                 cfi,
-                spine_idx: page_1based.unwrap_or(0),
+                spine_idx: page_or_spine
+                    .ok_or_else(|| AppError::InvalidInput("Missing EPUB spine index.".into()))?,
             }
         } else {
+            if page_or_spine == Some(0)
+                || matches!(doc.doc_kind, DocKind::EpubReflow | DocKind::EpubFixed)
+            {
+                return Err(AppError::InvalidInput(
+                    "Invalid PDF highlight location.".into(),
+                ));
+            }
             AnchorLocator::PdfRegion {
                 content_blake3: doc.content_blake3.clone(),
-                page: page_1based.unwrap_or(1),
+                page: page_or_spine.unwrap_or(1),
                 quads,
                 rotation: 0,
             }

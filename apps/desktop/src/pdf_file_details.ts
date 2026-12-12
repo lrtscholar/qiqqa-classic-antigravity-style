@@ -3,6 +3,7 @@
 import type { DocRecord } from './bridge';
 import type { DocExtraUserMeta, PdfFileExtra } from './qiqqa_doc_extra';
 import { newId } from './new_id';
+import { isChapterSource } from './source_metadata';
 
 export const ORIGINAL_PDF = 'original';
 export const NO_PDF = 'no-pdf';
@@ -32,7 +33,7 @@ export function pdfRevision(libraryId: string, doc: DocRecord): string | undefin
   if (id) return JSON.stringify([libraryId, doc.id, id, doc.browserPdfRevision]);
 }
 
-type PdfSource = { page?: number; pdfId?: string; pdfPageCount?: number };
+type PdfSource = { page?: number; pdfId?: string; pdfPageCount?: number; epubChapterCount?: number };
 const measurements = new WeakMap<DocRecord, { revision: string; count: number }>();
 
 /** Parser measurements are not catalog metadata. A replacement invalidates
@@ -56,11 +57,24 @@ function samePdf(doc: DocRecord, source: PdfSource): boolean {
   return !active || active === ORIGINAL_PDF;
 }
 
-export function pdfPageWarning(doc: DocRecord, source: PdfSource): string | undefined {
-  if (doc.doc_kind !== 'pdf' || !source.page || !samePdf(doc, source)) return;
-  const count = measuredPdfPages(doc) ?? source.pdfPageCount;
+/** Catalog page and spine counts can be estimates. Use the opened source, or
+ * the measured limit retained with a locator that could not be resolved. */
+export function locatorIssue(doc: DocRecord, source: PdfSource) {
+  const book = isChapterSource(doc);
+  if ((!book && doc.doc_kind !== 'pdf') || !source.page || !samePdf(doc, source)) return;
+  const count = book ? doc.epubChapters?.length || source.epubChapterCount : measuredPdfPages(doc) ?? source.pdfPageCount;
   if (!count || !Number.isSafeInteger(count) || count < 1 || source.page <= count) return;
-  return `This PDF has ${count} ${count === 1 ? 'page' : 'pages'}. Page ${source.page} is a printed locator only, with no PDF jump.`;
+  return book ? {
+    label: 'Unresolved chapter',
+    message: `This EPUB has ${count} ${count === 1 ? 'chapter' : 'chapters'}. Chapter ${source.page} cannot be opened. Its number is kept as text.`,
+  } : {
+    label: 'Printed locator',
+    message: `This PDF has ${count} ${count === 1 ? 'page' : 'pages'}. Page ${source.page} is a printed locator only, with no PDF jump.`,
+  };
+}
+
+export function pdfPageWarning(doc: DocRecord, source: PdfSource): string | undefined {
+  return locatorIssue(doc, source)?.message;
 }
 
 export function pdfSourceAvailable(doc: DocRecord, source: PdfSource): boolean {

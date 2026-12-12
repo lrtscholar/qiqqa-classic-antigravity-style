@@ -7,6 +7,7 @@ import { invokeDesktopReporting, isTauriRuntime, describeReferencesJump, findRef
 import { mountSpreadsheetPane, mountWordEditorPane } from './office_panes';
 import { mountCitationMapSplitPane } from './split_pane_citnet';
 import { mountDocSplitPane } from './split_pane_doc';
+import { activePdfId } from './pdf_file_details';
 import { mountInkSplitPane } from './split_pane_ink';
 import { mountNoteSplitPane } from './split_pane_note';
 import {
@@ -361,6 +362,8 @@ export function mountSingleWorkspacePane(
 
   slotEl.querySelector('[data-popout]')?.addEventListener('click', async () => {
     const title = `${kindLabels[pane.kind]} (Pane ${slotIdx + 1})`;
+    const doc = pane.kind === 'doc' && ctx.docs.find((d) => d.id === pane.docId);
+    const fileId = doc ? activePdfId(doc) : undefined;
     if (isTauriRuntime()) {
       const opened = await invokeDesktopReporting('open_workspace_pane_window', {
         paneId: `${pane.id}_${pane.kind}_${Date.now() % 10000}`,
@@ -368,6 +371,7 @@ export function mountSingleWorkspacePane(
         title,
         libraryId: ctx.libraryId,
         docId: pane.docId || null,
+        fileId: fileId ?? null,
         page: pane.page,
         noteId: pane.noteId || null,
         notebookId: pane.notebookId || null,
@@ -384,6 +388,7 @@ export function mountSingleWorkspacePane(
         note: pane.noteId,
         notebook: pane.notebookId,
       });
+      if (fileId) q.set('file', fileId);
       const win = window.open(`${window.location.pathname}?${q.toString()}`, '_blank', 'width=920,height=820');
       ctx.onToast(win ? `Opened ${title} in a new browser window.` : 'The browser blocked the new window. Allow pop-ups for this page and try again.');
     }
@@ -394,7 +399,7 @@ export function mountSingleWorkspacePane(
   if (!controlsEl || !bodyEl) return;
 
   if (pane.kind === 'doc') {
-    mountDocSplitPane(controlsEl, bodyEl, pane, slotIdx, ctx, rerenderWorkspace);
+    mountDocSplitPane(controlsEl, bodyEl, pane, slotIdx, ctx, rerenderWorkspace, isPopOutWindow);
   } else if (pane.kind === 'word') {
     mountWordEditorPane(bodyEl, {
       libraryId: ctx.libraryId,

@@ -74,12 +74,17 @@ export function applySafeEpubHighlights(
       if (ctx && extra) {
         mark.addEventListener('click', (ev) => {
           ev.stopPropagation();
+          const remove = async (message: string) => {
+            if (!await ctx.onChangeAnnotations(['hl:' + hl.id])) return false;
+            if (mark.isConnected) {
+              mark.replaceWith(document.createTextNode(mark.textContent || ''));
+              refreshRightMetadataInPlace?.();
+            }
+            ctx.onToast(message);
+            return true;
+          };
           if (ctx.rState.highlightEraseMode) {
-            extra.highlights = (extra.highlights ?? []).filter((x) => x.id !== hl.id);
-            ctx.onMutateDoc(ctx.doc);
-            mark.replaceWith(document.createTextNode(mark.textContent || ''));
-            refreshRightMetadataInPlace?.();
-            ctx.onToast('Erased EPUB highlight');
+            void remove('Erased EPUB highlight');
             return;
           }
           openHighlightInspectorPopover(ev.clientX, ev.clientY, hl, {
@@ -116,13 +121,7 @@ export function applySafeEpubHighlights(
                 hl.text
               ),
             onClipNote: () => ctx.onClipToNote(ctx.doc, hl.text, `ch.${hl.page}`),
-            onDelete: () => {
-              extra.highlights = (extra.highlights ?? []).filter((x) => x.id !== hl.id);
-              ctx.onMutateDoc(ctx.doc);
-              mark.replaceWith(document.createTextNode(mark.textContent || ''));
-              refreshRightMetadataInPlace?.();
-              ctx.onToast('Deleted EPUB highlight');
-            },
+            onDelete: () => remove('Deleted EPUB highlight'),
           });
         });
       }
