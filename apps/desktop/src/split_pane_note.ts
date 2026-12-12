@@ -56,7 +56,7 @@ export function mountNoteSplitPane(
       <input class="is-76b1b78 search-input" data-ntitle aria-label="Note title" value="${activeNote.title}" />
       <div data-ndraft hidden>
         <span role="status" data-nstatus></span>
-        <button class="btn" type="button" data-ncopy hidden>Save a copy</button>
+        <button class="btn" type="button" data-ncopy hidden title="Save the draft separately without paper links">Save a copy</button>
         <button class="btn" type="button" data-ndiscard>Discard draft</button>
       </div>
       <textarea data-nbody aria-label="Note Markdown" class="is-141021c">${activeNote.markdown_cache}</textarea>
@@ -146,17 +146,23 @@ export function mountNoteSplitPane(
       const saved = await ctx.onSaveNote({
         id: asCopy ? '' : base.id, title: title.trim() || 'Untitled Note', markdown,
         base: asCopy ? undefined : { title: base.title, markdown: base.markdown_cache },
+        displayed: asCopy ? undefined : base, unlinkedCopy: asCopy,
       });
       const idx = ctx.notes.findIndex((n) => n.id === saved.id);
       if (idx >= 0) ctx.notes[idx] = saved;
       else ctx.notes.unshift(saved);
       pane.noteId = saved.id;
       draft.saving = draft.failed = false;
-      draft.base = saved;
+      draft.base = { ...saved };
       if (draft.version === version) drafts.delete(key);
       else {
+        // A title-only save can incorporate a peer's paragraph. If the user
+        // kept typing meanwhile, they never saw that paragraph. Compare their
+        // next save to the version they saw and offer a copy on conflict.
         if (draft.title === title) draft.title = saved.title;
+        else if (saved.title !== title.trim()) draft.base.title = title;
         if (draft.markdown === markdown) draft.markdown = saved.markdown_cache;
+        else if (saved.markdown_cache !== markdown) draft.base.markdown_cache = markdown;
       }
       draft.refresh(draft);
       ctx.onToast(draft.version === version ? `Saved "${saved.title}" in the vault.` : 'Earlier version saved. Newer edits are still in this pane.');

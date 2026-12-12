@@ -17,9 +17,20 @@ async function reader(page: Page, captureAll = true, dedupe = true) {
 }
 
 async function nativeCopy(page: Page) {
-  const span = page.locator('#pr-stage [data-pdf-text-layer="1"] span').nth(3);
-  await span.selectText();
-  return span.evaluate((target) => {
+  return page.evaluate(async () => {
+    // Resolve, select and dispatch together. The Reader can replace the
+    // text layer between a Playwright locator lookup and its evaluation.
+    const current = () => document.querySelectorAll('#pr-stage [data-pdf-text-layer="1"] span')[3];
+    for (let tries = 0; tries < 120 && !current(); tries++) {
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    }
+    const target = current();
+    if (!target) throw new Error('The first page has no selectable text.');
+    const selected = window.getSelection()!;
+    const range = document.createRange();
+    range.selectNodeContents(target);
+    selected.removeAllRanges();
+    selected.addRange(range);
     const data = new DataTransfer();
     target.dispatchEvent(new ClipboardEvent('copy', { bubbles: true, cancelable: true, clipboardData: data }));
     return {
@@ -131,6 +142,8 @@ test('a failed image decoder keeps both crop fallbacks and still allows a plain 
   await page.locator('#eq-latex').fill('S = a + b');
   await page.locator('#eq-stack').click();
   await expect(page.locator('.qiqqa-statusbar')).toContainText('Equation not saved. The image could not be read.');
+  await expect(page.locator('#eq-latex')).toHaveValue('S = a + b');
+  await expect(page.locator('#eq-source')).toContainText('Your edited LaTeX');
   await page.locator('#eq-copy').click();
   await expect(page.locator('body')).toHaveAttribute('data-test-copied', 'S = a + b');
   expect(await page.locator('body').getAttribute('data-test-emitted')).toBeNull();
@@ -246,6 +259,10 @@ test('a matching document ID from another library cannot append to the wrong lit
     const clear = page.locator('#cs-sel-none');
     if (await clear.isEnabled()) await clear.click();
     await page.locator('.cs-card').filter({ hasText: text }).locator('.cs-check').click();
+    if (sourceLibraryId === 'default') {
+      await page.locator('#cs-format').selectOption('obsidian');
+      await expect.poll(async () => (await saved(page)).format).toBe('obsidian');
+    }
     await page.locator('[data-target="vault"]').click();
     await expect.poll(async () => (await notes()).some((n) => n.body.includes(text))).toBe(true);
   };
@@ -258,5 +275,96 @@ test('a matching document ID from another library cannot append to the wrong lit
   expect(foreign.body).not.toContain('First library passage');
   expect(foreign.capturedPapers).toMatchObject([{ libraryId: 'peer-B', docId: 'doc-fsrs' }]);
   expect(after.find((n) => n.id === before.id)?.body).toBe(before.body);
+  await expect(page.locator('#obs-live-preview')).toContainText('Second library passage');
+  await expect(page.locator('[data-fks-open-doc="doc-fsrs"], [data-clip-doc="doc-fsrs"]')).toHaveCount(0);
+  await expect(page.locator('#obs-live-preview [data-folio-prov]')).toHaveCount(0);
+  expect(pageErrors).toEqual([]);
+});
+
+test('an unverified older clip cannot jump to a different paper with the same ID', async ({ page, pageErrors }) => {
+  await page.addInitScript(() => {
+    const key = 'folio_clip_stack_v1';
+    if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify({ version: 1, clips: [{
+      id: 'legacy-clip', sourceDocId: 'doc-fsrs', citekey: 'foreign2022source', authors: 'Other author',
+      title: 'A different paper from a prior library', text: 'Earlier passage', contentType: 'quote', page: 1,
+    }] }));
+  });
+  await boot(page);
+  await page.keyboard.press('Control+Alt+v');
+  const card = page.locator('.cs-card[data-clip-id="legacy-clip"]');
+  await expect(card).toBeVisible();
+  await expect(card.locator('[data-act="jump"]')).toHaveCount(0);
+  for (const shortcut of ['o', 'g']) {
+    await card.press(shortcut);
+    await expect(page.locator('[data-reader-document-id="doc-fsrs"] #pr-stage')).toHaveCount(0);
+    await expect(card).toBeVisible();
+  }
+  expect(pageErrors).toEqual([]);
+});
+
+async function cameraText(page: Page, capture: boolean) {
+  await reader(page, capture, false);
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'clipboard', { value: {
+      writeText: async (text: string) => { document.body.dataset.testCopied = text; },
+    } });
+  });
+  await clickToolbarButton(page, '#pr-tool-cam');
+  // Draw around actual text on the first visible sheet. Different zoom
+  // levels and personas move the text relative to the Reader frame.
+  const box = await page.locator('#pr-stage [data-page-sheet="1"]').evaluate((sheet) => {
+    const r = sheet.getBoundingClientRect(), stage = sheet.closest('#pr-stage')!.getBoundingClientRect();
+    const x1 = Math.max(r.left, stage.left, 0) + 12, y1 = Math.max(r.top, stage.top, 0) + 12;
+    const x2 = Math.min(r.right, stage.right, innerWidth) - 28, y2 = Math.min(r.bottom, stage.bottom, innerHeight) - 28;
+    for (const span of sheet.querySelectorAll('[data-pdf-text-layer="1"] span')) {
+      const rect = span.getBoundingClientRect();
+      if (!span.textContent?.trim() || !rect.width || !rect.height) continue;
+      const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
+      if (x > x1 + 20 && x < x2 - 20 && y > y1 + 12 && y < y2 - 8) {
+        return { x1: Math.max(x1, x - 140), y1: y - 12, x2: Math.min(x2, x + 140), y2: Math.min(y2, y + 75) };
+      }
+    }
+    throw new Error('No selectable text inside the visible sheet');
+  });
+  await page.mouse.move(box.x1, box.y1);
+  await page.mouse.down();
+  await page.mouse.move(box.x2, box.y2, { steps: 6 });
+  await page.mouse.up();
+  await expect(page.locator('#cam-copy-tsv')).toBeEnabled();
+}
+
+test('copying tabulated camera text saves the actual table once with its source page', async ({ page, pageErrors }) => {
+  await cameraText(page, true);
+  await page.evaluate(() => window.addEventListener('folio:clip', (event) => {
+    const rows = (event as CustomEvent).detail.tableRows;
+    document.body.dataset.testTable = JSON.stringify(rows);
+  }, { once: true }));
+  const tsv = (await page.locator('#qiqqa-camera-modal pre').textContent())!;
+  expect(tsv.trim().length).toBeGreaterThan(0);
+  await page.locator('#cam-copy-tsv').click();
+  await expect(page.locator('body')).toHaveAttribute('data-test-copied', tsv);
+  await expect.poll(async () => (await saved(page)).clips.length).toBe(1);
+  await expect.poll(() => pending(page)).toBe(0);
+  const { clips } = await saved(page);
+  expect(clips).toHaveLength(1);
+  expect(clips[0]).toMatchObject({ contentType: 'table', page: 1, sourceLibraryId: 'default', text: tsv });
+  // The event carries cells. Storage and the system clipboard use the
+  // same lossless TSV, with no redundant copy of the cells in the vault.
+  const rows = JSON.parse((await page.locator('body').getAttribute('data-test-table'))!);
+  expect(rows.length).toBeGreaterThan(0);
+  expect(rows.flat().every((value: string) => !!value.trim())).toBe(true);
+  expect(clips[0].sourceDocId).toBeTruthy();
+  expect(clips[0].provenanceUrl).toMatch(/^folio:\/\/doc\//);
+  expect(pageErrors).toEqual([]);
+});
+
+test('copying camera text for Word respects the Reader capture preference', async ({ page, pageErrors }) => {
+  await cameraText(page, false);
+  const raw = await page.locator('#cam-copy-raw').evaluate((button) => button.previousElementSibling!.textContent!);
+  expect(raw.trim().length).toBeGreaterThan(0);
+  await page.locator('#cam-copy-raw').click();
+  await expect(page.locator('body')).toHaveAttribute('data-test-copied', raw);
+  expect(await pending(page)).toBe(0);
+  expect((await saved(page)).clips).toHaveLength(0);
   expect(pageErrors).toEqual([]);
 });

@@ -94,6 +94,7 @@ export function openEquationCropDialog(
   let revision = 0;
   ta.addEventListener('input', () => {
     revision++;
+    src.textContent = 'Your edited LaTeX. Check it against the image.';
     renderPreview();
   });
 

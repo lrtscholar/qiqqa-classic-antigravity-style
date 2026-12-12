@@ -1,6 +1,6 @@
 import { guardNativeClose } from './native_close';
 import { isChapterSource } from './source_metadata';
-import { activePdfId } from './pdf_file_details';
+import { activePdfId, measuredPdfPages, pdfPageWarning } from './pdf_file_details';
 import { html, setHtml, type SafeHtml } from './html_util';
 import { icon } from './icons';
 import { newId } from './new_id';
@@ -14,7 +14,7 @@ import {
   selectProject, type Evidence, type ResearchLayout, type Source, type Stance,
 } from './research_project';
 import { projectWrite } from './research_store_lock';
-import { clipText, formError, paperTitle, themeStudioModal, type Studio } from './research_shared';
+import { clipText, formError, paperTitle, themeStudioModal, type Studio, type VerifyDraft } from './research_shared';
 
 type Commit = (save: () => boolean | Promise<boolean>, done?: () => void) => Promise<void>;
 
@@ -307,6 +307,7 @@ export function evidenceEditor(studio: Studio, source?: Source, existing?: Evide
           ${Object.entries(STANCES).map(([key, label]) => html`<option value="${key}" ${(existing?.stance ?? 'context') === key ? 'selected' : ''}>${label}</option>`)}
         </select></label>
       </div>
+      <small role="status" data-printed-page hidden></small>
       <label>Claim to examine<input name="claim" list="rs-claim-options" value="${existing?.claim ?? claim ?? ''}" placeholder="Choose an existing claim or write a new one"></label>
       <datalist id="rs-claim-options">${claims.map((c) => html`<option value="${c}"></option>`)}</datalist>
       <label>My interpretation<textarea name="interpretation" rows="3" placeholder="Why does this matter? What limits the finding?">${existing?.interpretation ?? ''}</textarea></label>
@@ -315,6 +316,17 @@ export function evidenceEditor(studio: Studio, source?: Source, existing?: Evide
     render: (form) => {
       const verified = form.querySelector<HTMLInputElement>('[name=checked]')!;
       const status = form.querySelector<HTMLElement>('[data-check-reset]')!;
+      const page = form.querySelector<HTMLInputElement>('[name=page]')!;
+      const warning = form.querySelector<HTMLElement>('[data-printed-page]')!;
+      const locationWarning = () => {
+        const doc = displayed && byId.get(displayed.id);
+        const pdfId = input?.page ? input.pdfId : displayed?.pdfId;
+        const message = doc && pdfPageWarning(doc, { page: page.valueAsNumber, pdfId, pdfPageCount: existing?.pdfPageCount });
+        warning.textContent = message ?? '';
+        warning.hidden = !message;
+      };
+      page.addEventListener('input', locationWarning);
+      locationWarning();
       const reset = () => {
         if (verified.checked) status.hidden = false;
         verified.checked = false;
@@ -331,6 +343,7 @@ export function evidenceEditor(studio: Studio, source?: Source, existing?: Evide
       const search = form.querySelector<HTMLInputElement>('#rs-evidence-search')!;
       const updateLocator = () => {
         displayed = shown(byId.get(select.value));
+        locationWarning();
         form.querySelector('[data-locator]')!.textContent = isChapterSource(byId.get(select.value)) ? 'Chapter (optional)' : 'Page (optional)';
       };
       select.addEventListener('change', updateLocator);
@@ -367,10 +380,12 @@ export function evidenceEditor(studio: Studio, source?: Source, existing?: Evide
         return false;
       }
       const cleanKind = doc && isSampleDoc(doc.id) && !/^sample\b/i.test(kind) ? `Sample · ${kind}` : kind;
+      const count = doc && activePdfId(doc) === pdfId ? measuredPdfPages(doc) ?? existing?.pdfPageCount : existing?.pdfPageCount;
       const entry: Evidence = {
         id: existing?.id ?? newId('evidence'), docId, title: doc ? paperTitle(doc) : existing!.title, text,
         kind: cleanKind, page, locator: doc ? (isChapterSource(doc) ? 'chapter' : 'page') : existing?.locator,
         ...(pdfId && { pdfId }),
+        ...(page && count && page > count && { pdfPageCount: count }),
         claim: field(data, 'claim'), interpretation: field(data, 'interpretation'),
         stance: field(data, 'stance') as Stance, checked: data.has('checked'),
         createdAt: existing?.createdAt ?? new Date().toISOString(),
@@ -392,7 +407,7 @@ export function evidenceEditor(studio: Studio, source?: Source, existing?: Evide
   });
 }
 
-export function taskEditor(studio: Studio, text: string, docIds: string[] = []): void {
+export function taskEditor(studio: Studio, text: string, docIds: string[] = [], verify?: VerifyDraft): void {
   let pendingActivity = false;
   const docs = docIds.map((id) => studio.byId.get(id)).filter((d) => !!d);
   const keys = [...new Set(docs.map((d) => d.citekey).filter(Boolean))].filter((key) =>
@@ -418,8 +433,10 @@ export function taskEditor(studio: Studio, text: string, docIds: string[] = []):
         priority: field(data, 'priority') as 'high' | 'medium' | 'low', dueDate: field(data, 'due'),
         createdAt: localYmd(), milestone: projectMilestone(studio.project.title),
         linkedCitekeys: [...new Set([...keys, ...Array.from(entry.matchAll(/@([a-zA-Z0-9_-]+)/g), (m) => m[1])])],
-      });
-      if (result === 'failed') formError(form, 'Could not save this task.');
+      }, verify);
+      if (result === 'failed') formError(form, verify
+        ? 'Could not save this task. Check the latest project, evidence and sources. Your text is still here.'
+        : 'Could not save this task.');
       pendingActivity = result === 'activity-failed';
       return result !== 'failed';
     },

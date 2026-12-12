@@ -4,8 +4,7 @@ import type { EpubTypographyState } from './epub_reader';
 import { hexToRgba, openPopupBelowButton, QIQQA_HIGHLIGHT_COLOURS, type PdfHighlightItem } from './qiqqa_widgets';
 import { drawPageInkOverlayInSheet } from './qiqqa_reader_boxes';
 import { applySafeEpubHighlights } from './qiqqa_reader_epub';
-import { paintPageHighlightsInPlace } from './qiqqa_reader_highlights';
-import { computeNormalizedRectsOnSheet } from './qiqqa_reader_interactions';
+import { markPdfPages, selectedPdfPages } from './qiqqa_reader_interactions';
 import { refreshRightMetadataInPlace } from './qiqqa_reader_nav';
 import { getActiveHighlightColor } from './qiqqa_reader_scale';
 import { renderFloatingSubToolbarHtml } from './qiqqa_reader_stage';
@@ -56,32 +55,10 @@ export function commitActiveSelectionHighlightIfPresent(rv: ReaderSession): bool
     return true;
   }
 
-  const sheets = Array.from(ownerStage.querySelectorAll<HTMLElement>('[data-page-sheet]'));
-  let first: Pick<PdfHighlightItem, 'page' | 'rects'> | undefined;
-  extra.highlights = extra.highlights ?? [];
-  for (const sh of sheets) {
-    const pNum = Number(sh.dataset.pageSheet) || 1;
-    const rects = computeNormalizedRectsOnSheet(range, sh);
-    if (rects.length === 0) continue;
-    extra.highlights.push({
-      id: newId('hl'),
-      page: pNum,
-      rects,
-      color: activeCol.hex,
-      semanticLabel: activeCol.label,
-      text: rawTxt,
-      comment: '',
-      tags: [],
-      createdAt: new Date().toISOString(),
-      ...(rs.markupStyle && rs.markupStyle !== 'highlight' ? { style: rs.markupStyle } : {}),
-    });
-    first ??= { page: pNum, rects };
-    paintPageHighlightsInPlace(sh, pNum, ctx, extra, () => refreshRightMetadataInPlace(rv));
-  }
-  if (!first) return false;
+  const pages = selectedPdfPages(ownerStage, range);
+  if (!markPdfPages(pages, { ...doc }, ctx, extra, activeCol.hex, activeCol.label,
+      rs.markupStyle, () => refreshRightMetadataInPlace(rv))) return false;
   sel.removeAllRanges();
-  ctx.onSaveHighlight(doc, rawTxt, activeCol.hex, `p.${first.page}`, first.rects);
-  ctx.onMutateDoc(doc);
   refreshRightMetadataInPlace(rv);
   return true;
 }

@@ -70,7 +70,7 @@ import {
   unsplitAllPanesNow,
 } from './main_shell_actions';
 import { bindAppShell } from './app_shell';
-import { setToast, state } from './app_state';
+import { docExtraStore, setToast, state } from './app_state';
 import { isPortalWindowMode, mountTearOffPortalWindow } from './portal_window';
 import { prefetchSuitesWhenIdle } from './suite_loader';
 import { syncKnowledgeMirrors } from './main_knowledge_sync';
@@ -189,7 +189,7 @@ bindAppShell({
 // ============================================================================
 
 if (isPortalWindowMode()) {
-  void mountTearOffPortalWindow();
+  void mountTearOffPortalWindow((id, file) => docExtraStore.savedPdfPassword(id, file));
 } else {
   window.addEventListener('keydown', handleGlobalKeydown);
   window.addEventListener('folio:draft-discarded', () => {
@@ -217,7 +217,7 @@ if (isPortalWindowMode()) {
     catalogWriteBlocked,
     getLibraryId: () => researchCatalogStatus() === 'ready' ? state.activeLibraryId : undefined,
     getDocs: () => state.docs,
-    getExtra: (d) => getDocExtra(d),
+    getExtra: (d) => docExtraStore.savedAnnotations(d.id),
     rewriteInMemoryCitekey: rewriteCitekeyInMemory,
     onNewSrsCards: (cards) => {
       state.srsCards = [...cards, ...state.srsCards];

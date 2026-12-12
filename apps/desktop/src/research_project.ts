@@ -13,6 +13,8 @@ export type Source = { docId: string; text: string; page?: number; pdfId?: strin
 export interface Evidence extends Source {
   /** Keep the locator meaningful even when a linked book is unavailable. */
   locator?: 'page' | 'chapter';
+  /** A printed page beyond this file's measured length stays text after reload. */
+  pdfPageCount?: number;
   id: string;
   title: string;
   claim: string;
@@ -149,6 +151,7 @@ function isEvidence(input: unknown): input is Evidence {
     && isText(e.claim) && isText(e.interpretation) && isText(e.createdAt)
     && (e.locator === undefined || e.locator === 'page' || e.locator === 'chapter')
     && (e.pdfId === undefined || isId(e.pdfId))
+    && (e.pdfPageCount === undefined || (typeof e.pdfPageCount === 'number' && Number.isSafeInteger(e.pdfPageCount) && e.pdfPageCount > 0))
     && isText(e.stance) && Object.hasOwn(STANCES, e.stance) && typeof e.checked === 'boolean'
     && (e.page === undefined || (typeof e.page === 'number' && Number.isSafeInteger(e.page) && e.page > 0));
 }

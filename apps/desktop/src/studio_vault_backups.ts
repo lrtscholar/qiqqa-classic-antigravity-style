@@ -1,13 +1,11 @@
 // "Suite backups" section of the Vault & Backup dialog: lists the copies the desktop vault keeps in
 // suite-backups/ (suites a save removed or replaced) and restores one on request.
 
-import { stableHash } from './import_merge_core';
-import { readLocal } from './local_store';
 import { desktopStep, isTauriRuntime } from './bridge';
 import { html, setHtml } from './html_util';
 import {
   commitSuiteRestore,
-  collectSuiteEntries,
+  collectSuiteEntries, rawSuiteEntries, sameSuiteEntries,
   isSyncableSuiteKey,
   SUITE_REGISTRY,
   type KeyValueStore,
@@ -23,11 +21,23 @@ export interface SuiteBackupInfo {
   error: string | null;
 }
 
-export function clipboardRevision(): string {
-  return stableHash(readLocal('folio_clip_stack_v1'));
+type Preview = Record<string, string> | undefined;
+
+export function restorePreview(): Preview {
+  try { return rawSuiteEntries(localStorage); }
+  catch { return undefined; }
 }
 
-export const staleConfirmation = 'Clipboard Stack changed while the confirmation was open. Review the latest clips and select the backup again.';
+export function restoreConflict(before: Preview): string | undefined {
+  const now = restorePreview();
+  if (!before || !now) return 'Could not verify the current suites. Nothing was restored.';
+  if (before.folio_clip_stack_v1 !== now.folio_clip_stack_v1) {
+    return 'Clipboard Stack changed while the confirmation was open. Review the latest clips and select the backup again.';
+  }
+  if (!sameSuiteEntries(before, now)) {
+    return 'Saved work changed while the confirmation was open. Check the latest edits and select the backup again.';
+  }
+}
 
 type Preserve = (before: Record<string, string>, target: Record<string, string>) => Promise<boolean>;
 
@@ -40,7 +50,7 @@ export interface SuiteBackupsCtx {
 }
 
 let pendingFile: string | null = null;
-let pendingClipboard = '';
+let pendingSuites: Preview;
 let focusAfterRender: 'cancel' | { opener: string } | null = null;
 let cached: { rows: SuiteBackupInfo[] | null; error: string | null; loading: boolean } = { rows: null, error: null, loading: false };
 
@@ -160,7 +170,7 @@ export function renderSuiteBackups(host: HTMLElement, ctx: SuiteBackupsCtx): voi
     btn.addEventListener('keydown', preventRepeatedEnter);
     btn.addEventListener('click', () => {
       pendingFile = btn.dataset.svmBackup ?? null;
-      pendingClipboard = clipboardRevision();
+      pendingSuites = restorePreview();
       focusAfterRender = 'cancel';
       ctx.rerender();
     });
@@ -170,6 +180,7 @@ export function renderSuiteBackups(host: HTMLElement, ctx: SuiteBackupsCtx): voi
   cancel?.addEventListener('click', () => {
     if (pendingFile) focusAfterRender = { opener: pendingFile };
     pendingFile = null;
+    pendingSuites = undefined;
     ctx.rerender();
   });
   if (focusAfterRender) {
@@ -186,10 +197,12 @@ export function renderSuiteBackups(host: HTMLElement, ctx: SuiteBackupsCtx): voi
     if (!file) return;
     const btn = e.currentTarget as HTMLButtonElement;
     btn.disabled = true;
-    const res = pendingClipboard !== clipboardRevision()
-      ? { ok: false as const, message: staleConfirmation }
+    const conflict = restoreConflict(pendingSuites);
+    const res = conflict
+      ? { ok: false as const, message: conflict }
       : await restoreSuiteBackup(file, { read: readFromVault, preserve: ctx.preserve, flush: ctx.flush, store: localStorage });
     pendingFile = null;
+    pendingSuites = undefined;
     if (!res.ok) {
       ctx.onToast(res.message);
       ctx.rerender();
@@ -204,5 +217,6 @@ export function renderSuiteBackups(host: HTMLElement, ctx: SuiteBackupsCtx): voi
 export function invalidateSuiteBackups(): void {
   cached = { rows: null, error: null, loading: false };
   pendingFile = null;
+  pendingSuites = undefined;
   focusAfterRender = null;
 }

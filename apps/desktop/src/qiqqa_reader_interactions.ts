@@ -1,5 +1,5 @@
 // Stage-level hand pan, Ctrl+wheel zoom and multi-page selection highlighting.
-import { activePdfId } from './pdf_file_details';
+import { activePdfId, pdfRevision } from './pdf_file_details';
 import { newId } from './new_id';
 import { getActiveHighlightColor } from './qiqqa_reader_scale';
 import { localYmd } from './date_local';
@@ -8,7 +8,7 @@ import type { QiqqaReaderCtx } from './qiqqa_reader_types';
 import { paintPageHighlightsInPlace } from './qiqqa_reader_highlights';
 import { QIQQA_HIGHLIGHT_COLOURS, openPopupMenuAt } from './qiqqa_widgets';
 import type { DocExtraUserMeta, NormalizedPageRect } from './qiqqa_widgets';
-import { setSynthesisCellValue } from './research_power_tools';
+import { addMatrixSelections } from './research_power_tools';
 import { annotationDeepLink, unionRect } from './reader_annot_core';
 import { emitReaderClip } from './reader_clip_events';
 import { captureReaderCopy, copyClipWithCitation, copyReaderText, makeReaderClip } from './reader_copy';
@@ -20,9 +20,12 @@ import { openTranslateDialog } from './reader_translate';
 // ============================================================================
 
 export function computeNormalizedRectsOnSheet(range: Range, sheet: HTMLElement): NormalizedPageRect[] {
+  return normalizedRects(Array.from(range.getClientRects()), sheet);
+}
+
+function normalizedRects(rawRects: DOMRect[], sheet: HTMLElement): NormalizedPageRect[] {
   const sr = sheet.getBoundingClientRect();
   if (sr.width <= 0 || sr.height <= 0) return [];
-  const rawRects = Array.from(range.getClientRects());
   const norm: NormalizedPageRect[] = [];
   for (const r of rawRects) {
     if (r.width < 2 || r.height < 2) continue;
@@ -58,6 +61,75 @@ export function computeNormalizedRectsOnSheet(range: Range, sheet: HTMLElement):
     }
   }
   return merged;
+}
+
+interface SelectedPage {
+  sheet: HTMLElement;
+  pageNum: number;
+  text: string;
+  rects: NormalizedPageRect[];
+}
+
+/** Intersect the selection with individual text nodes. Range.getClientRects
+ * on a cross-page selection also includes whole intervening page containers,
+ * canvases and annotation overlays. None of those belong to the quotation. */
+export function selectedPdfPages(stage: HTMLElement, range: Range): SelectedPage[] {
+  const pages: SelectedPage[] = [];
+  if (!stage.contains(range.commonAncestorContainer)) return pages;
+  for (const layer of stage.querySelectorAll<HTMLElement>('[data-pdf-text-layer]')) {
+    if (!range.intersectsNode(layer)) continue;
+    const sheet = layer.closest<HTMLElement>('[data-page-sheet]');
+    const pageNum = Number(sheet?.dataset.pageSheet);
+    if (!sheet || !Number.isSafeInteger(pageNum) || pageNum < 1) continue;
+    const walker = document.createTreeWalker(layer, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
+    const rects: DOMRect[] = [];
+    let passage = '';
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      if (!range.intersectsNode(node)) continue;
+      if (node instanceof HTMLBRElement) passage += ' ';
+      if (!(node instanceof Text)) continue;
+      const start = node === range.startContainer ? range.startOffset : 0;
+      const end = node === range.endContainer ? range.endOffset : node.length;
+      if (start >= end) continue;
+      const part = document.createRange();
+      part.setStart(node, start);
+      part.setEnd(node, end);
+      passage += node.data.slice(start, end);
+      rects.push(...part.getClientRects());
+    }
+    const text = passage.replace(/\s+/g, ' ').trim();
+    const geometry = normalizedRects(rects, sheet);
+    if (text && geometry.length) pages.push({ sheet, pageNum, text, rects: geometry });
+  }
+  return pages;
+}
+
+/** Both the toolbar and the selection menu use the same page-local text
+ * and geometry. Save the complete set of marks in a single details write. */
+export function markPdfPages(
+  pages: SelectedPage[], displayed: QiqqaReaderCtx['doc'], ctx: QiqqaReaderCtx, extra: DocExtraUserMeta,
+  color: string, semanticLabel: string, style: PdfMarkupStyle, refresh: () => void,
+) {
+  if (!pages.length || pages.some((p) => !p.sheet.isConnected) ||
+      pdfRevision(ctx.libraryId, displayed) !== pdfRevision(ctx.libraryId, ctx.doc)) {
+    ctx.onToast('Reopen the PDF and select the passage again before highlighting.');
+    return false;
+  }
+  const marks = pages.map(({ pageNum, text, rects }) => ({
+    id: newId('hl'), page: pageNum, text, rects, color, semanticLabel, comment: '', tags: [],
+    createdAt: localYmd(), ...(style === 'highlight' ? {} : { style }),
+  }));
+  (extra.highlights ??= []).push(...marks);
+  const [first, ...other] = marks;
+  ctx.onSaveHighlight(displayed, first.text, color, `p.${first.page}`, first.rects, other);
+  marks.forEach(({ id, page, text, rects }, i) => {
+    paintPageHighlightsInPlace(pages[i].sheet, page, ctx, extra, refresh);
+    captureReaderCopy(makeReaderClip(displayed, false, text, page, 'quote', {
+      provenanceUrl: annotationDeepLink(displayed.id, { sourceId: id, page, bbox: unionRect(rects) }, ctx.libraryId, activePdfId(displayed)),
+      sourceLibraryId: ctx.libraryId, highlightColor: color,
+    }));
+  });
+  return true;
 }
 
 export function wireStageLevelInteractions(
@@ -140,9 +212,9 @@ export function wireStageLevelInteractions(
     stageEl.addEventListener('mouseup', (ev) => {
       if (rs.toolMode !== 'select' && rs.toolMode !== 'highlight' && rs.toolMode !== 'hand') return;
       const sel = window.getSelection();
-      const text = sel && sel.rangeCount > 0 ? sel.toString().replace(/\s+/g, ' ').trim() : '';
+      const selected = sel && sel.rangeCount > 0 ? sel.toString().replace(/\s+/g, ' ').trim() : '';
 
-      if (rs.toolMode === 'hand' || (rs.toolMode === 'highlight' && rs.highlightEraseMode) || text.length < 2) {
+      if (rs.toolMode === 'hand' || (rs.toolMode === 'highlight' && rs.highlightEraseMode) || selected.length < 2) {
         if (ev.clientX > 0 || ev.clientY > 0) {
           const hitHl = document
             .elementsFromPoint(ev.clientX, ev.clientY)
@@ -163,40 +235,22 @@ export function wireStageLevelInteractions(
       if (!sel || sel.rangeCount === 0) return;
       const range = sel.getRangeAt(0);
 
-      // Collect normalized rects across ALL intersected PDF page sheets (cleanly supports multi-page selections!)
-      const perSheetRects: { sheet: HTMLElement; pageNum: number; rects: NormalizedPageRect[] }[] = [];
-      if (!isEpub) {
-        stageEl.querySelectorAll<HTMLElement>('[data-page-sheet]').forEach((sh) => {
-          try {
-            if (range.intersectsNode(sh)) {
-              const rList = computeNormalizedRectsOnSheet(range, sh);
-              if (rList.length > 0) {
-                perSheetRects.push({
-                  sheet: sh,
-                  pageNum: Number(sh.dataset.pageSheet) || rs.page,
-                  rects: rList,
-                });
-              }
-            }
-          } catch {
-            // ignore
-          }
-        });
+      const pages = isEpub ? [] : selectedPdfPages(stageEl, range);
+      if (!isEpub && !pages.length) {
+        ctx.onToast('Select text in the PDF. For a scanned page, run OCR first.');
+        return;
       }
-
-      const firstPageNum = perSheetRects[0]?.pageNum ?? rs.page;
+      const text = isEpub ? selected : pages.map((p) => p.text).join(' ');
+      const firstPageNum = pages[0]?.pageNum ?? rs.page;
+      const lastPageNum = pages.at(-1)?.pageNum ?? firstPageNum;
       const epubHost = container.querySelector<HTMLElement>('#pr-epub-host');
       const cfi =
         isEpub && epubHost
           ? computeEpubCfiFromSelection(epubHost, sel)?.cfi ?? `ch.${rs.epubChapterIdx + 1}`
-          : `p.${firstPageNum}`;
+          : pages.length > 1 ? `pp.${firstPageNum}–${lastPageNum}` : `p.${firstPageNum}`;
 
       const commitVisualHighlight = (hex: string, semLabel: string, style: PdfMarkupStyle = 'highlight') => {
         const styleField = style === 'highlight' ? {} : { style };
-        if (!isEpub && perSheetRects.length === 0) {
-          ctx.onToast('No selectable text in this area. If this is a scanned PDF, click OCR on the toolbar.');
-          return;
-        }
         extra.highlights = extra.highlights ?? [];
         if (isEpub) {
           const sourceId = newId('hl');
@@ -223,36 +277,7 @@ export function wireStageLevelInteractions(
           return;
         }
 
-        const first = perSheetRects.reduce((a, b) => a.pageNum <= b.pageNum ? a : b);
-        const sourceId = newId('hl');
-        for (const item of perSheetRects) {
-          extra.highlights.push({
-            id: item === first ? sourceId : newId('hl'),
-            page: item.pageNum,
-            rects: item.rects,
-            color: hex,
-            semanticLabel: semLabel,
-            text,
-            comment: '',
-            tags: [],
-            createdAt: localYmd(),
-            ...styleField,
-          });
-          paintPageHighlightsInPlace(item.sheet, item.pageNum, ctx, extra, refreshRightMetadataInPlace);
-        }
-        ctx.onSaveHighlight(displayed, text, hex, cfi, perSheetRects[0].rects);
-        // Highlights double as quote clips for the Clipboard Manager (same contract as Copy).
-        const pages = perSheetRects.map((r) => r.pageNum);
-        const firstHlPage = first.pageNum;
-        const lastHlPage = pages.length ? Math.max(...pages) : firstPageNum;
-        captureReaderCopy(
-          makeReaderClip(displayed, false, text, firstHlPage, 'quote', {
-            provenanceUrl: annotationDeepLink(displayed.id, { sourceId, page: firstHlPage, bbox: unionRect(first.rects) }, ctx.libraryId, activePdfId(displayed)),
-            sourceLibraryId: ctx.libraryId,
-            highlightColor: hex,
-            ...(lastHlPage > firstHlPage ? { pageEnd: lastHlPage } : {}),
-          })
-        );
+        if (!markPdfPages(pages, displayed, ctx, extra, hex, semLabel, style, refreshRightMetadataInPlace)) return;
         sel.removeAllRanges();
         refreshRightMetadataInPlace();
       };
@@ -264,7 +289,16 @@ export function wireStageLevelInteractions(
       }
       const activeMarkCol = getActiveHighlightColor(rs);
       const clipPage = isEpub ? rs.epubChapterIdx + 1 : firstPageNum;
-      const passage = { page: clipPage, quote: text, pdfId: activePdfId(displayed) };
+      const provenance = { sourceLibraryId: ctx.libraryId, ...(pages.length > 1 && { pageEnd: lastPageNum }) };
+      const selection = isEpub ? [{ pageNum: clipPage, text }] : pages;
+      const saveToMatrix = async (column: string, label: string) => {
+        const result = await addMatrixSelections(displayed.id, column, selection.map(({ pageNum, text }) => ({
+          text: `[${isEpub ? cfi : 'p.' + pageNum}] ${text}`,
+          passage: { page: pageNum, quote: text, pdfId: activePdfId(displayed) },
+        })), true, ctx.libraryId);
+        ctx.onToast(result === 'saved' ? `Saved selection to Synthesis Matrix → ${label} (✓ Verified)`
+          : 'Could not save the selection to the Matrix. Check the column and try again.');
+      };
 
       openPopupMenuAt(ev.clientX, ev.clientY + 6, [
         { kind: 'header', label: 'Quick Highlight Selection (12 Semantic Colours)' },
@@ -309,45 +343,48 @@ export function wireStageLevelInteractions(
         {
           label: 'Save as evidence in Research Studio',
           iconName: 'quote',
-          onClick: () => ctx.onResearchStudio?.(displayed, { text, page: clipPage }),
+          onClick: () => {
+            if (pages.length <= 1) return ctx.onResearchStudio?.(displayed, { text, page: clipPage });
+            openPopupMenuAt(ev.clientX, ev.clientY + 6, [
+              { kind: 'header', label: 'Choose a page for this evidence entry' },
+              ...pages.map(({ pageNum, text }) => ({
+                label: `Page ${pageNum} · ${text.slice(0, 70)}`,
+                onClick: () => ctx.onResearchStudio?.(displayed, { text, page: pageNum }),
+              })),
+            ]);
+          },
         },
         {
           label: 'Copy',
           iconName: 'copy',
           shortcut: 'Ctrl+C',
           onClick: () => {
-            copyReaderText(makeReaderClip(displayed, isEpub, text, clipPage, 'quote', { sourceLibraryId: ctx.libraryId }), text, 'Copied selected text', ctx.onToast);
+            copyReaderText(makeReaderClip(displayed, isEpub, text, clipPage, 'quote', provenance), text, 'Copied selected text', ctx.onToast);
           },
         },
         {
           label: 'Copy with Citation (Author, Year, p.)',
           iconName: 'quote',
-          onClick: () => copyClipWithCitation(makeReaderClip(displayed, isEpub, text, clipPage, 'quote', { sourceLibraryId: ctx.libraryId }), ctx.onToast),
+          onClick: () => copyClipWithCitation(makeReaderClip(displayed, isEpub, text, clipPage, 'quote', provenance), ctx.onToast),
         },
         {
           label: 'Add to Clipboard Stack',
           iconName: 'copy',
           shortcut: 'Ctrl+Shift+C',
           onClick: () => {
-            const accepted = emitReaderClip(makeReaderClip(displayed, isEpub, text, clipPage, 'quote', { sourceLibraryId: ctx.libraryId }));
-            ctx.onToast(accepted ? `Added to Clipboard Stack with p.${clipPage} provenance` : 'Passage not saved to the stack. Copy the text or retry.');
+            const accepted = emitReaderClip(makeReaderClip(displayed, isEpub, text, clipPage, 'quote', provenance));
+            ctx.onToast(accepted ? `Added to Clipboard Stack with ${cfi} provenance` : 'Passage not saved to the stack. Copy the text or retry.');
           },
         },
         {
           label: 'Send Selection → Matrix (Key Quantitative Metric)',
           iconName: 'sheet',
-          onClick: async () => {
-            if (await setSynthesisCellValue(doc.id, 'metric', `[${cfi}] ${text}`, true, ctx.libraryId, passage) !== 'saved') return;
-            ctx.onToast('Saved selection to Synthesis Matrix → Key Quantitative Metric (✓ Verified)');
-          },
+          onClick: () => saveToMatrix('metric', 'Key Quantitative Metric'),
         },
         {
           label: 'Send Selection → Matrix (Methodology)',
           iconName: 'sheet',
-          onClick: async () => {
-            if (await setSynthesisCellValue(doc.id, 'methodology', `[${cfi}] ${text}`, true, ctx.libraryId, passage) !== 'saved') return;
-            ctx.onToast('Saved selection to Synthesis Matrix → Methodology (✓ Verified)');
-          },
+          onClick: () => saveToMatrix('methodology', 'Methodology'),
         },
         {
           label: '+ Create FSRS Flashcard from passage',

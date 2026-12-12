@@ -471,16 +471,28 @@ impl StudioEngine {
         let tags = self.store.list_document_tags(doc_id)?;
         let annotations = self.store.list_annotations_for_document(doc_id)?;
         let mut portals = self.store.list_portals_for_document(doc_id)?;
+        let mut portal_targets = Vec::new();
         if !portals.is_empty() {
-            let anchors: std::collections::HashSet<_> = self
+            let anchors: HashMap<_, _> = self
                 .store
                 .list_anchors_for_target(doc_id)?
                 .into_iter()
-                .filter(|a| a.deleted_hlc.is_none() && a.locator.matches_document_file(&doc))
-                .map(|a| a.id)
+                .filter(|a| {
+                    a.library_id == doc.library_id
+                        && a.deleted_hlc.is_none()
+                        && a.locator.matches_document_file(&doc)
+                })
+                .map(|a| (a.id.clone(), a))
                 .collect();
             portals.retain(|p| {
-                anchors.contains(&p.source_anchor_id) && anchors.contains(&p.target_anchor_id)
+                if p.library_id == doc.library_id
+                    && anchors.contains_key(&p.source_anchor_id)
+                    && let Some(target) = anchors.get(&p.target_anchor_id)
+                {
+                    portal_targets.push(target.clone());
+                    return true;
+                }
+                false
             });
         }
         let mut epub_chapters = Vec::new();
@@ -514,6 +526,7 @@ impl StudioEngine {
             tags,
             annotations,
             portals,
+            portal_targets,
             epub_chapters,
             smart_jumps,
         }))

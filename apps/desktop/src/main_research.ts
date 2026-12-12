@@ -7,7 +7,7 @@ import { browserLibraryStatus, browserSourcesAvailable, refreshBrowserSources, s
 import { setFocusGoal } from './focus_panel';
 import { html, setHtml } from './html_util';
 import { clearPendingEvidence, evidenceTarget, setPendingEvidence } from './reader_evidence';
-import { pdfSourceAvailable, UNAVAILABLE_PDF } from './pdf_file_details';
+import { pdfPageWarning, pdfSourceAvailable, UNAVAILABLE_PDF } from './pdf_file_details';
 import { loadResearchLayout, type ResearchSection, type Source } from './research_project';
 import type { CitationBinding, TextRange } from './writing_ranges';
 import type { ResearchTool, VerifyDraft } from './research_shared';
@@ -84,14 +84,14 @@ async function sendToNotes(title: string, text: string, libraryId: string, sourc
   }
 }
 
-async function makeCard(doc: DocRecord, front: string, back: string, evidenceId: string) {
+async function makeCard(doc: DocRecord, front: string, back: string, evidenceId: string, verify?: VerifyDraft) {
   try {
     const k = await loadSuite('knowledge');
     const added = await k.addCardsToStudio([{
       id: `research-card-${evidenceId}`, deck_id: 'Default', card_kind: 'basic',
       source_label: doc.citekey ? `@${doc.citekey}` : doc.title, source_anchor_id: null,
       front, back, stability: 0, difficulty: 5, reps: 0, lapses: 0, state: 0, due_at_ms: Date.now(),
-    }], ['research-studio', doc.citekey].filter(Boolean));
+    }], ['research-studio', doc.citekey].filter(Boolean), verify);
     state.srsCards = [...k.studioCards()];
     setToast(added ? 'Created a flashcard in the Default deck.' : 'A flashcard for this entry already exists. Your review history is intact.');
   } catch (err) {
@@ -170,7 +170,7 @@ function jumpToPaper(libraryId: string, id: string, page?: number, quote?: strin
     setToast('That paper is unavailable in the current library.');
     return;
   }
-  if (!pdfSourceAvailable(doc, { page, pdfId })) return setToast(UNAVAILABLE_PDF);
+  if (!pdfSourceAvailable(doc, { page, pdfId })) return setToast(pdfPageWarning(doc, { page, pdfId }) ?? UNAVAILABLE_PDF);
   const target = evidenceTarget(libraryId, doc);
   if (page && quote && doc.doc_kind === 'pdf') setPendingEvidence(target, page, quote);
   else clearPendingEvidence(target);
@@ -258,8 +258,8 @@ export function renderResearchHome(container: HTMLElement): boolean {
       onOpen: (id, page, quote, pdfId) => jumpToPaper(libraryId, id, page, quote, pdfId),
       onTool: openTool, onToast: setToast,
       onWriter: (text, spans, bindings, verify) => void offerWriterAppend(text, libraryId, docs, spans, bindings, verify),
-      onNote: (title, text, source, spans, bindings, verify) => void sendToNotes(title, text, libraryId, source, spans, bindings, verify),
-      onCard: (doc, front, back, id) => void makeCard(doc, front, back, id),
+      onNote: (title, text, source, spans, bindings, verify) => sendToNotes(title, text, libraryId, source, spans, bindings, verify),
+      onCard: makeCard,
       onTable: shell.sendMatrixToIronCalcTab,
       onFocus: async (goal) => {
         if (!await setFocusGoal(goal)) {

@@ -273,7 +273,7 @@ export function mountResearchStudio(container: HTMLElement, options: ResearchStu
     const studio: Studio = {
       options, project, layout, byId, paperDocs: papers,
       hasPendingDraft: () => !!pendingDraft(key),
-      save: async (patch, sources = [], verify) => {
+      save: async (patch, sources = [], preflight, verify) => {
         if (!options.isCurrent()) {
           options.onToast('The library changed. Reopen Research Studio to continue.');
           return false;
@@ -288,7 +288,7 @@ export function mountResearchStudio(container: HTMLElement, options: ResearchStu
         const failure = { ok: false, conflict: false } as const;
         const result = await projectWrite(() => options.isCurrent(ids)
           ? patchProject(libraryId, base, patch) : failure, failure,
-        verify ?? (ids.length ? () => options.checkSources(ids) : undefined));
+        preflight ?? (ids.length ? () => options.checkSources(ids) : undefined), verify);
         if (!result.ok) return false;
         savedTitle = result.project.title;
         // Retain the rendered version of other fields for optimistic concurrency checks.
@@ -347,7 +347,7 @@ export function mountResearchStudio(container: HTMLElement, options: ResearchStu
       },
       capture: (source, existing, claim) => { if (ready()) evidenceEditor(studio, source, existing, claim); },
       idea: (input, existing) => { if (ready()) ideaEditor(studio, input, existing); },
-      addTask: (text, ids) => { if (ready()) taskEditor(studio, text, ids); },
+      addTask: (text, ids, verify) => { if (ready()) taskEditor(studio, text, ids, verify); },
       focus: async (goal) => {
         if (!ready() || !await options.onFocus(goal) || !ready()) return;
         focusOnOpen = true;

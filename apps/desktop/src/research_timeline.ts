@@ -3,7 +3,7 @@ import { icon } from './icons';
 import { isSampleDoc } from './sample_library';
 import { safeSpreadsheetText } from './research_map_core';
 import { type Evidence } from './research_project';
-import { canFollowStep, clipText, plural, type Studio } from './research_shared';
+import { clipText, deliverSelection, plural, selectionSources, type SelectionHandoff, type Studio } from './research_shared';
 import {
   cellName, CLOCKS, compareTimeline, comparisonPrompt, periodOf, samePoint, timeline, TIMELINE_ROLES,
   type Cell, type Clock, type Coordinate, type Role, type Selection, type TimelineScope,
@@ -17,7 +17,6 @@ interface TimelineActions {
   csv: (rows: string[][]) => void;
 }
 type WindowState = {
-  key: string;
   scope: TimelineScope;
   pin?: Coordinate;
   point?: Coordinate;
@@ -31,9 +30,18 @@ const PAGE = 12;
 const allEntries = (n: number) => plural(n, 'entry', 'entries');
 const caption = (point: Cell) => `${cellName(point)} · ${plural(point.ids.size, 'source')} · ${allEntries(point.items.length)} · ${point.checked} checked`;
 const claimName = (name: string) => name ? `Claim · ${name}` : 'No claim';
-// Window-local coordinates only. Resolve every selection against the current
-// project, including after a source was edited or an entry was reassigned.
-let last: WindowState | undefined;
+// Remember only coordinates for recently used projects. Never retain source
+// records, passages or computed rows when leaving the chart.
+const views = new Map<string, WindowState>();
+const MAX_VIEWS = 64;
+function timelineView(libraryId: string, projectId: string): WindowState {
+  const key = JSON.stringify([libraryId, projectId]);
+  const view: WindowState = views.get(key) ?? { scope: { clock: 'year', status: 'all' }, group: 'both', limit: PAGE };
+  views.delete(key);
+  views.set(key, view);
+  if (views.size > MAX_VIEWS) views.delete(views.keys().next().value!);
+  return view;
+}
 
 function marker(cell: Cell, maximum: number, state: WindowState, index: number) {
   const size = cell.ids.size;
@@ -41,7 +49,8 @@ function marker(cell: Cell, maximum: number, state: WindowState, index: number) 
   const b = !a && samePoint(cell, state.point);
   const badge = a ? 'A' : state.pin && b ? 'B' : '';
   const label = caption(cell);
-  const radius = size ? (23 * Math.sqrt(size / Math.max(1, maximum))).toFixed(3) : '0';
+  // Keep a visible gap between the largest volume mark and its check ring.
+  const radius = size ? (20 * Math.sqrt(size / Math.max(1, maximum))).toFixed(3) : '0';
   return html`<td>
     <button class="rs-time-mark" data-time-cell="${index}" data-role="${cell.role}" type="button"
       aria-pressed="${String(a || b)}" data-group-mark="${badge}" data-empty="${String(!size)}"
@@ -67,10 +76,7 @@ function groupCard(tag: 'A' | 'B', group: Cell) {
 
 export function mountTimeline(host: HTMLElement, studio: Studio, actions: TimelineActions) {
   const { project, options, byId } = studio;
-  const key = JSON.stringify([options.libraryId, project.id]);
-  const state: WindowState = last?.key === key ? last :
-    { key, scope: { clock: 'year', status: 'all' }, group: 'both', limit: PAGE };
-  last = state;
+  const state = timelineView(options.libraryId, project.id);
   const adjust = () => {
     state.pin = state.point = state.end = undefined;
     state.group = 'both';
@@ -233,6 +239,7 @@ export function mountTimeline(host: HTMLElement, studio: Studio, actions: Timeli
     const bEntries = new Set(b?.items.map((e) => e.id));
     const tag = (e: Evidence) => aEntries.has(e.id) ? bEntries.has(e.id) ? 'A + B' : 'A' : 'B';
     const groups: Record<Selection, string> = { both: 'Both', a: 'Group A', b: 'Group B', shared: 'Shared sources' };
+    state.limit = Math.min(state.limit, Math.max(1, Math.ceil(items.length / PAGE)) * PAGE);
     const visible = items.slice(0, state.limit);
     const canCompare = !!a?.items.length && !!b?.items.length && [...a.ids, ...b.ids].every((id) => byId.has(id));
     setHtml(results, html`<div class="rs-heading-row">
@@ -300,8 +307,9 @@ export function mountTimeline(host: HTMLElement, studio: Studio, actions: Timeli
     const scope = state.scope;
     const filterStatus = scope.status === 'all' ? 'Any status' : scope.status === 'checked' ? 'Checked' : 'Needs checking';
     const groupNames = a && b ? `A · ${cellName(a)} / B · ${cellName(b)} / ${groups[state.group]}` : a ? cellName(a) : title;
-    const context = [CLOCKS[scope.clock], scope.claim === undefined ? 'All claims and unassigned' : claimName(scope.claim),
-      filterStatus, groupNames].join(' · ');
+    const filters = [CLOCKS[scope.clock], scope.claim === undefined ? 'All claims and unassigned' : claimName(scope.claim),
+      filterStatus].join(' · ');
+    const context = `${filters} · ${groupNames}`;
     const rows = () => {
       const [headers, ...entries] = actions.rows(items);
       return [
@@ -314,34 +322,26 @@ export function mountTimeline(host: HTMLElement, studio: Studio, actions: Timeli
         }),
       ];
     };
-    const verified = (action: () => void, ids: string[] = [...sourceIds]) => async (event: Event) => {
-      const button = event.currentTarget as HTMLButtonElement;
-      const ready = () => button.isConnected && canFollowStep(studio, project, '[data-view=timeline]');
-      if (!ready()) return;
-      if (button.getAttribute('aria-busy') === 'true') return;
-      button.setAttribute('aria-busy', 'true');
-      const run = options.sourceVerifier(new Map(ids.map((id) => [id, byId.get(id)])));
-      const ok = await run(() => {
-        if (!ready()) return false;
-        action();
-        return true;
-      });
-      if (!button.isConnected) return;
-      button.removeAttribute('aria-busy');
-      if (!ok) options.onToast('Could not verify this selection. Review the latest project and sources before continuing.');
+    const selection = selectionSources(studio, sourceIds);
+    const bind = (selector: string, send: SelectionHandoff, sources = selection) => {
+      const button = results.querySelector<HTMLButtonElement>(selector)!;
+      // Every selection change replaces these buttons, including switching
+      // away and back to a group with exactly the same entries.
+      button.addEventListener('click', () => void deliverSelection(studio, sources, button, '[data-view=timeline]',
+        () => results.contains(button), send));
     };
     if (pair && a && b) {
       const bothIds = [...new Set([...a.ids, ...b.ids])];
-      results.querySelector('[data-time-idea]')!.addEventListener('click', verified(() => studio.idea({
-        prompt: comparisonPrompt(a, b, scope), paperIds: bothIds.filter((id) => byId.has(id)),
-      }), bothIds));
+      bind('[data-time-idea]', (verify) => studio.idea({
+        prompt: `A · ${cellName(a)} / B · ${cellName(b)} — ${filters}`,
+        text: comparisonPrompt(a, b, scope), paperIds: bothIds, verify,
+      }), state.group === 'both' ? selection : selectionSources(studio, bothIds));
     }
-    results.querySelector('[data-time-task]')!.addEventListener('click', verified(() =>
-      studio.addTask(clipText(`Review ${allEntries(items.length)} · ${groupNames} · ${project.title}`, 260), available)));
-    results.querySelector('[data-time-table]')!.addEventListener('click', verified(() =>
-      options.onTable(`${project.title} evidence timeline`, rows())));
-    results.querySelector('[data-time-csv]')!.addEventListener('click', verified(() => actions.csv(rows())));
-    results.querySelector('[data-time-note]')!.addEventListener('click', verified(() => {
+    bind('[data-time-task]', (verify) =>
+      studio.addTask(clipText(`Review ${allEntries(items.length)} · ${groupNames} · ${project.title}`, 260), available, verify));
+    bind('[data-time-table]', () => options.onTable(`${project.title} evidence timeline`, rows()));
+    bind('[data-time-csv]', () => actions.csv(rows()));
+    bind('[data-time-note]', (verify) => {
       const selected = [
         context, `${allEntries(items.length)} · ${plural(sourceIds.size, 'source')} · ${sampleCount} sample · ${missingCount} unavailable`,
         'Source counts describe the entries selected here. They cannot establish quality or effect.',
@@ -352,8 +352,8 @@ export function mountTimeline(host: HTMLElement, studio: Studio, actions: Timeli
           if (group.length) selected.push(`## Group ${label}`, actions.note(group));
         }
       } else selected.push(actions.note(items));
-      options.onNote(`${project.title} — Evidence timeline`, selected.join('\n\n'));
-    }));
+      return options.onNote(`${project.title} — Evidence timeline`, selected.join('\n\n'), undefined, undefined, undefined, verify);
+    });
   }
   render();
 }

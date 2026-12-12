@@ -5,7 +5,7 @@ import { newId } from './new_id';
 import { field, studioForm } from './research_dialogs';
 import { type Idea, type Evidence, type ResearchProject } from './research_project';
 import {
-  canFollowStep, clipText, deliverSelection, emptyPanel, formError, paperButton, paperTitle, sampleTag, sourceLink, wirePaperButtons, type Studio,
+  canFollowStep, clipText, deliverSelection, emptyPanel, formError, paperButton, paperTitle, sampleTag, sourceLink, wirePaperButtons, type IdeaInput, type Studio,
 } from './research_shared';
 
 const LENSES = {
@@ -47,7 +47,7 @@ export function ideaPrompt(lens: Lens, project: ResearchProject, first?: DocReco
   }
 }
 
-export function ideaEditor(studio: Studio, input: { prompt?: string; paperIds?: string[]; text?: string } = {}, existing?: Idea): void {
+export function ideaEditor(studio: Studio, input: IdeaInput = {}, existing?: Idea): void {
   const prompt = existing?.prompt ?? input.prompt ?? '';
   const paperIds = existing?.paperIds ?? input.paperIds ?? [];
   const sourceTitles = paperIds.map((id) => {
@@ -76,8 +76,10 @@ export function ideaEditor(studio: Studio, input: { prompt?: string; paperIds?: 
         stage: field(data, 'stage') as Idea['stage'],
       };
       const ideas = existing ? studio.project.ideas.map((i) => i.id === idea.id ? idea : i) : [idea, ...studio.project.ideas];
-      const ok = await studio.save({ ideas }, existing ? [] : idea.paperIds);
-      if (!ok) formError(form, 'Could not save this idea. Your text is still here.');
+      const ok = await studio.save({ ideas }, existing ? [] : idea.paperIds, undefined, input.verify);
+      if (!ok) formError(form, input.verify
+        ? 'Could not save this idea. Check the latest project, evidence and sources. Your text is still here.'
+        : 'Could not save this idea. Your text is still here.');
       return ok;
     },
     afterSave: () => {

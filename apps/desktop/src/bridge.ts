@@ -25,7 +25,9 @@ export interface DocRecord extends CitationKeyRecord {
   auto_tags: string[];
   abstract_text: string;
   excerpt_html: string;
-  portals: { id: string; label: string; target: string; page?: number; caption: string; formula?: string }[];
+  portals: { id: string; label: string; target: string; page?: number; caption: string; formula?: string; sourcePage?: number; pdfId?: string }[];
+  /** Browser-only archive. Only the current PDF's portals are projected into the Reader. */
+  browserPortalFiles?: Record<string, DocRecord['portals']>;
   content_blake3?: string | null;
   ocr_status?: 'none' | 'embedded' | 'ocr_done' | 'failed';
   localPdfBytes?: Uint8Array;
@@ -417,6 +419,8 @@ export interface NativeDocDetailPayload {
     { id: string; quote: { exact: string } | null; locator: Record<string, unknown> }
   ][];
   portals: { id: string; label: string; target_anchor_id: string }[];
+  portal_targets?: { id: string; library_id: string; target_id: string; quote: { exact: string } | null;
+    locator: { kind: string; page?: number; content_blake3?: string | null } }[];
   epub_chapters: EpubChapterPayload[];
   smart_jumps?: SmartJumpDto[];
 }
@@ -588,18 +592,9 @@ export function mapNativeDocToRecord(
     auto_tags: autoTags,
     abstract_text: dto.abstract_text || '',
     excerpt_html: `<p>${(dto.abstract_text || 'Open in the Reader to inspect full pages, create highlights, or pin Sioyek Portals.').replaceAll('<', '&lt;')}</p>`,
-    portals:
-      kind === 'pdf' && (dto.page_or_spine_cnt || 1) > 1
-        ? [
-            {
-              id: `p-fig-${dto.id}`,
-              label: 'Page 2 Preview Portal',
-              target: 'Page 2',
-              page: 2,
-              caption: 'Live synchronized Sioyek Portal rendering target page directly from local PDF.',
-            },
-          ]
-        : [],
+    // A catalog row has no targets. Only a matching detail response can
+    // supply a saved pin or a detected jump for this file.
+    portals: [],
     content_blake3: dto.content_blake3,
     ocr_status: dto.ocr_status,
     ...(nativeCsl(dto.csl_json) ? { csl: dto.csl_json as DocRecord['csl'] } : {}),

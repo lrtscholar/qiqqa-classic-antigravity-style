@@ -6,8 +6,8 @@ import { nativeSaveWarning } from './native_close';
 import { newId } from './new_id';
 import { BASE_MATRIX_KEY, matrixLibraryKey } from './studio_vault_core';
 import { writingWrite } from './writing_store_lock';
-import { appendHighlight, contributorsOf, retractHighlight, type MarkId, type MatrixContributor } from './matrix_highlights';
-import { authoredSpans, type AuthoredSpan } from './matrix_authorship';
+import { appendHighlight, appendSelection, contributorsOf, retractHighlight, type MarkId, type MatrixContributor } from './matrix_highlights';
+import type { AuthoredSpan } from './matrix_authorship';
 
 export interface MatrixColumnDef {
   id: string;
@@ -17,26 +17,33 @@ export interface MatrixColumnDef {
   question?: string;
 }
 
-export interface MatrixCellData {
+/** An independent entry retains its own review state and origin when the
+ * same column also contains other selections or synchronized highlights. */
+export interface MatrixEntry {
   value: string;
   verified: boolean;
   autoExtracted: boolean;
-  /** A manual edit has a known library. Imported text and synced highlights stay verbatim. */
-  citationLibraryId?: string;
-  /** Undefined on an entirely authored legacy cell, explicit on mixed text. */
-  authoredSpans?: AuthoredSpan[];
   /** Sentence in the paper the value came from (custom-column fills). */
   sourceQuote?: string;
   sourcePage?: number;
   /** The primary PDF that supplied a page quote, retained through later file swaps. */
   sourcePdfId?: string;
-  /** Deduplicated lines retain every synchronized mark that supplied them. */
-  contributors?: MatrixContributor[];
   sourceKind?: string;
   /** How the value was filled: best-matching sentence, or the local model (quote checked). */
   fillMethod?: 'sentence-match' | 'local-model';
   /** The local model answered but its quote is not in the paper's text. */
   unverifiedModelAnswer?: boolean;
+}
+
+export interface MatrixCellData extends MatrixEntry {
+  /** A manual edit has a known library. Imported text and synced highlights stay verbatim. */
+  citationLibraryId?: string;
+  /** Undefined on an entirely authored legacy cell, explicit on mixed text. */
+  authoredSpans?: AuthoredSpan[];
+  /** Persistent entries are never owned by an erasable annotation. */
+  entries?: MatrixEntry[];
+  /** Deduplicated lines retain every synchronized mark that supplied them. */
+  contributors?: MatrixContributor[];
 }
 
 export interface SynthesisMatrixPersistedState {
@@ -365,29 +372,29 @@ export function setSynthesisCellValue(
   docId: string, colId: string, text: string, verified = true, libraryId = browserCatalogId,
   passage?: { page: number; quote: string; pdfId?: string },
 ): Promise<MatrixResult> {
-  const clean = text.trim();
-  if (!clean) return Promise.resolve('failed');
+  return addMatrixSelections(docId, colId, [{ text, passage }], verified, libraryId);
+}
+
+/** All pages of a selection commit together in the same Matrix writer. */
+export function addMatrixSelections(
+  docId: string, colId: string, selections: { text: string; passage?: { page: number; quote: string; pdfId?: string } }[],
+  verified: boolean, libraryId: string,
+): Promise<MatrixResult> {
+  if (!selections.length || selections.some(({ text }) => !text.trim())) return Promise.resolve('failed');
   return commit(libraryId, (state) => {
     if (!state.columns.some((col) => col.id === colId)) {
       reportLocalStoreProblem('The Matrix column is no longer available. Reopen the Matrix to choose a column.');
       return false;
     }
-    const existing = state.cells[docId]?.[colId];
-    const previous = existing && (!existing.autoExtracted || existing.verified) ? existing.value : '';
-    const spans = previous ? authoredSpans(existing, libraryId) : [];
-    if (previous.split('\n').some((line) => line.replace(/^•\s*/, '').trim() === clean)) return true;
-    put(state, docId, colId, {
-      value: previous ? `${previous}\n• ${clean}` : clean,
-      verified, autoExtracted: false,
-      ...(spans.length && { citationLibraryId: libraryId }),
-      authoredSpans: spans,
-      ...(previous && existing?.contributors && { contributors: existing.contributors }),
-      // A manual Reader selection has no deletion owner. A mixed cell cannot
-      // claim one passage as the source of all its lines.
-      ...(!previous && passage && {
-        sourceQuote: passage.quote, sourcePage: passage.page, sourcePdfId: passage.pdfId, sourceKind: 'Reader selection',
-      }),
-    });
+    for (const { text, passage } of selections) {
+      const entry: MatrixEntry = {
+        value: text.trim(), verified, autoExtracted: false,
+        ...(passage && {
+          sourceQuote: passage.quote, sourcePage: passage.page, sourcePdfId: passage.pdfId, sourceKind: 'Reader selection',
+        }),
+      };
+      put(state, docId, colId, appendSelection(state.cells[docId]?.[colId], entry, libraryId));
+    }
     return true;
   });
 }

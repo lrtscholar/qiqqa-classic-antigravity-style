@@ -223,6 +223,20 @@ export class DocExtraStore {
     return this.pendingNotes.size > 0;
   }
 
+  /** A Reader can redraw before a write finishes. Research Bus must see
+   * only acknowledged marks, projected to the currently displayed file. */
+  savedAnnotations(id: string) {
+    const saved = this.base[id];
+    return { highlights: saved?.highlights, boxAnnotations: saved?.boxAnnotations };
+  }
+
+  /** A separate portal opens its own copy of the saved PDF. Use only the
+   * password already stored for that file, without changing the active view. */
+  savedPdfPassword(id: string, file: string) {
+    if (!Object.hasOwn(this.base, id) || !validPdfId(file)) return;
+    return selectPdf(this.base[id], file).pdfPassword;
+  }
+
   editNote(id: string, text: string, phase: PendingNote['phase']): void {
     const editor = this.records[id];
     const original = this.base[id] ?? this.defaults.get(id);

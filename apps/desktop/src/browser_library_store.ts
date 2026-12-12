@@ -8,7 +8,7 @@
 import type { DocRecord } from './bridge';
 import { browserCatalogId, catalogKey } from './browser_catalog';
 import { newId } from './new_id';
-import { identifyPdf, validPdfId } from './pdf_file_details';
+import { activePdfId, identifyPdf, NO_PDF, validPdfId } from './pdf_file_details';
 
 const DB_NAME = 'folio-studio-browser-library';
 const DB_VERSION = 2;
@@ -162,6 +162,7 @@ export function mergeBrowserUpdate(
         const { localPdfBytes: _oldPdf, ...draft } = local;
         retained.push({ ...draft, browserStoredPdf: true, browserPdfRevision: saved.browserPdfRevision,
           browserPdfName: saved.browserPdfName, browserPdfId: saved.browserPdfId, doc_kind: saved.doc_kind,
+          portals: saved.portals, browserPortalFiles: saved.browserPortalFiles,
           page_or_spine_cnt: saved.page_or_spine_cnt, ocr_status: saved.ocr_status, content_blake3: saved.content_blake3 });
         continue;
       }
@@ -370,6 +371,18 @@ export async function readPrimaryForSwap(doc: DocRecord): Promise<Uint8Array | u
   return pdfBytes(raw);
 }
 
+/** Switch the visible list in the same transaction as the bytes. Older
+ * untagged pins follow the file that was open when they were first archived. */
+export function selectBrowserPortals(doc: StoredDoc, fileId: string) {
+  const previous = activePdfId(doc) ?? NO_PDF;
+  if (previous === fileId) return { portals: doc.portals, browserPortalFiles: doc.browserPortalFiles };
+  const files = { ...doc.browserPortalFiles };
+  if (doc.portals?.length) files[previous] = doc.portals;
+  const portals = Object.hasOwn(files, fileId) && Array.isArray(files[fileId]) ? files[fileId] : [];
+  delete files[fileId];
+  return { portals, browserPortalFiles: Object.keys(files).length ? files : undefined };
+}
+
 /** Only exchange the exact file already copied into durable attachment storage.
  * The metadata, new revision and bytes commit together or all stay unchanged. */
 export async function replaceStoredPrimary(
@@ -396,7 +409,8 @@ export async function replaceStoredPrimary(
         || read.result.trashed_at_ms != null || storedVersion(read.result) !== storedVersion(doc)) {
         throw new Error('The paper or its primary file changed. Reload before trying again.');
       }
-      next = { ...read.result, doc_kind: 'pdf', browserStoredPdf: false, browserPdfName: fileName, browserPdfId: fileId,
+      next = { ...read.result, ...selectBrowserPortals(read.result, fileId),
+        doc_kind: 'pdf', browserStoredPdf: false, browserPdfName: fileName, browserPdfId: fileId,
         content_blake3: null, localPdfBytes: bytes, page_or_spine_cnt: 1, ocr_status: 'none' };
       storeDocument(next, docs, pdfs);
       next.browserStoredPdf = true;
@@ -641,21 +655,31 @@ export function idsDeletedByThisTab(known: Iterable<string>, current: Set<string
   return [...known].filter((id) => !current.has(id));
 }
 
+/** Read the identity and bytes of one primary together. A portal opening
+ * during a promotion must never pair the old name with the new bytes. */
+export async function readBrowserPdfSource(docId: string) {
+  const db = await openDb();
+  const tx = db.transaction([DOCS, PDFS], 'readonly');
+  const [saved, raw] = await Promise.all([
+    request(tx.objectStore(DOCS).get(docId)), request(tx.objectStore(PDFS).get(docId)),
+  ]);
+  const bytes = pdfBytes(raw);
+  if (!bytes || !isStoredDoc(saved) || saved.id !== docId || !saved.browserStoredPdf ||
+      saved.doc_kind !== 'pdf' || saved.trashed_at_ms != null) return;
+  return { saved, bytes };
+}
+
 export async function ensureBrowserPdfBytes(doc: DocRecord): Promise<PdfBytesResult> {
   if (doc.localPdfBytes && doc.localPdfBytes.byteLength > 0) return { ok: true };
   if (!doc.browserStoredPdf) return { ok: false, missing: true, reason: 'no PDF is saved for this record' };
   try {
     const revision = doc.browserPdfRevision;
-    const db = await openDb();
-    const tx = db.transaction([DOCS, PDFS], 'readonly');
-    const [saved, raw] = await Promise.all([
-      request(tx.objectStore(DOCS).get(doc.id)), request(tx.objectStore(PDFS).get(doc.id)),
-    ]);
+    const source = await readBrowserPdfSource(doc.id);
     if (doc.browserPdfRevision !== revision) return ensureBrowserPdfBytes(doc);
-    const bytes = pdfBytes(raw);
-    if (!bytes || !isStoredDoc(saved) || !saved.browserStoredPdf || saved.doc_kind !== 'pdf' || saved.trashed_at_ms != null) {
+    if (!source) {
       return { ok: false, missing: true, reason: 'the saved PDF is no longer in this browser' };
     }
+    const { saved, bytes } = source;
     if (saved.browserPdfRevision !== revision || saved.content_blake3 !== doc.content_blake3) {
       if (primaryChanged) primaryChanged(doc, saved);
       else Object.assign(doc, saved);

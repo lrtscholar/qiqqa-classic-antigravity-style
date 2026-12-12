@@ -2,7 +2,7 @@
 // all timer state, recovery, audio initiation, preferences and midnight rollover.
 import { localYmd } from './date_local';
 import type { FocusRun, FocusSessions } from './focus_clock';
-import { goalHtml, setFocusGoal } from './focus_goal';
+import { goalHtml, setTaskGoal } from './focus_goal';
 import { bindInsights, describeMinutes, insightFrame } from './focus_insights';
 import { bindMusic, musicHtml, type MusicActions } from './focus_room_music';
 import { SCENES, roomDial, roomLandscape } from './focus_scene';
@@ -24,9 +24,12 @@ let scene: typeof SCENES[number]['id'] = 'blue';
 let quiet = false;
 let keepGoal = false;
 
-function openTasks() {
-  return loadHomeHubState().todos.filter((task) =>
-    task && !task.done && typeof task.id === 'string' && typeof task.text === 'string' && task.text.trim());
+export function openTasks(todos = loadHomeHubState().todos) {
+  // Count all IDs first. A completed duplicate also makes the source ambiguous.
+  const counts = new Map<string, number>();
+  for (const task of todos) counts.set(task.id, (counts.get(task.id) ?? 0) + 1);
+  return todos.filter((task) => task.done === false && typeof task.id === 'string' && task.id.trim()
+    && counts.get(task.id) === 1 && typeof task.text === 'string' && task.text.trim());
 }
 
 function bindTasks(dialog: HTMLDialogElement, report: MusicActions['report']) {
@@ -35,29 +38,35 @@ function bindTasks(dialog: HTMLDialogElement, report: MusicActions['report']) {
   const field = dialog.querySelector<HTMLInputElement>('[data-ff-goal]')!;
   const box = pick.closest<HTMLElement>('.fr-tasks')!;
   let tasks: ReturnType<typeof openTasks> = [];
-  const update = () => {
+  const update = (keep?: typeof tasks[number]) => {
     tasks = openTasks();
     box.hidden = !tasks.length;
     setHtml(pick, html`<option value="">From Home tasks…</option>
       ${tasks.map((t, i) => html`<option value="${i}">${t.text}</option>`)}`);
-    apply.disabled = true;
+    pick.selectedIndex = tasks.findIndex((t) => t.id === keep?.id && t.text === keep.text) + 1;
+    apply.disabled = pick.value === '';
   };
   update();
   pick.onchange = () => { apply.disabled = pick.value === ''; };
   apply.onclick = async () => {
     if (pick.value === '') return;
     const item = tasks[Number(pick.value)];
-    const now = openTasks().filter((t) => t.id === item?.id);
-    if (!item || now.length !== 1 || now[0].text !== item.text) {
-      update();
-      report('Home tasks changed. Choose an open task again.');
-      (box.hidden ? field : pick).focus();
+    const stillOpen = () => openTasks().some((t) => t.id === item.id && t.text === item.text);
+    const result = item && stillOpen() ? await setTaskGoal(item.text, stillOpen) : 'stale';
+    if (!dialog.open || result === 'superseded') return;
+    const returnFocus = document.activeElement === apply;
+    if (result === 'stale') {
+      const selected = tasks[pick.selectedIndex - 1];
+      update(selected !== item ? selected : undefined);
+      report(box.hidden ? 'Home tasks changed. No open tasks are available.' : 'Home tasks changed. Choose an open task again.');
+      if (returnFocus) (box.hidden ? field : pick).focus();
       return;
     }
-    const ok = await setFocusGoal(item.text);
-    if (!dialog.open) return;
-    report(ok ? 'Sprint goal updated. Your Home task stays open.' : 'Review the goal above before replacing it.');
-    if (document.activeElement === apply) field.focus();
+    if (result === 'unsaved') return report('Could not save the goal. Check local storage access and try Set goal again.');
+    report(result === 'saved' ? 'Sprint goal updated. Your Home task stays open.'
+      : result === 'conflict' ? 'The saved goal changed. Check it before trying again.'
+      : 'Review the goal above before replacing it.');
+    if (returnFocus) field.focus();
   };
 }
 
@@ -103,8 +112,8 @@ function frame(actions: RoomControls): SafeHtml {
       ${insightFrame()}
       <p class="fr-note fr-foot">Closing the room keeps your timer and sound running in Folio.</p>
     </aside>
-    <div data-ff-message role="status" aria-live="polite" aria-atomic="true"></div>
-  </div>`;
+  </div>
+  <div data-ff-message role="status" aria-live="polite" aria-atomic="true"></div>`;
 }
 
 export function openFocusRoom(actions: RoomControls): void {
@@ -178,6 +187,9 @@ export function openFocusRoom(actions: RoomControls): void {
   const close = () => {
     music.dispose();
     dialog.remove();
+    // Native close restores the previous element synchronously, then queues
+    // this event. Recovery or another dialog may already own focus by now.
+    if (document.activeElement !== document.body || document.querySelector('.qiqqa-modal-backdrop, dialog[open]')) return;
     if (actions.trigger.isConnected) actions.trigger.focus({ preventScroll: true });
     else document.querySelector<HTMLElement>('[data-ff-room], [data-ff-status] button')?.focus();
   };

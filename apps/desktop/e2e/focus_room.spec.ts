@@ -1,5 +1,6 @@
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import { audit, boot, clickToolbarButton, expect, expectAccessible, test } from './fixtures';
+import { mockNativeHydration, observeNativeClose } from './native_library_fixture';
 
 const room = (page: Page) => page.locator('dialog.ff-room[open]');
 async function enter(page: Page) {
@@ -8,6 +9,24 @@ async function enter(page: Page) {
   await expect(room(page)).toBeVisible();
   await expect(room(page).locator('[data-ff-toggle]')).toBeFocused();
   return button;
+}
+
+async function expectReachable(control: Locator) {
+  await expect.poll(() => control.evaluate((el) => {
+    const r = el.getBoundingClientRect();
+    return r.height > 0 && [r.top + 2, r.top + r.height / 2, r.bottom - 2]
+      .every((y) => el.contains(document.elementFromPoint(r.left + r.width / 2, y)));
+  })).toBe(true);
+}
+
+async function holdGoalLock(page: Page) {
+  await page.evaluate(() => new Promise<void>((ready) => {
+    void navigator.locks.request('folio-focus-sprintIntention', () => new Promise<void>((release) => {
+      window.addEventListener('release-goal', () => release(), { once: true });
+      ready();
+    }));
+  }));
+  return () => page.evaluate(() => window.dispatchEvent(new Event('release-goal')));
 }
 
 // PCM fixtures are generated in memory. No network, microphone, media
@@ -242,6 +261,100 @@ test('a bad track cannot skip into autoplay, a good track advances and the last 
   expect(externalRequests).toEqual([]);
 });
 
+test('a successful playback retry clears only its own failure', async ({ page, pageErrors, externalRequests }) => {
+  await boot(page);
+  await enter(page);
+  const ui = room(page);
+  const notice = ui.locator('[data-ff-message]');
+  const play = ui.locator('[data-ff-play]');
+  const add = ui.locator('[data-fr-files]');
+  await add.setInputFiles([
+    { name: 'broken.wav', mimeType: 'audio/wav', buffer: Buffer.from('unreadable') }, track('Good.wav', 30),
+  ]);
+  for (const newer of [false, true]) {
+    await play.click();
+    await expect(notice).toContainText('could not play');
+    await ui.locator('[data-fr-next]').click();
+    await expect(play).toHaveText('Play');
+    if (newer) await add.setInputFiles(track('Another.wav', 1));
+    await play.click();
+    await expect(ui.locator('[data-fr-elapsed]')).not.toHaveText('0:00');
+    await expect(notice).toHaveText(newer ? 'Added 1 track.' : '');
+    await play.click();
+    await ui.locator('[data-fr-prev]').click();
+  }
+  expect(pageErrors).toEqual([]);
+  expect(externalRequests).toEqual([]);
+});
+
+test('the room explains rejected locks and writes, keeps edits and retires errors after retry', async ({ page, pageErrors }) => {
+  await boot(page);
+  await enter(page);
+  const ui = room(page);
+  const notice = ui.locator('[data-ff-message]');
+  const toggle = ui.locator('[data-ff-toggle]');
+  const preset = ui.locator('[data-pomo-min="50"]');
+  const track = ui.locator('[data-ff-track]');
+  const minutes = ui.getByLabel('Focus (min)');
+  const save = ui.getByRole('button', { name: 'Save settings' });
+  const prefs = () => page.evaluate(() => JSON.parse(localStorage.getItem('folio_focus_preferences_v1') ?? '{}'));
+  await page.evaluate(() => {
+    const request = navigator.locks.request.bind(navigator.locks);
+    navigator.locks.request = ((name: string, callback: LockGrantedCallback) => {
+      if (name === 'folio-focus-timer') throw new DOMException('Denied', 'SecurityError');
+      return request(name, callback);
+    }) as LockManager['request'];
+    window.addEventListener('allow-lock', () => { navigator.locks.request = request; }, { once: true });
+  });
+  await toggle.click();
+  await expect(notice).toContainText('Could not save the timer');
+  await expect(notice).toContainText('other windows');
+  await expect(toggle).toHaveText('Start');
+  await page.evaluate(() => {
+    window.dispatchEvent(new Event('allow-lock'));
+    const store = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, text) {
+      if (key === 'folio_focus_run_v1' || key === 'folio_focus_preferences_v1') {
+        throw new DOMException('Test quota', 'QuotaExceededError');
+      }
+      store.call(this, key, text);
+    };
+    window.addEventListener('allow-writes', () => { Storage.prototype.setItem = store; }, { once: true });
+  });
+  await toggle.click();
+  await expect(notice).toContainText('free space');
+  await expect(toggle).toHaveText('Start');
+  await expectReachable(notice);
+  await preset.click();
+  await expect(notice).toContainText('Could not save the duration');
+  await expect(ui.getByRole('timer')).toHaveText('25:00');
+  await ui.locator('summary').click();
+  await minutes.fill('37');
+  await save.click();
+  await expect(notice).toContainText('Could not save the settings');
+  await expect(minutes).toHaveValue('37');
+  await track.selectOption('low_tide');
+  await expect(notice).toContainText('Could not save the sound choice');
+  await expect(track).toHaveValue('low_tide');
+  await expect(ui.locator('[data-ff-play]')).toHaveText('Play');
+  expect(await prefs()).toEqual({});
+  await page.evaluate(() => window.dispatchEvent(new Event('allow-writes')));
+  await ui.getByRole('button', { name: 'Retry saving sound' }).click();
+  await expect(notice).toBeEmpty();
+  await expect.poll(prefs).toMatchObject({ sound: 'low_tide' });
+  await expect(minutes).toHaveValue('37');
+  await save.click();
+  await expect(ui.getByRole('timer')).toHaveText('37:00');
+  await expect(minutes).toBeHidden();
+  await preset.click();
+  await expect(ui.getByRole('timer')).toHaveText('50:00');
+  await toggle.click();
+  await expect(toggle).toHaveText('Pause');
+  await expect(notice).toBeEmpty();
+  await expect.poll(prefs).toMatchObject({ sound: 'low_tide', focusMinutes: 50 });
+  expect(pageErrors).toEqual([]);
+});
+
 test('a Home task can become a Studio goal without silently using a stale or completed task', async ({ page, pageErrors, externalRequests }) => {
   await boot(page);
   const entry = page.locator('#sp-todo-in');
@@ -336,5 +449,143 @@ test('resizing Home around the room keeps the library legible and the unsent tas
   await page.setViewportSize({ width: 1920, height: 1080 });
   await expect.poll(() => sidebar.locator('.q-resizable-sidebar-box').isVisible()).toBe(wasOpen);
   await expect(draft).toHaveValue('Decide which assumptions need sources');
+  expect(pageErrors).toEqual([]);
+});
+
+test('a queued Studio goal rechecks Home after the lock and yields to newer typing', async ({ page, context, pageErrors }) => {
+  await boot(page);
+  const first = 'Check sampling notes', second = 'Prepare interview questions';
+  const original = 'Read the protocol';
+  const saved = () => page.evaluate(() => JSON.parse(localStorage.getItem('folio_focus_goal_v1') ?? 'null'));
+  await page.locator('#sp-sprint-intention').fill(original);
+  await expect.poll(saved).toBe(original);
+  for (const text of [first, second]) {
+    await page.locator('#sp-todo-in').fill(text);
+    await page.locator('#sp-todo-in').press('Enter');
+    await expect(page.getByLabel('Done: ' + text)).toBeAttached();
+  }
+  const peer = await context.newPage();
+  peer.on('pageerror', (error) => pageErrors.push(error.message));
+  await peer.route(/^https?:\/\/(?!127\.0\.0\.1|localhost)/, (route) => route.abort('internetdisconnected'));
+  await boot(peer);
+  await clickToolbarButton(page, '#sp-btn-research');
+  await page.locator('.rs-root [data-ff-room]').click();
+  const ui = room(page);
+  const list = ui.locator('[data-fr-tasks]');
+  const goal = ui.locator('[data-ff-goal]');
+  const queue = async (text: string) => {
+    const unlock = await holdGoalLock(peer);
+    await list.selectOption({ label: text });
+    await ui.locator('[data-fr-task]').click();
+    await expect.poll(() => peer.evaluate(async () =>
+      (await navigator.locks.query()).pending?.some((lock) => lock.name === 'folio-focus-sprintIntention'))).toBe(true);
+    return unlock;
+  };
+  const release = await queue(first);
+  await peer.getByLabel('Done: ' + first).check();
+  await expect.poll(() => page.evaluate((text) => JSON.parse(localStorage.getItem('folio_home_hub_v10')!)
+    .todos.find((task: { text: string }) => task.text === text).done, first)).toBe(true);
+  await release();
+  await expect(ui.locator('[data-ff-message]')).toContainText('Home tasks changed');
+  await expect(goal).toHaveValue(original);
+  await expect(list).toBeFocused();
+  await expect(list.locator('option')).toHaveCount(2);
+  expect(await saved()).toBe(original);
+  const releaseAgain = await queue(second);
+  await goal.fill('Draft the abstract');
+  await releaseAgain();
+  await expect.poll(saved).toBe('Draft the abstract');
+  await expect(goal).toBeFocused();
+  await expect(goal).toHaveValue('Draft the abstract');
+  await expect(ui.locator('[data-ff-message]')).not.toContainText('Sprint goal updated');
+  await peer.close();
+  expect(pageErrors).toEqual([]);
+});
+
+test('native close leaves the room before keyboard review of Home work and preserves settings', async ({ page, pageErrors }) => {
+  await mockNativeHydration(page);
+  await boot(page);
+  const close = await observeNativeClose(page);
+  const draft = page.locator('#sp-todo-in');
+  await draft.fill('Verify the transcriptions');
+  await expect.poll(close.count).toBe(1);
+  const trigger = await enter(page);
+  await room(page).locator('summary').click();
+  const minutes = room(page).getByLabel('Focus (min)');
+  await minutes.fill('37');
+  const review = page.locator('#home-unsaved-inputs');
+  const keep = review.getByRole('button', { name: 'Keep editing' });
+  const discard = review.getByRole('button', { name: 'Discard unsaved Home text' });
+  for (const action of ['keep', 'discard']) {
+    await close.request();
+    await expect(page.locator('dialog.ff-room')).toHaveCount(0);
+    expect(await close.destroyed()).toBe(false);
+    await expect(review.getByLabel('Research task')).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(keep).toBeFocused();
+    await expectReachable(keep);
+    if (action === 'discard') {
+      await page.keyboard.press('Tab');
+      await expect(discard).toBeFocused();
+      await expectReachable(discard);
+    }
+    await page.keyboard.press('Enter');
+    await expect(review).toHaveCount(0);
+    await expect(trigger).toBeFocused();
+    if (action === 'keep') {
+      await expect(draft).toHaveValue('Verify the transcriptions');
+      await enter(page);
+      await expect(minutes).toBeVisible();
+      await expect(minutes).toHaveValue('37');
+      await expect(room(page).getByRole('timer')).toHaveText('25:00');
+    }
+  }
+  await expect(draft).toHaveValue('');
+  await expect.poll(close.listening).toBe(false);
+  expect(pageErrors).toEqual([]);
+});
+
+test('a compact first-run Home leaves the room launcher usable below the welcome choice', async ({ page, pageErrors }) => {
+  await page.setViewportSize({ width: 360, height: 410 });
+  await boot(page);
+  await expect(page.locator('.folio-first-run')).toBeVisible();
+  const launcher = page.locator('[data-ff-room]').first();
+  await launcher.scrollIntoViewIfNeeded();
+  await expectReachable(launcher);
+  await enter(page);
+  await page.keyboard.press('Escape');
+  await expect(launcher).toBeFocused();
+  await expectReachable(launcher);
+  await expect(page.locator('.folio-first-run')).toBeAttached();
+  expect(pageErrors).toEqual([]);
+});
+
+test('calendar keys keep the full day and details visible in short windows with a completion notice', async ({ page, pageErrors }) => {
+  await page.clock.install({ time: new Date(2026, 2, 10, 12, 0) });
+  await boot(page);
+  await enter(page);
+  const ui = room(page);
+  await ui.locator('[data-ff-toggle]').click();
+  await expect(ui.locator('[data-ff-toggle]')).toHaveText('Pause');
+  const period = ui.locator('[data-fr-days="28"]');
+  const days = ui.locator('[data-fr-day]');
+  for (const size of [{ width: 768, height: 500 }, { width: 360, height: 420 }]) {
+    await page.setViewportSize(size);
+    await period.click();
+    await days.first().click();
+    if (size.width === 360) {
+      await page.clock.fastForward(26 * 60_000);
+      await expect(ui.locator('[data-ff-message]')).toContainText('Completed 25 minutes');
+      await expectReachable(days.first());
+      await expectReachable(ui.locator('[data-fr-details]'));
+    }
+    await period.focus();
+    for (const [key, index] of [['Tab', 0], ['End', 27], ['ArrowUp', 20], ['Home', 0]] as const) {
+      await page.keyboard.press(key);
+      await expect(days.nth(index)).toBeFocused();
+      await expectReachable(days.nth(index));
+      await expectReachable(ui.locator('[data-fr-details]'));
+    }
+  }
   expect(pageErrors).toEqual([]);
 });

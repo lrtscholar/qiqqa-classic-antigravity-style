@@ -5,7 +5,7 @@
 // the paper's portal list.
 import type * as pdfjsLib from 'pdfjs-dist';
 import { html, setHtml } from './html_util';
-import { newId } from './new_id';
+import { activePdfId } from './pdf_file_details';
 import { copyReaderText, makeReaderClip } from './reader_copy';
 import {
   buildReferenceList,
@@ -180,10 +180,14 @@ function positionPopup(pop: HTMLElement, anchor: DOMRect) {
   pop.style.top = `${top}px`;
 }
 
-async function showPortal(rv: ReaderSession, pdfDoc: pdfjsLib.PDFDocumentProxy, hit: HoverHit, onEnter: () => void, onLeave: () => void) {
+async function showPortal(
+  rv: ReaderSession, pdfDoc: pdfjsLib.PDFDocumentProxy, hit: HoverHit, onEnter: () => void, onLeave: () => void,
+  stillCurrent: () => boolean
+) {
   const { ctx, doc, isEpub } = rv;
   const displayed = { ...doc };
   const idx = await getDocIndex(pdfDoc);
+  if (!stillCurrent() || !hit.span.isConnected || activePdfId(doc) !== rv.source.pdfId) return;
   closePortalPopup();
   const pop = document.createElement('div');
   pop.id = 'reader-portal-pop';
@@ -263,13 +267,20 @@ async function showPortal(rv: ReaderSession, pdfDoc: pdfjsLib.PDFDocumentProxy, 
         closePortalPopup();
         jumpToPageRegion(rv, target.page, target.top, target.height);
       });
-      pop.querySelector('[data-rp-pin]')?.addEventListener('click', () => {
-        doc.portals = doc.portals ?? [];
-        if (!doc.portals.some((p) => p.label === `${kindName} ${t.id}`)) {
-          doc.portals.push({ id: newId('portal'), label: `${kindName} ${t.id}`, target: `Page ${target.page}`, page: target.page, caption: target.text });
-          ctx.onMutateDoc(doc);
+      const pin = pop.querySelector<HTMLButtonElement>('[data-rp-pin]')!;
+      pin.addEventListener('click', async () => {
+        const label = `${kindName} ${t.id}`;
+        pin.disabled = true;
+        try {
+          if (!await ctx.onPinPortal(hit.page, target.page, label, target.text)) return;
+          closePortalPopup();
+          ctx.onToast(`Pinned ${label} to this paper’s portals`);
+          ctx.onRerender();
+        } catch (error) {
+          ctx.onToast(`Could not pin ${label}. ${String(error)}`);
+        } finally {
+          pin.disabled = false;
         }
-        ctx.onToast(`Pinned ${kindName} ${t.id} to this paper's portals`);
       });
       const [y0, y1] = previewWindow(t.kind, target.top, target.height, idx.pages.find((p) => p.page === target.page)?.lines);
       void renderRegionPreview(pdfDoc, target.page, y0, y1, 430).then((cv) => {
@@ -292,9 +303,13 @@ async function showPortal(rv: ReaderSession, pdfDoc: pdfjsLib.PDFDocumentProxy, 
       ctx.onOpenWebSearch(b.dataset.rpWeb || t.label, 'scholar');
     })
   );
-  pop.querySelector('[data-rp-close]')?.addEventListener('click', closePortalPopup);
+  pop.querySelector('[data-rp-close]')?.addEventListener('click', () => {
+    closePortalPopup();
+    rv.container.querySelector<HTMLElement>('#pr-root-focus')?.focus({ preventScroll: true });
+  });
   document.body.appendChild(pop);
   positionPopup(pop, hit.span.getBoundingClientRect());
+  return pop;
 }
 
 type PdfDest = unknown[];
@@ -386,7 +401,12 @@ export function wireReaderPortals(rv: ReaderSession, pdfDoc: pdfjsLib.PDFDocumen
   let current: HoverHit | null = null;
   let dwell = 0;
   let leaveTimer = 0;
-  let overPopup = false;
+  // An explicit keyboard preview owns focus while the pointer crosses
+  // the gap between the PDF stage and the popup mounted under body.
+  let keyboardPopup: HTMLElement | undefined;
+  let request = 0;
+  const keepOpen = () => keyboardPopup?.contains(document.activeElement)
+    || document.getElementById('reader-portal-pop')?.matches(':hover');
   let raf = 0;
   let lastXY = { x: 0, y: 0 };
 
@@ -397,7 +417,7 @@ export function wireReaderPortals(rv: ReaderSession, pdfDoc: pdfjsLib.PDFDocumen
   const scheduleClose = () => {
     cancelLeave();
     leaveTimer = window.setTimeout(() => {
-      if (!overPopup) {
+      if (!keepOpen()) {
         closePortalPopup();
         current?.span.classList.remove('reader-portal-token-hover');
         current = null;
@@ -407,7 +427,7 @@ export function wireReaderPortals(rv: ReaderSession, pdfDoc: pdfjsLib.PDFDocumen
 
   const evaluate = () => {
     raf = 0;
-    if (cleanup.disposed || !stage.isConnected) return;
+    if (cleanup.disposed || !stage.isConnected || keepOpen()) return;
     if (!rs.hoverPortals || rs.toolMode === 'ink' || rs.toolMode === 'annotation' || rs.toolMode === 'camera') return;
     const el = document.elementFromPoint(lastXY.x, lastXY.y);
     const sheet = el?.closest<HTMLElement>('[data-page-sheet]');
@@ -429,19 +449,9 @@ export function wireReaderPortals(rv: ReaderSession, pdfDoc: pdfjsLib.PDFDocumen
     cancelLeave();
     dwell = window.setTimeout(() => {
       if (current !== hit || cleanup.disposed) return;
-      void showPortal(
-        rv,
-        pdfDoc,
-        hit,
-        () => {
-          overPopup = true;
-          cancelLeave();
-        },
-        () => {
-          overPopup = false;
-          scheduleClose();
-        }
-      );
+      const id = ++request;
+      void showPortal(rv, pdfDoc, hit, cancelLeave, scheduleClose,
+        () => id === request && current === hit && !cleanup.disposed && !keepOpen());
     }, 320);
   };
 
@@ -460,7 +470,10 @@ export function wireReaderPortals(rv: ReaderSession, pdfDoc: pdfjsLib.PDFDocumen
     if (document.getElementById('reader-portal-pop')) scheduleClose();
   }, { signal });
   stage.addEventListener('scroll', () => {
-    if (!overPopup) closePortalPopup();
+    if (!keepOpen()) {
+      request++;
+      closePortalPopup();
+    }
   }, { passive: true, signal });
 
   // Smart jump: a plain click (no drag-selection) on a token follows it.
@@ -523,8 +536,21 @@ export function wireReaderPortals(rv: ReaderSession, pdfDoc: pdfjsLib.PDFDocumen
       });
       return;
     }
-    void showPortal(rv, pdfDoc, found.hit, () => undefined, () => undefined).then(() => {
-      document.querySelector<HTMLElement>('#reader-portal-pop button')?.focus();
+    if (dwell) window.clearTimeout(dwell);
+    dwell = 0;
+    if (raf) window.cancelAnimationFrame(raf);
+    raf = 0;
+    cancelLeave();
+    current?.span.classList.remove('reader-portal-token-hover');
+    current = null;
+    const id = ++request;
+    void showPortal(rv, pdfDoc, found.hit, cancelLeave, scheduleClose, () => id === request && !cleanup.disposed).then((pop) => {
+      if (!pop?.isConnected) return;
+      keyboardPopup = pop;
+      pop.addEventListener('focusout', (event) => {
+        if (!pop.contains(event.relatedTarget as Node | null)) scheduleClose();
+      });
+      pop.querySelector<HTMLElement>('button')?.focus({ preventScroll: true });
     });
   }, { signal });
 }

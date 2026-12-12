@@ -28,7 +28,7 @@ import {
 import { SEED_DOCUMENTS } from './data';
 import { browserTrashDocs, setBrowserTrash, takeFromBrowserTrash } from './library_trash';
 import { localRevisionWrite } from './local_revision_lock';
-import { activePdfId } from './pdf_file_details';
+import { activePdfId, pdfRevision } from './pdf_file_details';
 import { guardNativeClose } from './native_close';
 import { reportLocalStoreProblem } from './local_store';
 import { bindReadingNotes } from './qiqqa_doc_metadata_panel';
@@ -197,6 +197,7 @@ export async function startBrowserLibrary(afterCatalogSave?: () => void): Promis
       baseline = merged.baseline;
       docExtraStore.selectFile(doc.id, activePdfId(doc));
       docExtraStore.refresh();
+      onCatalogSaved?.();
     }
     void loadAttachmentIndex(browserCatalogId);
   });
@@ -495,6 +496,7 @@ function refreshFromOtherTab(deleted: string[]): Promise<void> {
     if (changed) state.docs = next;
     if (trashChanged) setBrowserTrash(nextTrash);
     baseline = merged.baseline;
+    if (changed) onCatalogSaved?.();
     if (changed || trashChanged) redrawBrowserCatalog();
     if (deleted.length) checkDeletedNotes(new Set(deleted));
   }).catch((err: unknown) => {
@@ -527,6 +529,41 @@ export function saveBrowserLibraryIfChanged(): void {
 
 export type BrowserSaveResult = { saved: true } | { saved: false; reason: string };
 
+/** Commit a portal without mutating the live paper first. The existing
+ * catalog writer checks the saved version in the same transaction and
+ * serializes with any pending file exchange or metadata edit. */
+export async function pinBrowserPortal(
+  doc: DocRecord, revision: string, portal: DocRecord['portals'][number],
+): Promise<BrowserSaveResult> {
+  if (saving) return saving.then(() => pinBrowserPortal(doc, revision, portal));
+  const current = () => state.activeLibraryId === browserCatalogId && state.docs.includes(doc) &&
+    revision === pdfRevision(browserCatalogId, doc) && portal.pdfId === activePdfId(doc);
+  const expected = baseline.get(doc.id);
+  if (!restored || !expected || expected !== storedVersion(doc) || !current() || !doc.browserStoredPdf || lastSaveError) {
+    return { saved: false, reason: 'The paper changed or is still unsaved. Reopen the PDF to pin this portal.' };
+  }
+  const next = structuredClone({ ...doc, localPdfBytes: undefined, portals: [...doc.portals, portal] });
+  catalogWriting = true;
+  protectDetails();
+  const run = saveStoredDocs([next], [], browserCatalogId, new Map([[doc.id, expected]]))
+    .then(({ purged }): BrowserSaveResult => {
+      if (purged.length || !current()) return { saved: false, reason: 'The paper is no longer open. Check its saved portals.' };
+      baseline.set(doc.id, storedVersion(next));
+      doc.portals = next.portals;
+      channel?.postMessage({ deleted: [] });
+      return { saved: true };
+    })
+    .catch((error): BrowserSaveResult => ({ saved: false, reason: error instanceof Error ? error.message : String(error) }))
+    .finally(() => {
+      saving = null;
+      catalogWriting = false;
+      protectDetails();
+      onCatalogSaved?.();
+    });
+  saving = run.then(() => undefined);
+  return run;
+}
+
 /** Serialize with this tab's catalog queue and publish only a confirmed swap.
  * The store also checks the committed version and bytes against other tabs. */
 export async function promoteBrowserPdf(doc: DocRecord, source: AttachmentRecord, previousName: string): Promise<OpResult<true>> {
@@ -555,6 +592,8 @@ export async function promoteBrowserPdf(doc: DocRecord, source: AttachmentRecord
       current.ocr_status = saved.ocr_status;
       current.browserPdfId = saved.browserPdfId;
       current.browserPdfRevision = saved.browserPdfRevision;
+      current.portals = saved.portals;
+      current.browserPortalFiles = saved.browserPortalFiles;
       docExtraStore.selectFile(current.id, activePdfId(current), true);
     }
     channel?.postMessage({ deleted: [], primary: true });
@@ -569,6 +608,7 @@ export async function promoteBrowserPdf(doc: DocRecord, source: AttachmentRecord
     saving = null;
     catalogWriting = false;
     protectDetails();
+    onCatalogSaved?.();
   });
   saving = run.then(() => undefined);
   return run;

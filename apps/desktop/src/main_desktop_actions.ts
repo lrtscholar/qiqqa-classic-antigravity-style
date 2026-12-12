@@ -12,6 +12,7 @@ import {
 } from './bridge';
 import type { DocRecord, WatchFolderItem } from './bridge';
 import { shell } from './app_shell';
+import { activePdfId, pdfPageWarning } from './pdf_file_details';
 import { syncWaitNote } from './sync_status_text';
 import type { DockTab } from './qiqqa_dock_layout';
 
@@ -74,18 +75,28 @@ export async function popOutDocFloating(doc: DocRecord, page: number) {
 }
 
 export async function popOutPortalWindow(doc: DocRecord, page: number) {
-  const res = await invokeDesktopReporting<boolean>('open_portal_window', {
-    portalId: `portal-${doc.id}-${page}`,
-    title: `${doc.title.slice(0, 38)} (p.${page})`,
-    targetDocId: doc.id,
-    page,
-  }, setToast);
-  if (isTauriRuntime()) {
-    if (res) setToast(`Opened a portal window on page ${page}.`);
+  const libraryId = state.activeLibraryId;
+  const fileId = activePdfId(doc);
+  if (!fileId || !state.docs.includes(doc) || doc.doc_kind !== 'pdf' || !Number.isSafeInteger(page) || page < 1) {
+    setToast('Open a saved PDF in the Reader before opening a portal window.');
     return;
   }
+  const warning = pdfPageWarning(doc, { page, pdfId: fileId });
+  if (warning) return setToast(warning);
+  if (isTauriRuntime()) {
+    const opened = await desktopStep<boolean>('open_portal_window', {
+      portalId: `portal-${libraryId}-${doc.id}-${fileId}-${page}`,
+      title: `${doc.title.slice(0, 38)} (p.${page})`,
+      targetDocId: doc.id, libraryId, fileId, page,
+    }, 'open the portal window', setToast);
+    if (opened.ok) setToast(opened.value ? `Opened a portal window on page ${page}.` : 'The portal window could not be opened.');
+    return;
+  }
+  const query = new URLSearchParams({
+    view: 'portal', doc: doc.id, lib: libraryId, folioLibrary: libraryId, file: fileId, page: String(page),
+  });
   const win = window.open(
-    `/?view=portal&doc=${encodeURIComponent(doc.id)}&page=${page}`,
+    `/?${query}`,
     '_blank',
     'width=860,height=720'
   );

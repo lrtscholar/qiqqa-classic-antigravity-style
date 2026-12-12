@@ -2002,6 +2002,12 @@ button.q-hyperlink {
   overflow: hidden;
 }
 
+/* On short first-run windows let the welcome choice and toolbar scroll
+   away together. Keep enough of Home for the cards and their own scroller. */
+.dtl-content:has(> .q-home-page) { overflow-y: auto; }
+.q-home-page { display: flex; flex-direction: column; flex: 1 0 auto; min-width: 0; }
+#sp-adaptive-stage { flex: 1 0 240px; height: 240px; }
+
 #sp-adaptive-stage :is(.q-resizable-sidebar-box, .q-sidebar-splitter-v, .q-collapsed-sidebar-rail)[hidden] {
   display: none;
 }

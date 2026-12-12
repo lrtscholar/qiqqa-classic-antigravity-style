@@ -1,6 +1,6 @@
 // Reading and comparison panes share the same source, page and evidence actions.
 import { isChapterSource } from './source_metadata';
-import { ORIGINAL_PDF, pdfSourceAvailable, UNAVAILABLE_PDF } from './pdf_file_details';
+import { ORIGINAL_PDF, pdfPageWarning, pdfSourceAvailable, UNAVAILABLE_PDF } from './pdf_file_details';
 import { html, type SafeHtml } from './html_util';
 import { icon } from './icons';
 import { docKindLabel } from './qiqqa_start_format';
@@ -19,7 +19,7 @@ interface PaperSheet {
   entry: PaperEntry;
   reasons: string[];
   annotations: PaperSource[];
-  matrix: Map<string, PaperMatrixCell>;
+  matrix: Map<string, PaperMatrixCell[]>;
 }
 
 export function inspectPaper(
@@ -28,11 +28,17 @@ export function inspectPaper(
   matrix?: SynthesisMatrixPersistedState
 ): PaperSheet {
   const doc = match.entry.doc;
+  const byColumn = new Map<string, PaperMatrixCell[]>();
+  for (const entry of matrix ? savedMatrixCells(doc, matrix) : []) {
+    const column = byColumn.get(entry.columnId) ?? [];
+    column.push(entry);
+    byColumn.set(entry.columnId, column);
+  }
   return {
     entry: match.entry,
     reasons: match.reasons,
     annotations: extra ? annotationSources(doc, extra) : [],
-    matrix: new Map(matrix ? savedMatrixCells(doc, matrix).map((cell) => [cell.columnId, cell]) : []),
+    matrix: byColumn,
   };
 }
 
@@ -81,11 +87,11 @@ function paperHeading(sheet: PaperSheet, options: DetailOptions): SafeHtml {
 
 function sourceCard(sheet: PaperSheet, source: PaperSource, register: DetailOptions['register'], cell?: PaperMatrixCell): SafeHtml {
   const available = pdfSourceAvailable(sheet.entry.doc, source);
-  const unavailable = !sheet.entry.doc.browserStoredPdf && sheet.entry.doc.content_blake3 &&
+  const unavailable = pdfPageWarning(sheet.entry.doc, source) ?? (!sheet.entry.doc.browserStoredPdf && sheet.entry.doc.content_blake3 &&
     (!source.pdfId || source.pdfId === ORIGINAL_PDF)
     ? 'The PDF for this older source could not be verified.'
     : sheet.entry.doc.browserStoredPdf || sheet.entry.doc.content_blake3
-      ? UNAVAILABLE_PDF : 'The original PDF is unavailable. Attach the matching file to open this source.';
+      ? UNAVAILABLE_PDF : 'The original PDF is unavailable. Attach the matching file to open this source.');
   const action = !available || cell?.unsupported ? undefined : register(source);
   const unit = isChapterSource(sheet.entry.doc) ? 'chapter' : 'p.';
   return html`<article class="rs-papers-source">
@@ -182,7 +188,7 @@ function annotations(options: DetailOptions): SafeHtml {
 }
 
 function matrixCells(options: DetailOptions): SafeHtml {
-  const columns = [...new Map(options.sheets.flatMap((s) => [...s.matrix])).values()];
+  const columns = [...new Map(options.sheets.flatMap((s) => [...s.matrix])).values()].map(([first]) => first);
   const page = Math.max(0, Math.min(options.sourcePage, Math.ceil(columns.length / SOURCES_PER_PAGE) - 1));
   const start = page * SOURCES_PER_PAGE;
   return html`
@@ -195,9 +201,9 @@ function matrixCells(options: DetailOptions): SafeHtml {
       <h4 class="rs-papers-col-label">${label}</h4>
       <div class="rs-papers-pair">
         ${options.sheets.map((sheet) => {
-          const cell = sheet.matrix.get(columnId);
-          return sourceColumn(options, sheet, cell
-            ? sourceCard(sheet, cell.source, options.register, cell)
+          const entries = sheet.matrix.get(columnId);
+          return sourceColumn(options, sheet, entries
+            ? html`<div>${entries.map((cell) => sourceCard(sheet, cell.source, options.register, cell))}</div>`
             : html`<p class="rs-papers-empty">No saved value for this paper.</p>`);
         })}
       </div>`)}
