@@ -73,7 +73,7 @@ export function onLocalStoreProblem(cb: (message: string) => void): () => void {
 // Check the exact bytes before notifying listeners or releasing recovery data.
 function writeAndVerify(storage: StorageLike, key: string, text: string): void {
   storage.setItem(key, text);
-  if (storage.getItem(key) !== text) throw new Error('the saved value could not be verified');
+  if (storage.getItem(key) !== text) throw new Error('could not verify the saved value');
 }
 
 /**
