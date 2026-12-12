@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { clipTableText } from '../../src/clip_stack_capture';
 import {
   MAX_CLIPS,
   addClip,
   clearUnpinned,
+  diffClipChange,
+  revertClipChange,
   clipCaptures,
   clipsToRows,
   collectionClips,
@@ -254,4 +257,41 @@ test('stored data is validated; unknown shapes are rejected so the loader can ke
   const bad = parseClipStackState({ clips: [{ id: 'a', text: 't', imageDataUrl: 'javascript:alert(1)', contentType: 'weird' }] });
   assert.equal(bad?.clips[0].imageDataUrl, null);
   assert.equal(bad?.clips[0].contentType, 'text');
+});
+
+test('equations and tables keep case, tabs, exact layout and type across duplicate detection and undo', () => {
+  const items: ClipInput[] = [
+    ...['x_i', 'X_i', 'a  b', 'a b'].map((text) => ({ text, contentType: 'equation' as const })),
+    ...['x_i', 'a\tb c', 'a b\tc', 'a\tb c\t', 'a\nb c', 'a b c'].map((text) => ({ text, contentType: 'table' as const })),
+    { text: 'x_i' },
+  ];
+  const state = build(items);
+  assert.deepEqual(state.clips.map((c) => c.text), items.map((c) => c.text));
+  const repeat = addClip(state, items[1], 2000, 'repeat');
+  assert.equal(repeat.duplicate, true);
+  assert.equal(repeat.clip?.text, 'X_i');
+  const later = removeClips(state, ['c2', 'c7']);
+  const undone = revertClipChange(later, diffClipChange(state, later));
+  assert.equal(undone.folded, 0);
+  assert.equal(undone.restored, 2);
+  assert.deepEqual(undone.state.clips, state.clips);
+  assert.equal(clipTableText([['x', 'y', ''], ['a\nb', '"c"', 'd\te']]), 'x\ty\t\n"a\nb"\t"""c"""\t"d\te"');
+  assert.notEqual(clipTableText([['a', 'b']]), clipTableText([['a\tb']]));
+  assert.equal(clipTableText([['hello'], null]), undefined);
+});
+
+test('joining rich clips keeps all originals, even through reload, and cannot evict a third clip', () => {
+  const a = build([
+    { text: 'A', contentType: 'equation', pinned: true, note: 'Paper A' },
+    { text: 'B', contentType: 'table', pinned: true, note: 'Paper B' },
+  ]);
+  const joined = mergeClips(a, ['c1', 'c2'], 9000, 'j');
+  assert.equal(joined.clips.length, 3);
+  assert.equal(joined.clips[0].contentType, 'text');
+  assert.equal(joined.clips[0].text, 'A\n\nB');
+  assert.equal(joined.clips[0].pinned, false);
+  assert.deepEqual(parseClipStackState(JSON.parse(JSON.stringify(joined)))?.clips.slice(1), a.clips);
+  assert.deepEqual(revertClipChange(joined, diffClipChange(a, joined)).state.clips, a.clips);
+  const all = { ...a, clips: [...a.clips, ...Array.from({ length: MAX_CLIPS - 2 }, (_, i) => ({ ...a.clips[1], id: 'k' + i }))] };
+  assert.equal(mergeClips(all, ['c1', 'c2'], 9000, 'j'), all);
 });

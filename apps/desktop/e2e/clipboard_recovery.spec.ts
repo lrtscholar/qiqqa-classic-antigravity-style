@@ -305,3 +305,61 @@ test('an interrupted desktop restore cannot capture a private peer copy or miss 
   await peer.close();
   expect(pageErrors).toEqual([]);
 });
+
+test('an explicit text join keeps both pinned snapshots byte for byte after reload', async ({ page, pageErrors }) => {
+  await boot(page);
+  const images = await page.evaluate(() => ['#0000cc', '#cc4400'].map((color) => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 12;
+    canvas.height = 12;
+    const drawing = canvas.getContext('2d')!;
+    drawing.fillStyle = color;
+    drawing.fillRect(0, 0, 12, 12);
+    const imageDataUrl = canvas.toDataURL();
+    const accepted = !window.dispatchEvent(new CustomEvent('folio:clip', {
+      detail: { contentType: 'image', text: 'Snapshot on page 2', imageDataUrl }, cancelable: true,
+    }));
+    if (!accepted) throw new Error('A valid clip was refused.');
+    return imageDataUrl;
+  }));
+  await expect.poll(() => pending(page)).toBe(0);
+  await stack(page);
+  const cards = page.locator('.cs-card');
+  await expect(cards).toHaveCount(2);
+  await page.locator('#cs-sel-all').click();
+  await page.locator('#cs-pin-sel').click();
+  await expect.poll(async () => (await saved(page)).clips.filter((c: { pinned: boolean }) => c.pinned).length).toBe(2);
+  const join = page.locator('#cs-merge');
+  await expect(join).toHaveText('Join text');
+  await join.click();
+  await expect(cards).toHaveCount(3);
+  await page.locator('#cs-undo').click();
+  await expect(cards).toHaveCount(2);
+  await page.locator('#cs-sel-all').click();
+  await join.click();
+  await expect(cards).toHaveCount(3);
+  await page.reload();
+  await expect(page.locator('.qiqqa-statusbar')).toBeVisible();
+  const clips: { imageDataUrl: string | null; pinned: boolean }[] = (await saved(page)).clips;
+  expect(clips.filter((c) => c.pinned).map((c) => c.imageDataUrl).sort()).toEqual(images.sort());
+  expect(clips[0]).toMatchObject({ contentType: 'text', imageDataUrl: null, pinned: false });
+  expect(pageErrors).toEqual([]);
+});
+
+test('equations and table rows are distinct even with the same display text', async ({ page, pageErrors }) => {
+  await boot(page);
+  const accepted = await page.evaluate(() => [
+    { contentType: 'equation', latex: 'x_1' }, { contentType: 'equation', latex: 'X_1' },
+    { contentType: 'table', tableRows: [['A B', 'C']] }, { contentType: 'table', tableRows: [['A', 'B C']] },
+    { contentType: 'table', tableRows: [['A', 'B C', '']] }, { contentType: 'table', tableRows: [['A'], ['B C']] },
+  ].map((fields) => !window.dispatchEvent(new CustomEvent('folio:clip', {
+    detail: { ...fields, text: 'A B C' }, cancelable: true,
+  }))));
+  expect(accepted).toEqual(Array(6).fill(true));
+  await expect.poll(() => pending(page)).toBe(0);
+  await page.reload();
+  await expect(page.locator('.qiqqa-statusbar')).toBeVisible();
+  const texts = (await saved(page)).clips.map((c: { text: string }) => c.text);
+  expect(texts.sort()).toEqual(['x_1', 'X_1', 'A B\tC', 'A\tB C', 'A\tB C\t', 'A\nB C'].sort());
+  expect(pageErrors).toEqual([]);
+});

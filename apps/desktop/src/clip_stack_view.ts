@@ -37,6 +37,7 @@ import { canUndoClipStack, commitClipStack, discardUnsavedClip, getClipStack, la
 import { html, setHtml } from './html_util';
 import { openStudioModal } from './ui_modal';
 import { newId } from './new_id';
+import { keepClipOriginals } from './clip_stack_capture';
 import { nativeSaveWarning } from './native_close';
 
 const SEPARATORS: { id: string; label: string; value: string }[] = [
@@ -116,6 +117,7 @@ export function renderClipStackPane(container: HTMLElement, ctx: ClipStackCtx): 
     const known = new Set(s.clips.map((c) => c.id));
     for (const id of [...ui.selected]) if (!known.has(id)) ui.selected.delete(id);
     const visible = filterClips(s.clips, ui.filter);
+    const keep = ui.selected.size > 1 && keepClipOriginals(s.clips.filter((c) => ui.selected.has(c.id)));
     // Keep a competing deletion from closing the form or replacing its draft.
     const edit = ui.edit;
     if (edit && !visible.some((c) => c.id === edit.clip.id)) visible.push(edit.clip);
@@ -193,7 +195,7 @@ export function renderClipStackPane(container: HTMLElement, ctx: ClipStackCtx): 
           <label>By paper <select id="cs-sel-paper"><option value="">Choose…</option>${groups.map((g) => html`<option value="${g.key}">${g.label} (${g.count})</option>`)}</select></label>
           <label>By tag <select id="cs-sel-tag"><option value="">Choose…</option>${tags.map((t) => html`<option value="${t}">#${t}</option>`)}</select></label>
           <span class="cs-sep" aria-hidden="true"></span>
-          <button class="aug-small-btn" id="cs-merge" ${ui.selected.size >= 2 ? '' : 'disabled'} title="Join the selected clips into one (undoable)">Merge</button>
+          <button class="aug-small-btn" id="cs-merge" ${ui.selected.size >= 2 ? '' : 'disabled'} title="${keep ? 'Create a text clip and keep each original' : 'Join the selected clips into one (undoable)'}">${keep ? 'Join text' : 'Merge'}</button>
           <button class="aug-small-btn" id="cs-pin-sel" ${ui.selected.size ? '' : 'disabled'}>Pin</button>
           <label class="cs-sr" for="cs-tag-input">Tag to add to the selection</label>
           <input id="cs-tag-input" class="cs-tag-input" placeholder="tag" value="${ui.tagDraft}" ${ui.selected.size ? '' : 'disabled'} />
@@ -462,11 +464,13 @@ function wire(
     if (ui.edit) return ctx.onToast('Save or cancel the open clip first.');
     const ids = s.clips.filter((c) => ui.selected.has(c.id)).map((c) => c.id);
     const id = newId('clip');
-    if (!await commitClipStack(mergeClips(s, ids, Date.now(), id, s.separator === ' ' ? ' ' : '\n\n'), `merge ${ids.length} clips`, s)) return;
+    const next = mergeClips(s, ids, Date.now(), id, s.separator === ' ' ? ' ' : '\n\n');
+    if (next === s) return ctx.onToast('No room for a joined text clip. Free a slot or copy the selection. All clips kept.');
+    if (!await commitClipStack(next, `merge ${ids.length} clips`, s)) return;
     ui.selected = new Set([id]);
     ui.anchor = id;
     render();
-    ctx.onToast(`Merged ${ids.length} clips into one.`);
+    ctx.onToast(next.clips.length > s.clips.length ? 'Created a joined text clip. All originals kept.' : `Merged ${ids.length} clips into one.`);
   });
   $('cs-pin-sel')?.addEventListener('click', () => {
     let next = getClipStack();
