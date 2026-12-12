@@ -228,3 +228,86 @@
   border-bottom: 1px solid var(--ll-rule-red);
 }
 [data-ll-style="1"] .q-matrix-cell-ta { background: var(--ll-photo); color: var(--ll-text); }
+
+/* Split documents and spatial views keep their real page, cover and map colors.
+   Only the pane headers, controls, tools and inspector use paper and ink. */
+[data-ll-style="1"] :is(.split-studio-shell, .split-grid-stage, .s3g-root) {
+  color: var(--ll-text);
+  background-color: var(--ll-desk);
+  background-image: var(--ll-linen);
+}
+[data-ll-style="1"] :is(.split-preset-bar, .s3g-root .s3g-top-bar, .s3g-root .s3g-toolbar) {
+  background-color: var(--ll-paper);
+  background-image: var(--ll-paper-grain);
+  color: var(--ll-text);
+  border-block-end: 1px solid var(--ll-rule);
+  font-size: max(12px, calc(12px * var(--q-fs)));
+}
+[data-ll-style="1"] :is(.s3g-root .s3g-top-bar, .split-preset-bar) {
+  border-bottom-color: var(--ll-rule-red);
+  box-shadow: var(--ll-shadow-slip);
+}
+[data-ll-style="1"] .split-preset-bar {
+  max-height: 38%;
+  overflow: auto;
+}
+[data-ll-style="1"] .split-preset-group {
+  flex-wrap: wrap;
+  border: 0;
+  background: transparent;
+}
+[data-ll-style="1"] .split-grid-stage { padding: calc(.6 * var(--ll-gutter)); }
+[data-ll-style="1"] .split-divider { background-color: transparent; }
+[data-ll-style="1"] .split-divider:is(:hover, .dragging) { background-color: var(--ll-link); }
+[data-ll-style="1"] :is(.split-pane-card, .s3g-card) {
+  background-color: var(--ll-slip);
+  background-image: var(--ll-paper-grain);
+  color: var(--ll-text);
+  border-color: var(--ll-rule);
+  border-radius: var(--ll-corner);
+  box-shadow: var(--ll-shadow-card);
+}
+[data-ll-style="1"] :is(.split-pane-header, .s3g-side-inspector) {
+  background-color: var(--ll-pad);
+  background-image: var(--ll-paper-grain);
+  color: var(--ll-text);
+  border-color: var(--ll-strong-rule);
+}
+[data-ll-style="1"] .split-pane-num {
+  color: var(--ll-highlight-ink);
+  background: var(--ll-highlight);
+  font-family: inherit;
+  border-radius: var(--ll-radius-hand);
+}
+[data-ll-style="1"] :is(.split-preset-bar, .split-pane-header, .s3g-root) :is(.btn, .s3g-btn, select, .s3g-input) {
+  min-height: max(26px, var(--ll-row));
+  min-width: 24px;
+  color: var(--ll-text);
+  background: var(--ll-slip);
+  border: 1px solid var(--ll-control);
+  border-radius: var(--ll-radius-hand);
+  box-shadow: var(--ll-shadow-ink);
+  font-family: inherit;
+}
+[data-ll-style="1"] :is(.split-preset-group, .s3g-subtab-group) :is(.btn, .s3g-btn) {
+  background-color: transparent;
+  border-color: transparent;
+  box-shadow: none;
+}
+[data-ll-style="1"] :is(.split-preset-bar, .split-pane-header, .s3g-root) :is(.btn, .s3g-btn):hover {
+  background-color: var(--ll-hover-wash);
+  border-color: var(--ll-control);
+}
+[data-ll-style="1"] :is(.split-preset-bar, .s3g-root) :is(.btn[aria-pressed="true"], .s3g-btn.active) {
+  background: var(--ll-highlight);
+  color: var(--ll-highlight-ink);
+  border-color: var(--ll-control);
+  box-shadow: inset 3px 0 var(--ll-link);
+}
+[data-ll-style="1"] .s3g-root .s3g-subtab-group .s3g-btn.active {
+  background: var(--ll-swipe);
+  border-color: transparent;
+}
+[data-ll-style="1"] .s3g-table :is(th, td) { border-color: var(--ll-rule); }
+[data-ll-style="1"] .s3g-table th { background-color: var(--ll-pad); }
+[data-ll-style="1"] .s3g-table tr:hover td { background-color: var(--ll-hover-wash); }
