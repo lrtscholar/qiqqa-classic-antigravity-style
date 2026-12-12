@@ -72,8 +72,8 @@ export function renderApp() {
 
       <!-- Row 2: Classic Qiqqa StatusBar.xaml & StatusBarItem boxes -->
       <footer class="qiqqa-statusbar">
-        <button class="aug-small-btn" id="sb-version-btn" data-sb-priority="1" title="Click for v2.0.1 Manual &amp; Guide, or Shift+F1 for Configuration">
-          <strong>Qiqqa · Folio v2.0.1</strong>
+        <button class="aug-small-btn" id="sb-version-btn" data-sb-priority="1" title="Click for v2.1.0 Manual &amp; Guide, or Shift+F1 for Configuration">
+          <strong>Qiqqa · Folio v2.1.0</strong>
         </button>
         <button class="aug-small-btn" id="sb-atlas-btn" data-sb-priority="3" title="Browse and launch every tool in Folio Studio">
           ${icon('sparkles', 12)} <strong>Feature guide</strong>
