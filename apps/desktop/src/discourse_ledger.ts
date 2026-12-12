@@ -139,17 +139,47 @@ export function discourseOutline(claims: DiscourseClaimItem[], docs: DocRecord[]
   return { markdown, citekeys: allLinked ? [...citekeys] : [], blocks };
 }
 
+// Keep unfinished fields with their open tab. Theme changes and switching
+// tools replace its DOM. Nothing here is written to disk or copied into a
+// named layout, and another library cannot inherit a quotation.
+type LedgerWrite = 'changed' | 'saved' | 'failed';
+interface LedgerDrafts {
+  fields: Map<string, string[]>;
+  question: string;
+  claim: string;
+  saving?: Promise<LedgerWrite>;
+}
+
+const openDrafts = new WeakMap<object, Map<string, LedgerDrafts>>();
+
+function draftsFor(owner: object, libraryId: string): LedgerDrafts {
+  let libraries = openDrafts.get(owner);
+  if (!libraries) openDrafts.set(owner, libraries = new Map());
+  let drafts = libraries.get(libraryId);
+  if (!drafts) {
+    drafts = { fields: new Map(), question: '', claim: '' };
+    libraries.set(libraryId, drafts);
+  }
+  return drafts;
+}
+
+function draftKey(claim: DiscourseClaimItem) {
+  return JSON.stringify([claim.sourceLibraryId, claim.id, claim.questionText, claim.claimText]);
+}
+
 export function renderDiscourseLedgerTab(
   container: HTMLElement,
   opts: {
     docs: DocRecord[];
     libraryId: string;
+    tab?: object;
     getExtra: (d: DocRecord) => DocExtraUserMeta;
     onOpenDoc: (docId: string) => void;
     onSendOutlineToWord: (outline: ReturnType<typeof discourseOutline>) => void;
     onToast: (msg: string) => void;
   }
 ) {
+  const drafts = draftsFor(opts.tab ?? container, opts.libraryId);
   const read = () => readLocal(DISCOURSE_STORAGE_KEY, undefined, 'the discourse claims');
   let snapshot = read();
   let claims = loadDiscourseClaims(opts.docs);
@@ -172,11 +202,11 @@ export function renderDiscourseLedgerTab(
   // the lock. Never clear a quote unless that version was durably recorded.
   const commit = async (next: DiscourseClaimItem[], linkedClaimId?: string) => {
     const ledger = container.querySelector<HTMLElement>('.dl-ledger');
-    if (!ledger || ledger.inert) return false;
+    if (!ledger || ledger.inert || drafts.saving) return false;
     const focused = document.activeElement;
     ledger.inert = true;
     ledger.setAttribute('aria-busy', 'true');
-    const result = await localRevisionWrite<'changed' | 'saved' | 'failed'>({
+    drafts.saving = localRevisionWrite<LedgerWrite>({
       name: 'folio-discourse-ledger', subject: 'the evidence ledger',
       currentRevision: () => stableHash(read()),
     }, () => {
@@ -185,6 +215,17 @@ export function renderDiscourseLedgerTab(
       if (current !== snapshot) return 'changed';
       return saveDiscourseClaims(next) ? 'saved' : 'failed';
     }, 'failed');
+    const result = await drafts.saving;
+    delete drafts.saving;
+    if (result === 'saved') {
+      // Clear only the submitted or explicitly deleted card, even if the
+      // original pane was detached while this window waited for the lock.
+      const remaining = new Set(next.map((claim) => claim.id));
+      for (const claim of claims) {
+        if (claim.id === linkedClaimId || !remaining.has(claim.id)) drafts.fields.delete(draftKey(claim));
+      }
+      if (next.length > claims.length) drafts.question = drafts.claim = '';
+    }
     ledger.inert = false;
     ledger.removeAttribute('aria-busy');
     // A queued write can finish after the user has switched tools.
@@ -202,7 +243,7 @@ export function renderDiscourseLedgerTab(
       if (!isLocalStoreLocked(DISCOURSE_STORAGE_KEY) && canRefresh(latest)) {
         snapshot = raw;
         claims = latest;
-        render();
+        render(linkedClaimId);
         opts.onToast('Another window changed the ledger. Review the updated claims and try again.');
       } else {
         opts.onToast('A claim changed in another window. Copy your unsaved drafts before reopening this ledger.');
@@ -214,8 +255,6 @@ export function renderDiscourseLedgerTab(
   };
   const updateEvidence = (target: DiscourseClaimItem, evidence: DiscourseEvidenceItem[], linkedClaimId?: string) =>
     commit(claims.map((claim) => claim === target ? { ...claim, evidence } : claim), linkedClaimId);
-  let pendingQuestion = '';
-  let pendingClaim = '';
 
   const counts = new Map<string, number>();
   for (const d of opts.docs) counts.set(d.id, (counts.get(d.id) ?? 0) + 1);
@@ -224,19 +263,10 @@ export function renderDiscourseLedgerTab(
   const relationship = (intent: CitationIntentKind) => intent === 'UsesMethod' ? 'Uses method'
     : intent === 'UsesData' ? 'Uses data' : intent;
 
-  const render = (linkedClaimId?: string) => {
-    // Rebuilding a card must not discard another claim's unfinished quote.
-    const pending = new Map<string, string[]>();
-    const controls = (group: Element) => Array.from(group.querySelectorAll<HTMLInputElement | HTMLSelectElement>('select, input'));
+  const render = (focusClaimId?: string) => {
     const scrollTop = container.querySelector('.dl-claims')?.scrollTop ?? 0;
     const previousTarget = container.querySelector<HTMLSelectElement>('#dl-harvest-target')?.value;
-    container.querySelectorAll('.dl-fields').forEach((group) => {
-      const values = controls(group);
-      const id = values[0]?.dataset.dlEvDoc;
-      if (id && id !== linkedClaimId) {
-        pending.set(id, values.map((el) => el.value));
-      }
-    });
+    const keys = new Map(claims.map((claim) => [claim.id, draftKey(claim)]));
     const fields = (clm: DiscourseClaimItem) => html`
       <div class="dl-fields" role="group" aria-label="Link evidence">
         <label>Paper
@@ -342,26 +372,37 @@ export function renderDiscourseLedgerTab(
       };
       select.addEventListener('pointerdown', populate);
       select.addEventListener('focus', populate);
-      const draft = pending.get(select.dataset.dlEvDoc!);
+      const key = keys.get(select.dataset.dlEvDoc!);
+      if (!key) return;
+      const group = select.closest('.dl-fields')!;
+      const controls = Array.from(group.querySelectorAll<HTMLInputElement | HTMLSelectElement>('select, input'));
+      const remember = () => {
+        const values = controls.map((el) => el.value);
+        if (values[0] || values[1] !== intents[0] || values[2] || values[3]) drafts.fields.set(key, values);
+        else drafts.fields.delete(key);
+      };
+      group.addEventListener('input', remember);
+      group.addEventListener('change', remember);
+      const draft = drafts.fields.get(key);
       if (!draft) return;
       if (draft[0]) populate();
-      controls(select.closest('.dl-fields')!).forEach((el, i) => { el.value = draft[i]; });
+      controls.forEach((el, i) => { el.value = draft[i]; });
     });
     const harvest = container.querySelector<HTMLSelectElement>('#dl-harvest-target');
     if (harvest && claims.some((claim) => claim.id === previousTarget)) harvest.value = previousTarget!;
     container.querySelector('.dl-claims')!.scrollTop = scrollTop;
-    if (linkedClaimId) {
+    if (focusClaimId) {
       Array.from(container.querySelectorAll<HTMLButtonElement>('[data-dl-add-ev]'))
-        .find((btn) => btn.dataset.dlAddEv === linkedClaimId)?.focus();
+        .find((btn) => btn.dataset.dlAddEv === focusClaimId)?.focus();
     }
 
     container.querySelector('#dl-add-claim')?.addEventListener('click', async () => {
-      const rq = window.prompt('Research question', pendingQuestion) || '';
+      const rq = window.prompt('Research question', drafts.question) || '';
       if (!rq.trim()) return;
-      const clm = window.prompt('Testable claim or hypothesis', pendingClaim) || '';
+      const clm = window.prompt('Testable claim or hypothesis', drafts.claim) || '';
       if (!clm.trim()) return;
-      pendingQuestion = rq;
-      pendingClaim = clm;
+      drafts.question = rq;
+      drafts.claim = clm;
       if (!await commit([{
         sourceLibraryId: opts.libraryId,
         id: `clm-${Date.now()}`,
@@ -369,7 +410,6 @@ export function renderDiscourseLedgerTab(
         claimText: clm.trim(),
         evidence: [],
       }, ...claims])) return;
-      pendingQuestion = pendingClaim = '';
       const target = container.querySelector<HTMLSelectElement>('#dl-harvest-target');
       if (target) target.selectedIndex = 0;
       container.querySelector('.dl-claims')!.scrollTop = 0;
@@ -476,4 +516,14 @@ export function renderDiscourseLedgerTab(
   };
 
   render();
+  // Reopening during a queued save must show its eventual outcome. Do not
+  // allow a second submit against the version we are still replacing.
+  if (drafts.saving) {
+    const waiting = container.querySelector<HTMLElement>('.dl-ledger')!;
+    waiting.inert = true;
+    waiting.setAttribute('aria-busy', 'true');
+    void drafts.saving.then(() => {
+      if (waiting.isConnected && container.contains(waiting)) renderDiscourseLedgerTab(container, opts);
+    });
+  }
 }

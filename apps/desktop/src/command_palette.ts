@@ -267,8 +267,12 @@ export function openUniversalCommandPalette(opts: {
     `)}`);
 
     resultsEl.querySelectorAll<HTMLButtonElement>('[data-qcp-idx]').forEach((btn) => {
-      btn.addEventListener('mouseenter', () => {
-        activeIdx = Number(btn.dataset.qcpIdx);
+      // Filtering and arrow keys rebuild the rows underneath a stationary
+      // pointer. Only deliberate movement can change the keyboard choice.
+      btn.addEventListener('pointermove', (ev) => {
+        const index = Number(btn.dataset.qcpIdx);
+        if (ev.pointerType === 'touch' || (!ev.movementX && !ev.movementY) || activeIdx === index) return;
+        activeIdx = index;
         inputEl.setAttribute('aria-activedescendant', btn.id);
         resultsEl.querySelectorAll('.q-cmd-row').forEach((el, i) => {
           el.classList.toggle('active', i === activeIdx);

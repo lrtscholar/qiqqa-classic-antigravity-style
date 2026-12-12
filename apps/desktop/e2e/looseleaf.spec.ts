@@ -78,6 +78,26 @@ test('Configuration index reopens a closed section and keeps the destination vis
   expect(pageErrors).toEqual([]);
 });
 
+test('a stationary pointer cannot redirect a keyboard command after filtering', async ({ page, pageErrors }) => {
+  await openDesktop(page);
+  await page.keyboard.press('Control+k');
+  const input = page.locator('#qcp-input');
+  await input.fill('QCE');
+  const row = page.locator('#qcp-row-2');
+  await row.hover();
+  await expect(row).toHaveAttribute('aria-selected', 'true');
+  await input.press('End');
+  await input.press('Space');
+  await expect(page.locator('#qcp-row-0')).toHaveAttribute('data-qcp-id', 'power:discourse');
+  await expect(input).toHaveAttribute('aria-activedescendant', 'qcp-row-0');
+  await input.press('ArrowDown');
+  await expect(input).toHaveAttribute('aria-activedescendant', 'qcp-row-1');
+  await input.press('ArrowUp');
+  await input.press('Enter');
+  await expect(page.locator('.dl-ledger')).toBeVisible();
+  expect(pageErrors).toEqual([]);
+});
+
 test('The feature guide filters by task, handles an empty list and opens the requested section', async ({ page, pageErrors }) => {
   await openDesktop(page);
   await page.keyboard.press('Control+k');

@@ -86,6 +86,49 @@ test('Evidence fields identify the source and keep a literal quote tied to its p
   expect(pageErrors).toEqual([]);
 });
 
+test('unfinished evidence follows the same claim through paper, density and tool changes', async ({ page, pageErrors }) => {
+  await boot(page);
+  await page.locator('#dtl-btn-themes').click();
+  await page.locator('#qad-featured-looseleaf').click();
+  await page.keyboard.press('Escape');
+  await runPaletteAction(page, 'QCE');
+  const card = page.locator('.dl-sheet').first();
+  const source = card.getByRole('combobox', { name: 'Paper', exact: true });
+  const kind = card.getByLabel('Relationship');
+  const location = card.getByLabel('Page or section');
+  const text = card.getByLabel('Quote or finding');
+  const before = await page.evaluate(() => localStorage.getItem('folio_discourse_qce_v7'));
+  await source.focus();
+  await source.selectOption('doc-fsrs');
+  await kind.selectOption('Contrasts');
+  await location.fill('Appendix B');
+  await text.fill('An unfinished passage');
+  const checkDraft = async () => {
+    await expect(text).toHaveValue('An unfinished passage');
+    await expect(location).toHaveValue('Appendix B');
+    await expect(kind).toHaveValue('Contrasts');
+    await expect(source).toHaveValue('doc-fsrs');
+    expect(await page.evaluate(() => localStorage.getItem('folio_discourse_qce_v7'))).toBe(before);
+  };
+  await page.locator('#dtl-btn-themes').click();
+  await page.locator('[data-qad-ll-rule=graph]').click();
+  await page.locator('[data-qad-density=compact]').click();
+  await page.keyboard.press('Escape');
+  await checkDraft();
+  await page.keyboard.press('F1');
+  await expect(text).toHaveCount(0);
+  await runPaletteAction(page, 'QCE');
+  await checkDraft();
+  await card.locator('[data-dl-add-ev]').click();
+  await expect(card.locator('blockquote').last()).toHaveText('An unfinished passage');
+  await page.keyboard.press('F1');
+  await runPaletteAction(page, 'QCE');
+  await expect(text).toHaveValue('');
+  await expect(kind).toHaveValue('Supports');
+  await expect(card.locator('blockquote').last()).toHaveText('An unfinished passage');
+  expect(pageErrors).toEqual([]);
+});
+
 test('two evidence ledgers keep both quotes and the second window’s pending relationship', async ({ page, pageErrors }) => {
   await boot(page);
   await page.evaluate(() => localStorage.setItem('folio_discourse_qce_v7', JSON.stringify(['First', 'Second'].map((text) => ({
@@ -93,6 +136,7 @@ test('two evidence ledgers keep both quotes and the second window’s pending re
   })))));
   const peer = await page.context().newPage();
   peer.on('pageerror', (error) => pageErrors.push(error.message));
+  await peer.route(/^https?:\/\/(?!127\.0\.0\.1|localhost)/, (route) => route.abort('internetdisconnected'));
   try {
     await boot(peer);
     await runPaletteAction(page, 'QCE');
@@ -100,7 +144,7 @@ test('two evidence ledgers keep both quotes and the second window’s pending re
     const first = page.locator('.dl-sheet').first();
     const second = peer.locator('.dl-sheet').last();
     for (const [card, text] of [[first, 'First passage'], [second, 'Second passage']] as const) {
-      const source = card.getByLabel('Paper', { exact: true });
+      const source = card.getByRole('combobox', { name: 'Paper', exact: true });
       await source.focus();
       await source.selectOption('doc-fsrs');
       await card.getByLabel('Quote or finding').fill(text);
@@ -113,7 +157,8 @@ test('two evidence ledgers keep both quotes and the second window’s pending re
     await expect(peer.locator('.dl-sheet').first().locator('blockquote')).toHaveText('First passage');
     await expect(second.getByLabel('Quote or finding')).toHaveValue('Second passage');
     await expect(second.getByLabel('Relationship')).toHaveValue('Contrasts');
-    await second.locator('[data-dl-add-ev]').click();
+    await expect(second.locator('[data-dl-add-ev]')).toBeFocused();
+    await peer.keyboard.press('Enter');
     await expect(second.locator('blockquote')).toHaveText('Second passage');
     await expect(second.locator('.dl-count')).toContainText('1 contrasting or critical');
     await boot(page);

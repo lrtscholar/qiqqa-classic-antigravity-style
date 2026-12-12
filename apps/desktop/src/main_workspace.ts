@@ -502,6 +502,7 @@ function renderPaneByDockTab(container: HTMLElement, tab: DockTab) {
       break;
     case 'discourse':
       renderDiscourseLedgerTab(container, {
+        tab,
         docs: state.docs,
         libraryId: state.activeLibraryId,
         getExtra: getDocExtra,
