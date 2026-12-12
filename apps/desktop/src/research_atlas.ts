@@ -1,8 +1,10 @@
+import type { DocRecord } from './bridge';
 import { html, setHtml } from './html_util';
+import { mountTopics } from './research_topics';
 import { icon } from './icons';
 import {
   atlasTable, buildAtlas, DIMENSIONS, matchingPapers, tagCounts,
-  type Atlas, type AtlasFilter, type AtlasScope, type Dimension,
+  type AtlasFilter, type AtlasScope, type Dimension,
 } from './research_atlas_core';
 import { sampleSummary, scopeButtons } from './research_charts';
 import { mountFlow } from './research_flow';
@@ -18,8 +20,10 @@ function dimensionSelect(side: 'left' | 'right', filter: AtlasFilter) {
   </label>`;
 }
 
-function mountMatches(host: HTMLElement, studio: Studio, atlas: Atlas, filter: AtlasFilter, clear: () => void) {
-  const selected = matchingPapers(atlas, filter.row, filter.column);
+function mountMatches(
+  host: HTMLElement, studio: Studio, selected: DocRecord[], reset?: { label: string; clear: () => void },
+  topicPrompt?: string,
+) {
   const tags = tagCounts(selected);
   const inProject = new Set(studio.project.paperIds);
   const evidence = new Map<string, number>();
@@ -28,7 +32,7 @@ function mountMatches(host: HTMLElement, studio: Studio, atlas: Atlas, filter: A
   let limit = 16;
   setHtml(host, html`<div class="rs-heading-row">
     <div><h3 data-match-count aria-live="polite"></h3>
-      ${(filter.row || filter.column) && html`<button class="rs-link" data-clear-atlas>${[filter.row, filter.column].filter(Boolean).join(' · ')} ${icon('close', 14)} Clear filter</button>`}
+      ${reset?.label && html`<button class="rs-link" data-clear-atlas>${reset.label} ${icon('close', 14)} Clear filter</button>`}
     </div>
     <label class="rs-atlas-search">Search these papers<input type="search" data-text placeholder="Title, author, venue, tag or DOI"></label>
   </div>
@@ -36,8 +40,20 @@ function mountMatches(host: HTMLElement, studio: Studio, atlas: Atlas, filter: A
     ${tags.slice(0, 8).map((t) => html`<button class="rs-filter" data-tag="${t.tag}" aria-pressed="false">
         ${icon('tag', 14)} ${t.tag} <span>${t.count}</span></button>`)}
     </div>`}
+  ${topicPrompt && html`<div class="rs-topic-idea"><div data-idea-summary></div>
+    <button class="rs-button" data-idea-start disabled>${icon('sparkles', 15)} Start an idea</button></div>`}
   <div data-papers-list></div>`);
-  host.querySelector('[data-clear-atlas]')?.addEventListener('click', clear);
+  if (reset) host.querySelector('[data-clear-atlas]')?.addEventListener('click', reset.clear);
+  const pins = new Set<string>();
+  const idea = host.querySelector<HTMLButtonElement>('[data-idea-start]');
+  const updateSelection = () => {
+    if (!idea) return;
+    idea.disabled = !pins.size;
+    host.querySelector<HTMLElement>('[data-idea-summary]')!.textContent = pins.size
+      ? `${plural(pins.size, 'paper')} selected across these results.` : 'Select papers to link to a new idea.';
+  };
+  idea?.addEventListener('click', () => studio.idea({ prompt: topicPrompt, paperIds: [...pins] }));
+  updateSelection();
   const list = host.querySelector<HTMLElement>('[data-papers-list]')!;
   const count = host.querySelector<HTMLElement>('[data-match-count]')!;
   const input = host.querySelector<HTMLInputElement>('[data-text]')!;
@@ -55,6 +71,8 @@ function mountMatches(host: HTMLElement, studio: Studio, atlas: Atlas, filter: A
         ${inProject.has(doc.id) ? html`<span class="rs-state">In project</span>` :
           html`<button class="rs-button" data-add-paper>${icon('plus', 14)} Add to project</button>`}
         <button class="rs-button" data-paper-details>Inspect paper</button>
+        ${topicPrompt && html`<label class="rs-check"><input type="checkbox" data-idea-select ${pins.has(doc.id) ? 'checked' : ''}
+          aria-label="Use ${doc.title || 'untitled paper'} in an idea"> Link to idea</label>`}
       </div>
     </div>`)}</div>
     ${docs.length > limit && html`<button class="rs-button" data-more-results>Show more papers</button>`}
@@ -62,6 +80,12 @@ function mountMatches(host: HTMLElement, studio: Studio, atlas: Atlas, filter: A
     wirePaperButtons(list, studio);
     list.querySelectorAll<HTMLElement>('[data-result]').forEach((el, i) => {
       const doc = docs[i];
+      const pin = el.querySelector<HTMLInputElement>('[data-idea-select]');
+      pin?.addEventListener('change', () => {
+        if (pin.checked) pins.add(doc.id);
+        else pins.delete(doc.id);
+        updateSelection();
+      });
       el.querySelector('[data-paper-details]')!.addEventListener('click', () => studio.navigate('papers', doc.id));
       el.querySelector('[data-add-paper]')?.addEventListener('click', async () => {
         if (!await studio.save({ paperIds: projectPapers(studio.project.paperIds, [doc.id], true) })) return;
@@ -100,8 +124,15 @@ export function mountAtlas(host: HTMLElement, studio: Studio, filter: AtlasFilte
     if (filter.column && !atlas.columns.some((b) => b.label === filter.column)) filter.column = undefined;
     setHtml(host, html`<div class="rs-atlas">
       <div class="rs-heading-row"><h2>Library atlas ${sampleSummary(atlas)}</h2>
+        <div class="rs-view-pick" role="group" aria-label="Atlas visualization">
+          <button class="rs-button" data-atlas-view="flow" aria-pressed="${String(filter.view !== 'topics')}">${icon('chart', 16)} Paper flow</button>
+          <button class="rs-button" data-atlas-view="topics" aria-pressed="${String(filter.view === 'topics')}">${icon('brainstorm', 16)} Topic map</button>
+        </div>
         ${scopeButtons(filter.scope, studio.paperDocs.length, options.docs.length)}</div>
-      ${docs.length ? html`<div class="rs-atlas-grid">
+      ${docs.length && filter.view === 'topics' ? html`<div class="rs-atlas-grid">
+        <section class="rs-panel rs-topics" data-topics aria-label="Map of co-occurring labels"></section>
+        <section class="rs-panel rs-matches" data-matches></section>
+      </div>` : docs.length ? html`<div class="rs-atlas-grid">
         <section class="rs-panel rs-visual" aria-label="Interactive paper chart">
           <div class="rs-flow-options">
             ${dimensionSelect('left', filter)}
@@ -126,6 +157,13 @@ export function mountAtlas(host: HTMLElement, studio: Studio, filter: AtlasFilte
       filter.row = filter.column = undefined;
       render(focus);
     };
+    host.querySelectorAll<HTMLButtonElement>('[data-atlas-view]').forEach((button) =>
+      button.addEventListener('click', () => {
+        const view = button.dataset.atlasView as 'topics' | 'flow';
+        if ((filter.view ?? 'flow') === view) return;
+        filter.view = view;
+        render(`[data-atlas-view="${view}"]`);
+      }));
     host.querySelectorAll<HTMLButtonElement>('[data-scope]').forEach((button) => button.addEventListener('click', () => {
       filter.scope = button.dataset.scope as AtlasScope;
       reset(`[data-scope="${filter.scope}"]`);
@@ -134,6 +172,14 @@ export function mountAtlas(host: HTMLElement, studio: Studio, filter: AtlasFilte
       filter.scope === 'library' ? options.onTool('library') : studio.navigate('papers'));
     if (focusSelector) host.querySelector<HTMLElement>(focusSelector)?.focus({ preventScroll: true });
     if (!docs.length) return;
+    const list = host.querySelector<HTMLElement>('[data-matches]')!;
+    if (filter.view === 'topics') {
+      const view = filter.topics ??= { field: 'tags' };
+      mountTopics(host.querySelector<HTMLElement>('[data-topics]')!, studio, docs, view, (docs, prompt) => {
+        mountMatches(list, studio, docs, undefined, prompt);
+      }, (message) => setHtml(list, html`<p role="status">${message}</p>`));
+      return;
+    }
     host.querySelectorAll<HTMLSelectElement>('[data-dimension]').forEach((choice) => choice.addEventListener('change', () => {
       const side = choice.dataset.dimension as 'left' | 'right';
       const opposite = side === 'left' ? 'right' : 'left';
@@ -155,14 +201,16 @@ export function mountAtlas(host: HTMLElement, studio: Studio, filter: AtlasFilte
       filter.right = 'stage';
       reset('[data-reset]');
     });
-    const list = host.querySelector<HTMLElement>('[data-matches]')!;
     const update = (row?: string, column?: string) => {
       filter.row = row;
       filter.column = column;
       syncDiagram();
-      mountMatches(list, studio, atlas, filter, () => {
-        update();
-        list.querySelector<HTMLInputElement>('[data-text]')?.focus();
+      mountMatches(list, studio, matchingPapers(atlas, filter.row, filter.column), {
+        label: [filter.row, filter.column].filter(Boolean).join(' · '),
+        clear: () => {
+          update();
+          list.querySelector<HTMLInputElement>('[data-text]')?.focus();
+        },
       });
     };
     const syncDiagram = mountFlow(host.querySelector<HTMLElement>('[data-flow]')!, atlas, filter, update);

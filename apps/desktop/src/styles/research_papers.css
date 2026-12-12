@@ -3,7 +3,7 @@
   container: papers / inline-size;
   min-width: 0;
   color: var(--rs-ink);
-  font-size: max(13px, calc(13px * var(--q-fs, 1)));
+  font-size: var(--rs-type);
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
@@ -161,7 +161,7 @@
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
-  font-size: max(14px, calc(14px * var(--q-fs, 1)));
+  font-size: var(--rs-md);
   font-weight: 630;
   white-space: normal;
   overflow-wrap: anywhere;
@@ -226,7 +226,7 @@
   white-space: pre-wrap;
   margin-top: 7px;
   line-height: 1.65;
-  font-size: max(14px, calc(14px * var(--q-fs, 1)));
+  font-size: var(--rs-md);
   user-select: text;
 }
 .rs-papers-source details { margin-top: 10px; }

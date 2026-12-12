@@ -70,6 +70,7 @@
   --q-link: var(--rs-accent);
   padding: clamp(15px, 1.65cqi, 23px);
 }
+.rs-focus .ff-controls, .rs-focus .ff-goal { font-size: var(--rs-type); }
 .rs-focus .ff-heading { font-size: max(17px, 1.3em); letter-spacing: -.025em; }
 .rs-focus .ff-controls button, .rs-focus .ff-goal input, .rs-focus .ff-controls select { border-radius: 8px; }
 .rs-focus .ff-controls button { border-color: var(--rs-line); }

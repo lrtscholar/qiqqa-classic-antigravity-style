@@ -26,7 +26,7 @@ import {
   type HomeHubPersistedState,
   loadHomeHubState,
   RESEARCH_WISDOM_QUOTES,
-  saveHomeHubState,
+  persistHomeChanges,
 } from './qiqqa_start_hub_state';
 import { renderHomeHubCardHtml, type HubCardRenderCtx } from './qiqqa_start_hub_cards';
 import { mountHomeFocus } from './focus_panel';
@@ -124,26 +124,26 @@ export function renderHomeHubGrid(
     el.addEventListener('click', (e) => e.stopPropagation())
   );
   host.querySelectorAll<HTMLButtonElement>('[data-hub-span]').forEach((b) =>
-    b.addEventListener('click', () => {
+    b.addEventListener('click', async () => {
       const id = b.dataset.hubSpan as HomeHubCardId;
       hub.cardSpans[id] = nextSpan(hub.cardSpans[id] ?? 12);
-      saveHomeHubState(hub);
+      if (!await persistHomeChanges(hub)) return;
       ctx.onToast(`${HOME_CARD_NAMES[id] ?? id}: ${spanName(hub.cardSpans[id]).toLowerCase()}`);
       ctx.onRerender();
     })
   );
   wireCardDragAndResize(host, {
-    onMove: (dragId, targetId, after) => {
+    onMove: async (dragId, targetId, after) => {
       hub.cardOrder = moveCard(hub.cardOrder, dragId as HomeHubCardId, targetId as HomeHubCardId, after);
-      saveHomeHubState(hub);
+      if (!await persistHomeChanges(hub)) return;
       ctx.onRerender();
     },
-    onStep: (id, delta) => {
+    onStep: async (id, delta) => {
       const i = visibleCards.indexOf(id as HomeHubCardId);
       const target = visibleCards[i + delta];
       if (i < 0 || !target) return;
       hub.cardOrder = moveCard(hub.cardOrder, id as HomeHubCardId, target, delta > 0);
-      saveHomeHubState(hub);
+      if (!await persistHomeChanges(hub)) return;
       ctx.onRerender();
       // The status bar is a live region, so screen readers hear where the card went.
       ctx.onToast(`${HOME_CARD_NAMES[id] ?? id} card moved to position ${i + delta + 1} of ${visibleCards.length}`);
@@ -151,15 +151,15 @@ export function renderHomeHubGrid(
         document.querySelector<HTMLButtonElement>(`[data-hub-drag="${id}"]`)?.focus()
       );
     },
-    onResize: (id, span) => {
+    onResize: async (id, span) => {
       if (hub.cardSpans[id as HomeHubCardId] === span) return;
       hub.cardSpans[id as HomeHubCardId] = span;
-      saveHomeHubState(hub);
+      if (!await persistHomeChanges(hub)) return;
       ctx.onRerender();
     },
   });
   host.querySelectorAll<HTMLButtonElement>('[data-hub-up]').forEach((b) =>
-    b.addEventListener('click', () => {
+    b.addEventListener('click', async () => {
       const i = Number(b.dataset.hubUp);
       if (i > 0) {
         const idA = visibleCards[i - 1];
@@ -168,13 +168,13 @@ export function renderHomeHubGrid(
         const idxB = hub.cardOrder.indexOf(idB);
         hub.cardOrder[idxA] = idB;
         hub.cardOrder[idxB] = idA;
-        saveHomeHubState(hub);
+        if (!await persistHomeChanges(hub)) return;
         ctx.onRerender();
       }
     })
   );
   host.querySelectorAll<HTMLButtonElement>('[data-hub-dn]').forEach((b) =>
-    b.addEventListener('click', () => {
+    b.addEventListener('click', async () => {
       const i = Number(b.dataset.hubDn);
       if (i < visibleCards.length - 1) {
         const idA = visibleCards[i + 1];
@@ -183,27 +183,27 @@ export function renderHomeHubGrid(
         const idxB = hub.cardOrder.indexOf(idB);
         hub.cardOrder[idxA] = idB;
         hub.cardOrder[idxB] = idA;
-        saveHomeHubState(hub);
+        if (!await persistHomeChanges(hub)) return;
         ctx.onRerender();
       }
     })
   );
   host.querySelectorAll<HTMLButtonElement>('[data-hub-hide]').forEach((b) =>
-    b.addEventListener('click', () => {
+    b.addEventListener('click', async () => {
       const id = b.dataset.hubHide as HomeHubCardId;
       if (!hub.hiddenCards.includes(id)) hub.hiddenCards.push(id);
-      saveHomeHubState(hub);
+      if (!await persistHomeChanges(hub)) return;
       ctx.onRerender();
     })
   );
 
   // Research quotes
-  host.querySelector('#sp-q-shuffle')?.addEventListener('click', () => {
+  host.querySelector('#sp-q-shuffle')?.addEventListener('click', async () => {
     hub.quoteIdx = (hub.quoteIdx + 1) % RESEARCH_WISDOM_QUOTES.length;
-    saveHomeHubState(hub);
+    if (!await persistHomeChanges(hub)) return;
     ctx.onRerender();
   });
-  host.querySelector('#sp-q-save')?.addEventListener('click', () => {
+  host.querySelector('#sp-q-save')?.addEventListener('click', async () => {
     const pool = hub.showSavedQuotesOnly
       ? RESEARCH_WISDOM_QUOTES.filter((q) => hub.bookmarkedQuoteIds.includes(q.id))
       : RESEARCH_WISDOM_QUOTES;
@@ -214,13 +214,13 @@ export function renderHomeHubGrid(
     } else {
       hub.bookmarkedQuoteIds.push(q.id);
     }
-    saveHomeHubState(hub);
+    if (!await persistHomeChanges(hub)) return;
     ctx.onRerender();
   });
-  host.querySelector('#sp-q-filter-saved')?.addEventListener('click', () => {
+  host.querySelector('#sp-q-filter-saved')?.addEventListener('click', async () => {
     hub.showSavedQuotesOnly = !hub.showSavedQuotesOnly;
     hub.quoteIdx = 0;
-    saveHomeHubState(hub);
+    if (!await persistHomeChanges(hub)) return;
     ctx.onRerender();
   });
   host.querySelector('#sp-q-clip')?.addEventListener('click', () => {
@@ -232,9 +232,9 @@ export function renderHomeHubGrid(
     }
   });
   // Workbenches & 3D Shelf Card bindings
-  host.querySelector('#sp-toggle-home-3d')?.addEventListener('click', () => {
+  host.querySelector('#sp-toggle-home-3d')?.addEventListener('click', async () => {
     hub.showHome3dShelf = !hub.showHome3dShelf;
-    saveHomeHubState(hub);
+    if (!await persistHomeChanges(hub)) return;
     ctx.onRerender();
   });
   host.querySelector('#sp-open-full-3d')?.addEventListener('click', () => {
@@ -329,35 +329,45 @@ export function renderHomeHubGrid(
   );
 
   // Distraction Parking Lot bindings
-  const parkNow = () => {
+  let parking = false;
+  const parkNow = async () => {
     const inp = host.querySelector<HTMLInputElement>('#sp-park-in');
-    if (!inp || !parkDistraction(inp.value)) return;
+    if (!inp || parking) return;
+    const thought = inp.value;
+    parking = true;
+    inp.readOnly = true;
+    const parked = await parkDistraction(thought);
+    parking = false;
+    inp.readOnly = false;
+    if (!parked || !inp.isConnected || inp.value !== thought) return;
     parkUndo = null;
     ctx.onRerender();
     window.requestAnimationFrame(() => document.querySelector<HTMLInputElement>('#sp-park-in')?.focus());
   };
   host.querySelector('#sp-park-add')?.addEventListener('click', parkNow);
   host.querySelector<HTMLInputElement>('#sp-park-in')?.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') parkNow();
+    if (e.key === 'Enter' && !e.isComposing) void parkNow();
   });
   host.querySelectorAll<HTMLButtonElement>('[data-park-clear]').forEach((b) =>
-    b.addEventListener('click', () => {
+    b.addEventListener('click', async () => {
       const index = focusProd.distractionPark.findIndex((x) => x.id === b.dataset.parkClear);
-      const item = unparkDistraction(b.dataset.parkClear!);
+      const item = await unparkDistraction(b.dataset.parkClear!);
       if (item) parkUndo = { item, index };
       ctx.onRerender();
     })
   );
-  host.querySelector('#sp-park-undo')?.addEventListener('click', () => {
-    if (parkUndo) restoreParkedDistraction(parkUndo.item, parkUndo.index);
+  host.querySelector('#sp-park-undo')?.addEventListener('click', async () => {
+    if (parkUndo && !await restoreParkedDistraction(parkUndo.item, parkUndo.index)) return;
     parkUndo = null;
     ctx.onRerender();
   });
   host.querySelectorAll<HTMLButtonElement>('[data-park-todo]').forEach((b) =>
-    b.addEventListener('click', () => {
+    b.addEventListener('click', async () => {
       const item = focusProd.distractionPark.find((x) => x.id === b.dataset.parkTodo);
-      if (!item) return;
-      hub.todos.unshift({
+      if (!item || b.disabled) return;
+      b.disabled = true;
+      const current = loadHomeHubState();
+      current.todos.unshift({
         id: newId('td'),
         text: item.text,
         done: false,
@@ -368,8 +378,15 @@ export function renderHomeHubGrid(
         createdAt: localYmd(),
       });
       // Save the to-do first, so a failed save never loses the parked thought.
-      if (!saveHomeHubState(hub)) return;
-      unparkDistraction(item.id);
+      if (!await persistHomeChanges(current)) {
+        b.disabled = false;
+        return;
+      }
+      if (!await unparkDistraction(item.id)) {
+        ctx.onToast('Saved the task but could not remove the parked thought. Check Home before trying again.');
+        ctx.onRerender();
+        return;
+      }
       parkUndo = null;
       ctx.onToast(`Moved to your to-dos: ${item.text}`);
       ctx.onRerender();
@@ -379,8 +396,8 @@ export function renderHomeHubGrid(
   // Notion board sync bindings
   host.querySelector('#sp-todo-sync-on')?.addEventListener('click', () => void runTodoSync({ enable: true }));
   host.querySelector('#sp-todo-sync-now')?.addEventListener('click', () => void runTodoSync());
-  host.querySelector('#sp-todo-sync-off')?.addEventListener('click', () => {
-    stopTodoSync();
+  host.querySelector('#sp-todo-sync-off')?.addEventListener('click', async () => {
+    if (!await stopTodoSync()) return;
     ctx.onToast('To-do sync stopped. The board and your to-dos stay as they are.');
     ctx.onRerender();
   });
@@ -407,10 +424,10 @@ export function renderHomeHubGrid(
     })
   );
   host.querySelectorAll<HTMLButtonElement>('[data-todo-conflict-board], [data-todo-conflict-home]').forEach((b) =>
-    b.addEventListener('click', () => {
+    b.addEventListener('click', async () => {
       const useBoard = b.dataset.todoConflictBoard !== undefined;
       const id = (b.dataset.todoConflictBoard ?? b.dataset.todoConflictHome)!;
-      const ok = resolveTodoConflict(id, b.dataset.todoConflictField as keyof TodoSyncFields, useBoard);
+      const ok = await resolveTodoConflict(id, b.dataset.todoConflictField as keyof TodoSyncFields, useBoard);
       ctx.onToast(
         !ok
           ? 'Could not save that choice.'
@@ -424,24 +441,26 @@ export function renderHomeHubGrid(
     })
   );
   host.querySelectorAll<HTMLButtonElement>('[data-todo-forget]').forEach((b) =>
-    b.addEventListener('click', () => {
-      forgetRemovedTodo(b.dataset.todoForget!);
+    b.addEventListener('click', async () => {
+      if (!await forgetRemovedTodo(b.dataset.todoForget!)) return;
       ctx.onRerender();
     })
   );
 
   // To-Do List & Milestone bindings
-  const addTodoNow = () => {
+  let adding = false;
+  const addTodoNow = async () => {
     const inp = host.querySelector<HTMLInputElement>('#sp-todo-in');
     const txt = inp?.value.trim() || '';
-    if (!txt) return;
+    if (!txt || adding) return;
     const prio = (host.querySelector<HTMLSelectElement>('#sp-todo-prio')?.value ?? 'medium') as
       | 'high'
       | 'medium'
       | 'low';
     const ms = host.querySelector<HTMLSelectElement>('#sp-todo-ms')?.value ?? 'Literature Review';
     const linked = Array.from(txt.matchAll(/@([a-zA-Z0-9_-]+)/g)).map((m) => m[1]);
-    hub.todos.unshift({
+    const current = loadHomeHubState();
+    current.todos.unshift({
       id: newId('td'),
       text: txt,
       done: false,
@@ -451,34 +470,44 @@ export function renderHomeHubGrid(
       linkedCitekeys: linked,
       createdAt: localYmd(),
     });
-    saveHomeHubState(hub);
-    recordResearchActivityPulse(1);
-    ctx.onRerender();
+    adding = true;
+    const saved = await persistHomeChanges(current);
+    adding = false;
+    if (!saved) return;
+    await recordResearchActivityPulse(1);
+    if (hub.todoSync.enabled) scheduleTodoSync();
+    if (!host.isConnected) return;
+    if (inp?.value.trim() === txt) ctx.onRerender();
+    else ctx.onToast('Added the task. Your next draft is still here.');
   };
   host.querySelector('#sp-todo-add')?.addEventListener('click', addTodoNow);
   host.querySelector<HTMLInputElement>('#sp-todo-in')?.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') addTodoNow();
   });
   host.querySelectorAll<HTMLButtonElement>('[data-todo-flt]').forEach((b) =>
-    b.addEventListener('click', () => {
+    b.addEventListener('click', async () => {
       hub.todoFilter = b.dataset.todoFlt as HomeHubPersistedState['todoFilter'];
-      saveHomeHubState(hub);
+      if (!await persistHomeChanges(hub)) return;
       ctx.onRerender();
     })
   );
   host.querySelectorAll<HTMLInputElement>('[data-todo-chk]').forEach((chk) =>
-    chk.addEventListener('change', () => {
+    chk.addEventListener('change', async () => {
       const td = hub.todos.find((x) => x.id === chk.dataset.todoChk);
       if (td) td.done = chk.checked;
-      saveHomeHubState(hub);
-      if (chk.checked) recordResearchActivityPulse(2);
+      if (!await persistHomeChanges(hub)) {
+        chk.checked = !chk.checked;
+        ctx.onRerender();
+        return;
+      }
+      if (chk.checked) await recordResearchActivityPulse(2);
       ctx.onRerender();
     })
   );
   host.querySelectorAll<HTMLButtonElement>('[data-todo-del]').forEach((b) =>
-    b.addEventListener('click', () => {
+    b.addEventListener('click', async () => {
       hub.todos = hub.todos.filter((x) => x.id !== b.dataset.todoDel);
-      saveHomeHubState(hub);
+      if (!await persistHomeChanges(hub)) return;
       ctx.onRerender();
     })
   );
@@ -498,24 +527,25 @@ export function renderHomeHubGrid(
 
   // Instant 0ms Local ABDC A*/A + Nature/Science Home Pool Filter bindings!
   host.querySelectorAll<HTMLButtonElement>('[data-sp-jw-rank]').forEach((b) =>
-    b.addEventListener('click', () => {
+    b.addEventListener('click', async () => {
       hub.homeJournalRank = b.dataset.spJwRank as PoolRankFilter;
-      saveHomeHubState(hub);
+      if (!await persistHomeChanges(hub)) return;
       ctx.onRerender();
     })
   );
   host.querySelectorAll<HTMLButtonElement>('[data-sp-jw-field]').forEach((b) =>
-    b.addEventListener('click', () => {
+    b.addEventListener('click', async () => {
       hub.homeJournalField = b.dataset.spJwField as ResearchFieldId | 'ALL_FIELDS';
-      saveHomeHubState(hub);
+      if (!await persistHomeChanges(hub)) return;
       ctx.onRerender();
     })
   );
   const homeJwSearch = host.querySelector<HTMLInputElement>('#sp-jw-instant-q');
-  homeJwSearch?.addEventListener('input', () => {
+  homeJwSearch?.addEventListener('input', async () => {
     const pos = homeJwSearch.selectionStart ?? homeJwSearch.value.length;
-    hub.homeJournalQuery = homeJwSearch.value;
-    saveHomeHubState(hub);
+    const term = homeJwSearch.value;
+    hub.homeJournalQuery = term;
+    if (!await persistHomeChanges(hub) || !homeJwSearch.isConnected || homeJwSearch.value !== term) return;
     ctx.onRerender();
     const nextIn = document.getElementById('sp-jw-instant-q') as HTMLInputElement | null;
     if (nextIn) {
@@ -617,28 +647,28 @@ export function openCustomizeHomeHubModal(hub: HomeHubPersistedState, onRerender
     `;
 
     wrap.querySelectorAll<HTMLInputElement>('[data-chm-vis]').forEach((chk) =>
-      chk.addEventListener('change', () => {
+      chk.addEventListener('change', async () => {
         const id = chk.dataset.chmVis as HomeHubCardId;
         if (chk.checked) hub.hiddenCards = hub.hiddenCards.filter((x) => x !== id);
         else if (!hub.hiddenCards.includes(id)) hub.hiddenCards.push(id);
-        saveHomeHubState(hub);
+        if (!await persistHomeChanges(hub)) return;
         onRerender();
       })
     );
     wrap.querySelectorAll<HTMLButtonElement>('[data-chm-span]').forEach((b) =>
-      b.addEventListener('click', () => {
+      b.addEventListener('click', async () => {
         const id = b.dataset.chmSpan as HomeHubCardId;
         hub.cardSpans[id] = Number(b.dataset.chmCols) as (typeof HOME_CARD_SPANS)[number];
-        saveHomeHubState(hub);
+        if (!await persistHomeChanges(hub)) return;
         onRerender();
         render();
       })
     );
-    wrap.querySelector('#chm-reset')?.addEventListener('click', () => {
+    wrap.querySelector('#chm-reset')?.addEventListener('click', async () => {
       hub.cardOrder = [...DEFAULT_CARD_ORDER];
       hub.hiddenCards = [];
       hub.cardSpans = defaultCardSpans();
-      saveHomeHubState(hub);
+      if (!await persistHomeChanges(hub)) return;
       onRerender();
       render();
     });

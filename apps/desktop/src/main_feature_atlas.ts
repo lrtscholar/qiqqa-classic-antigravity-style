@@ -167,11 +167,8 @@ export async function appendQuickCaptureToVaultLazy(
 export function openQuickCaptureNow() {
   openGlobalQuickCaptureModal({
     docs: state.docs,
-    onSendToObsidian: async (md) => {
-      if (!await appendQuickCaptureToVaultLazy(md, 'fleeting_note')) return false;
-      recordResearchActivityPulse(2);
-      return true;
-    },
+    onSendToObsidian: (md) => appendQuickCaptureToVaultLazy(md, 'fleeting_note'),
+    onRecordActivity: recordResearchActivityPulse,
     onAddTodo: async (taskText, retryId) => {
       const result = await captureHomeTask(taskText, (task) =>
         appendQuickCaptureToVaultLazy(task.text, 'kanban_task', task), retryId);

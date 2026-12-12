@@ -24,7 +24,9 @@
   align-items: start; gap: 16px; min-width: 0;
 }
 .rs-map-grid > * { min-width: 0; }
-.rs-map-table-scroll { overflow: auto; overscroll-behavior-inline: contain; margin-bottom: 8px; }
+.rs-map-panel { grid-template-columns: minmax(0, 1fr); }
+.rs-map-table-scroll { overflow: auto; overscroll-behavior-inline: contain; margin-bottom: 8px; scroll-padding-inline-start: clamp(147px, 37%, 261px); }
+.rs-map-table td button { scroll-margin-inline: 3px; }
 .rs-scope .rs-map-table {
   width: 100%; border: none; border-collapse: separate; border-spacing: 0; table-layout: auto;
   background: transparent; font: inherit; color: var(--rs-ink);
@@ -92,7 +94,8 @@
 @container research (max-width: 620px) {
   .rs-map-search { grid-template-columns: minmax(0, 1fr); }
   .rs-map-search button { justify-self: start; }
-  .rs-scope .rs-map-table th:first-child { min-width: 112px; }
+  .rs-scope .rs-map-table th:first-child { min-width: 112px; max-width: 126px; }
+  .rs-map-table-scroll { scroll-padding-inline-start: 127px; }
 }
 @media (prefers-reduced-motion: no-preference) {
   .rs-map-table [data-kind] { transition: transform .16s ease; }

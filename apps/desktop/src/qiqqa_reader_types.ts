@@ -166,7 +166,8 @@ export interface QiqqaReaderCtx {
   onMutateDoc: (doc: DocRecord, addTags?: string[]) => void;
   onSaveHighlight: (doc: DocRecord, quote: string, colorHex: string, pageOrCfi: string) => void;
   onCreateFlashcard: (doc: DocRecord, front: string, back: string) => void;
-  onClipToNote: (doc: DocRecord, passage: string, loc: string) => void;
+  /** True only after the destination note was saved. A failed transfer must leave the draft editable. */
+  onClipToNote: (doc: DocRecord, passage: string, loc: string) => Promise<boolean>;
   onResearchStudio?: (doc: DocRecord, selection?: { text: string; page: number }) => void;
   onOpenSpeedRead: (text: string, title: string) => void;
   onToggleReadAloud: (doc: DocRecord, fullTextOverride?: string) => void;

@@ -10,6 +10,7 @@ import type { PdfHighlightItem } from './qiqqa_doc_extra';
 import { readLocal, saveLocal } from './local_store';
 import { openWebSearch, recordSearchQuery } from './web_search_links';
 import { markRawBibtexEdit } from './native_document_writes';
+import { readingNoteConflict } from './doc_extra_store';
 
 export interface DocumentMetadataPanelState {
   activeTab: 'properties' | 'annotations' | 'preview';
@@ -471,6 +472,25 @@ export function renderDocumentMetadataControlsPanel(
     extra.comments = v;
     cb.onMutateDoc(doc);
   });
+  const comments = host.querySelector<HTMLTextAreaElement>('#dm-comments');
+  const conflict = readingNoteConflict(extra);
+  if (comments) comments.dataset.catalogDoc = doc.id;
+  if (comments && conflict) {
+    const warning = document.createElement('div');
+    setHtml(warning, html`
+      <p role="alert">Another tab changed this reading note. Your draft above is only in this window.</p>
+      <details><summary class="aug-small-btn">Review the saved note</summary>
+        <textarea readonly aria-label="Saved reading note" class="is-c57c25b">${conflict.saved}</textarea>
+        <button type="button" class="aug-small-btn">Keep both notes</button>
+      </details>
+    `);
+    warning.querySelector('button')!.addEventListener('click', () => {
+      if (conflict.combine()) cb.onMutateDoc(doc);
+      else cb.onToast('The saved note changed again. Review the latest version before combining.');
+      rerender();
+    });
+    comments.after(warning);
+  }
   host.querySelector('#dm-ann-refresh')?.addEventListener('click', () => rerender());
   host.querySelector('#dm-ann-popup')?.addEventListener('click', () => cb.onOpenAnnotationReport(doc));
   host.querySelectorAll<HTMLElement>('[data-jump-p]').forEach((el) =>

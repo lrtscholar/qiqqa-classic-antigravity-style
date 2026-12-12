@@ -1,5 +1,7 @@
 // Home Hub persisted state: card layout, research wisdom quotes, to-dos and storage.
 
+import { withHomeKnowledgeWrite } from './knowledge_store_lock';
+import { newId } from './new_id';
 import { RESEARCH_FIELDS, type PoolRankFilter, type ResearchFieldId } from './journal_alerts';
 import { isLocalStoreLocked, preserveUnreadable, readLocal, reportLocalStoreProblem, saveLocalJson } from './local_store';
 import { migrateCardOrder, normalizeSpan, type HomeCardSpan } from './home_card_layout';
@@ -95,6 +97,7 @@ export interface ResearchTodoItem {
 }
 
 export interface HomeHubPersistedState {
+  homeRevision?: string;
   cardOrder: HomeHubCardId[];
   hiddenCards: HomeHubCardId[];
   cardSpans: Record<HomeHubCardId, HomeCardSpan>;
@@ -157,7 +160,7 @@ export function dropSeededTodos<T extends { id?: unknown; text?: unknown }>(todo
 }
 const LEGACY_HOME_HUB_KEY = 'folio_home_hub_v7';
 
-export function loadHomeHubState(): HomeHubPersistedState {
+function readHome(): HomeHubPersistedState {
   const dayOfYear = Math.floor(
     (Date.now() - new Date(new Date().getFullYear(), 0, 0).getTime()) / 86400000
   );
@@ -221,11 +224,78 @@ export function loadHomeHubState(): HomeHubPersistedState {
   }
 }
 
-/** Saves the Home state; false (and the user is told) when the write failed. */
+// A mounted dashboard can outlive changes made in another window. Keep a private
+// snapshot of what the user actually saw, outside the synced Home record.
+const snapshots = new WeakMap<HomeHubPersistedState, HomeHubPersistedState>();
+export function loadHomeHubState(): HomeHubPersistedState {
+  const home = readHome();
+  snapshots.set(home, structuredClone(home));
+  return home;
+}
+
+const equal = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
+function mergeTodos(before: ResearchTodoItem[], edited: ResearchTodoItem[], latest: ResearchTodoItem[]): ResearchTodoItem[] | null {
+  const original = new Map(before.map((todo) => [todo.id, todo]));
+  const desired = new Map(edited.map((todo) => [todo.id, todo]));
+  const current = new Map(latest.map((todo) => [todo.id, todo]));
+  if (original.size !== before.length || desired.size !== edited.length || current.size !== latest.length) return null;
+  const created: ResearchTodoItem[] = [];
+  for (const id of new Set([...original.keys(), ...desired.keys()])) {
+    const old = original.get(id);
+    const next = desired.get(id);
+    const saved = current.get(id);
+    if (equal(old, next) || equal(next, saved)) continue;
+    // A removed or edited task cannot be recreated, checked or deleted by a
+    // window still showing its former text. Other tasks merge independently.
+    if (!equal(old, saved)) return null;
+    if (!next) current.delete(id);
+    else if (!old) created.push(next);
+    else current.set(id, next);
+  }
+  return [...created, ...current.values()];
+}
+
+export function mergeHomeChanges(
+  before: HomeHubPersistedState, edited: HomeHubPersistedState, latest: HomeHubPersistedState,
+): HomeHubPersistedState | null {
+  if (equal(before, latest)) return { ...edited };
+  const output = { ...latest };
+  for (const key of Object.keys(edited) as (keyof HomeHubPersistedState)[]) {
+    if (key === 'homeRevision' || key === 'focusHistoryUnavailable' || equal(edited[key], before[key])) continue;
+    if (key === 'todos') {
+      const rows = mergeTodos(before.todos, edited.todos, latest.todos);
+      if (!rows) return null;
+      output.todos = rows;
+    } else {
+      if (!equal(before[key], latest[key]) && !equal(edited[key], latest[key])) return null;
+      Object.assign(output, { [key]: edited[key] });
+    }
+  }
+  return output;
+}
+
+/** Synchronous for a transaction already holding the Home/Knowledge lock.
+ * Standalone callers use persistHomeChanges below. */
 export function saveHomeHubState(st: HomeHubPersistedState): boolean {
-  if (st.focusHistoryUnavailable) {
+  const latest = readHome();
+  if (st.focusHistoryUnavailable || latest.focusHistoryUnavailable) {
     reportLocalStoreProblem('Home settings could not be read. Changes were not saved. Reopen Home to retry.');
     return false;
   }
-  return saveLocalJson(HOME_HUB_STORAGE_KEY, st, 'the Start page settings');
+  const before = snapshots.get(st);
+  const merged = before ? mergeHomeChanges(before, st, latest) : { ...st };
+  if (!merged) {
+    reportLocalStoreProblem('Another window changed this part of Home. Your edit was not saved. Reopen Home to review the latest version.');
+    return false;
+  }
+  merged.homeRevision = newId('home');
+  if (!saveLocalJson(HOME_HUB_STORAGE_KEY, merged, 'the Start page settings')) return false;
+  Object.assign(st, merged);
+  snapshots.set(st, structuredClone(st));
+  return true;
+}
+
+export function persistHomeChanges(st: HomeHubPersistedState): Promise<boolean> {
+  return withHomeKnowledgeWrite(() => saveHomeHubState(st), false);
 }

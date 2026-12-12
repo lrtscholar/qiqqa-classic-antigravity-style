@@ -75,7 +75,7 @@ import type { KnowledgeSubSuite } from './knowledge_productivity_suites';
 import { localYmd } from './date_local';
 import { html, setHtml } from './html_util';
 import { openOfficeStatsLabNow } from './main_suite_openers';
-import { loadHomeHubState, saveHomeHubState } from './qiqqa_start_hub_state';
+import { loadHomeHubState, persistHomeChanges } from './qiqqa_start_hub_state';
 import { countPapersReadSince } from './research_bus';
 import { withSuite } from './suite_loader';
 import { persistQiqqaConfigIfChosen } from './main_experience_mode';
@@ -578,8 +578,8 @@ function renderPaneByDockTab(container: HTMLElement, tab: DockTab) {
         },
         onSendToNotes: async (markdown, title) => {
           if (!await appendQuickCaptureToVaultLazy(`# ${title}\n\n${markdown}`, 'fleeting_note')) return;
-          recordResearchActivityPulse(2);
-          setToast(`Added "${title}" to your notes.`);
+          const credited = await recordResearchActivityPulse(2);
+          setToast(`Added "${title}" to your notes.${credited ? '' : ' Activity could not be recorded.'}`);
         },
         onSendBriefToNotion: (brief) =>
           withSuite('knowledge', (k) => {
@@ -754,7 +754,7 @@ export function mountLazyV11Tab(container: HTMLElement, kind: 'open_discovery' |
             .join('\n\n'),
         manuscriptText: () => state.manuscriptBody,
         papersReadSince: (iso) => countPapersReadSince(iso),
-        onAddTodos: (items) => {
+        onAddTodos: async (items) => {
           const hh = loadHomeHubState();
           for (const it of items.slice().reverse()) {
             hh.todos.unshift({
@@ -768,7 +768,7 @@ export function mountLazyV11Tab(container: HTMLElement, kind: 'open_discovery' |
               createdAt: localYmd(),
             });
           }
-          saveHomeHubState(hh);
+          return persistHomeChanges(hh);
         },
         onOpenWriterPro: () => openOfficeStatsLabNow('writer'),
         onOpenDoc: (docId) => openDocInReader(docId),

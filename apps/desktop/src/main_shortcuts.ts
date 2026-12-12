@@ -176,6 +176,13 @@ export function handleGlobalKeydown(e: KeyboardEvent) {
       drawerBackdrop.remove();
       return;
     }
+    const restore = document.querySelector<HTMLButtonElement>('.rs-root[data-expanded=true] [data-expand-studio]');
+    if (restore && !e.defaultPrevented && !isTyping && !e.isComposing) {
+      e.preventDefault();
+      restore.click();
+      restore.focus({ preventScroll: true });
+      return;
+    }
   }
 
   // Customizable keymap (Classic Qiqqa by default: F1 Home, Shift+F1 Configuration, Ctrl+K palette…).

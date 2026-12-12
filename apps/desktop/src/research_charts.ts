@@ -80,7 +80,8 @@ export function mountLibraryChart(host: HTMLElement, studio: Studio): void {
     </div>
     <div class="rs-heading-row rs-chart-foot">
       <span>Publication year &amp; reading stage ${sampleSummary(atlas)}</span>
-      <button class="rs-link" data-rs-map>Open atlas ${icon('arrow_right', 15)}</button>
+      <div class="rs-actions"><button class="rs-link" data-rs-topics>${icon('brainstorm', 15)} Topic map</button>
+        <button class="rs-link" data-rs-map>Open atlas ${icon('arrow_right', 15)}</button></div>
     </div>` : emptyPanel(scope === 'project' ? 'Choose a paper for your project' : 'Add a paper to see its place in your library',
       'Explore publication years and reading stages as your collection grows.',
       html`<button class="rs-button" data-add>${scope === 'project' ? 'Choose papers' : 'Open library'}</button>`)}
@@ -91,6 +92,8 @@ export function mountLibraryChart(host: HTMLElement, studio: Studio): void {
       host.querySelector<HTMLButtonElement>(`[data-scope="${scope}"]`)?.focus();
     }));
     const open = (row?: string, column?: string) => studio.atlas({ scope, left: 'year', right: 'stage', row, column });
+    host.querySelector('[data-rs-topics]')?.addEventListener('click', () =>
+      studio.atlas({ scope, left: 'year', right: 'stage', view: 'topics' }));
     host.querySelector('[data-rs-map]')?.addEventListener('click', () => open());
     host.querySelector('[data-add]')?.addEventListener('click', () => scope === 'project' ? studio.navigate('papers') : studio.options.onTool('library'));
     host.querySelectorAll<HTMLButtonElement>('[data-year]').forEach((button, i) =>

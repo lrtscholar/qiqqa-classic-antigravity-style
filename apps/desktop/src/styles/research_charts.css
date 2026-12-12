@@ -8,7 +8,8 @@
   --rs-c4: #ad5b6a;
   --rs-c5: #317e92;
 }
-[data-color-scheme=dark] :is(.rs-chart, .rs-atlas) {
+[data-color-scheme=dark] :is(.rs-chart, .rs-atlas),
+[data-q-theme]:not([data-q-theme^="hc-"]) [data-accent=ocean] :is(.rs-chart, .rs-atlas) {
   --rs-c0: #8faafc;
   --rs-c1: #edb476;
   --rs-c2: #c799ef;

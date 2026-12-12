@@ -1,6 +1,6 @@
 // Shell-level actions: BibTeX import, document extras, dock tab management, Crossref import, workspace presets and the command palette.
-import { saveBrowserLibraryNow } from './browser_library';
-import { DOC_EXTRAS_STORAGE_KEY, setToast, state } from './app_state';
+import { saveBrowserExtras, saveBrowserLibraryNow } from './browser_library';
+import { docExtraStore, setToast, state } from './app_state';
 import { setBibDetailsLookup } from './bib_details';
 import { desktopStep, isTauriRuntime, mapNativeDocToRecord } from './bridge';
 import type { DocRecord, NativeDocumentDto } from './bridge';
@@ -10,7 +10,6 @@ import type { PaletteActionItem } from './command_palette';
 import { localYmd } from './date_local';
 import type { IconName } from './icons';
 import { importCrossrefJournalWork } from './main_journal_import';
-import { saveLocalJson } from './local_store';
 import { shell } from './app_shell';
 import type { ParsedBibRecord } from './bib_formats';
 import { describeImport, importParsedRecords } from './library_import';
@@ -133,7 +132,8 @@ export function getDocExtra(
   doc: Pick<DocRecord, 'id' | 'venue' | 'doc_kind'>,
   extras: Record<string, DocExtraUserMeta> | null = state.docExtras,
 ): DocExtraUserMeta {
-  let ex = (extras ?? state.docExtras)[doc.id];
+  const source = extras ?? state.docExtras;
+  let ex = Object.hasOwn(source, doc.id) ? source[doc.id] : undefined;
   if (!ex) {
     ex = {
       bibType: inferBibType(doc.venue || '', doc.doc_kind || ''),
@@ -151,20 +151,27 @@ export function getDocExtra(
       highlights: [],
       customBibFields: [],
     };
-    if (extras) extras[doc.id] = ex;
+    if (extras) {
+      extras[doc.id] = ensureDocExtraNormalized(ex);
+      if (extras === state.docExtras) docExtraStore.rememberDefaults(doc.id, ex);
+    }
   }
   return ensureDocExtraNormalized(extras ? ex : { ...ex });
 }
 
-export function saveDocExtrasToStorage(replacements?: Record<string, DocExtraUserMeta>): boolean {
-  const extras = replacements ? { ...state.docExtras, ...replacements } : state.docExtras;
-  const saved = saveLocalJson(DOC_EXTRAS_STORAGE_KEY, extras, 'the extra document details');
-  if (replacements) {
-    if (!saved) return false;
-    Object.assign(state.docExtras, replacements);
+export function saveDocExtrasToStorage(replacements: Record<string, DocExtraUserMeta>): boolean;
+export function saveDocExtrasToStorage(): boolean | Promise<boolean>;
+export function saveDocExtrasToStorage(replacements?: Record<string, DocExtraUserMeta>): boolean | Promise<boolean> {
+  // Native importers must know immediately whether their staged annotation changes committed.
+  if (isTauriRuntime() || replacements) {
+    const result = docExtraStore.save({ replacements });
+    if (result.saved) observeResearchGraph();
+    return result.saved;
   }
-  observeResearchGraph();
-  return saved;
+  return saveBrowserExtras().then((saved) => {
+    if (saved) observeResearchGraph();
+    return saved;
+  });
 }
 
 /** How a save stores the record's BibTeX: `bibtexRaw` replaces the user's own override. */
@@ -186,14 +193,14 @@ export async function persistDocMutation(doc: DocRecord, addTags: string[] = [],
 }
 
 async function persistDocMutationNow(doc: DocRecord, addTags: string[], opts: PersistDocOptions): Promise<boolean> {
-  saveDocExtrasToStorage();
+  const extras = saveDocExtrasToStorage();
   const rawEdit = takeRawBibtexEdit(doc) || opts.bibtexRaw !== undefined;
   if (!isTauriRuntime()) {
     const r = await saveBrowserLibraryNow();
     if (!r.saved) setToast(`The change is open in this tab but NOT saved in this browser (${r.reason}).`);
-    return r.saved;
+    return await extras && r.saved;
   }
-  if (!state.usingNativeVaultDocs) return true;
+  if (!state.usingNativeVaultDocs) return extras === true;
   const docId = doc.id;
   const { csl } = opts;
   const bibtexRaw = !rawEdit ? null : opts.bibtexRaw !== undefined ? opts.bibtexRaw : getDocExtra(doc).rawBibtexOverride ?? null;
@@ -247,7 +254,7 @@ async function persistDocMutationNow(doc: DocRecord, addTags: string[], opts: Pe
     return itemSaved.ok;
   });
   if (saved && nativeChanged && state.docs.includes(doc)) shell.renderWorkspace();
-  return saved;
+  return saved && extras === true;
 }
 
 export function openToolMdiTab(

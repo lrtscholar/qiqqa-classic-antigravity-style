@@ -185,13 +185,14 @@ export async function importParsedRecords(records: ParsedBibRecord[]): Promise<I
     out.lastId = id;
   }
   if (out.added) {
-    shell.saveDocExtrasToStorage();
+    const details = shell.saveDocExtrasToStorage();
     if (desktop) {
       await shell.hydrateFromNativeDesktop(true);
     } else {
       const saved = await saveBrowserLibraryNow();
       if (!saved.saved) out.browserSaveError = saved.reason;
     }
+    if (!await details) out.detailsUnsaved = true;
     recordResearchActivityPulse(out.added);
   }
   return out;
@@ -232,6 +233,7 @@ export async function importBibliographyFiles(
     total.skipped += res.skipped;
     total.failed += res.failed;
     if (res.added) total.browserSaveError = res.browserSaveError;
+    if (res.detailsUnsaved) total.detailsUnsaved = true;
     if (res.incomplete) {
       total.incomplete = (total.incomplete ?? 0) + res.incomplete;
       total.incompleteError ??= res.incompleteError;

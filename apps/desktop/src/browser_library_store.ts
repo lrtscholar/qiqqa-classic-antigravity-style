@@ -182,6 +182,19 @@ export function mergeBrowserUpdate(
   return { docs: [...added, ...retained], baseline: next };
 }
 
+/** Check references once their project writer is ready. A suspended window
+ * can miss both a trash notification and a subsequent permanent deletion. */
+export async function storedSourcesAvailable(ids: string[]): Promise<boolean> {
+  if (!ids.length) return true;
+  const db = await openDb();
+  const docs = db.transaction(DOCS, 'readonly').objectStore(DOCS);
+  const available = await Promise.all(ids.map(async (id) => {
+    const doc = await request(docs.get(id));
+    return isStoredDoc(doc) && typeof doc.trashed_at_ms !== 'number';
+  }));
+  return available.every(Boolean);
+}
+
 export async function loadStoredDocs(): Promise<{ docs: StoredDoc[]; skipped: number }> {
   const db = await openDb();
   const all = await request(db.transaction(DOCS, 'readonly').objectStore(DOCS).getAll());
@@ -338,6 +351,13 @@ export async function pendingBrowserPurges(ids?: readonly string[]): Promise<Bro
   return rows
     .filter((row) => row.pending && (!wanted || wanted.has(row.id)))
     .map(({ id, revision }) => ({ id, revision: revision ?? 0 }));
+}
+
+/** A completed cleanup is still a tombstone, including for tabs that missed the broadcast. */
+export async function retiredBrowserPapers(): Promise<Set<string>> {
+  const db = await openDb();
+  const ids = await request(db.transaction(PURGES, 'readonly').objectStore(PURGES).getAllKeys());
+  return new Set(ids.map(String));
 }
 
 /** Clears only the work this cleanup saw; another tab may have scheduled newer work. */

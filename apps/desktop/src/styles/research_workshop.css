@@ -32,6 +32,10 @@
 .rs-choice[data-tone=plum] .rs-swatch { background: #854372; }
 .rs-choice[data-tone=blue] .rs-swatch { background: #305da8; }
 .rs-choice[data-tone=clay] .rs-swatch { background: #a24527; }
+.rs-choice[data-tone=ocean] .rs-swatch { background: #18273e; box-shadow: inset 0 0 0 3px #74caba; }
+.rs-nav-sample { width: 24px; height: 17px; flex: none; border: 1px solid var(--rs-accent); border-radius: 3px; }
+.rs-choice[data-tone=sidebar] .rs-nav-sample { border-inline-start-width: 7px; }
+.rs-choice[data-tone=tabs] .rs-nav-sample { border-block-start-width: 5px; }
 .rs-source-strip { display: flex; gap: 10px; padding: 11px; background: var(--rs-tint); border-radius: 9px; }
 .rs-source-strip svg { flex-shrink: 0; margin-top: 3px; }
 .rs-source-strip small { display: block; }
