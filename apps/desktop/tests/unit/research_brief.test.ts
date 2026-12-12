@@ -4,7 +4,9 @@ import type { DocRecord } from '../../src/bridge.ts';
 import {
   DEFAULT_BRIEF_EXPORT, projectMarkdown, referenceItems, reviewProject, type BriefExport,
 } from '../../src/research_brief_core.ts';
-import { createResearchProject, emptyBrief, parseResearchData, type Evidence } from '../../src/research_project.ts';
+import type { DocExtraUserMeta } from '../../src/qiqqa_doc_extra.ts';
+import { renderObsidianMarkdownToHtml } from '../../src/knowledge_markdown.ts';
+import { createResearchProject, emptyBrief, parseResearchData, saveEvidencePatch, type Evidence } from '../../src/research_project.ts';
 
 function paper(id: string, title: string, key: string): DocRecord {
   return { id, title, citekey: key, tags: ['reviewer-only'], authors_display: 'Researcher, A', year: 2020,
@@ -152,4 +154,48 @@ test('a brief section links only to the identified entries and respects omission
   assert.ok(parseResearchData(record));
   project.brief.links = { synthesis: ['e1', 'e1'] };
   assert.equal(parseResearchData(record), null);
+});
+
+test('a source revision cannot inherit verification or an old recall rating without a new check', () => {
+  const { project } = fixture();
+  const entry = project.evidence.find((e) => e.checked)!;
+  project.reviews = [{ evidenceId: entry.id, reviewedAt: '', rating: 'recalled', attempts: 1, answer: 'Recorded' }];
+  for (const change of [{ text: 'Different passage' }, { docId: 'b' + entry.id },
+    { page: (entry.page ?? 0) + 1 }, { locator: 'chapter' as const }]) {
+    const next = { ...entry, ...change };
+    const patch = saveEvidencePatch(project, next);
+    assert.equal(patch.evidence?.find((e) => e.id === entry.id)?.checked, false);
+    assert.deepEqual(patch.reviews, []);
+    assert.equal(saveEvidencePatch(project, next, true).evidence?.find((e) => e.id === entry.id)?.checked, true);
+  }
+  assert.equal(entry.checked, true);
+  assert.equal(saveEvidencePatch(project, { ...entry, claim: 'Assess secondary outcomes' })
+    .evidence?.find((e) => e.id === entry.id)?.checked, true);
+});
+
+test('CSL exports include the same legacy book fields used in the library without private extra metadata', () => {
+  const book = paper('book', 'A book', 'BookKey');
+  const native = paper('article', 'An article', 'ArticleKey');
+  delete book.csl;
+  book.venue = '';
+  const metadata = { bibType: 'book', volume: 'V', number: '4', pages: '1–62', publisher: 'Press',
+    comments: 'private-comment', pdfPassword: 'private-password', rawBibtexOverride: 'private-bib' } as DocExtraUserMeta;
+  const refs = [book, native].map((doc, i) => ({ doc, id: doc.id, code: 'S' + (i + 1) }));
+  const rows = referenceItems(refs, false, () => metadata);
+  assert.deepEqual(rows.map((x) => x.type), ['book', 'article-journal']);
+  assert.deepEqual([rows[0].volume, rows[0].issue, rows[0].page, rows[0].publisher], ['V', '4', '1–62', 'Press']);
+  assert.doesNotMatch(JSON.stringify(rows), /private-|BookKey|ArticleKey/);
+  book.venue = 'Edited imprint';
+  assert.equal(referenceItems(refs, false, () => metadata)[0].publisher, 'Edited imprint');
+});
+
+test('Notes renders Markdown literals once without interpreting imported markup or creating a tag or citation', () => {
+  const { project, docs } = fixture();
+  project.question = 'A & B (p < 0.05) #1 and <img src=x> &lt;b&gt; *literal* [@bogus]';
+  docs[0].title = 'A & B (early) #2';
+  const { markdown } = projectMarkdown(reviewProject(project, docs), { ...DEFAULT_BRIEF_EXPORT, links: true }, 'default');
+  const rendered = renderObsidianMarkdownToHtml(markdown, [], docs);
+  assert.match(rendered, /A &amp; B \(p &lt; 0\.05\) #1 and &lt;img src=x&gt; &amp;lt;b&amp;gt; \*literal\* \[@bogus\]/);
+  assert.match(rendered, /A &amp; B \(early\) #2<\/a>/);
+  assert.doesNotMatch(rendered, /<img|data-fks-tag-chip|data-fks-open-doc|&amp;amp;/);
 });

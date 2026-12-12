@@ -45,7 +45,7 @@ export interface Studio {
   byId: Map<string, DocRecord>;
   paperDocs: DocRecord[];
   save: (patch: ProjectPatch, sourceIds?: string[]) => Promise<boolean>;
-  refresh: () => void;
+  refresh: (focusSelector?: string) => Studio;
   navigate: (section: ResearchSection, docId?: string) => void;
   atlas: (filter: AtlasFilter) => void;
   capture: (source?: Source, existing?: Evidence, claim?: string) => void;
