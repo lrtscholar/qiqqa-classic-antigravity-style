@@ -7,7 +7,8 @@ import { html, setHtml, type SafeHtml } from './html_util';
 import { icon } from './icons';
 import { isSampleDoc } from './sample_library';
 import { writingInlineParts } from './writing_citations';
-import { editCaptures, portableMarkdown, sliceCaptures, verifiedCaptures, watchWritingInput, type TextRange } from './writing_ranges';
+import { bindingIndex, bindCitations, matchesBinding } from './writing_bindings';
+import { editBindings, type CitationBinding, type SourceTransfer, editCaptures, portableMarkdown, sliceCaptures, verifiedCaptures, watchWritingInput, type TextRange } from './writing_ranges';
 import {
   STANCE_LABELS, analyzeDraft, argumentPlan, citationProblem, evidenceMarkdown, insertionText,
   isSourceExcerpt, keyCorrection, draftForNotes, sourceInsertionPoint, writingBlocks, writingCatalog, writingCitation,
@@ -22,15 +23,16 @@ export interface ResearchWritingOptions {
   question: string;
   draft: string;
   captured?: TextRange[];
+  bindings?: CitationBinding[];
   wordTarget: number;
   docs: DocRecord[];
   paperIds: string[];
   evidence: WritingEvidence[];
   savePending?: boolean;
-  onSave: (draft: string, wordTarget: number, captured?: TextRange[]) => Promise<boolean>;
-  onWriter: (markdown: string, captured?: TextRange[]) => void;
-  onNote: (markdown: string, captured?: TextRange[]) => void;
-  onOpen: (docId: string, page?: number) => void;
+  onSave: (draft: string, wordTarget: number, captured?: TextRange[], bindings?: CitationBinding[]) => Promise<boolean>;
+  onWriter: (markdown: string, captured?: TextRange[], bindings?: CitationBinding[]) => void;
+  onNote: (markdown: string, captured?: TextRange[], bindings?: CitationBinding[]) => void;
+  onOpen: (docId: string, page?: number, quote?: string, pdfId?: string) => void;
   onEvidence: () => void;
   onIdeas?: () => void;
   onToast: (message: string) => void;
@@ -47,6 +49,8 @@ interface WritingEdit {
   after: string;
   beforeCaptured?: TextRange[];
   afterCaptured?: TextRange[];
+  beforeBindings?: CitationBinding[];
+  afterBindings?: CitationBinding[];
   label: 'insertion' | 'repair' | 'plan';
   start: number;
   end: number;
@@ -64,7 +68,8 @@ function countLabel(n: number, what: string): string {
 
 // A deliberately small, network-free preview. HTML, image URLs and other external markup
 // are text. Only a citation that maps to a single local record gets a working source button.
-function previewLine(line: string, catalog: WritingCatalog, captured?: TextRange[]): SafeHtml {
+function previewLine(line: string, catalog: WritingCatalog, captured: TextRange[], atBlock: number,
+  bindings: Map<number, CitationBinding>): SafeHtml {
   const parts = writingInlineParts(line, 0, captured);
   const markup = parts.map((part, index) => {
     let value = part.kind === 'code' ? html`<code>${part.text}</code>`
@@ -74,7 +79,8 @@ function previewLine(line: string, catalog: WritingCatalog, captured?: TextRange
       let start = part.start;
       for (const cite of part.citations) {
         const doc = cite.supported && catalog.resolve(cite.key);
-        if (!doc) continue;
+        const binding = bindings.get(atBlock + cite.start);
+        if (!doc || binding && !matchesBinding(binding, cite.key, doc, catalog.libraryId)) continue;
         const single = part.text === `[@${cite.key}]`;
         const at = single ? part.start : cite.start;
         const end = single ? part.end : cite.end;
@@ -84,8 +90,14 @@ function previewLine(line: string, catalog: WritingCatalog, captured?: TextRange
         const page = locator?.page ?? '';
         if (locator) next.text = next.text.slice(locator.length);
         const label = line.slice(at, end) + (locator ? ` (${locator.label})` : '');
+        const pdfId = binding?.page === page ? binding.pdfId : undefined;
+        if (locator && !pdfSourceAvailable(doc, { page: locator.page, pdfId })) {
+          pieces.push(line.slice(start, at), html`<span class="rs-writing-problem">${label} · Original PDF unavailable</span>`);
+          start = end;
+          continue;
+        }
         pieces.push(line.slice(start, at), html`<button type="button" class="rs-writing-citation" data-rw-open="${doc.id}"
-          data-rw-page="${page}" aria-label="${label} · ${doc.title}${sampleLabel(doc.id)}"
+          data-rw-page="${page}" data-rw-pdf="${pdfId ?? ''}" aria-label="${label} · ${doc.title}${sampleLabel(doc.id)}"
           title="Open ${doc.title}${sampleLabel(doc.id)}">${label}</button>`);
         start = end;
       }
@@ -99,7 +111,8 @@ function previewLine(line: string, catalog: WritingCatalog, captured?: TextRange
   return html`${markup}`;
 }
 
-export function renderWritingPreview(markdown: string, catalog: WritingCatalog, captured?: TextRange[]): SafeHtml {
+export function renderWritingPreview(markdown: string, catalog: WritingCatalog, captured?: TextRange[], bindings?: CitationBinding[]): SafeHtml {
+  const byStart = bindingIndex(bindings);
   const protectedText = verifiedCaptures(markdown, captured);
   const content: SafeHtml[] = [];
   let list: SafeHtml[] = [];
@@ -114,7 +127,7 @@ export function renderWritingPreview(markdown: string, catalog: WritingCatalog, 
       continue;
     }
     const spans = sliceCaptures(protectedText, block.start, block.start + block.text.length);
-    const line = previewLine(block.kind === 'quote' && !spans.length ? block.text.replace(/\r?\n\s*>\s?/g, '\n') : block.text, catalog, spans);
+    const line = previewLine(block.text, catalog, spans, block.start, byStart);
     if (block.kind === 'heading') content.push(html`<h3>${line}</h3>`);
     else if (block.kind === 'item') list.push(html`<li>${line}</li>`);
     else if (block.kind === 'quote') content.push(html`<blockquote>${line}</blockquote>`);
@@ -194,9 +207,9 @@ function editorHtml(opts: ResearchWritingOptions): SafeHtml {
   </section>`;
 }
 
-function sourceButton(doc: DocRecord, page?: number): SafeHtml {
+function sourceButton(doc: DocRecord, page?: number, pdfId?: string): SafeHtml {
   const label = page ? `Open ${writingLocation(doc, page)}` : 'Open paper';
-  return html`<button class="rs-button" type="button" data-rw-open="${doc.id}" data-rw-page="${page ?? ''}"
+  return html`<button class="rs-button" type="button" data-rw-open="${doc.id}" data-rw-page="${page ?? ''}" data-rw-pdf="${pdfId ?? ''}"
     aria-label="${label} · ${doc.title || 'Untitled paper'}${sampleLabel(doc.id)}">${label}</button>`;
 }
 
@@ -219,7 +232,7 @@ function evidenceCard(item: WritingEvidence, catalog: WritingCatalog): SafeHtml 
     <div class="rs-writing-row">
       <button class="rs-button" type="button" data-rw-insert="${item.id}"
         aria-label="${label} · ${origin}${location ? `, ${location}` : ''}${sampleLabel(item.docId)}">${label}</button>
-      ${available && sourceButton(doc, item.page)}
+      ${available && sourceButton(doc, item.page, item.pdfId)}
     </div>
   </li>`;
 }
@@ -279,7 +292,7 @@ function outlineHtml(review: Review, limit: number, canRepair: boolean): SafeHtm
 }
 
 export function mountResearchWriting(host: HTMLElement, opts: ResearchWritingOptions): void {
-  const catalog = writingCatalog(opts.docs);
+  const catalog = writingCatalog(opts.docs, opts.libraryId);
   const evidenceById = new Map(opts.evidence.map((item) => [item.id, item]));
   const paperIds = new Set([...opts.paperIds, ...opts.evidence.map((item) => item.docId)]);
   const papers = [...paperIds].map((id) => catalog.byId.get(id)).filter((d): d is DocRecord => Boolean(d));
@@ -311,18 +324,21 @@ export function mountResearchWriting(host: HTMLElement, opts: ResearchWritingOpt
   let plan = '';
   let repair: DraftCitation | undefined;
   let nativeEdit: WritingEdit | undefined;
+  let pendingTransfer: SourceTransfer | undefined;
   let editCount = 0;
   editor.value = opts.draft;
   watchWritingInput(editor);
   let prior = editor.value;
   let captured = opts.captured && verifiedCaptures(prior, opts.captured);
+  let bindings = bindCitations(prior, captured, opts.bindings, catalog);
   if (projectEdits.get(opts.projectId)?.after !== editor.value) projectEdits.delete(opts.projectId);
-  let review = analyzeDraft(editor.value, catalog, captured);
+  let review = analyzeDraft(editor.value, catalog, captured, bindings);
 
   function undoableEdit() {
     const edit = projectEdits.get(opts.projectId);
     // Never restore over new typing, a different project, or a newer copy from another window.
-    return edit?.after === editor.value && JSON.stringify(edit.afterCaptured) === JSON.stringify(captured) ? edit : undefined;
+    return edit?.after === editor.value && JSON.stringify(edit.afterCaptured) === JSON.stringify(captured) &&
+      JSON.stringify(edit.afterBindings) === JSON.stringify(bindings) ? edit : undefined;
   }
 
   function updateUndo() {
@@ -340,6 +356,7 @@ export function mountResearchWriting(host: HTMLElement, opts: ResearchWritingOpt
     editor.value = edit.before;
     prior = edit.before;
     captured = edit.beforeCaptured;
+    bindings = edit.beforeBindings;
     editor.focus();
     editor.setSelectionRange(edit.start, edit.end);
     editor.scrollTop = edit.scrollTop;
@@ -357,7 +374,7 @@ export function mountResearchWriting(host: HTMLElement, opts: ResearchWritingOpt
   async function save() {
     const writing = ++revision;
     status.textContent = 'Saving…';
-    const saved = await opts.onSave(editor.value, wordTarget, captured);
+    const saved = await opts.onSave(editor.value, wordTarget, captured, bindings);
     if (writing === revision) updateSaveStatus(saved);
   }
 
@@ -443,13 +460,19 @@ export function mountResearchWriting(host: HTMLElement, opts: ResearchWritingOpt
   function analyze() {
     window.clearTimeout(timer);
     timer = undefined;
-    review = analyzeDraft(editor.value, catalog, captured);
+    review = analyzeDraft(editor.value, catalog, captured, bindings);
     refreshCounts();
   }
 
   function onEdit(event?: Event) {
-    if (prior !== editor.value || event) {
-      captured = editCaptures(prior, editor.value, captured, event);
+    if (prior !== editor.value || event || pendingTransfer) {
+      const at = pendingTransfer?.edit;
+      const transfer = at && editor.value === prior.slice(0, at.start) + at.replacement + prior.slice(at.end)
+        ? pendingTransfer : undefined;
+      pendingTransfer = undefined;
+      bindings = editBindings(prior, editor.value, bindings, event, transfer, captured);
+      captured = editCaptures(prior, editor.value, captured, event, transfer);
+      bindings = bindCitations(editor.value, captured, bindings, catalog, true);
       prior = editor.value;
     }
     editCount++;
@@ -472,14 +495,14 @@ export function mountResearchWriting(host: HTMLElement, opts: ResearchWritingOpt
     preview.hidden = !enabled;
     if (enabled) {
       if (timer !== undefined) analyze();
-      setHtml(preview, editor.value.trim() ? renderWritingPreview(editor.value, catalog, captured)
+      setHtml(preview, editor.value.trim() ? renderWritingPreview(editor.value, catalog, captured, bindings)
         : html`<p class="rs-writing-hint">Write a paragraph in Draft to preview it here.</p>`);
     }
   }
 
-  function editRange(start: number, end: number, value: string, label: WritingEdit['label']) {
+  function editRange(start: number, end: number, value: string, label: WritingEdit['label'], docId?: string) {
     const edit: WritingEdit = {
-      before: editor.value, beforeCaptured: captured, after: '', label, start: editor.selectionStart, end: editor.selectionEnd, scrollTop: editor.scrollTop,
+      before: editor.value, beforeCaptured: captured, beforeBindings: bindings, after: '', label, start: editor.selectionStart, end: editor.selectionEnd, scrollTop: editor.scrollTop,
     };
     setPreview(false);
     editor.setSelectionRange(start, start);
@@ -488,19 +511,28 @@ export function mountResearchWriting(host: HTMLElement, opts: ResearchWritingOpt
     // Native insertText keeps the edit in the browser's undo stack. Some webviews
     // disable it or fire no input event. Check the value before trying a second write.
     const count = editCount;
+    const prior = bindings?.find((b) => b.start === start && b.docId === docId && b.libraryId === opts.libraryId);
+    pendingTransfer = {
+      edit: { start, end, replacement: value }, captured: [],
+      bindings: docId ? [{ ...prior, start: 0, text: value, docId, libraryId: opts.libraryId }] : undefined,
+    };
+    // The chosen paper may now own the same spelling. This still changes
+    // the source and must be saved and undoable, without a fake text edit.
+    const unchanged = edit.before.slice(start, end) === value;
     let native = false;
     try {
-      native = document.execCommand?.('insertText', false, value) === true && editor.value !== edit.before;
+      native = !unchanged && document.execCommand?.('insertText', false, value) === true && editor.value !== edit.before;
     } catch {
       // A restricted webview can throw instead of reporting that insertText is disabled.
     }
-    if (editor.value === edit.before) editor.setRangeText(value, start, end, 'end');
+    if (!unchanged && editor.value === edit.before) editor.setRangeText(value, start, end, 'end');
     edit.after = editor.value;
-    if (edit.after === edit.before) return;
+    if (edit.after === edit.before && !docId) { pendingTransfer = undefined; return; }
     projectEdits.set(opts.projectId, edit);
     nativeEdit = native ? edit : undefined;
     if (editCount === count) onEdit();
     edit.afterCaptured = captured;
+    edit.afterBindings = bindings;
     updateUndo();
   }
 
@@ -528,7 +560,7 @@ export function mountResearchWriting(host: HTMLElement, opts: ResearchWritingOpt
       opts.onToast('Check this citation again before replacing it.');
       return;
     }
-    editRange(repair.start, repair.end, replacement, 'repair');
+    editRange(repair.start, repair.end, replacement, 'repair', id);
     selectRail('outline');
   }
 
@@ -552,7 +584,7 @@ export function mountResearchWriting(host: HTMLElement, opts: ResearchWritingOpt
         <button type="button" class="rs-button is-primary" data-rw-append>Append to draft</button>
         <button type="button" class="rs-button" data-rw-back>Back</button>
       </div>
-      <div class="rs-writing-plan-preview">${renderWritingPreview(plan, catalog)}</div>
+      <div class="rs-writing-plan-preview">${renderWritingPreview(plan, catalog, undefined, bindCitations(plan, undefined, undefined, catalog, true))}</div>
     </div>`);
     results.scrollTop = 0;
     get('append').focus();
@@ -612,19 +644,19 @@ export function mountResearchWriting(host: HTMLElement, opts: ResearchWritingOpt
   get('review').addEventListener('click', reviewKeys);
   get('continue').addEventListener('click', () => {
     warning.hidden = true;
-    opts.onWriter(editor.value, captured);
+    opts.onWriter(editor.value, captured, bindings);
   });
   get('writer').addEventListener('click', () => {
     if (timer !== undefined) analyze();
-    if (!review.issues.length) opts.onWriter(editor.value, captured);
+    if (!review.issues.length) opts.onWriter(editor.value, captured, bindings);
     else {
       warning.hidden = false;
       get('review').focus();
     }
   });
   get('note').addEventListener('click', () => {
-    const note = draftForNotes(editor.value, catalog, opts.libraryId, captured);
-    opts.onNote(note.text, note.captures);
+    const note = draftForNotes(editor.value, catalog, opts.libraryId, captured, bindings);
+    opts.onNote(note.text, note.captures, note.bindings);
   });
   get('copy').addEventListener('click', () => {
     void copyTextReporting(portableMarkdown(editor.value, captured), 'Copied the draft as Markdown.', opts.onToast);
@@ -638,7 +670,7 @@ export function mountResearchWriting(host: HTMLElement, opts: ResearchWritingOpt
     const button = (event.target as Element).closest<HTMLButtonElement>('button');
     if (!button || !root.contains(button)) return;
     const data = button.dataset;
-    if (data.rwOpen && catalog.byId.has(data.rwOpen)) opts.onOpen(data.rwOpen, Number(data.rwPage) || undefined);
+    if (data.rwOpen && catalog.byId.has(data.rwOpen)) opts.onOpen(data.rwOpen, Number(data.rwPage) || undefined, undefined, data.rwPdf || undefined);
     if (data.rwRail) selectRail(data.rwRail as Rail);
     if ('rwParagraph' in data || 'rwIssue' in data || data.rwMention) jumpTo(data);
     if ('rwFix' in data) chooseCorrection(Number(data.rwFix));

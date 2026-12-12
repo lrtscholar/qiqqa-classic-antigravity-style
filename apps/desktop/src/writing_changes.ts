@@ -1,6 +1,6 @@
 // Word and the browser both address UTF-16 positions in the original Markdown.
 // A replacement must carry those positions with it, even when tracking is off.
-import type { TrackedChangeItem } from './office_types';
+import type { MarginCommentThread, TrackedChangeItem } from './office_types';
 
 export interface TextEdit { start: number; end: number; replacement: string }
 type Range = { start: number; end: number };
@@ -9,6 +9,51 @@ function uniquePosition(body: string, needle: string) {
   if (!needle) return;
   const found = body.indexOf(needle);
   if (found >= 0 && body.indexOf(needle, found + 1) === -1) return found;
+}
+
+export type CommentAnchor = Pick<MarginCommentThread, 'anchorQuote' | 'offset' | 'unplaced'>;
+
+export function commentAnchor(body: string, start: number, end: number): CommentAnchor {
+  if (end <= start) {
+    end = body.indexOf('\n', start);
+    if (end < 0) end = body.length;
+    start = start ? body.lastIndexOf('\n', start - 1) + 1 : 0;
+    start += body.slice(start, end).match(/^#+[ \t]*/)?.[0].length ?? 0;
+  }
+  const selected = body.slice(start, end);
+  const anchorQuote = selected.trim();
+  return { anchorQuote, offset: start + selected.indexOf(anchorQuote) };
+}
+
+/** Text-only legacy comments require a unique match. A thread whose original
+ * range was deleted must never migrate to a different occurrence. */
+export function commentRange(comment: CommentAnchor, body: string): Range | undefined {
+  if (comment.unplaced || !comment.anchorQuote) return;
+  const start = comment.offset ?? uniquePosition(body, comment.anchorQuote);
+  if (start === undefined || !Number.isSafeInteger(start) || start < 0 || !body.startsWith(comment.anchorQuote, start)) return;
+  return { start, end: start + comment.anchorQuote.length };
+}
+
+export function rebaseComments(
+  threads: readonly CommentAnchor[] | undefined, before: string, after: string, edits: readonly TextEdit[], rename = false,
+) {
+  for (const comment of threads ?? []) {
+    if (!comment?.anchorQuote) continue;
+    const range = commentRange(comment, before);
+    if (!range) { comment.unplaced = true; continue; }
+    let { start, end } = range;
+    for (const edit of edits) {
+      if (edit.start >= range.end) break;
+      const delta = edit.replacement.length - (edit.end - edit.start);
+      if (edit.end <= range.start) { start += delta; end += delta; }
+      else if (rename && edit.start >= range.start && edit.end <= range.end) end += delta;
+      else { comment.unplaced = true; break; }
+    }
+    if (!comment.unplaced) {
+      comment.offset = start;
+      comment.anchorQuote = after.slice(start, end);
+    }
+  }
 }
 
 export function changeRange(tc: TrackedChangeItem, body: string): Range | undefined {

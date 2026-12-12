@@ -86,6 +86,7 @@ export interface TrackedChangeItem {
   /** A deliberate headings-only insert is independent of the comparison snapshot. */
   sectionHeadings?: boolean;
   /** Offsets refer to the stored deletion, before it was removed. */
+  removedBindings?: import('./writing_ranges').CitationBinding[];
   removedCaptures?: import('./writing_ranges').TextRange[];
 }
 
@@ -99,6 +100,9 @@ export interface MarginCommentReply {
 export interface MarginCommentThread {
   id: string;
   anchorQuote: string;
+  /** Absolute UTF-16 position in the manuscript. Legacy threads lack one. */
+  offset?: number;
+  unplaced?: boolean;
   author: string;
   comment: string;
   createdAt: string;
@@ -129,6 +133,9 @@ export interface WriterState {
   authors: string;
   affiliation: string;
   abstractText: string;
+  bindings?: import('./writing_ranges').CitationBinding[];
+  abstractBindings?: import('./writing_ranges').CitationBinding[];
+  baselineBindings?: import('./writing_ranges').CitationBinding[];
   abstractCaptured?: import('./writing_ranges').TextRange[];
   keywords: string;
   targetWords: number;

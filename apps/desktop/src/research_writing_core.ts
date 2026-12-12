@@ -3,12 +3,12 @@
 import { isChapterSource } from './source_metadata';
 import { pdfSourceAvailable } from './pdf_file_details';
 import type { DocRecord } from './bridge';
-import { buildCitationKeyLookup } from './citation_keys';
+import { bindingIndex, citationScope, matchesBinding } from './writing_bindings';
 import { noteSourceUrl } from './reader_clip_events';
 import { attribution } from './literature_source';
 import { countWords } from './submission_desk_core';
 import { WRITER_KEY, writingCitations, writingLines } from './writing_citations';
-import { moveCaptures, overlaps, verifiedCaptures, type TextRange } from './writing_ranges';
+import { moveBindings, type CitationBinding, moveCaptures, overlaps, verifiedCaptures, type TextRange } from './writing_ranges';
 
 export interface WritingEvidence {
   id: string;
@@ -32,29 +32,10 @@ export const STANCE_LABELS = {
   method: 'Method',
 };
 
-export interface WritingCatalog {
-  byId: Map<string, DocRecord>;
-  resolve: (key: string) => DocRecord | null | undefined;
-}
+export type WritingCatalog = ReturnType<typeof citationScope>;
 
-export function writingCatalog(docs: DocRecord[]): WritingCatalog {
-  const byId = new Map<string, DocRecord>();
-  const byKey = new Map<string, DocRecord | null>();
-  for (const doc of docs) {
-    byId.set(doc.id, doc);
-    const key = doc.citekey?.trim().toLowerCase();
-    if (!key) continue;
-    const previous = byKey.get(key);
-    byKey.set(key, previous === undefined || previous?.id === doc.id ? doc : null);
-  }
-  const lookup = buildCitationKeyLookup(docs, true);
-  return { byId, resolve: (key) => {
-    // In a new draft, ask the writer to disambiguate even an exact-case match if another
-    // paper differs only by case. Reuse Writer's stable document IDs and old aliases.
-    if (byKey.get(key.toLowerCase()) === null) return null;
-    const match = lookup(key);
-    return match.doc ?? (match.ambiguous ? null : undefined);
-  } };
+export function writingCatalog(docs: DocRecord[], libraryId = ''): WritingCatalog {
+  return citationScope(docs, libraryId);
 }
 
 export function citationProblem(doc: DocRecord | undefined, catalog: WritingCatalog): string | null {
@@ -139,7 +120,7 @@ export function writingBlocks(markdown: string, captured?: TextRange[]): Writing
   return blocks;
 }
 
-export type CitationIssue = 'Unknown key' | 'Ambiguous key' | 'Unsupported key';
+export type CitationIssue = 'Unknown key' | 'Ambiguous key' | 'Unsupported key' | 'Source changed';
 export interface DraftCitation {
   key: string;
   start: number;
@@ -148,13 +129,16 @@ export interface DraftCitation {
   doc?: DocRecord;
 }
 
-function draftCitations(markdown: string, catalog: WritingCatalog, captured?: TextRange[]): DraftCitation[] {
+function draftCitations(markdown: string, catalog: WritingCatalog, captured?: TextRange[], bindings?: CitationBinding[]): DraftCitation[] {
+  const byStart = bindingIndex(bindings);
   const citations: DraftCitation[] = [];
   for (const { key, start, end, supported } of writingCitations(markdown, captured)) {
     const doc = catalog.resolve(key);
     if (!supported) citations.push({ key, start, end, issue: 'Unsupported key' });
     else if (!doc) citations.push({ key, start, end, issue: doc === null ? 'Ambiguous key' : 'Unknown key' });
-    else citations.push({ key, start, end, doc });
+    else if (byStart.has(start) && !matchesBinding(byStart.get(start)!, key, doc, catalog.libraryId)) {
+      citations.push({ key, start, end, issue: 'Source changed' });
+    } else citations.push({ key, start, end, doc });
   }
   return citations;
 }
@@ -182,12 +166,12 @@ export interface DraftParagraph {
   issues: DraftCitation[];
 }
 
-export function analyzeDraft(markdown: string, catalog: WritingCatalog, captured?: TextRange[]) {
+export function analyzeDraft(markdown: string, catalog: WritingCatalog, captured?: TextRange[], bindings?: CitationBinding[]) {
   const paragraphs: DraftParagraph[] = [];
   const citedIds = new Set<string>();
   const mentions = new Map<string, DraftCitation[]>();
   const issues: DraftCitation[] = [];
-  const citations = draftCitations(markdown, catalog, captured);
+  const citations = draftCitations(markdown, catalog, captured, bindings);
   let next = 0;
   let heading = '';
   for (const block of writingBlocks(markdown, captured)) {
@@ -225,10 +209,11 @@ export function markdownForNotes(markdown: string, catalog: WritingCatalog, libr
   return draftForNotes(markdown, catalog, libraryId, captured).text;
 }
 
-export function draftForNotes(markdown: string, catalog: WritingCatalog, libraryId?: string, captured?: TextRange[]) {
+export function draftForNotes(markdown: string, catalog: WritingCatalog, libraryId?: string, captured?: TextRange[], bindings?: CitationBinding[]) {
+  const byStart = bindingIndex(bindings);
   const edits: { start: number; end: number; replacement: string }[] = [];
   const ranges = verifiedCaptures(markdown, captured);
-  for (const cite of draftCitations(markdown, catalog, ranges)) {
+  for (const cite of draftCitations(markdown, catalog, ranges, bindings)) {
     if (!cite.doc || markdown[cite.start - 1] !== '[' || markdown[cite.end] !== ']') continue;
     if (libraryId && markdown[cite.start - 2] === '[' && markdown[cite.end + 1] === ']' &&
         !overlaps(ranges, cite.start - 2, cite.end + 2)) {
@@ -237,10 +222,12 @@ export function draftForNotes(markdown: string, catalog: WritingCatalog, library
     }
     const locator = writingLocator(markdown.slice(cite.end + 1, cite.end + 32), cite.doc);
     if (!locator || overlaps(ranges, cite.start - 1, cite.end + 1 + locator.length)) continue;
-    // A page typed into Markdown has no file identity. Keep its words if an
-    // attachment could have changed since the draft was written.
-    if (!pdfSourceAvailable(cite.doc, locator)) continue;
-    const url = noteSourceUrl(cite.doc.id, locator.page, libraryId);
+    const binding = byStart.get(cite.start);
+    const pdfId = binding?.page === locator.page ? binding.pdfId : undefined;
+    // A tagged link remains safe even when its PDF is no longer primary.
+    // Untagged legacy pages are safe only on the original file.
+    if (!pdfId && !pdfSourceAvailable(cite.doc, locator)) continue;
+    const url = noteSourceUrl(cite.doc.id, locator.page, libraryId, pdfId);
     edits.push({ start: cite.end + 2, end: cite.end + 1 + locator.length, replacement: `[${locator.label}](${url})` });
   }
   let output = '';
@@ -250,7 +237,7 @@ export function draftForNotes(markdown: string, catalog: WritingCatalog, library
     cursor = edit.end;
   }
   const text = output + markdown.slice(cursor);
-  return { text, captures: moveCaptures(markdown, text, ranges, edits) };
+  return { text, captures: moveCaptures(markdown, text, ranges, edits), bindings: moveBindings(markdown, text, bindings, edits) };
 }
 
 export function isSourceExcerpt(kind: string): boolean {

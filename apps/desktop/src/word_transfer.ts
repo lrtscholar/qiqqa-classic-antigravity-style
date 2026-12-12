@@ -1,19 +1,40 @@
 import type { WordBlockDto } from './bridge';
 import type { WriterState } from './office_types';
-import { writingLines } from './writing_citations';
-import { sliceCaptures, verifiedCaptures, type TextRange } from './writing_ranges';
+import { bindingIndex } from './writing_bindings';
+import { writingCitationGroups, writingLines } from './writing_citations';
+import { sliceCaptures, verifiedCaptures, type CitationBinding, type GeneratedReference, type TextRange } from './writing_ranges';
+
+/** Pin a whole authored group, using block-relative offsets. Quick Word
+ * verifies the exact syntax and ordered IDs before it formats the group. */
+function wordOrigins(text: string, captured: TextRange[], index: Map<number, CitationBinding>, offset: number) {
+  const formatted: GeneratedReference[] = [];
+  if (index.size) for (const group of writingCitationGroups(text, captured)) {
+    const tokens = group.citations!;
+    const refs = tokens.map((c) => index.get(offset + c.start));
+    if (!refs.every((b, i) => b?.docId && b.text === '@' + tokens[i].key)) continue;
+    const b = refs[0]!;
+    formatted.push({
+      start: group.start, text: group.text, markerOnly: true,
+      keys: tokens.map((c) => c.key), docIds: refs.map((r) => r!.docId!),
+      ...(refs.length === 1 && { source: { docId: b.docId!, libraryId: b.libraryId, page: b.page, pdfId: b.pdfId } }),
+    });
+  }
+  return { ...(captured.length && { captured }), ...(formatted.length && { formatted }) };
+}
 
 export function writerToWord(w: WriterState): WordBlockDto[] {
   const blocks: WordBlockDto[] = [];
-  if (w.title.trim()) blocks.push({ kind: 'heading', level: 1, text: w.title });
+  if (w.title.trim()) blocks.push({ kind: 'heading', level: 1, text: w.title, captured: [{ start: 0, text: w.title }] });
   const details = [w.authors, w.affiliation].filter((s) => s?.trim()).join(' · ');
   if (details) blocks.push({ kind: 'paragraph', text: details, captured: [{ start: 0, text: details }] });
   if (w.abstractText?.trim()) {
     const prefix = 'Abstract: ';
     const captured = verifiedCaptures(w.abstractText, w.abstractCaptured).map((r) => ({ ...r, start: r.start + prefix.length }));
-    blocks.push({ kind: 'paragraph', text: prefix + w.abstractText, ...(captured.length && { captured }) });
+    const text = prefix + w.abstractText;
+    blocks.push({ kind: 'paragraph', text, ...wordOrigins(text, captured, bindingIndex(w.abstractBindings), -prefix.length) });
   }
 
+  const index = bindingIndex(w.bindings);
   const protectedText = verifiedCaptures(w.bodyMarkdown, w.captured);
   for (const { raw, syntax, start, code } of writingLines(w.bodyMarkdown, protectedText)) {
     if (!syntax.trim()) continue;
@@ -24,9 +45,9 @@ export function writerToWord(w: WriterState): WordBlockDto[] {
     const left = prefix ? prefix[0].length : 0;
     const text = raw.slice(left);
     const captured = code ? [{ start: 0, text }] : sliceCaptures(protectedText, start + left, start + raw.length);
-    const origins = captured.length ? { captured } : {};
+    const origins = wordOrigins(text, captured, index, start + left);
     if (heading) blocks.push({ kind: 'heading', level: heading[1].length, text, ...origins });
-    else if (quote) blocks.push({ kind: 'quote', text });
+    else if (quote) blocks.push({ kind: 'quote', text, ...origins });
     else if (bullet) blocks.push({ kind: 'bullet', text, ...origins });
     else blocks.push({ kind: 'paragraph', text, ...origins });
   }

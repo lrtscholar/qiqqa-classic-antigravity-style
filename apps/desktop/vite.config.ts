@@ -42,7 +42,7 @@ export default defineConfig({
               'suite_loader', 'notion_db_merge', 'year_heatmap', 'home_card_layout', 'home_card_drag', 'home_todo_sync', 'home_hub_panels',
               'clip_stack_core', 'clip_stack_merge', 'clip_stack_store',
               'browser_catalog', 'home_pro_util', 'native_close', 'writing_recovery', 'writing_versions', 'writing_store_lock', 'writing_ranges',
-              'writing_citations', 'writing_changes', 'note_sources', 'literature_source', 'word_citation_plan', 'word_citations', 'word_transfer', 'qiqqa_incite_state',
+              'writing_citations', 'writing_bindings', 'writing_changes', 'note_sources', 'literature_source', 'word_citation_plan', 'word_citations', 'word_transfer', 'qiqqa_incite_state',
               'browser_library_store', 'pdf_file_details', 'scholarly_api_settings', 'metadata_resolve_core', 'web_capture', 'web_search_links',
               'csl_latex', 'csl_item', 'retraction_check', 'library_columns',
               'rename_template', 'attachment_prefs', 'browser_attachments_store', 'attachments_core', 'oa_pdf',

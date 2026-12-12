@@ -6,7 +6,7 @@ import { html, setHtml } from './html_util';
 import type { ResearchProject } from './research_project';
 import { openStudioModal } from './ui_modal';
 
-type Draft = Pick<ResearchProject, 'draft' | 'draftCaptured' | 'wordTarget'>;
+type Draft = Pick<ResearchProject, 'draft' | 'draftCaptured' | 'draftBindings' | 'wordTarget'>;
 interface Pending { base: ResearchProject; patch: Draft }
 const entries = new Map<string, Pending>();
 let unlisten: (() => void) | undefined;

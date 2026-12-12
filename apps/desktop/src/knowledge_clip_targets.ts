@@ -7,6 +7,7 @@ import { clozeifySentence } from './knowledge_actions';
 import { loadSuiteState, saveSuiteState, withKnowledgeWrite } from './knowledge_state';
 import { showSavedTransfer } from './knowledge_legacy_bridge';
 import type { VaultNote } from './knowledge_types';
+import { noteSourceUrl } from './reader_clip_events';
 import { capturedNoteMarkdown, literaturePrefix } from './literature_source';
 import { sliceCaptures, type TextRange } from './writing_ranges';
 import { todayIsoDate, uid } from './knowledge_util';
@@ -77,7 +78,7 @@ function stageVaultClips(markdown: string, papers: ClipPaperRef[], clipCount: nu
     const display = (single.title || `@${single.citekey}`).replace(/[\\[(]/g, (c) => '\\' + c);
     const source = {
       title: `LitNote — @${single.citekey || 'untitled'}${shortTitle ? `: ${shortTitle}` : ''}`,
-      beforeKey: `# ${display}\n\n` + (single.citekey ? '> [!note] Bibliographic Provenance\n> **Citekey**: [[@' : ''),
+      beforeKey: `# ${display}\n\n` + (single.citekey ? `> [!note] Bibliographic Provenance\n> **Citekey**: [[@${noteSourceUrl(single.docId!, undefined, libraryId)}|@` : ''),
       citekey: single.citekey,
       afterKey: single.citekey ? ']]\n\n' : '',
       tags: ['literature-note', 'clipboard'],

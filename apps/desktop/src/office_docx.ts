@@ -7,11 +7,13 @@ import {
   formatInlineCitationCluster,
   writerReferenceOrder,
 } from './office_writer_core';
+import { checkedWriter } from './writing_bindings';
 import { packageWordDocument } from './word_package';
 import { html, type SafeHtml } from './html_util';
 import { readZip, xmlText, xmlUnescape } from './ooxml_zip';
 import { writingCitationGroups, writingInlineParts, writingLines } from './writing_citations';
-import { changeRange } from './writing_changes';
+import { buildCitationKeyLookup } from './citation_keys';
+import { changeRange, commentRange } from './writing_changes';
 import { verifiedCaptures, type TextRange } from './writing_ranges';
 
 interface Seg {
@@ -70,7 +72,7 @@ export function inlineSegments(line: string, style: CitationStyleId, docs: DocRe
   });
 }
 
-type ParaKind = 'Title' | 'Subtitle' | 'Heading1' | 'Heading2' | 'Heading3' | 'Quote' | 'Equation' | 'ListBullet' | 'Bibliography' | 'Normal';
+type ParaKind = 'Title' | 'Subtitle' | 'Heading1' | 'Heading2' | 'Heading3' | 'Quote' | 'Equation' | 'FolioListBullet' | 'Bibliography' | 'Normal';
 
 interface Para {
   kind: ParaKind;
@@ -169,6 +171,7 @@ export interface DocxBuildResult {
 
 /** Builds a Word .docx of the manuscript with its open comments and pending tracked changes. */
 export function buildWriterDocx(w: WriterState, docs: DocRecord[], sampleNote = '', csl?: DocxCslOutput): DocxBuildResult {
+  w = checkedWriter(w, docs).writer;
   const captures = verifiedCaptures(w.bodyMarkdown, w.captured);
   const abstract = verifiedCaptures(w.abstractText, w.abstractCaptured);
   const { entries, order } = writerReferenceOrder(w.bodyMarkdown, docs, w.abstractText, captures, abstract);
@@ -189,8 +192,7 @@ export function buildWriterDocx(w: WriterState, docs: DocRecord[], sampleNote = 
     }
   }
   if (w.keywords.trim()) paras.push({ kind: 'Normal', segs: [{ text: 'Keywords: ', bold: true }, { text: w.keywords, italic: true }] });
-  const bodyStart = paras.length;
-  const sources: { pi: number; start: number; raw: string; bullet: boolean; code?: boolean }[] = [];
+  const sources: { pi: number; markerStart?: number; start: number; raw: string; bullet: boolean; code?: boolean }[] = [];
   for (const { raw, syntax, code, start } of writingLines(w.bodyMarkdown, captures)) {
     if (code === 'fence') continue;
     if (code === 'content') {
@@ -204,14 +206,14 @@ export function buildWriterDocx(w: WriterState, docs: DocRecord[], sampleNote = 
     const t = raw.slice(leading, leading + marker.length);
     const prefix = /^(?:#{1,3}|>|[-*]) /.exec(marker)?.[0] ?? '';
     const at = start + leading + prefix.length;
-    sources.push({ pi: paras.length, start: at,
+    sources.push({ pi: paras.length, start: at, markerStart: start + leading,
       raw: t.slice(prefix.length), bullet: /^[-*] /.test(marker) });
     if (marker === t && t.startsWith('$$') && t.endsWith('$$') && t.length > 4) paras.push({ kind: 'Equation', segs: [{ text: t.slice(2, -2).trim(), math: true, italic: true }] });
     else if (prefix === '### ') paras.push({ kind: 'Heading3', segs: seg(t.slice(4), at) });
     else if (prefix === '## ') paras.push({ kind: 'Heading2', segs: seg(t.slice(3), at) });
     else if (prefix === '# ') paras.push({ kind: 'Heading1', segs: seg(t.slice(2), at) });
     else if (prefix === '> ') paras.push({ kind: 'Quote', segs: seg(t.slice(2), at) });
-    else if (prefix) paras.push({ kind: 'ListBullet', segs: [{ text: '•\t' }, ...seg(t.slice(2), at)] });
+    else if (prefix) paras.push({ kind: 'FolioListBullet', segs: [{ text: '•\t' }, ...seg(t.slice(2), at)] });
     else paras.push({ kind: 'Normal', segs: seg(t, at) });
   }
   if (style === 'apa7' || style === 'amj' || style === 'chicago' || style === 'harvard') entries.sort((a, b) => a.authors.localeCompare(b.authors));
@@ -229,30 +231,45 @@ export function buildWriterDocx(w: WriterState, docs: DocRecord[], sampleNote = 
   const texts = paras.map((p) => plain(p.segs));
   let unplaced = 0;
   let revId = 1;
-  const findIn = (needle: string, from = bodyStart): { pi: number; at: number } | null => {
-    if (!needle) return null;
-    for (let pi = from; pi < paras.length; pi++) {
-      const at = texts[pi].indexOf(needle);
-      if (at >= 0) return { pi, at };
+  // Map original ranges to actual runs. Emphasis, citations and bullets can
+  // change offsets. Never search for the first matching rendered phrase.
+  function wordPosition(at: number) {
+    const src = sources.find((s) => (s.markerStart ?? s.start) <= at && at <= s.start + s.raw.length);
+    if (!src) return;
+    const { pi, start, raw } = src;
+    if (at < start) return { pi, pos: 0 };
+    if (src.code) return { pi, pos: at - start };
+    const parts = writingInlineParts(raw, start, captures);
+    const runs = paras[pi].segs;
+    let pos = src.bullet ? 2 : 0;
+    if (parts.length + Number(src.bullet) !== runs.length) return;
+    for (const [index, part] of parts.entries()) {
+      if (at <= part.start) return { pi, pos };
+      const rendered = runs[index + Number(src.bullet)].text;
+      if (at < part.end) {
+        if (rendered === w.bodyMarkdown.slice(part.start, part.end)) return { pi, pos: pos + at - part.start };
+        const cite = part.citations?.length === 1 && part.citations[0];
+        if (cite && at === cite.start) return { pi, pos };
+        if (cite && at === cite.end) return { pi, pos: pos + rendered.length };
+        return;
+      }
+      pos += rendered.length;
     }
-    return null;
-  };
+    return { pi, pos };
+  }
 
   // Margin comments become Word comments anchored on their quoted text.
   const commentXml: SafeHtml[] = [];
   const openComments = w.marginComments.filter((c) => !c.resolved);
-  openComments.forEach((c, ci) => {
-    const needle = plain(seg(c.anchorQuote.trim()));
-    let hit = findIn(needle) ?? findIn(needle, 0);
-    let len = needle.length;
-    if (!hit) {
-      unplaced++;
-      hit = { pi: 0, at: 0 };
-      len = texts[hit.pi].length;
-    }
-    marks[hit.pi].push({ pos: hit.at, rank: 2, xml: html`<w:commentRangeStart w:id="${ci}"/>` });
-    marks[hit.pi].push({
-      pos: hit.at + len,
+  openComments.forEach((c) => {
+    const range = commentRange(c, w.bodyMarkdown);
+    const first = range && wordPosition(range.start);
+    const last = range && wordPosition(range.end);
+    if (!first || !last || first.pi === last.pi && first.pos >= last.pos) { unplaced++; return; }
+    const ci = commentXml.length;
+    marks[first.pi].push({ pos: first.pos, rank: 2, xml: html`<w:commentRangeStart w:id="${ci}"/>` });
+    marks[last.pi].push({
+      pos: last.pos,
       rank: 0,
       xml: html`<w:commentRangeEnd w:id="${ci}"/><w:r><w:rPr><w:rStyle w:val="CommentReference"/></w:rPr><w:commentReference w:id="${ci}"/></w:r>`,
     });
@@ -309,36 +326,115 @@ export interface DocxImport {
   title: string;
   markdown: string;
   paragraphs: number;
+  captured: TextRange[];
 }
 
-/** Reads the paragraphs of word/document.xml as manuscript markdown (headings, quotes, text). */
+type WordParagraph = { styleId: string; text: string };
+
+/** Webviews supply a namespace-aware XML parser. Word processors may
+ * choose any namespace prefix, split a number across runs or encode it as
+ * character references. Preserve visible content, excluding deleted runs. */
+function* visibleParagraphs(parsed: Document): Generator<WordParagraph> {
+  const root = parsed.documentElement;
+  const ns = root.namespaceURI;
+  if (root.localName !== 'document' || parsed.querySelector('parsererror') ||
+      (ns !== 'http://schemas.openxmlformats.org/wordprocessingml/2006/main' &&
+       ns !== 'http://purl.oclc.org/ooxml/wordprocessingml/main')) throw new Error('invalid Word document XML');
+  const body = root.getElementsByTagNameNS(ns, 'body')[0];
+  if (!body) throw new Error('invalid Word document body');
+  for (const p of body.getElementsByTagNameNS(ns, 'p')) {
+    const styleId = p.getElementsByTagNameNS(ns, 'pStyle')[0]?.getAttributeNS(ns, 'val') ?? '';
+    let text = '';
+    const content = parsed.createTreeWalker(p, NodeFilter.SHOW_ELEMENT, {
+      acceptNode: (node) => {
+        const el = node as Element;
+        if (el.namespaceURI !== ns) return NodeFilter.FILTER_SKIP;
+        if (['p', 'del', 'moveFrom'].includes(el.localName)) return NodeFilter.FILTER_REJECT;
+        return ['t', 'tab', 'br', 'cr'].includes(el.localName) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP;
+      },
+    });
+    for (let el = content.nextNode() as Element | null; el; el = content.nextNode() as Element | null) {
+      text += el.localName === 't' ? el.textContent ?? '' : el.localName === 'tab' ? '\t' : '\n';
+    }
+    yield { styleId, text };
+  }
+}
+
+/** Also support reading our own serialized paragraphs without a DOM. */
+function* serializedParagraphs(xml: string): Generator<WordParagraph> {
+  for (const pm of xml.match(/<w:p[\s>][\s\S]*?<\/w:p>|<w:p\/>/g) ?? []) {
+    const styleId = /<w:pStyle w:val="([^"]+)"/.exec(pm)?.[1] ?? '';
+    const text = Array.from(pm.matchAll(/<w:t(?:\s[^>]*)?>([\s\S]*?)<\/w:t>|<w:tab\/>|<w:br\/>/g))
+      .map((m) => (m[0].startsWith('<w:tab') ? '\t' : m[0].startsWith('<w:br') ? '\n' : xmlUnescape(m[1] ?? '')))
+      .join('');
+    yield { styleId, text };
+  }
+}
+
 export function docxXmlToMarkdown(xml: string): DocxImport {
-  const lines: string[] = [];
+  return paragraphsToMarkdown(serializedParagraphs(xml));
+}
+
+function paragraphsToMarkdown(content: Iterable<WordParagraph>): DocxImport {
+  const captured: TextRange[] = [];
+  let markdown = '';
   let title = '';
   let paragraphs = 0;
-  const paraRe = /<w:p[\s>][\s\S]*?<\/w:p>|<w:p\/>/g;
-  for (const pm of xml.match(paraRe) ?? []) {
-    const styleId = /<w:pStyle w:val="([^"]+)"/.exec(pm)?.[1] ?? '';
-    // Deleted text (w:delText) is skipped; inserted text counts as text.
-    const text = Array.from(pm.matchAll(/<w:t(?:\s[^>]*)?>([\s\S]*?)<\/w:t>|<w:tab\/>|<w:br\/>/g))
-      .map((m) => (m[0].startsWith('<w:tab') ? '\t' : m[0].startsWith('<w:br') ? ' ' : xmlUnescape(m[1] ?? '')))
-      .join('')
-      .trim();
-    if (!text) continue;
+  for (const { styleId, text } of content) {
+    if (!text.trim()) continue;
     paragraphs++;
     const lvl = /^(?:Heading|heading)\s?([1-6])$/.exec(styleId)?.[1];
-    if (/^Title$/i.test(styleId) && !title) title = text;
-    else if (lvl) lines.push(`${'#'.repeat(Math.min(3, Number(lvl)))} ${text}`);
-    else if (/quote/i.test(styleId)) lines.push(`> ${text}`);
-    else if (/list/i.test(styleId)) lines.push(`- ${text.replace(/^[••]\s*/, '')}`);
-    else lines.push(text);
+    if (/^Title$/i.test(styleId) && !title) { title = text; continue; }
+    const prefix = lvl ? '#'.repeat(Math.min(3, Number(lvl))) + ' ' :
+      /quote/i.test(styleId) ? '> ' : /list/i.test(styleId) ? '- ' : '';
+    const literal = styleId === 'FolioListBullet' ? text.replace(/^•\t/, '') : text;
+    markdown += (markdown ? '\n\n' : '') + prefix;
+    if (literal) captured.push({ start: markdown.length, text: literal, imported: 'docx' });
+    markdown += literal;
   }
-  return { title, markdown: lines.join('\n\n'), paragraphs };
+  return { title, markdown, paragraphs, captured };
+}
+
+/** Unlock only explicitly selected, unambiguous Word citations. */
+export function matchImportedKeys(w: WriterState, docs: DocRecord[], start: number, end: number) {
+  const lookup = buildCitationKeyLookup(docs, true);
+  const keys = new Set<string>(), ambiguous = new Set<string>();
+  for (const d of docs) {
+    const key = d.citekey?.toLowerCase();
+    if (keys.has(key)) ambiguous.add(key);
+    keys.add(key);
+  }
+  const retained: TextRange[] = [];
+  let count = 0;
+  for (const span of verifiedCaptures(w.bodyMarkdown, w.captured)) {
+    if (span.imported !== 'docx' || span.start >= end || span.start + span.text.length <= start) { retained.push(span); continue; }
+    let cursor = span.start;
+    function keep(to: number) {
+      if (to > cursor) retained.push({ ...span, start: cursor, text: w.bodyMarkdown.slice(cursor, to) });
+    }
+    for (const part of writingCitationGroups(span.text)) {
+      if (!part.citations?.every((c) => span.start + c.start >= start && span.start + c.end <= end &&
+          c.supported && !ambiguous.has(c.key.toLowerCase()) && lookup(c.key).doc)) continue;
+      keep(span.start + part.start);
+      cursor = span.start + part.end;
+      count += part.citations.length;
+    }
+    keep(span.start + span.text.length);
+  }
+  if (count) w.captured = retained.length ? retained : undefined;
+  return count;
 }
 
 export async function readDocxFile(bytes: Uint8Array): Promise<DocxImport> {
+  if (bytes.length > 64 * 1024 * 1024) throw new Error('the Word file exceeds 64 MB');
   const zip = await readZip(bytes, new Map([['word/document.xml', 32 * 1024 * 1024]]));
   const doc = zip.get('word/document.xml');
   if (!doc) throw new Error('this file has no word/document.xml, so it is not a Word document');
-  return docxXmlToMarkdown(new TextDecoder().decode(doc));
+  const xml = new TextDecoder('utf-8', { fatal: true }).decode(doc);
+  if (/<!DOCTYPE|<!ENTITY/i.test(xml)) throw new Error('unsupported declarations in the document XML');
+  if (typeof DOMParser !== 'undefined') {
+    const parsed = new DOMParser().parseFromString(xml, 'application/xml');
+    return paragraphsToMarkdown(visibleParagraphs(parsed));
+  }
+  return docxXmlToMarkdown(xml);
 }

@@ -1,3 +1,5 @@
+import { rebaseComments, type CommentAnchor } from './writing_changes';
+
 // Browser selections and Markdown offsets use UTF-16. A stored offset alone
 // never proves that we can restyle an author's text.
 export interface TextRange {
@@ -7,7 +9,20 @@ export interface TextRange {
   source?: { libraryId: string; docId: string; page?: number; pdfId?: string };
   /** True only for source material already escaped for storage in Notes. */
   markdownEscaped?: boolean;
+  /** Only Word text may be unlocked by Match selected citations. */
+  imported?: 'docx';
 }
+/** Each authored @key owns one immutable paper, independently of its
+ * current spelling. Null means the key needs explicit review. */
+export interface CitationBinding {
+  start: number;
+  text: string;
+  libraryId: string;
+  docId: string | null;
+  page?: number;
+  pdfId?: string;
+}
+
 export interface GeneratedReference extends TextRange {
   keys: string[];
   docIds?: string[];
@@ -30,7 +45,7 @@ export interface Replacement { start: number; end: number; replacement: string }
 
 // The Clipboard Stack's picker inserts into a live text field. Pass the same
 // source ranges as the explicit destination buttons through that input event.
-export interface SourceTransfer { edit: Replacement; captured: TextRange[] }
+export interface SourceTransfer { edit: Replacement; captured: TextRange[]; bindings?: CitationBinding[] }
 const transfers = new WeakMap<Event, SourceTransfer & { formatted?: GeneratedReference[] }>();
 export function registerWordPaste(event: Event, transfer: SourceTransfer, formatted: GeneratedReference[]) {
   transfers.set(event, { ...transfer, formatted });
@@ -61,7 +76,7 @@ export function watchWritingInput(field: Field) {
   });
 }
 
-export function inputReplacement(prior: string, next: string, event?: Event): Replacement | undefined {
+export function inputReplacement(prior: string, next: string, event?: Event, ranges?: TextRange[]): Replacement | undefined {
   const transfer = transferAt(event, prior, next);
   if (transfer) return transfer.edit;
   const field = event?.target;
@@ -75,6 +90,12 @@ export function inputReplacement(prior: string, next: string, event?: Event): Re
   }
   if (start < 0 || end > prior.length || start > end + diff ||
       !next.startsWith(prior.slice(0, start)) || !next.endsWith(prior.slice(end))) return;
+  // A whole selected quote is replaced, even when the new sentence happens
+  // to share an opening letter or a closing period with its source.
+  if (Array.isArray(ranges) && ranges.some((r) => r?.start >= start && typeof r.text === 'string' && r.start + r.text.length <= end &&
+    !next.startsWith(r.text, r.start) && !next.startsWith(r.text, r.start + diff))) {
+    return { start, end, replacement: next.slice(start, end + diff) };
+  }
   // Select-all replacement, dictation and IME input can include unchanged
   // text on both sides. Restrict the edit to the changed part *within* the
   // original selection so an unrelated tracked heading stays independent.
@@ -89,7 +110,7 @@ export function editCaptures(
   prior: string, next: string, ranges?: TextRange[], event?: Event, supplied?: SourceTransfer,
 ): TextRange[] | undefined {
   const transfer = supplied ?? transferAt(event, prior, next);
-  const edit = transfer?.edit ?? inputReplacement(prior, next, event);
+  const edit = transfer?.edit ?? inputReplacement(prior, next, event, ranges);
   const field = event?.target;
   const versions = field ? history.get(field) ?? [] : [];
   const undo = /^history(?:Undo|Redo)$/.test((event as InputEvent | undefined)?.inputType ?? '');
@@ -126,7 +147,7 @@ export function compactCaptures(next: string, items: TextRange[]) {
   const merged: TextRange[] = [];
   for (const entry of items) {
     const last = merged[merged.length - 1];
-    const sameSource = last?.markdownEscaped === entry.markdownEscaped && last?.source?.libraryId === entry.source?.libraryId &&
+    const sameSource = last?.imported === entry.imported && last?.markdownEscaped === entry.markdownEscaped && last?.source?.libraryId === entry.source?.libraryId &&
       last?.source?.docId === entry.source?.docId && last?.source?.page === entry.source?.page &&
       last?.source?.pdfId === entry.source?.pdfId;
     if (last && (last.start + last.text.length > entry.start || last.start + last.text.length === entry.start && sameSource)) {
@@ -187,8 +208,9 @@ export function sliceCaptures(entries: readonly TextRange[], start: number, end:
   return spans;
 }
 
-/** A normal edit may cut a passage. Surviving text stays literal. Ambiguous
- * multi-range replacements protect the replacement too, never less. */
+/** Only a surviving slice of the original passage can carry its source.
+ * The edit coordinates are in the original string. New prose between two
+ * fragments is the author's, even if it begins with a Markdown citation. */
 export function moveCaptures(
   prior: string, next: string, entries?: TextRange[], edits?: readonly Replacement[],
 ): TextRange[] | undefined {
@@ -196,24 +218,24 @@ export function moveCaptures(
   if (!checked.length) return;
   const changes = edits ?? textEdit(prior, next);
   const output: TextRange[] = [];
+  let index = 0, shift = 0;
   for (const span of checked) {
     const end = span.start + span.text.length;
-    let start = span.start, stop = end, shift = 0;
-    for (const edit of changes) {
-      if (edit.start >= end) break;
-      const diff = edit.replacement.length - (edit.end - edit.start);
-      if (edit.end <= span.start) start += diff;
-      else if (edit.start <= span.start) start = edit.start + shift;
-      stop = edit.end > end ? edit.start + shift + edit.replacement.length : stop + diff;
-      shift += diff;
+    let from = span.start;
+    const retain = (to: number) => {
+      if (to > from) output.push({ ...span, start: from + shift, text: prior.slice(from, to) });
+    };
+    while (index < changes.length && changes[index].start < end) {
+      const edit = changes[index];
+      retain(edit.start);
+      from = Math.max(from, edit.end);
+      if (edit.end > end) break; // This replacement spans more than one capture.
+      shift += edit.replacement.length - (edit.end - edit.start);
+      index++;
     }
-    const previous = output[output.length - 1];
-    if (previous && previous.start + previous.text.length > start) {
-      if (previous.source !== span.source) delete previous.source;
-      previous.text = next.slice(previous.start, Math.max(previous.start + previous.text.length, stop));
-    } else if (stop > start) output.push({ ...span, start, text: next.slice(start, stop) });
+    retain(end);
   }
-  return output.length ? output : undefined;
+  if (output.length) return compactCaptures(next, output);
 }
 
 export function literalMask(body: string, entries?: TextRange[]) {
@@ -365,16 +387,72 @@ export function setWordText(
   block.text = next;
 }
 
-export function replaceWriterBody(
-  writer: { bodyMarkdown: string; captured?: TextRange[] }, next: string, event?: Event, transfer?: SourceTransfer,
+/** Preserve only tokens outside an edit. A verified rename changes the
+ * spelling of a token, keeping its identity and the original file locator. */
+export function moveBindings(
+  before: string, after: string, bindings?: CitationBinding[], edits: readonly Replacement[] = textEdit(before, after), rename = false,
+): CitationBinding[] | undefined {
+  if (!Array.isArray(bindings) || !bindings.length) return;
+  if (!edits.length && before === after) return bindings;
+  const next: CitationBinding[] = [];
+  let shift = 0, i = 0;
+  for (const b of bindings) {
+    if (!Number.isSafeInteger(b?.start) || typeof b.text !== 'string' || !b.text) continue;
+    const end = b.start + b.text.length;
+    while (i < edits.length && edits[i].end <= b.start) {
+      const e = edits[i++];
+      shift += e.replacement.length - (e.end - e.start);
+    }
+    const edit = edits[i], start = b.start + shift;
+    if (edit && edit.start < end) {
+      if (rename && edit.start >= b.start && edit.end <= end) {
+        const length = b.text.length + edit.replacement.length - (edit.end - edit.start);
+        next.push({ ...b, start, text: after.slice(start, start + length) });
+      }
+    } else if (before.startsWith(b.text, b.start) && after.startsWith(b.text, start)) next.push({ ...b, start });
+  }
+  return next.length ? next : undefined;
+}
+
+const citationsHistory = new WeakMap<EventTarget, Array<{ text: string; bindings?: CitationBinding[] }>>();
+
+export function editBindings(
+  before: string, after: string, bindings?: CitationBinding[], event?: Event, transfer?: SourceTransfer, ranges?: TextRange[],
 ) {
+  const field = event?.target;
+  const versions = field ? citationsHistory.get(field) ?? [] : [];
+  const undo = /^history(?:Undo|Redo)$/.test((event as InputEvent | undefined)?.inputType ?? '');
+  const restore = undo && versions.find((v) => v.text === after);
+  if (field && before !== after && (bindings?.length || versions.length)) {
+    versions.unshift({ text: before, bindings });
+    versions.splice(Math.max(2, Math.min(80, Math.floor(2_000_000 / Math.max(1, before.length)))));
+    citationsHistory.set(field, versions);
+  }
+  if (restore) return restore.bindings;
+  const edit = transfer?.edit ?? inputReplacement(before, after, event, ranges);
+  const kept = moveBindings(before, after, bindings, edit && [edit]);
+  if (!transfer?.bindings?.length) return kept;
+  const added = transfer.bindings.map((b) => ({ ...b, start: transfer.edit.start + b.start }))
+    .filter((b) => b.start >= 0 && after.startsWith(b.text, b.start));
+  return [...(kept ?? []), ...added].sort((a, b) => a.start - b.start);
+}
+
+export function replaceWriterBody(
+  writer: { bodyMarkdown: string; captured?: TextRange[]; bindings?: CitationBinding[]; marginComments?: CommentAnchor[] }, next: string, event?: Event, transfer?: SourceTransfer,
+) {
+  const prior = writer.bodyMarkdown;
+  const edit = transfer?.edit ?? inputReplacement(prior, next, event, writer.captured);
+  rebaseComments(writer.marginComments, prior, next, edit ? [edit] : textEdit(prior, next));
+  writer.bindings = editBindings(prior, next, writer.bindings, event, transfer, writer.captured);
   writer.captured = editCaptures(writer.bodyMarkdown, next, writer.captured, event, transfer);
   writer.bodyMarkdown = next;
 }
 
 export function snapshotWriterBody(writer: {
+  bindings?: CitationBinding[]; baselineBindings?: CitationBinding[];
   bodyMarkdown: string; captured?: TextRange[]; baselineSnapshot: string; baselineCaptured?: TextRange[];
 }) {
+  writer.baselineBindings = writer.bindings?.map((b) => ({ ...b }));
   writer.baselineSnapshot = writer.bodyMarkdown;
   writer.baselineCaptured = writer.captured?.map((range) => ({ ...range }));
 }
