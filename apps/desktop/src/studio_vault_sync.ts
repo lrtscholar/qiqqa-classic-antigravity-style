@@ -7,10 +7,10 @@
 // - the vault copies any value such a save replaces into suite-backups/overwritten-<ms>.json.
 // Once the vault loads (even late) every rule lifts and saves are full snapshots again.
 
-import { localRevisionWrite } from './local_revision_lock';
-import { stableHash } from './import_merge_core';
+import { withRestoreRevisions } from './local_revision_lock';
+import { KNOWLEDGE_KEY } from './knowledge_store_lock';
 import { CLIP_STACK_KEY } from './clip_stack_store';
-import { applyBundleToStore, collectSuiteEntries, type KeyValueStore, type StudioSuitesBundle } from './studio_vault_core';
+import { applyBundleToStore, collectSuiteEntries, restoredRevisions, type KeyValueStore, type StudioSuitesBundle } from './studio_vault_core';
 
 export type HydrationState = 'pending' | 'ok' | 'timed-out' | 'failed';
 
@@ -116,32 +116,48 @@ export class SuiteVaultSync {
       this.deps.report('The desktop vault answered without any suite data, so nothing in it will be deleted. Restart the app to try again.');
       return { state: this.hydration, written: 0 };
     }
-    // The device copy is durable before the debounced desktop save. A second
-    // window can start from a snapshot taken before that save reached the vault.
-    // Import the first stack under the normal writer. When both versions exist,
-    // keep this device's stack and back up any differing vault copy on flush.
-    const readClip = () => this.deps.store.getItem(CLIP_STACK_KEY);
-    const apply = () => {
-      // Compute the write set under the lock. Marked edits, new rows from a
-      // peer and deletions made while the vault or lock was pending all win.
-      const current = collectSuiteEntries(this.deps.store);
-      const toApply = { ...entries };
-      this.keptOverVault = [];
-      for (const key of Object.keys(entries)) {
-        const protectedKey = this.touched.has(key) || current[key] !== starting[key] ||
-          (key === CLIP_STACK_KEY && current[key] !== undefined);
-        if (!protectedKey || current[key] === entries[key]) continue;
-        delete toApply[key];
-        this.keptOverVault.push(key);
+    // A second window may arrive before its peer's new clips and notes reach
+    // SQLite. Keep existing local data and snapshot any differing vault copy
+    // on flush. Initial imports use the same writer as normal edits.
+    const guarded = [CLIP_STACK_KEY, KNOWLEDGE_KEY, 'folio_home_hub_v10'];
+    const hydrate = async () => {
+      const local = collectSuiteEntries(this.deps.store);
+      const first = { ...local };
+      for (const key of guarded) {
+        if (entries[key] !== undefined && local[key] === undefined && starting[key] === undefined && !this.touched.has(key)) {
+          first[key] = entries[key];
+        }
       }
-      if (this.keptOverVault.length) this.backUpNextFullSave = true;
-      return applyBundleToStore(this.deps.store, { entries: toApply }, 'merge');
+      const revisions = typeof window === 'undefined' ? [] : restoredRevisions(local, first);
+      const apply = () => {
+        const current = collectSuiteEntries(this.deps.store);
+        const toApply = { ...entries };
+        this.keptOverVault = [];
+        for (const key of Object.keys(entries)) {
+          // Re-read after acquiring the locks. Retain edits and removals made
+          // while waiting. Never publish a receipt for a value we skipped.
+          const skip = this.touched.has(key) || current[key] !== starting[key] ||
+            (guarded.includes(key) && (current[key] !== undefined || first[key] !== entries[key]));
+          if (!skip) continue;
+          delete toApply[key];
+          if (current[key] !== entries[key]) this.keptOverVault.push(key);
+        }
+        if (this.keptOverVault.length) this.backUpNextFullSave = true;
+        return applyBundleToStore(this.deps.store, { entries: toApply }, 'merge');
+      };
+      if (!revisions.length) return apply();
+      return withRestoreRevisions(revisions, async (check) => {
+        check();
+        if (guarded.some((key) => this.deps.store.getItem(key) !== (local[key] ?? null) ||
+          (first[key] !== local[key] && this.touched.has(key)))) {
+          throw new Error('Another window saved a newer local copy. Reopen Folio to try again.');
+        }
+        const result = apply();
+        if (result.error) throw new Error(result.error);
+        return result;
+      });
     };
-    const applied = CLIP_STACK_KEY in entries && typeof window !== 'undefined' ?
-      await localRevisionWrite({
-        name: 'folio-clip-stack', subject: 'the clipboard stack', currentRevision: () => stableHash(readClip()),
-      }, apply, { written: 0, removed: 0, error: 'A different window is editing the clipboard. Reopen Folio to try again.' })
-      : apply();
+    const applied = await hydrate().catch((error: unknown) => ({ written: 0, error: describe(error) }));
     if (applied.error) {
       this.hydration = 'failed';
       this.deps.report(

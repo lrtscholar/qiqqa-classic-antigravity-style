@@ -243,22 +243,40 @@ test('a writer delay cannot let a late snapshot replace a new Word edit or resur
   const entered = new Promise<void>((resolve) => { started = resolve; });
   let grant!: () => void;
   const ready = new Promise<void>((resolve) => { grant = resolve; });
-  const request = async (_: string, run: () => Promise<unknown>) => { started(); await ready; return run(); };
-  // One exclusive read/write transaction. Opening the database, reading the
-  // receipt and completing the transaction are separate task boundaries.
+  const locks: string[] = [];
+  const request = async (name: string, _opts: LockOptions, run: (lock: object) => Promise<unknown>) => {
+    locks.push(name);
+    started();
+    await ready;
+    return run({});
+  };
   const succeed = (result: unknown) => {
     const event = { result, onsuccess: () => {} };
     queueMicrotask(() => event.onsuccess());
     return event;
   };
-  const tx = {
-    oncomplete: () => {},
-    objectStore: () => ({
-      get: () => { const read = succeed(undefined); queueMicrotask(() => tx.oncomplete()); return read; },
-      put: () => {},
-    }),
+  // Model the reservation transaction: it stays active until getKey stops
+  // scheduling requests, then releases the next outer writer.
+  const transaction = () => {
+    let inFlight = 0;
+    const tx = {
+      oncomplete: () => {},
+      onabort: () => {},
+      abort: () => tx.onabort(),
+      objectStore: () => ({
+        get: () => succeed(undefined),
+        put: () => succeed('lock'),
+        getKey: () => {
+          const read = succeed('lock');
+          inFlight++;
+          queueMicrotask(() => { if (!--inFlight) tx.oncomplete(); });
+          return read;
+        },
+      }),
+    };
+    return tx;
   };
-  const fake = { open: () => succeed({ transaction: () => tx, close: () => {} }) };
+  const fake = { open: () => succeed({ transaction, close: () => {} }) };
   try {
     Object.defineProperty(globalThis, 'window', { configurable: true, value: {} });
     Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { locks: { request } } });
@@ -270,7 +288,10 @@ test('a writer delay cannot let a late snapshot replace a new Word edit or resur
     const pending = h.sync.hydrate(50);
     h.timeout();
     assert.equal((await pending).state, 'timed-out');
-    resolve(bundle({ folio_clip_stack_v1: '{"clips":[]}', [word]: 'older manuscript', [sheet]: 'older sheet' }));
+    resolve(bundle({
+      folio_clip_stack_v1: '{"clips":[]}', folio_knowledge_suites_v1: '{"vault":1}',
+      [word]: 'older manuscript', [sheet]: 'older sheet',
+    }));
     await entered;
     h.store.setItem(word, 'new paragraph');
     h.sync.markChanged(word);
@@ -281,6 +302,8 @@ test('a writer delay cannot let a late snapshot replace a new Word edit or resur
     assert.equal(h.store.getItem(word), 'new paragraph');
     assert.equal(h.store.getItem(sheet), null);
     assert.equal(h.store.getItem('folio_clip_stack_v1'), '{"clips":[]}');
+    assert.equal(h.store.getItem('folio_knowledge_suites_v1'), '{"vault":1}');
+    assert.deepEqual(locks, ['folio-clip-stack', 'folio-home-knowledge-writes']);
     assert.deepEqual(h.sync.keptOverVault.sort(), [word, sheet].sort());
     await h.sync.flush();
     assert.equal(h.saves[0].backUp, true);
@@ -294,4 +317,17 @@ test('a writer delay cannot let a late snapshot replace a new Word edit or resur
       else Reflect.deleteProperty(globalThis, key);
     });
   }
+});
+
+test('opening a peer before autosave preserves local Knowledge even before the listener runs', async () => {
+  const key = 'folio_knowledge_suites_v1';
+  const latest = JSON.stringify({ notes: ['A new note before opening the second window'] });
+  const h = harness(async () => bundle({ [key]: '{"notes":[]}', folio_clip_stack_v1: '{"clips":[]}' }));
+  h.store.setItem(key, latest);
+  assert.deepEqual(await h.sync.hydrate(2500), { state: 'ok', written: 1 });
+  assert.equal(h.store.getItem(key), latest);
+  assert.deepEqual(h.sync.keptOverVault, [key]);
+  await h.sync.flush();
+  assert.equal(h.saves[0].backUp, true);
+  assert.equal(h.saves[0].entries[key], latest);
 });
