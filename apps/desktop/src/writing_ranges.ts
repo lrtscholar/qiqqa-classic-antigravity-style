@@ -11,8 +11,16 @@ export interface TextRange {
 export interface GeneratedReference extends TextRange {
   keys: string[];
   docIds?: string[];
+  /** Original author syntax. Pin its identity without converting it into a generated label. */
+  markerOnly?: boolean;
+  /** Options supplied by InCite, independent of numbering and style. */
+  cluster?: WordCluster;
   /** The author supplied pages, affixes, or a narrative form to keep during export. */
   keepLabel?: boolean;
+}
+export interface WordCluster {
+  narrative: boolean;
+  items: { locatorType: string; locatorValue: string; prefix: string; suffix: string; suppressAuthor: boolean }[];
 }
 export interface WritingOrigins {
   captured?: TextRange[];
@@ -238,9 +246,11 @@ export function quotedText(body: string): TextRange[] {
     (m) => ({ start: m.index!, text: m[0] }));
 }
 
+type WordRename = { from: string; to: string; docId?: string };
+
 export function setWordText(
   block: WritingOrigins & { text: string }, next: string, edits: Replacement[] = textEdit(block.text, next),
-  rename?: { from: string; to: string }, event?: Event,
+  rename?: WordRename | readonly WordRename[], event?: Event,
 ) {
   const prior = block.text;
   const transfer = transferAt(event, prior, next);
@@ -248,6 +258,7 @@ export function setWordText(
   if (event) block.captured = editCaptures(prior, next, block.captured, event);
   else if (block.captured) block.captured = moveCaptures(prior, next, block.captured, edits);
   if (block.formatted) {
+    const renames: readonly WordRename[] = !rename ? [] : 'from' in rename ? [rename] : rename;
     const moved: GeneratedReference[] = [];
     if (Array.isArray(block.formatted)) for (const ref of block.formatted) {
       if (!Number.isSafeInteger(ref?.start) || ref.start < 0 || !ref.text || !Array.isArray(ref.keys) ||
@@ -262,7 +273,8 @@ export function setWordText(
         else { valid = false; break; }
       }
       if (!valid) continue;
-      const keys = rename ? ref.keys.map((key) => key.toLowerCase() === rename.from.toLowerCase() ? rename.to : key) : ref.keys;
+      const keys = rename ? ref.keys.map((key, index) => renames.find((r) =>
+        key.toLowerCase() === r.from.toLowerCase() && (!r.docId || !ref.docIds || r.docId === ref.docIds[index]))?.to ?? key) : ref.keys;
       moved.push({ ...ref, start, text: next.slice(start, start + length), keys });
     }
     block.formatted = moved;
