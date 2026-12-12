@@ -386,6 +386,30 @@ test('picked papers survive edits and redraws, and a reassigned key requires a n
   }
 });
 
+test('whole-sentence edits preserve a picked dotted key only when the complete spelling survives', async () => {
+  for (const key of ['foo.bar', 'foo.bar.extra', 'foo.bard', 'foo.baz']) {
+    const { get, state, render, commands, toasts } = session();
+    state.docs[0].citekey = 'foo.bar';
+    render();
+    const editor = get('typst-editor');
+    await editor.fire('input', 'Study.');
+    editor.selectionEnd = 5;
+    await get('pub-cite-picker').fire('change', 'foo.bar');
+    assert.equal(state.manuscriptBody, 'Study @foo.bar.');
+    await editor.fire('input', `Look Study @${key}. More.`);
+    await get('btn-compile-typst').fire();
+    if (key === 'foo.bar') {
+      assert.equal(commands.length, 1);
+      state.docs[0].id = 'replacement';
+      await get('btn-compile-typst').fire();
+      assert.equal(commands.length, 1);
+    } else {
+      assert.equal(commands.length, 0, key);
+    }
+    assert.ok(toasts.at(-1)?.includes('@' + key), key);
+  }
+});
+
 test('deleting one picked citation leaves the other occurrence bound to the original paper', async () => {
   const { get, state, commands, toasts } = session();
   const editor = get('typst-editor');

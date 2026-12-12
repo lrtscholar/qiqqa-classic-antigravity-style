@@ -106,6 +106,17 @@ function selectedPapers(event?: Event, transfer?: SourceTransfer) {
   const prior = selections.get(libraryId);
   if (!transfer && (!prior || prior.body === body)) return prior?.pins;
   const pins = editBindings(prior?.body ?? '', body, prior?.pins, event, transfer);
+  // Writer can return only the prefix before a period when a whole passage
+  // moves. Restore a Publisher key only if its complete spelling survived.
+  if (prior && !transfer && pins) {
+    for (const [i, pin] of pins.entries()) {
+      if (!pin.docId || pin.libraryId !== libraryId || body[pin.start + pin.text.length] !== '.') continue;
+      const full = /^@[\p{L}\p{N}_:.-]+/u.exec(body.slice(pin.start))?.[0].replace(/[.:]+$/, '');
+      if (!full?.startsWith(pin.text + '.')) continue;
+      const samePaper = prior.pins.some((p) => p.libraryId === libraryId && p.docId === pin.docId && p.text === full);
+      pins[i] = { ...pin, text: full, docId: samePaper ? pin.docId : null };
+    }
+  }
   if (pins?.length) selections.set(libraryId, { body, pins });
   else selections.delete(libraryId);
   return pins;
@@ -579,6 +590,7 @@ export function renderPublishView(container: HTMLElement) {
     state.manuscriptBody = editor.value;
     selectedPapers(undefined, {
       edit: { start: at, end: at, replacement },
+      captured: [],
       bindings: [{ start: left.length, text: `@${key}`, libraryId, docId: doc.id }],
     });
     edited();
