@@ -607,6 +607,140 @@ test('Shared FIFO advances a foreign Writer quote to the local head without cred
   expect(pageErrors).toEqual([]);
 });
 
+test('Shared FIFO leaves the clipboard alone when reservation storage fails and reports failed confirmation', async ({ page, pageErrors }) => {
+  await boot(page);
+  await prepareTransfer(page, 'obsidian');
+  await page.evaluate(async () => {
+    await navigator.clipboard.writeText('Earlier clipboard');
+    const set = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (name, value) {
+      if (name === 'folio_clip_stack_v1') {
+        const mode = document.body.dataset.refusal;
+        if (mode === 'silent') return;
+        if (mode === 'quota' || (mode === 'confirm' && JSON.parse(value).queue?.receipt?.confirmed)) {
+          throw new DOMException('No space', 'QuotaExceededError');
+        }
+      }
+      set.call(this, name, value);
+    };
+  });
+  for (const mode of ['quota', 'silent', 'confirm']) {
+    await page.evaluate((mode) => { document.body.dataset.refusal = mode; }, mode);
+    await page.locator('#cs-queue').click();
+    if (mode === 'confirm') {
+      await expect(page.locator('#status-toast')).toContainText('could not confirm');
+      expect(await fakeClipboard(page)).toContain('Foreign Smith excerpt');
+      expect((await stack(page)).queue.receipt.confirmed).toBe(false);
+    } else {
+      await expect(page.locator('#status-toast')).toContainText('clipboard is unchanged');
+      expect(await fakeClipboard(page)).toBe('Earlier clipboard');
+      expect((await stack(page)).queue).toBeNull();
+    }
+  }
+  await page.evaluate(() => { delete document.body.dataset.refusal; });
+  await page.locator('#cs-q-retry').click();
+  await expect.poll(async () => (await stack(page)).queue.receipt.confirmed).toBe(true);
+  expect(pageErrors).toEqual([]);
+});
+
+async function delayFormatEdit(page: Page) {
+  await expect(page.locator('#cs-format')).toHaveValue('obsidian');
+  await page.evaluate(() => {
+    const request = navigator.locks.request.bind(navigator.locks);
+    Object.defineProperty(navigator.locks, 'request', {
+      configurable: true,
+      value: async (...args: Parameters<typeof navigator.locks.request>) => {
+        if (args[0] === 'folio-clip-stack') {
+          Reflect.deleteProperty(navigator.locks, 'request');
+          document.body.dataset.editWaiting = 'yes';
+          await new Promise<void>((resolve) => window.addEventListener('release-edit', () => resolve(), { once: true }));
+        }
+        return request(...args);
+      },
+    });
+  });
+  await page.locator('#cs-format').selectOption('bulleted');
+  await expect(page.locator('body')).toHaveAttribute('data-edit-waiting', 'yes');
+  return () => page.evaluate(() => window.dispatchEvent(new Event('release-edit')));
+}
+
+async function denyReplacement(sender: Page, automatic: boolean) {
+  await sender.evaluate(async (automatic) => {
+    const write = navigator.clipboard.writeText;
+    navigator.clipboard.writeText = async () => {
+      navigator.clipboard.writeText = write;
+      throw new DOMException('Test refusal', 'NotAllowedError');
+    };
+    if (automatic) {
+      const field = document.createElement('textarea');
+      field.id = 'automatic-target';
+      document.body.appendChild(field);
+      const clipboardData = new DataTransfer();
+      clipboardData.setData('text/plain', await navigator.clipboard.readText());
+      field.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData }));
+    }
+  }, automatic);
+  if (!automatic) await sender.locator('#cs-q-next').click();
+  else await expect(sender.locator('#automatic-target')).toHaveValue(/Foreign Smith excerpt/);
+  await expect(sender.locator('#status-toast')).toContainText('Could not copy');
+  await expect(sender.locator('#cs-q-retry')).toBeVisible();
+}
+
+for (const mode of ['pending note', 'pending Writer', 'denied Next', 'denied automatic'] as const) {
+  test(`Shared FIFO keeps private commentary safe during a ${mode} edit or copy`, async ({ page, pageErrors }) => {
+    await boot(page);
+    const writing = mode === 'pending Writer';
+    await runPaletteAction(page, writing ? 'Writer Pro' : 'Open Markdown Research Notes');
+    if (!writing) await page.locator('#obs-empty-new').click();
+    const selector = writing ? '#aos-w-body-ta' : '#obs-md-textarea';
+    const field = page.locator(selector);
+    await field.fill('Private commentary');
+    if (!writing) await expect.poll(async () => (await notes(page))[0]?.body).toBe('Private commentary');
+    await page.keyboard.press('Control+Alt+v');
+    const sender = await peerOf(page, pageErrors);
+    await prepareTransfer(sender, 'obsidian');
+    const release = mode.startsWith('pending') ? await delayFormatEdit(page) : undefined;
+    let copied = '';
+    try {
+      await sender.locator('#cs-queue').click();
+      await expect.poll(async () => (await stack(page)).queue?.receipt?.confirmed).toBe(true);
+      copied = await fakeClipboard(sender);
+      expect(copied).toContain('Foreign Smith excerpt');
+      if (!release) {
+        const original = (await stack(sender)).queue.receipt;
+        await denyReplacement(sender, mode === 'denied automatic');
+        const pending = (await stack(page)).queue.receipt;
+        expect(pending.confirmed).toBe(false);
+        expect(pending.prior).toEqual({ revision: original.revision, digest: original.digest });
+        expect(await fakeClipboard(sender)).toBe(copied);
+      }
+      await page.evaluate((text) => navigator.clipboard.writeText(text), copied);
+      await field.press('Control+End');
+      await pasteHead(page, selector);
+    } finally { await release?.(); }
+    if (release) await expect.poll(async () => (await stack(page)).format).toBe('bulleted');
+    else {
+      expect((await stack(page)).queue.receipt.confirmed).toBe(false);
+      await sender.locator('#cs-q-retry').click();
+      await expect.poll(async () => (await stack(sender)).queue?.receipt?.confirmed).toBe(true);
+      expect((await stack(sender)).queue.receipt.prior).toBeUndefined();
+      expect(await fakeClipboard(sender)).toContain('Local Ye excerpt');
+    }
+    if (writing) {
+      await expect(field).toHaveValue('Private commentary');
+      await field.blur();
+      await expect(page.locator('.aos-root')).toContainText('0 cited');
+    } else {
+      await expect(field).toHaveValue('Private commentary' + copied);
+      await expect.poll(async () => (await notes(page))[0]?.body).toBe(await field.inputValue());
+      await installLocalNotesRequest(page);
+      await page.reload();
+      await expect(page.locator('.qiqqa-statusbar')).toBeVisible();
+      expect(await linkedNotes(page)).toEqual([]);
+    }
+    expect(pageErrors).toEqual([]);
+  });
+}
 
 test('Shared FIFO confirms a local Writer insertion once after cancellation and a format change', async ({ page, pageErrors }) => {
   await boot(page);

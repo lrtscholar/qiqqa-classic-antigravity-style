@@ -76,11 +76,15 @@ test('automatic capture stops on opt-out, before the writer lock is granted', as
   expect(pageErrors).toEqual([]);
 });
 
-test('a paste while the queue start waits for the writer advances exactly once', async ({ page, pageErrors }) => {
+test('Shared FIFO waits for the writer before copying and advances only after an editable paste', async ({ page, pageErrors }) => {
   await boot(page);
   await page.evaluate(() => {
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
-      writeText: async (value: string) => { document.body.dataset.queueText = value; },
+      writeText: async (value: string) => {
+        const receipt = JSON.parse(localStorage.getItem('folio_clip_stack_v1')!).queue?.receipt;
+        if (receipt?.confirmed !== false) throw new Error('Missing queue reservation');
+        document.body.dataset.queueText = value;
+      },
     } });
     for (const text of ['First item', 'Second item']) {
       window.dispatchEvent(new CustomEvent('folio:clip', { detail: { text }, cancelable: true }));
@@ -94,14 +98,23 @@ test('a paste while the queue start waits for the writer advances exactly once',
   const release = await hold(page);
   try {
     await page.locator('#cs-queue').click();
-    await expect(page.locator('body')).toHaveAttribute('data-queue-text', 'First item');
-    await page.evaluate(() => {
-      const clipboardData = new DataTransfer();
-      clipboardData.setData('text/plain', document.body.dataset.queueText!);
-      document.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, clipboardData }));
-    });
-    await expect(page.locator('body')).toHaveAttribute('data-queue-text', 'Second item');
+    await expect.poll(() => page.evaluate(async () =>
+      (await navigator.locks.query()).pending?.some((lock) => lock.name === 'folio-clip-stack'))).toBe(true);
+    expect((await saved(page)).queue).toBeNull();
+    expect(await page.locator('body').getAttribute('data-queue-text')).toBeNull();
   } finally { await release(); }
+  await expect(page.locator('body')).toHaveAttribute('data-queue-text', 'First item');
+  await expect.poll(async () => (await saved(page)).queue?.receipt?.confirmed).toBe(true);
+  await page.evaluate(() => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData('text/plain', document.body.dataset.queueText!);
+    const field = document.createElement('textarea');
+    field.id = 'queue-test-field';
+    document.body.appendChild(field);
+    field.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData }));
+  });
+  await expect(page.locator('#queue-test-field')).toHaveValue('First item');
+  await expect(page.locator('body')).toHaveAttribute('data-queue-text', 'Second item');
   await expect.poll(async () => (await saved(page)).queue?.index).toBe(1);
   expect(pageErrors).toEqual([]);
 });

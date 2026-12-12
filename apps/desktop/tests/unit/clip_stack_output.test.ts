@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { addClip, createClipStackState, parseClipStackState, startQueue, stepQueue, type ClipStackState } from '../../src/clip_stack_core';
-import { matchesQueueWrite, prepareQueue, StackOutputs, stackOutput } from '../../src/clip_stack_output';
+import { matchesQueueWrite, prepareQueue, reservedQueueCopy, StackOutputs, stackOutput } from '../../src/clip_stack_output';
 import { advanceQueueCopy, CLIP_STACK_KEY, confirmQueueCopy, reloadClipStack } from '../../src/clip_stack_store';
 
 function queued(): ClipStackState {
@@ -160,4 +160,81 @@ test('the Stack writer lets only one peer advance the same confirmed revision an
   assert.equal(reloadClipStack().queue?.receipt?.confirmed, true);
   await confirmQueueCopy();
   assert.equal(reloadClipStack().queue?.receipt?.confirmed, false);
+});
+
+test('pending UI edits cannot hide the shared copy or grant a link to competing visible bytes', () => {
+  const saved = prepareQueue(queued());
+  saved.queue!.receipt!.confirmed = true;
+  const text = stackOutput([saved.clips[0]], saved).text;
+  const editing = { ...saved, format: 'bulleted' as const, queue: null };
+  const peer = new StackOutputs();
+  const matched = peer.match(text, saved, editing)!;
+  assert.equal(matched.clips[0].sourceLibraryId, 'peer-B');
+  assert.equal(matched.format, 'obsidian');
+  assert.equal(peer.mayAdvance(matched, saved), true);
+  const conflicting = prepareQueue(queued());
+  conflicting.clips[0].sourceLibraryId = 'default';
+  for (const current of [saved, editing]) {
+    const guarded = peer.match(text, current, conflicting)!;
+    assert.equal(guarded.clips[0].sourceLibraryId, undefined);
+    assert.equal(guarded.text, text);
+    assert.equal(guarded.queue, null);
+    assert.equal(peer.mayAdvance(guarded, current), false);
+  }
+});
+
+test('an unconfirmed replacement covers both possible clipboard values and requires an intact reservation', () => {
+  const saved = prepareQueue(queued());
+  saved.queue!.receipt!.confirmed = true;
+  const first = stackOutput([saved.clips[0]], saved, true);
+  const replacement = prepareQueue({ ...stepQueue(saved), format: 'bulleted' }, saved);
+  const next = stackOutput([replacement.clips[1]], replacement, true);
+  const waiting = parseClipStackState(JSON.parse(JSON.stringify(replacement)))!;
+  assert.equal(reservedQueueCopy(next, waiting), true);
+  assert.equal(reservedQueueCopy(next, saved), false);
+  assert.equal(reservedQueueCopy(first, saved), false);
+  assert.doesNotMatch(JSON.stringify(waiting.queue?.receipt), /Excerpt|peer-B|same-key|same-id/);
+  for (const text of [first.text, next.text]) {
+    const peer = new StackOutputs();
+    const guarded = peer.match(text.replace(/\n/g, '\r\n'), waiting)!;
+    assert.equal(guarded.text, text);
+    assert.equal(guarded.clips[0].sourceLibraryId, undefined);
+    assert.equal(peer.mayAdvance(guarded, waiting), false);
+  }
+  waiting.queue!.receipt!.prior!.digest = 'invalid';
+  const damaged = parseClipStackState(waiting)!;
+  assert.equal(damaged.queue?.receipt?.prior, undefined);
+  assert.equal(reservedQueueCopy(next, damaged), false);
+});
+
+test('failed automatic reservation or confirmation retains the foreign digest until a verified retry', async () => {
+  const state = prepareQueue(queued());
+  state.queue!.receipt!.confirmed = true;
+  const first = stackOutput([state.clips[0]], state, true);
+  let value = JSON.stringify(state);
+  let refuse = true;
+  (globalThis as { localStorage?: unknown }).localStorage = {
+    getItem: (key: string) => key === CLIP_STACK_KEY ? value : null,
+    setItem: (_key: string, next: string) => {
+      if (refuse) throw new DOMException('Full', 'QuotaExceededError');
+      value = next;
+    },
+  };
+  reloadClipStack();
+  assert.equal(await advanceQueueCopy(first), undefined);
+  assert.equal(matchesQueueWrite(first, reloadClipStack()), true);
+  refuse = false;
+  const replacement = (await advanceQueueCopy(first))!;
+  const second = stackOutput([replacement.clips[1]], replacement, true);
+  refuse = true;
+  assert.equal(await confirmQueueCopy(second), false);
+  const pending = reloadClipStack();
+  assert.equal(reservedQueueCopy(second, pending), true);
+  assert.equal(new StackOutputs().match(first.text, pending)?.text, first.text);
+  refuse = false;
+  assert.equal(await confirmQueueCopy(second), true);
+  const confirmed = reloadClipStack();
+  assert.equal(confirmed.queue?.receipt?.confirmed, true);
+  assert.equal(confirmed.queue?.receipt?.prior, undefined);
+  assert.equal(new StackOutputs().match(first.text, confirmed), undefined);
 });
