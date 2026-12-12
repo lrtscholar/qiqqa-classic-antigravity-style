@@ -1,13 +1,13 @@
 // One device-local clock. Only preferences and completed sessions travel in a Studio Vault backup.
 import { localYmd } from './date_local';
-import { asRecord, isLocalStoreLocked, loadLocalJson, saveLocalJson } from './local_store';
+import { asRecord, isLocalStoreLocked, loadLocalJson, readLocal, saveLocalJson } from './local_store';
+import { localRevisionWrite } from './local_revision_lock';
+import { FOCUS_PREFERENCES_KEY, FOCUS_RUN_KEY, FOCUS_SESSIONS_KEY, FOCUS_TIMER_LOCK, focusTimerRevision } from './focus_revision';
 import { newId } from './new_id';
 import { lastSevenDaysActivity } from './weekly_activity';
 import { FOCUS_SOUNDS, type FocusTrack } from './focus_soundscape';
 
-export const FOCUS_RUN_KEY = 'folio_focus_run_v1';
-export const FOCUS_SESSIONS_KEY = 'folio_focus_sessions_v1';
-export const FOCUS_PREFERENCES_KEY = 'folio_focus_preferences_v1';
+export { FOCUS_PREFERENCES_KEY, FOCUS_RUN_KEY, FOCUS_SESSIONS_KEY };
 export const FOCUS_LIMITS = { focusMinutes: 180, breakMinutes: 60, dailyTarget: 720 } as const;
 
 export type FocusPhase = 'focus' | 'break';
@@ -173,7 +173,29 @@ export function loadFocusSessions(legacy?: () => LegacyFocus, previous?: FocusSe
   return { ...history, ...prefs };
 }
 
+// Queue actions from this window in input order. A Web Lock alone may be
+// granted before the previous window's localStorage changes have arrived.
+let pendingTimerWrite: Promise<boolean> = Promise.resolve(true);
+let editingTimer = false;
+const isolated = () => typeof window === 'undefined' && typeof indexedDB === 'undefined';
+export function withFocusTimerWrite(edit: () => void): Promise<boolean> {
+  if (isolated()) {
+    try { edit(); return Promise.resolve(true); } catch { return Promise.resolve(false); }
+  }
+  pendingTimerWrite = pendingTimerWrite.then(() => localRevisionWrite({
+    name: FOCUS_TIMER_LOCK, subject: 'the focus timer',
+    currentRevision: () => focusTimerRevision(
+      readLocal(FOCUS_RUN_KEY), readLocal(FOCUS_SESSIONS_KEY), readLocal(FOCUS_PREFERENCES_KEY),
+    ),
+  }, () => {
+    editingTimer = true;
+    try { edit(); return true; } finally { editingTimer = false; }
+  }, false));
+  return pendingTimerWrite;
+}
+
 export function saveFocusPreferences(edits: Partial<FocusPreferences>): boolean {
+  if (!editingTimer && !isolated()) return false;
   const prefs = parsePreferences({ ...readPreferences(), ...edits });
   return !!prefs && saveLocalJson(FOCUS_PREFERENCES_KEY, prefs, 'focus preferences');
 }
@@ -183,6 +205,7 @@ export function loadFocusRun(): FocusRun {
 }
 
 export function saveFocusRun(run: FocusRun): boolean {
+  if (!editingTimer && !isolated()) return false;
   return saveLocalJson(FOCUS_RUN_KEY, run, 'the active timer');
 }
 
@@ -239,6 +262,7 @@ export function finishIfDue(
   now: number,
   legacy?: () => LegacyFocus,
 ): Completion {
+  if (!editingTimer && !isolated()) return { status: 'unsaved' };
   const session = run.session;
   if (!session || session.endsAt === null || session.endsAt > now) return { status: 'pending' };
   if (!sameFocusRun(run, loadFocusRun())) return { status: 'pending' };

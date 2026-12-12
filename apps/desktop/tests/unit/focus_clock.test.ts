@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { beforeEach, test } from 'node:test';
 import { localYmd } from '../../src/date_local';
+import { focusTimerRevision, FOCUS_TIMER_LOCK } from '../../src/focus_revision';
+import { restoredRevisions } from '../../src/studio_vault_core';
 import {
   FOCUS_PREFERENCES_KEY, FOCUS_RUN_KEY, FOCUS_SESSIONS_KEY, finishIfDue, focusWeek, idleTimer, initialFocusSessions,
   loadFocusRun, loadFocusSessions, millisecondsLeft, sameFocusRun, saveFocusRun, saveFocusPreferences,
@@ -527,3 +529,21 @@ for (const track of ['quiet_keys', 'low_tide'] as const) {
     assert.ok(Math.abs(buffer[0] - previous) < 0.005);
   });
 }
+
+test('timer restore shares the live writer receipt and excludes the device-local active run', () => {
+  const run = JSON.stringify(startOrPause(idleTimer(), initialFocusSessions(), start));
+  const prior = JSON.stringify({ volume: 0 });
+  const next = JSON.stringify({ ...initialFocusSessions(), dailyTarget: 71 });
+  const updated = JSON.stringify({ volume: 0.31 });
+  assert.equal(focusTimerRevision(null, null, null), undefined);
+  const previous = focusTimerRevision(run, null, prior);
+  assert.notEqual(previous, focusTimerRevision(null, null, prior));
+  assert.notEqual(previous, focusTimerRevision(run, next, prior));
+  assert.notEqual(previous, focusTimerRevision(run, null, updated));
+  const before = { [FOCUS_PREFERENCES_KEY]: prior };
+  const after = { [FOCUS_SESSIONS_KEY]: next, [FOCUS_PREFERENCES_KEY]: updated };
+  const revisions = restoredRevisions(before, after, run);
+  assert.deepEqual(revisions, [{ name: FOCUS_TIMER_LOCK, before: previous, after: focusTimerRevision(run, next, updated) }]);
+  assert.match(revisions[0].before!, /^[a-f0-9]{16}$/);
+  assert.deepEqual(restoredRevisions(after, after, run), []);
+});

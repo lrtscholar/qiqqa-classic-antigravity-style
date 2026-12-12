@@ -272,7 +272,17 @@ export async function observeNativeClose(page: Page) {
     } }).__TAURI_INTERNALS__;
     const transform = tauri.transformCallback, invoke = tauri.invoke;
     const handlers = new Map<number, Handler>();
-    const state = { listening: false, destroyed: false, request: () => {} };
+    const active = new Set<number>();
+    const state = {
+      get listening() { return active.size > 0; },
+      get count() { return active.size; },
+      destroyed: false,
+      // Tauri invokes *every* subscribed listener. A veto from one of them
+      // cannot cancel the automatic destroy request made by a second one.
+      request: () => {
+        for (const id of [...active]) handlers.get(id)!({ id, event: 'tauri://close-requested' });
+      },
+    };
     Object.assign(window, { noteClose: state });
     if (!('__TAURI_EVENT_PLUGIN_INTERNALS__' in window)) {
       Object.assign(window, { __TAURI_EVENT_PLUGIN_INTERNALS__: {
@@ -286,19 +296,22 @@ export async function observeNativeClose(page: Page) {
     };
     tauri.invoke = (command, args) => {
       if (command === 'plugin:event|listen' && args.event === 'tauri://close-requested') {
-        const id = args.handler!;
-        state.listening = true;
-        state.request = () => handlers.get(id)!({ id, event: 'tauri://close-requested' });
+        active.add(args.handler!);
+        // Match the native registration id to this test's unique callback id.
+        return Promise.resolve(args.handler);
       }
-      if (command === 'plugin:event|unlisten' && args.event === 'tauri://close-requested') state.listening = false;
+      if (command === 'plugin:event|unlisten' && args.event === 'tauri://close-requested') {
+        active.delete((args as { eventId: number }).eventId);
+      }
       if (command === 'plugin:window|destroy') state.destroyed = true;
       return invoke(command, args);
     };
   });
-  type CloseTest = Window & { noteClose: { listening: boolean; destroyed: boolean; request: () => void } };
+  type CloseTest = Window & { noteClose: { count: number; listening: boolean; destroyed: boolean; request: () => void } };
   const listening = () => page.evaluate(() => (window as CloseTest).noteClose.listening);
   return {
     listening,
+    count: () => page.evaluate(() => (window as CloseTest).noteClose.count),
     request: () => page.evaluate(() => (window as CloseTest).noteClose.request()),
     destroyed: () => page.evaluate(() => (window as CloseTest).noteClose.destroyed),
   };

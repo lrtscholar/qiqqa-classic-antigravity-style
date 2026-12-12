@@ -4,7 +4,7 @@ import { localYmd } from './date_local';
 import {
   FOCUS_LIMITS, FOCUS_PREFERENCES_KEY, FOCUS_RUN_KEY, FOCUS_SESSIONS_KEY, finishIfDue, focusWeek, idleTimer,
   loadFocusRun, loadFocusSessions, millisecondsLeft, sameFocusRun, saveFocusRun,
-  saveFocusPreferences, startOrPause, type FocusPreferences, type FocusRun, type FocusSessions,
+  saveFocusPreferences, startOrPause, withFocusTimerWrite, type FocusPreferences, type FocusRun, type FocusSessions,
 } from './focus_clock';
 import {
   FOCUS_SOUNDS, getFocusSoundscapeState, setFocusSoundscape, setFocusSoundscapeVolume,
@@ -266,16 +266,8 @@ function refresh(): void {
   schedule();
 }
 
-// Web Locks serialize writes across windows. Older WebViews still re-read immediately before
-// changing anything, and a replayed completion has the same id and the same deadline.
-async function locked(action: () => void): Promise<void> {
-  try {
-    if (navigator.locks) await navigator.locks.request('folio-focus-timer', action);
-    else action();
-  } catch (error) {
-    if (savingCompletion) retryCompletion = true;
-    toast(`Could not update the timer. ${error instanceof Error ? error.message : String(error)}`);
-  }
+async function locked(action: () => void, completion = false): Promise<void> {
+  if (!await withFocusTimerWrite(action) && completion) retryCompletion = true;
   refresh();
 }
 
@@ -292,7 +284,7 @@ async function settle(): Promise<void> {
         ? `Completed ${result.minutes} minute${result.minutes === 1 ? '' : 's'} of focus. Start a break when ready.`
         : 'Break complete. Ready to focus again.');
     }
-  });
+  }, true);
   savingCompletion = false;
 }
 
@@ -326,13 +318,15 @@ function changePreferences(values: Partial<FocusPreferences>, onSaved?: () => vo
   });
 }
 
+let volumeChange = 0;
 /** A failed preference write must never unmute playback or move the slider back. */
 function persistVolume(value: number): void {
+  const change = ++volumeChange;
   localVolume = value;
   volumeUnsaved = true;
   setFocusSoundscapeVolume(value);
   changePreferences({ volume: value }, () => {
-    if (localVolume !== value) return;
+    if (change !== volumeChange || localVolume !== value) return;
     localVolume = undefined;
     volumeUnsaved = false;
   });

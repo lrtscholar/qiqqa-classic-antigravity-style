@@ -26,14 +26,14 @@ export function ensureKnowledgeSuiteStyles(): void {
       min-width: 24px;
       min-height: 24px;
     }
-    #fks-note-recovery, #fks-field-recovery {
+    #fks-note-recovery, #fks-field-recovery, #fks-quick-recovery {
       flex: none;
       max-height: 32%;
       overflow: auto;
       background: var(--q-light);
       color: var(--q-text);
     }
-    #fks-note-recovery section, #fks-field-recovery section {
+    #fks-note-recovery section, #fks-field-recovery section, #fks-quick-recovery section {
       display: flex;
       align-items: center;
       flex-wrap: wrap;
@@ -46,8 +46,10 @@ export function ensureKnowledgeSuiteStyles(): void {
     #fks-note-recovery summary { cursor: pointer; min-height: 28px; line-height: 28px; }
     #fks-field-recovery span { flex-basis: 100%; }
     #fks-field-recovery label { flex: 1 1 190px; min-width: 0; font-weight: 600; }
-    #fks-field-recovery button { min-height: 28px; }
-    #fks-note-recovery textarea, #fks-field-recovery textarea {
+    #fks-field-recovery button, #fks-quick-recovery button, #fks-quick-recovery select { min-height: 28px; }
+    #fks-quick-recovery label { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; min-width: 0; }
+    #fks-quick-recovery select { max-width: 100%; }
+    #fks-note-recovery textarea, #fks-field-recovery textarea, #fks-quick-recovery textarea {
       display: block;
       box-sizing: border-box;
       width: 100%;

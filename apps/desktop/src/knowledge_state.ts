@@ -4,9 +4,11 @@ import { applyKnowledgeChanges } from './knowledge_changes';
 import { purgeUntouchedSamples } from './knowledge_sample_purge';
 import { KNOWLEDGE_KEY, knowledgeRevision, withHomeKnowledgeWrite } from './knowledge_store_lock';
 import { isLocalStoreLocked, preserveUnreadable, readLocal, reportLocalStoreProblem, saveLocal } from './local_store';
+import { nativeSaveWarning } from './native_close';
 import { newId } from './new_id';
 import { mergeDatabaseInPlace } from './notion_db_merge';
-import type { KnowledgeSuiteCtx, PersistedKnowledgeSuitesState, VaultNote } from './knowledge_types';
+import { wipBlockedMessage, wipBlocks } from './knowledge_db_wip';
+import type { DbCellValue, DbPropertyDef, KnowledgeSuiteCtx, PersistedKnowledgeSuitesState, ResearchDatabase, VaultNote } from './knowledge_types';
 
 export const STORAGE_KEY = KNOWLEDGE_KEY;
 
@@ -21,6 +23,10 @@ const rejected = new WeakSet<PersistedKnowledgeSuitesState>();
 const displayed = new WeakMap<PersistedKnowledgeSuitesState, string>();
 const lastChange = new WeakMap<PersistedKnowledgeSuitesState, object>();
 let pendingChanges = 0;
+const updateCloseGuard = nativeSaveWarning(
+  'A note or board edit is still unsaved. Return to Knowledge to save or review your work before closing.',
+  () => !!(edits.size || fieldEdits.size || pendingChanges),
+);
 
 export function loadSuiteState(): PersistedKnowledgeSuitesState {
   if (cachedSuiteState) return cachedSuiteState;
@@ -135,6 +141,7 @@ export async function persistSuiteView(view: PersistedKnowledgeSuitesState): Pro
   lastChange.set(view, change);
   displayed.set(view, after);
   pendingChanges++;
+  updateCloseGuard();
   try {
     const saved = await withKnowledgeWrite(() => {
       const current = loadSuiteState();
@@ -150,6 +157,7 @@ export async function persistSuiteView(view: PersistedKnowledgeSuitesState): Pro
     return saved;
   } finally {
     pendingChanges--;
+    updateCloseGuard();
   }
 }
 
@@ -278,6 +286,7 @@ export function saveLiveNote(
   }
   const edit: NoteEdit = { editor, draft, text, status: 'saving' };
   edits.set(visible.id, edit);
+  updateCloseGuard();
   if (previous && previous.status !== 'saving') showRecovery?.();
   return commitNoteEdit(edit, false);
 }
@@ -318,6 +327,7 @@ async function commitNoteEdit(edit: NoteEdit, asCopy: boolean): Promise<boolean>
     if (!saveSuiteState(latest)) return 'unsaved';
     // Publish synchronously, before the next keystroke can compare its base.
     edits.delete(id);
+    updateCloseGuard();
     if (!asCopy) {
       Object.assign(visible, target);
       editor.base = editableValue(visible, yaml);
@@ -346,19 +356,25 @@ async function commitNoteEdit(edit: NoteEdit, asCopy: boolean): Promise<boolean>
 // The drawer, table and note header can outlive a remote refresh. Compare
 // against the actual displayed field, separate from the mutable record.
 type KnowledgeField = 'title' | 'memo';
+type Property = Pick<DbPropertyDef, 'id' | 'name' | 'type'>;
 interface FieldEditor {
   key: string;
   /** Null identifies a vault note. A database id identifies a board row. */
   dbId: string | null;
   recordId: string;
-  field: KnowledgeField;
+  field: KnowledgeField | 'cell';
+  property?: Property;
+  /** Preserve typed distinctions (empty, zero, false and arrays) across refreshes. */
+  version?: string;
   base: string;
 }
 export interface FieldEdit {
   editor: FieldEditor;
   text: string;
   reviewed?: string;
-  status: 'editing' | 'saving' | 'conflict' | 'unsaved' | 'removed';
+  reviewedVersion?: string;
+  blocked?: string;
+  status: 'editing' | 'saving' | 'conflict' | 'unsaved' | 'removed' | 'blocked';
 }
 type FieldChoice = 'retry' | 'mine' | 'saved' | 'both' | 'discard';
 const fieldEdits = new Map<string, FieldEdit>();
@@ -371,6 +387,39 @@ export function openFieldEditor(dbId: string | null, recordId: string, field: Kn
   return { editor, text: pending?.text ?? displayed };
 }
 
+function cellText(value: DbCellValue): string {
+  return Array.isArray(value) ? value.join(', ') : String(value ?? '');
+}
+
+function cellValue(property: Property, text: string): DbCellValue {
+  if (property.type === 'tags') return text.split(',').map((tag) => tag.trim()).filter(Boolean);
+  if (property.type === 'checkbox') return text === 'true';
+  if (property.type === 'number' || property.type === 'rating') return Number(text);
+  return text;
+}
+
+/** Capture once from the rendered database. The live database and row are
+ * mutable while focused, so neither can act as the user's comparison base. */
+export function openBoardCellEditor(db: ResearchDatabase, row: ResearchDatabase['rows'][number], propertyId: string) {
+  const recordId = row.id;
+  const key = JSON.stringify([db.id, recordId, 'cell', propertyId]);
+  const pending = fieldEdits.get(key);
+  if (pending) return { editor: pending.editor, draft: pending.text };
+  const prop = db.properties.find((item) => item.id === propertyId);
+  if (!prop) return;
+  const value = row.cells[propertyId] ?? null;
+  const editor: FieldEditor = {
+    key, dbId: db.id, recordId, field: 'cell',
+    property: { id: prop.id, type: prop.type, name: prop.name },
+    base: cellText(value), version: JSON.stringify(value),
+  };
+  return { editor, draft: undefined };
+}
+
+export function canCombineField(editor: FieldEditor): boolean {
+  return !editor.property || editor.property.type === 'text' || editor.property.type === 'tags';
+}
+
 export function bindKnowledgeField(
   input: HTMLInputElement | HTMLTextAreaElement, dbId: string | null, recordId: string, field: KnowledgeField,
 ): void {
@@ -380,17 +429,20 @@ export function bindKnowledgeField(
   input.addEventListener('input', () => {
     draft = stageFieldEdit(editor, input.value);
   });
-  input.addEventListener('change', () => {
+  const save = () => {
     const value = dbId === null ? input.value.trim() : input.value;
     const edit = draft?.text === value ? draft : stageFieldEdit(editor, value);
     draft = undefined;
     void commitFieldEdit(edit);
-  });
+  };
+  input.addEventListener('change', save);
+  input.addEventListener('blur', () => { if (draft) save(); });
 }
 
 export function stageFieldEdit(editor: FieldEditor, text: string): FieldEdit {
   const pending: FieldEdit = { editor, text, status: 'editing' };
   fieldEdits.set(editor.key, pending);
+  updateCloseGuard();
   showFieldRecovery?.();
   return pending;
 }
@@ -418,42 +470,70 @@ export async function commitFieldEdit(edit: FieldEdit, choice: FieldChoice = 're
   const { key, dbId, recordId, field } = editor;
   if (fieldEdits.get(key) !== edit || edit.status === 'saving') return false;
   if (choice === 'discard') {
-    if (edit.status !== 'removed') return false;
+    if (edit.status !== 'removed' && edit.status !== 'blocked') return false;
     fieldEdits.delete(key);
+    updateCloseGuard();
     showFieldRecovery?.();
+    refreshActiveMountUnlessEditing();
     return true;
   }
   if (choice !== 'retry' && reviewed === undefined) return false;
-  const expected = choice === 'retry' ? editor.base : reviewed;
+  if (choice === 'both' && !canCombineField(editor)) return false;
+  const expected = choice === 'retry' ? editor.version ?? editor.base : edit.reviewedVersion ?? reviewed;
+  edit.blocked = undefined;
   edit.status = 'saving';
   showFieldRecovery?.();
-  const result = await withKnowledgeWrite<'saved' | 'conflict' | 'unsaved' | 'removed'>(() => {
+  const result = await withKnowledgeWrite<'saved' | 'conflict' | 'unsaved' | 'removed' | 'blocked'>(() => {
     if (fieldEdits.get(key) !== edit) return 'unsaved';
     const state = loadSuiteState();
     const note = dbId === null ? state.obsidian.notes.find((item) => item.id === recordId) : undefined;
     const db = dbId !== null ? state.notion.databases.find((item) => item.id === dbId) : undefined;
     const row = db?.rows.find((item) => item.id === recordId);
     if (!row && !note) return 'removed';
-    const current = note ? note.title : field === 'title' ? String(row?.cells.title ?? '') : row?.notesMd ?? '';
+    const property = editor.property;
+    if (property && !db?.properties.some((p) => p.id === property.id && p.type === property.type)) return 'removed';
+    const raw = property ? row?.cells[property.id] ?? null : null;
+    const current = property ? cellText(raw)
+      : note ? note.title : field === 'title' ? String(row?.cells.title ?? '') : row?.notesMd ?? '';
+    const version = property ? JSON.stringify(raw) : current;
+    const sameDraft = property ? version === JSON.stringify(cellValue(property, text)) : current === text;
     // A third edit while comparing two versions requires another review.
-    if (current !== expected && !(choice === 'retry' && current === text)) {
+    if (version !== expected && !(choice === 'retry' && sameDraft)) {
       edit.reviewed = current;
+      edit.reviewedVersion = version;
       return 'conflict';
     }
     const desired = choice === 'saved' ? current : choice === 'both'
-      ? [current, text].filter(Boolean).join(field === 'memo' ? '\n\n' : ' · ') : text;
-    if (current !== desired) {
+      ? [current, text].filter(Boolean).join(property?.type === 'tags' ? ', ' : field === 'memo' ? '\n\n' : ' · ') : text;
+    let value = property && choice !== 'saved' ? cellValue(property, desired) : raw;
+    if (choice === 'both' && Array.isArray(value)) value = [...new Set(value)];
+    if (typeof value === 'number' && !Number.isFinite(value)) {
+      edit.blocked = 'Enter a valid number.';
+      return 'blocked';
+    }
+    if (property ? version !== JSON.stringify(value) : current !== desired) {
       if (note) {
         note.title = desired || 'Untitled note';
         note.updatedAt = new Date().toISOString();
+      } else if (property && row && db) {
+        if (typeof value === 'string' && db.wipLimits?.[property.id]) {
+          const limit = wipBlocks(db, property.id, value, row.id);
+          if (limit.blocked && limit.limit !== undefined) {
+            edit.blocked = wipBlockedMessage(value, limit.limit);
+            return 'blocked';
+          }
+        }
+        row.cells[property.id] = value;
       } else if (row) {
         if (field === 'title') row.cells.title = desired;
         else row.notesMd = desired;
       }
       if (!saveSuiteState(state)) return 'unsaved';
     }
-    editor.base = note?.title ?? desired;
+    editor.base = property ? cellText(value) : note?.title ?? desired;
+    if (property) editor.version = JSON.stringify(value);
     fieldEdits.delete(key);
+    updateCloseGuard();
     return 'saved';
   }, 'unsaved');
   if (result !== 'saved' && fieldEdits.get(key) === edit) edit.status = result;

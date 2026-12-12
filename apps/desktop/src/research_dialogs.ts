@@ -1,4 +1,4 @@
-import { isTauriRuntime } from './bridge';
+import { guardNativeClose } from './native_close';
 import { isChapterSource } from './source_metadata';
 import { html, setHtml, type SafeHtml } from './html_util';
 import { icon } from './icons';
@@ -132,20 +132,9 @@ export function studioForm(studio: Studio, opts: FormOptions): void {
         const data = new FormData(form);
         void commit(() => opts.submit(data, form), opts.afterSave);
       });
-      if (isTauriRuntime()) {
-        void import('@tauri-apps/api/window').then(async ({ getCurrentWindow }) => {
-          if (closed) return;
-          const off = await getCurrentWindow().onCloseRequested((event) => {
-            if (closed || (!changed && !saving)) return;
-            event.preventDefault();
-            if (!saving) formError(form, 'Save or discard these edits before closing Folio.');
-          });
-          if (closed) off();
-          else unlisten = off;
-        }).catch(() => {
-          if (!closed) studio.options.onToast('Close protection is unavailable. Save your changes before closing Folio.');
-        });
-      }
+      unlisten = guardNativeClose(() => !closed && (changed || saving), () => {
+        if (!saving) formError(form, 'Save or discard these edits before closing Folio.');
+      }, 'form');
       opts.render?.(form, commit);
     },
   });

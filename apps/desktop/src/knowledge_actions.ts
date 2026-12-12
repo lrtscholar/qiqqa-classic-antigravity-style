@@ -349,6 +349,7 @@ export function appendQuickCaptureToVault(
   text: string,
   kind: 'fleeting_note' | 'kanban_task' | 'anki_card',
   homeTask?: ResearchTodoItem,
+  displayedBoardId?: string,
 ): boolean {
   const trimmed = text.trim();
   if (!trimmed) return false;
@@ -390,8 +391,12 @@ export function appendQuickCaptureToVault(
       const status = inspectBoardTask(state.notion, homeTask);
       if (status !== 'copy') return status === 'saved';
     }
+    // A toolbar draft belongs to the board the user saw while typing. Its
+    // deletion or a switch in another window must never redirect the insert.
     const requested = homeTask?.quickCaptureBoardId;
-    const targetDb = requested === '' ? state.notion.databases[0]
+    const targetDb = displayedBoardId !== undefined
+      ? state.notion.databases.find((d) => d.id === displayedBoardId)
+      : requested === '' ? state.notion.databases[0]
       : state.notion.databases.find((d) => d.id === (requested ?? state.notion.activeDbId))
         ?? (requested ? undefined : state.notion.databases[0]);
     if (!targetDb) return false;

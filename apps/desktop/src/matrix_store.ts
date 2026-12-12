@@ -2,6 +2,7 @@
 // pane's snapshot, even when both panes show the same paper and columns.
 import { browserCatalogId } from './browser_catalog';
 import { asRecord, loadLocalJson, readLocal, reportLocalStoreProblem, saveLocalJson } from './local_store';
+import { nativeSaveWarning } from './native_close';
 import { newId } from './new_id';
 import { BASE_MATRIX_KEY, matrixLibraryKey } from './studio_vault_core';
 import { writingWrite } from './writing_store_lock';
@@ -171,6 +172,9 @@ const editors = new WeakMap<SynthesisMatrixPersistedState, Editor>();
 
 interface UncommittedCell { libraryId: string; doc: string; col: string; value: MatrixCellData; failed: boolean }
 const uncommitted = new Map<string, UncommittedCell>();
+const updateCloseGuard = nativeSaveWarning(
+  'A Matrix edit is still unsaved. Save or review your changes before closing.', () => uncommitted.size > 0,
+);
 const draftKey = (libraryId: string, doc: string, col: string) => JSON.stringify([libraryId, doc, col]);
 
 if (typeof window !== 'undefined') window.addEventListener('beforeunload', (event) => {
@@ -185,6 +189,7 @@ export function unresolvedMatrixCells(libraryId: string) {
 
 export function discardMatrixDraft(libraryId: string, doc: string, col: string) {
   uncommitted.delete(draftKey(libraryId, doc, col));
+  updateCloseGuard();
 }
 
 export function loadSynthesisMatrixState(libraryId = browserCatalogId): SynthesisMatrixPersistedState {
@@ -243,6 +248,7 @@ export function saveMatrixCell(view: SynthesisMatrixPersistedState, doc: string,
   const key = draftKey(editor.libraryId, doc, col);
   const entry = { libraryId: editor.libraryId, doc, col, value: delta.next, failed: false };
   uncommitted.set(key, entry);
+  updateCloseGuard();
   return commit(editor.libraryId, (state) => {
     if (!state.columns.some((column) => column.id === col)) return false;
     return mergeCell(state, delta);
@@ -250,6 +256,7 @@ export function saveMatrixCell(view: SynthesisMatrixPersistedState, doc: string,
     if (uncommitted.get(key) === entry) {
       if (result === 'saved') uncommitted.delete(key);
       else entry.failed = true;
+      updateCloseGuard();
     }
     return result;
   });

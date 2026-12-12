@@ -8,6 +8,7 @@
 // ============================================================================
 
 import { captureKnowledgeItem, getKnowledgeSuiteSummaryMetrics } from './knowledge_actions';
+import { protectDraft } from './focus_draft_guard';
 import { upsertVaultNotes as upsertNotes, showNotionDatabase as selectDatabase } from './knowledge_actions';
 import * as legacy from './knowledge_legacy_bridge';
 import { sendPaperBriefToNotion as sendBrief } from './knowledge_brief_notion';
@@ -17,6 +18,7 @@ import { renderNotionSubSuite } from './knowledge_notion';
 import { renderObsidianSubSuite } from './knowledge_obsidian';
 import {
   STORAGE_KEY,
+  canCombineField,
   commitFieldEdit,
   failedFieldEdits,
   failedNoteEdits,
@@ -171,45 +173,153 @@ function openFeatureCatalogModal(): void {
 // A refreshed suite is a new DOM tree. Keep the uncommitted edit (including its
 // destination) in this window and only clear the exact version that was saved.
 type QuickKind = Parameters<typeof captureKnowledgeItem>[1];
-let quickDraft = { text: '', kind: 'fleeting_note' as QuickKind };
-let capturing = false;
+type QuickBoard = { id: string; name: string };
+interface QuickDraft {
+  text: string;
+  kind: QuickKind;
+  board?: QuickBoard;
+  failed?: boolean;
+}
+let quickDraft: QuickDraft = { text: '', kind: 'fleeting_note' };
+let submitting: QuickDraft | undefined;
+const retained: QuickDraft[] = [];
+let paintQuick: (() => void) | undefined;
 
-function bindQuickCapture(container: HTMLElement, ctx: KnowledgeSuiteCtx): void {
+function updateQuickCapture() {
+  // Typing may continue while the writer waits its turn. Keep both versions
+  // protected, even when they have the same length or the view was replaced.
+  const drafts = [quickDraft, submitting, ...retained].filter((d, i, all): d is QuickDraft =>
+    !!d?.text && all.indexOf(d) === i);
+  protectDraft('toolbar', drafts.length ? {
+    text: drafts.map((d) => d.text).join('\n\n'),
+    saving: !!submitting,
+    discard: () => {
+      retained.length = 0;
+      quickDraft = { text: '', kind: quickDraft.kind };
+      paintQuick?.();
+    },
+  } : undefined);
+  paintQuick?.();
+}
+
+function bindQuickCapture(
+  container: HTMLElement, ctx: KnowledgeSuiteCtx, notion: PersistedKnowledgeSuitesState['notion'],
+): void {
   const input = container.querySelector<HTMLInputElement>('#fks-quick-input')!;
   const destination = container.querySelector<HTMLSelectElement>('#fks-quick-kind')!;
   const submit = container.querySelector<HTMLButtonElement>('#fks-quick-submit')!;
-  input.value = quickDraft.text;
-  destination.value = quickDraft.kind;
-  submit.disabled = capturing;
-  const remember = () => { quickDraft = { text: input.value, kind: destination.value as QuickKind }; };
+  const host = container.querySelector<HTMLElement>('#fks-quick-recovery')!;
+  const visible = notion.databases.find((db) => db.id === notion.activeDbId) ?? notion.databases[0];
+  // Freeze the visible board before a storage event advances the live suite.
+  const displayed = visible ? { id: visible.id, name: visible.name } : { id: '', name: 'This board' };
+  const remember = () => {
+    const kind = destination.value as QuickKind;
+    const board = kind === 'kanban_task' && input.value ? quickDraft.board ?? displayed : undefined;
+    quickDraft = { text: input.value, kind, board };
+    updateQuickCapture();
+  };
   input.addEventListener('input', remember);
   destination.addEventListener('change', remember);
 
+  paintQuick = () => {
+    if (!container.isConnected) return;
+    if (input.value !== quickDraft.text) input.value = quickDraft.text;
+    destination.value = quickDraft.kind;
+    const isTask = quickDraft.kind === 'kanban_task';
+    const board = quickDraft.board ?? displayed;
+    const boards = isTask ? loadSuiteState().notion.databases : [];
+    const missing = isTask && !boards.some((db) => db.id === board.id);
+    submit.disabled = !!submitting || missing;
+    host.hidden = !isTask && !quickDraft.text && !retained.length && !submitting;
+    if (host.hidden) return;
+    const choosingBoard = host.querySelector('[data-quick-board]') === document.activeElement;
+    setHtml(host, html`<section>
+      ${isTask && html`<label>Task board
+        <select class="fks-select" data-quick-board>
+          ${missing && html`<option value="">Choose a board…</option>`}
+          ${boards.map((db) => html`<option value="${db.id}">${db.name}</option>`)}
+        </select>
+      </label>`}
+      ${missing ? html`<span role="status">${board.name} is unavailable. Choose another board to save.</span>`
+        : submitting ? html`<span role="status">Saving capture…</span>`
+          : quickDraft.failed && html`<span role="status">Capture not saved. Retry or copy your text.</span>`}
+      ${quickDraft.text && !submitting && html`<button class="fks-btn" data-quick-discard>Discard draft</button>`}
+    </section>
+    ${retained.map((item) => html`<section data-earlier-capture>
+        <span role="status">Earlier ${item.board ? `task for ${item.board.name}` : item.kind === 'anki_card' ? 'flashcard' : 'note'} still unsaved.</span>
+        <textarea readonly aria-label="Earlier capture">${item.text}</textarea>
+        <button class="fks-btn" data-quick-restore>${quickDraft.text ? 'Swap drafts' : 'Restore earlier capture'}</button>
+        <button class="fks-btn" data-quick-remove>Discard earlier capture</button>
+      </section>`)}`);
+    const picker = host.querySelector<HTMLSelectElement>('[data-quick-board]');
+    if (picker) {
+      picker.value = missing ? '' : board.id;
+      // Wait for the missing target to be confirmed before asking the user
+      // to retarget that exact draft. A choice during the rejected save would
+      // otherwise leave two identical copies with different destinations.
+      picker.disabled = missing && !!submitting;
+      if (choosingBoard) picker.focus({ preventScroll: true });
+      picker.addEventListener('change', () => {
+        const selected = boards.find((db) => db.id === picker.value);
+        if (!selected) return;
+        quickDraft = { text: input.value, kind: 'kanban_task', board: { id: selected.id, name: selected.name } };
+        updateQuickCapture();
+      });
+    }
+    host.querySelector('[data-quick-discard]')?.addEventListener('click', () => {
+      quickDraft = { text: '', kind: quickDraft.kind };
+      updateQuickCapture();
+      input.focus();
+    });
+    host.querySelectorAll('[data-earlier-capture]').forEach((row, index) => {
+      const earlier = retained[index];
+      row.querySelectorAll<HTMLButtonElement>('button').forEach((button) => {
+        button.disabled = !!submitting;
+        button.addEventListener('click', () => {
+          if (submitting || retained[index] !== earlier) return;
+          retained.splice(index, 1);
+          if (button.hasAttribute('data-quick-restore')) {
+            if (quickDraft.text) retained.splice(index, 0, quickDraft);
+            quickDraft = earlier;
+          }
+          updateQuickCapture();
+          input.focus();
+        });
+      });
+    });
+  };
+  paintQuick();
+
   const capture = async () => {
-    if (capturing || !input.value.trim()) return;
-    remember();
+    if (submit.disabled || !input.value.trim() || submitting) return;
+    if (input.value !== quickDraft.text || destination.value !== quickDraft.kind) remember();
     const submitted = quickDraft;
-    const { text, kind } = submitted;
-    capturing = submit.disabled = true;
+    const { text, kind, board } = submitted;
+    if (kind === 'kanban_task' && !loadSuiteState().notion.databases.some((db) => db.id === board?.id)) {
+      // The displayed board was removed while focus stayed on this input.
+      // Nothing to submit yet. The writer repeats this check under the lock.
+      updateQuickCapture();
+      return;
+    }
+    submitting = submitted;
+    updateQuickCapture();
     try {
-      if (!await captureKnowledgeItem(text, kind)) {
+      const saved = await captureKnowledgeItem(text, kind, undefined, board?.id);
+      if (!saved) {
+        if (quickDraft === submitted || !quickDraft.text) quickDraft = { ...submitted, failed: true };
+        else retained.unshift({ ...submitted, failed: true });
         ctx.onToast(kind === 'kanban_task'
-          ? 'Task not saved. Check that a board is available, then retry.'
-          : 'Quick Capture could not save. Your text is still in the input.');
+          ? 'Task not saved. Check the selected board and retry.'
+          : 'Quick Capture could not save. Your text is still here.');
         return;
       }
-      if (quickDraft === submitted) {
-        quickDraft = { text: '', kind };
-        const current = document.querySelector<HTMLInputElement>('#fks-quick-input');
-        if (current?.value === text) current.value = '';
-      }
+      if (quickDraft === submitted) quickDraft = { text: '', kind };
       ctx.onToast(kind === 'fleeting_note'
         ? 'Captured into 00 Inbox / Fleeting!'
-        : kind === 'kanban_task' ? 'Added task to the active database.' : 'Created a flashcard in the Default deck.');
+        : kind === 'kanban_task' ? `Added task to ${board?.name}.` : 'Created a flashcard in the Default deck.');
     } finally {
-      capturing = false;
-      const current = document.querySelector<HTMLButtonElement>('#fks-quick-submit');
-      if (current) current.disabled = false;
+      submitting = undefined;
+      updateQuickCapture();
     }
   };
   submit.addEventListener('click', capture);
@@ -251,20 +361,20 @@ function bindFieldRecovery(container: HTMLElement): void {
   watchFieldRecovery(() => {
     const edits = failedFieldEdits();
     host.hidden = edits.length === 0;
-    setHtml(host, html`${edits.map(({ editor, status, reviewed, text }) => html`
+    setHtml(host, html`${edits.map(({ editor, status, reviewed, text, blocked }) => html`
       <section>
-        <span role="status">${editor.dbId === null ? 'Note' : 'Board'} ${editor.field} · ${status === 'conflict'
+        <span role="status">${editor.dbId === null ? 'Note' : 'Board'} ${editor.property?.name ?? editor.field} · ${status === 'conflict'
           ? 'This field changed elsewhere. Review both versions.'
           : status === 'removed' ? 'This record is no longer available. Copy your draft before closing.'
-            : 'Edit not saved. Check storage and retry.'}</span>
-        <label>Your ${editor.field}<textarea readonly data-field-draft>${text}</textarea></label>
+            : blocked ?? 'Edit not saved. Check storage and retry.'}</span>
+        <label>Your ${editor.property?.name ?? editor.field}<textarea readonly data-field-draft>${text}</textarea></label>
         ${status === 'conflict' ? html`
-          <label>Saved ${editor.field}<textarea readonly data-field-saved>${reviewed}</textarea></label>
-          <button class="fks-btn" data-field-choice="both">Keep both</button>
+          <label>Saved ${editor.property?.name ?? editor.field}<textarea readonly data-field-saved>${reviewed}</textarea></label>
+          ${canCombineField(editor) && html`<button class="fks-btn" data-field-choice="both">Keep both</button>`}
           <button class="fks-btn" data-field-choice="mine">Use my draft</button>
           <button class="fks-btn" data-field-choice="saved">Use saved version</button>` : html`
           <button class="fks-btn" data-field-choice="retry">Retry save</button>
-          ${status === 'removed' && html`<button class="fks-btn" data-field-choice="discard">Discard draft</button>`}`}
+          ${(status === 'removed' || status === 'blocked') && html`<button class="fks-btn" data-field-choice="discard">Discard draft</button>`}`}
       </section>`)}`);
     host.querySelectorAll('section').forEach((section, index) => {
       section.querySelectorAll<HTMLButtonElement>('[data-field-choice]').forEach((button) => {
@@ -334,6 +444,7 @@ export function renderKnowledgeProductivitySuiteTab(
           <button class="fks-btn fks-btn-xs" id="fks-backup-restore" title="Restore Complete Vault + DBs + FSRS Snapshot">⬆ Restore</button>
         </div>
       </header>
+      <aside id="fks-quick-recovery" hidden></aside>
       <aside id="fks-note-recovery" hidden></aside>
       <aside id="fks-field-recovery" hidden></aside>
 
@@ -355,7 +466,7 @@ export function renderKnowledgeProductivitySuiteTab(
     });
   });
 
-  bindQuickCapture(container, ctx);
+  bindQuickCapture(container, ctx, state.notion);
   bindNoteRecovery(container, ctx);
   bindFieldRecovery(container);
 
