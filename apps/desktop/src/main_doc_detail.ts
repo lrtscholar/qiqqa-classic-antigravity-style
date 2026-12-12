@@ -13,7 +13,7 @@ import {
 } from './bridge';
 import { shell } from './app_shell';
 import { activePdfId, NO_PDF, pdfRevision } from './pdf_file_details';
-import { currentAnnotationLocation, mergeReportHighlights, nativeMarginNotes,
+import { currentAnnotationLocation, mergeReportHighlights, nativeMarginNotes, receiptRevision,
   type AnnotationReportSource, type ReportHighlight } from './reader_annotation_changes';
 import { openStudioModal } from './ui_modal';
 import { html, setHtml } from './html_util';
@@ -109,11 +109,13 @@ export async function readAnnotationReportSource(docs: DocRecord[]): Promise<Ann
   const native = usingNativeVaultDocs && isTauriRuntime();
   const files = docs.map((doc) => ({
     doc, id: doc.id, kind: doc.doc_kind, hash: doc.content_blake3, revision: pdfRevision(libraryId, doc),
+    receipts: native ? receiptRevision(state.docExtras[doc.id]?.highlights) : undefined,
   }));
   const changedLibrary = () => libraryId !== state.activeLibraryId || catalog !== state.docs ||
     usingNativeVaultDocs !== state.usingNativeVaultDocs;
-  const changedFile = ({ doc, id, kind, hash, revision }: typeof files[number]) => doc.id !== id ||
-    !!doc.trashed_at_ms || doc.doc_kind !== kind || doc.content_blake3 !== hash || pdfRevision(libraryId, doc) !== revision;
+  const changedFile = ({ doc, id, kind, hash, revision, receipts }: typeof files[number]) => doc.id !== id ||
+    !!doc.trashed_at_ms || doc.doc_kind !== kind || doc.content_blake3 !== hash || pdfRevision(libraryId, doc) !== revision ||
+    (native && receiptRevision(state.docExtras[id]?.highlights) !== receipts);
   const expired = () => {
     const current = new Set(state.docs);
     return changedLibrary() || files.some((file) => !current.has(file.doc) || changedFile(file));
@@ -134,7 +136,7 @@ export async function readAnnotationReportSource(docs: DocRecord[]): Promise<Ann
     for (const file of files) {
       if (changedLibrary() || changedFile(file)) return stale();
       const { doc, id, hash, kind } = file;
-      let rows: NativeDocDetailPayload['annotations'] = [];
+      let rows: NativeDocDetailPayload['annotations'] | undefined;
       if (native && kind !== 'vanilla') {
         if (progress) progress.body.querySelector('p')!.textContent = `Paper ${highlights.size + 1} of ${files.length}`;
         const read = await desktopStep<NativeDocDetailPayload | null>('get_document_detail',

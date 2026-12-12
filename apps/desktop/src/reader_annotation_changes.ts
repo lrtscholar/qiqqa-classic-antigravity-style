@@ -92,6 +92,13 @@ export interface AnnotationReportSource {
   expired: () => boolean;
 }
 
+/** A pending write may acquire its receipt while a native read is in flight.
+ * Discard that snapshot instead of treating the new receipt as a peer deletion. */
+export function receiptRevision(marks: PdfHighlightItem[] = []) {
+  return JSON.stringify(marks.filter((mark) => mark.nativeAnnotation || mark.nativeDraft)
+    .map((mark) => [mark.id, mark.nativeAnnotation, mark.nativeDraft?.status]));
+}
+
 export function currentAnnotationLocation(libraryId: string, doc: DocRecord, [ann, anchor]: NativeRow) {
   if (!ann.id || !anchor.id || ann.deleted_hlc || anchor.deleted_hlc ||
       (ann.library_id !== undefined && ann.library_id !== libraryId) ||
@@ -114,13 +121,14 @@ export function currentAnnotationLocation(libraryId: string, doc: DocRecord, [an
 /** Keep equal passages with different identities. A rejected or unconfirmed
  * overlay can never hide (or claim) a saved annotation from the vault. */
 export function mergeReportHighlights(
-  libraryId: string, doc: DocRecord, local: PdfHighlightItem[], rows: NativeRow[] = []
+  libraryId: string, doc: DocRecord, local: PdfHighlightItem[], rows?: NativeRow[]
 ): ReportHighlight[] {
+  // Only a successful live read establishes which native IDs still exist.
+  // Browser-only backups have no vault to consult. Keep their local overlays.
+  if (!rows) return local.filter((mark) => !mark.nativeDraft);
   const saved = new Map<string, ReportHighlight>();
-  const known = new Set<string>();
   for (const row of rows) {
     const [ann, anchor] = row;
-    known.add(ann.id);
     const location = currentAnnotationLocation(libraryId, doc, row);
     if (!location || ann.suppress_in_report) continue;
     saved.set(ann.id, {
@@ -132,7 +140,6 @@ export function mergeReportHighlights(
     });
   }
   const result: ReportHighlight[] = [];
-  const seen = new Set<string>();
   for (const mark of local) {
     if (mark.nativeDraft) continue;
     const ref = mark.nativeAnnotation;
@@ -140,12 +147,10 @@ export function mergeReportHighlights(
       result.push(mark);
       continue;
     }
-    if (seen.has(ref.id)) continue;
+    // The native query omits tombstones. Absent IDs are never current
+    // evidence. The original overlay and any personal comment stay intact.
     const vault = saved.get(ref.id);
-    if (!vault) {
-      // A hidden or wrong-file native row must not reappear via its overlay.
-      if (!known.has(ref.id)) result.push(mark);
-    } else if (vault.nativeAnnotation?.anchor_id === ref.anchor_id) {
+    if (vault?.nativeAnnotation?.anchor_id === ref.anchor_id) {
       saved.delete(ref.id);
       result.push({
         ...mark, ...vault, id: mark.id, rects: mark.rects,
@@ -155,7 +160,6 @@ export function mergeReportHighlights(
         libraryComment: mark.comment && vault.comment && mark.comment !== vault.comment ? vault.comment : undefined,
       });
     }
-    seen.add(ref.id);
   }
   return result.concat([...saved.values()]);
 }
