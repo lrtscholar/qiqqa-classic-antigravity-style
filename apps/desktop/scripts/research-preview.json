@@ -1,0 +1,24 @@
+{
+  "identifier": "org.foliostudio.researchpreview",
+  "productName": "Folio Studio Research Preview",
+  "build": {
+    "devUrl": null
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "Folio Studio - Research Preview",
+        "width": 1480,
+        "height": 940,
+        "minWidth": 1024,
+        "minHeight": 680,
+        "resizable": true,
+        "dragDropEnabled": false
+      }
+    ]
+  },
+  "bundle": {
+    "active": false
+  }
+}

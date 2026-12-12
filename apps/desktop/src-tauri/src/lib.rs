@@ -160,10 +160,19 @@ pub fn run() {
             }
         })
         .setup(|app| {
-            let data_dir: PathBuf = app
-                .path()
-                .app_data_dir()
-                .unwrap_or_else(|_| PathBuf::from("./folio-studio-data"));
+            // The standalone Windows preview must never attach to the regular
+            // library, even when Windows cannot resolve the roaming data path.
+            let data_dir = if app.config().identifier == "org.foliostudio.researchpreview" {
+                let local = std::env::var_os("LOCALAPPDATA")
+                    .map(PathBuf::from)
+                    .filter(|dir| dir.is_absolute())
+                    .ok_or("A local application data folder is required for Research Preview")?;
+                local.join(&app.config().identifier).join("Library")
+            } else {
+                app.path()
+                    .app_data_dir()
+                    .unwrap_or_else(|_| PathBuf::from("./folio-studio-data"))
+            };
             let mut engine = StudioEngine::open(&data_dir).map_err(|e| e.to_string())?;
             // Copies of Zotero's database left by an import the app was killed during.
             folio_import_zotero::remove_stale_import_copies();
