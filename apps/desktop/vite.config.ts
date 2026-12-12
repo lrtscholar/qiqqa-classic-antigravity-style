@@ -56,7 +56,7 @@ export default defineConfig({
               'knowledge_store_lock', 'knowledge_memo_sources', 'focus_board', 'knowledge_db_wip',
               'matrix_store', 'matrix_authorship', 'matrix_highlights',
               'synthesis_matrix', 'matrix_column_fill', 'citation_refs_core', 'citation_refs', 'cpu_lab_model', 'cpu_lab_state', 'cpu_lab_prompts', 'discourse_ledger', 'bib_linter', 'reading_queue',
-              'focus_soundscape', 'focus_playlist', 'focus_productivity', 'focus_draft_guard', 'quick_capture', 'library_pro', 'reader_pro_inspector', 'feature_atlas',
+              'focus_soundscape', 'focus_playlist', 'focus_productivity', 'focus_draft_guard', 'quick_capture', 'library_pro', 'reader_pro_inspector',
               'focus_clock', 'focus_revision', 'focus_music', 'research_project', 'bundle_archive', 'research_store_lock', 'research_renames', 'submission_desk_core',
               'clip_stack_core', 'clip_stack_capture', 'clip_stack_merge', 'clip_stack_store', 'clip_stack_output', 'clip_stack_receipt',
               'clip_stack_list', 'clip_stack_view', 'clip_stack_picker', 'clip_stack_settings',
@@ -109,7 +109,7 @@ export default defineConfig({
               'main_journal_import_core', 'library_import', 'main_palette', 'main_metadata_lookup', 'metadata_lookup_ui',
               'metadata_resolve', 'pdf_text_probe', 'research_bus', 'research_bus_core', 'ui_customization', 'keymap_core',
               'ui_customization_core', 'main_zotero_layout', 'main_clip_stack', 'main_publish_view', 'main_study_views',
-              'screening_core', 'screening_panel', 'review_workflow', 'review_panels', 'main_feature_atlas', 'main_bundles',
+              'screening_core', 'screening_panel', 'review_workflow', 'review_panels', 'feature_atlas', 'main_feature_atlas', 'main_bundles',
               'main_reader_annotations', 'main_research']],
           ];
           for (const [chunk, mods] of layers) if (mods.includes(mod)) return chunk;

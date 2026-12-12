@@ -3,12 +3,10 @@
 import { setToast, state } from './app_state';
 import { captureHomeTask, keepTaskOnHome } from './focus_tasks';
 import {
-  LEAD_CORE_FEATURE_CATALOG,
-  openFeatureAtlasModal,
   openGlobalQuickCaptureModal,
   recordResearchActivityPulse,
 } from './home_library_reader_pro';
-import type { AtlasFeatureItem } from './home_library_reader_pro';
+import { LEAD_CORE_FEATURE_CATALOG, openFeatureAtlasModal, type AtlasFeatureItem } from './feature_atlas';
 import { shell } from './app_shell';
 import { buildPaletteActions } from './main_palette';
 import type { PaletteActionItem } from './command_palette';
