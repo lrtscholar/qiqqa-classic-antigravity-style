@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import {
   addClip, CLIP_DRAG_MIME, createClipStackState, formatClips, PASTE_FORMATS, type Clip, type PasteFormatId,
 } from '../../src/clip_stack_core';
-import { setClipDragData } from '../../src/clip_stack_list';
+import { clipDropCaret, setClipDragData } from '../../src/clip_stack_list';
 import { canPasteInNote, selectedOutput, stackOutput } from '../../src/clip_stack_output';
 
 const quote = addClip(createClipStackState(), {
@@ -86,4 +86,53 @@ test('a card handle cannot send loose text if the transfer drops or refuses the 
       assert.deepEqual(JSON.parse(payload.get(CLIP_DRAG_MIME)!).map((c: Clip) => c.sourceLibraryId), ['default', 'peer-B']);
     } else assert.equal(payload.size, 0, failure);
   }
+});
+
+const pointer = { clientX: 93, clientY: 121 };
+function dropTarget(control: boolean) {
+  const doc: {
+    caretPositionFromPoint?: (x: number, y: number) => Pick<CaretPosition, 'offsetNode' | 'offset'> | null;
+    caretRangeFromPoint?: () => Pick<Range, 'startContainer' | 'startOffset'>;
+  } = {};
+  const text = { nodeType: 3, textContent: 'abcdef' } as Text;
+  const field = {
+    matches: () => control, ownerDocument: doc, value: text.textContent, selectionStart: 0, selectionEnd: 5,
+    childNodes: [text], contains: (node: Node) => node === text || node === field,
+  } as unknown as HTMLElement;
+  return { doc, field, text };
+}
+
+test('a control drop uses the pointer offset, including zero, regardless of its remembered selection', () => {
+  const { doc, field } = dropTarget(true);
+  for (const offset of [0, 2, 6]) {
+    doc.caretPositionFromPoint = (x, y) => x === pointer.clientX && y === pointer.clientY ? { offsetNode: field, offset } : null;
+    assert.deepEqual(clipDropCaret(field, pointer), { node: field, offset, fallback: false });
+  }
+});
+
+test('missing, stale, out-of-bounds or structural control positions append to the entire value', () => {
+  const { doc, field, text } = dropTarget(true);
+  const fallback = { node: field, offset: 6, fallback: true };
+  doc.caretRangeFromPoint = () => ({ startContainer: field, startOffset: 0 });
+  assert.deepEqual(clipDropCaret(field, pointer), fallback);
+  doc.caretPositionFromPoint = () => ({ offsetNode: text, offset: 1 });
+  assert.deepEqual(clipDropCaret(field, pointer), fallback);
+  for (const offset of [-1, 1.5, 7, NaN]) {
+    doc.caretPositionFromPoint = () => ({ offsetNode: field, offset });
+    assert.deepEqual(clipDropCaret(field, pointer), fallback);
+  }
+  doc.caretPositionFromPoint = () => { throw new Error('Lookup refused'); };
+  assert.deepEqual(clipDropCaret(field, pointer), fallback);
+});
+
+test('a rich editor accepts only its own DOM positions and otherwise appends after the last child', () => {
+  const { doc, field, text } = dropTarget(false);
+  const foreign = dropTarget(false).text;
+  assert.deepEqual(clipDropCaret(field, pointer), { node: field, offset: 1, fallback: true });
+  doc.caretRangeFromPoint = () => ({ startContainer: text, startOffset: 4 });
+  assert.deepEqual(clipDropCaret(field, pointer), { node: text, offset: 4, fallback: false });
+  doc.caretPositionFromPoint = () => ({ offsetNode: text, offset: 2 });
+  assert.deepEqual(clipDropCaret(field, pointer), { node: text, offset: 2, fallback: false });
+  doc.caretPositionFromPoint = () => ({ offsetNode: foreign, offset: 2 });
+  assert.deepEqual(clipDropCaret(field, pointer), { node: field, offset: 1, fallback: true });
 });
