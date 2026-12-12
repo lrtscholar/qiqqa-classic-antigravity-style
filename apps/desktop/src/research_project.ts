@@ -10,6 +10,8 @@ export const STANCES: Record<Stance, string> = {
 };
 export type Source = { docId: string; text: string; page?: number; kind: string };
 export interface Evidence extends Source {
+  /** Keep the locator meaningful even when a linked book is unavailable. */
+  locator?: 'page' | 'chapter';
   id: string;
   title: string;
   claim: string;
@@ -71,7 +73,7 @@ export interface ResearchLayout {
   showChart: boolean;
 }
 
-const PROJECTS_KEY = 'folio_research_projects_v1';
+export const PROJECTS_KEY = 'folio_research_projects_v1';
 const LAYOUT_KEY = 'folio_research_layout_v1';
 export const DEFAULT_RESEARCH_LAYOUT: ResearchLayout = {
   home: false, accent: 'spruce', layout: 'balanced', showTasks: true, showChart: true,
@@ -119,6 +121,7 @@ function isEvidence(input: unknown): input is Evidence {
   const e = asRecord(input);
   return !!e && isId(e.id) && isId(e.docId) && isText(e.title) && isId(e.kind) && isId(e.text)
     && isText(e.claim) && isText(e.interpretation) && isText(e.createdAt)
+    && (e.locator === undefined || e.locator === 'page' || e.locator === 'chapter')
     && isText(e.stance) && Object.hasOwn(STANCES, e.stance) && typeof e.checked === 'boolean'
     && (e.page === undefined || (typeof e.page === 'number' && Number.isSafeInteger(e.page) && e.page > 0));
 }
@@ -244,11 +247,20 @@ export function saveEvidencePatch(project: ResearchProject, entry: Evidence): Pr
   const evidence = existing ? project.evidence.map((e) => e.id === entry.id ? entry : e) : [entry, ...project.evidence];
   const patch: ProjectPatch = { evidence };
   if (!existing) patch.paperIds = projectPapers(project.paperIds, [entry.docId], true);
-  if (existing && (existing.text !== entry.text || existing.claim !== entry.claim || existing.interpretation !== entry.interpretation
+  if (existing && (existing.text !== entry.text || existing.page !== entry.page || existing.claim !== entry.claim || existing.interpretation !== entry.interpretation
     || existing.stance !== entry.stance || existing.docId !== entry.docId)) {
     patch.reviews = project.reviews.filter((r) => r.evidenceId !== entry.id);
   }
   return patch;
+}
+
+export function sourceLocator(page?: number, chapter = false): string {
+  return page ? `${chapter ? 'ch.' : 'p.'} ${page}` : '';
+}
+
+/** Only send verbatim text to the reader's exact-match highlighter. */
+export function verbatimText(source: Source): string | undefined {
+  return /^(?:sample · )?(?:direct quote|highlight|box excerpt)$/i.test(source.kind) ? source.text : undefined;
 }
 
 export function groupEvidence(evidence: Evidence[]): Map<string, Evidence[]> {

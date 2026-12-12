@@ -5,6 +5,7 @@ import { openStudioModal } from './ui_modal';
 import { downloadBlobFile } from './home_pro_util';
 import { groupEvidence, STANCES, uniqueSourceCount, type Evidence, type ResearchProject } from './research_project';
 import { clipText, emptyPanel, paperTitle, plural, sourceLink, type Studio } from './research_shared';
+import { sourceLocator, verbatimText } from './research_project';
 import { recallAnswer, recallQuestion } from './research_recall';
 import type { DocRecord } from './bridge';
 
@@ -12,11 +13,11 @@ export function evidenceRows(entries: Evidence[], byId: Map<string, DocRecord>):
   // Text from a paper or a pasted note must never become a spreadsheet formula.
   const safeCell = (value: string) => /^[\s\uFEFF]*[=+\-@]/.test(value) ? `'${value}` : value;
   return [
-    ['Claim', 'Role', 'Paper', 'Citation key', 'Page', 'Source type', 'Source material', 'My interpretation', 'Source checked', 'Document ID'],
+    ['Claim', 'Role', 'Paper', 'Citation key', 'Location', 'Source type', 'Source material', 'My interpretation', 'Source checked', 'Document ID'],
     ...entries.map((e) => {
       const doc = byId.get(e.docId);
       return [e.claim, STANCES[e.stance], doc ? paperTitle(doc) : e.title, doc?.citekey ?? '',
-        String(e.page ?? ''), e.kind, e.text, e.interpretation, e.checked ? 'Yes' : 'No', e.docId].map(safeCell);
+        sourceLocator(e.page, doc?.doc_kind.startsWith('epub') || e.locator === 'chapter'), e.kind, e.text, e.interpretation, e.checked ? 'Yes' : 'No', e.docId].map(safeCell);
     }),
   ];
 }
@@ -27,7 +28,7 @@ export function evidenceNote(project: ResearchProject, entries: Evidence[], byId
     parts.push(`## ${claim || 'Unassigned evidence'}`);
     for (const e of items) {
       const doc = byId.get(e.docId);
-      const source = doc ? sourceLink(doc, e.page) : `${e.title}${e.page ? `, p. ${e.page}` : ''} (source unavailable)`;
+      const source = doc ? sourceLink(doc, e.page) : `${e.title}${e.page ? `, ${sourceLocator(e.page, e.locator === 'chapter')}` : ''} (source unavailable)`;
       parts.push(`**${STANCES[e.stance]}** · ${source} · ${e.kind} · ${e.checked ? 'Checked' : 'Needs checking'}`);
       parts.push(e.text.split('\n').map((line) => `> ${line}`).join('\n'));
       if (e.interpretation) parts.push(`My interpretation — ${e.interpretation}`);
@@ -58,7 +59,7 @@ function chooseClip(studio: Studio): void {
       body.dataset.accent = studio.layout.accent;
       setHtml(body, html`<div class="rs-list">
         ${clips.length ? clips.map((clip) => html`<button class="rs-clip" data-clip="${clip.id}">
-          <strong>${paperTitle(studio.byId.get(clip.sourceDocId!)!)}${clip.page ? ` · p. ${clip.page}` : ''}</strong>
+          <strong>${paperTitle(studio.byId.get(clip.sourceDocId!)!)}${clip.page ? ` · ${sourceLocator(clip.page, studio.byId.get(clip.sourceDocId!)?.doc_kind.startsWith('epub'))}` : ''}</strong>
           <span>${clipText(clip.text, 210)}</span></button>`)
           : emptyPanel('No paper clips here yet', 'Copy a passage from a paper in this library to the Clipboard Stack. Only clips linked to a source appear here.',
             html`<button class="rs-button" data-stack>Open Clipboard Stack</button>`)}
@@ -69,7 +70,7 @@ function chooseClip(studio: Studio): void {
       });
       body.querySelectorAll<HTMLButtonElement>('[data-clip]').forEach((button) => button.addEventListener('click', () => {
         const clip = clips.find((c) => c.id === button.dataset.clip)!;
-        const range = clip.page && clip.pageEnd && clip.page !== clip.pageEnd ? ` · pp. ${clip.page}–${clip.pageEnd}` : '';
+        const range = clip.page && clip.pageEnd && clip.page !== clip.pageEnd ? ` · ${studio.byId.get(clip.sourceDocId!)?.doc_kind.startsWith('epub') ? 'ch.' : 'pp.'} ${clip.page}–${clip.pageEnd}` : '';
         dialog.close();
         studio.capture({ docId: clip.sourceDocId!, page: clip.page ?? undefined, kind: `Clipboard clip${range}`, text: clip.text });
       }));
@@ -82,7 +83,7 @@ function evidenceCard(e: Evidence, studio: Studio): SafeHtml {
   const title = doc ? paperTitle(doc) : e.title;
   return html`<article class="rs-entry" data-stance="${e.stance}" data-evidence="${e.id}">
     <div class="rs-entry-lead"><span class="rs-role">${STANCES[e.stance]}</span>
-      <span>${e.kind}${e.page ? ` · p. ${e.page}` : ''}</span>
+      <span>${e.kind}${e.page ? ` · ${sourceLocator(e.page, doc?.doc_kind.startsWith('epub') || e.locator === 'chapter')}` : ''}</span>
       <span>${e.checked ? 'Source checked' : 'Needs checking'}</span></div>
     <div class="rs-passage">${e.text}</div>
     ${e.interpretation && html`<p class="rs-response"><strong>My interpretation</strong> ${e.interpretation}</p>`}
@@ -122,7 +123,7 @@ function removeEvidence(studio: Studio, entry: Evidence): void {
 
 function bindEntry(el: HTMLElement, entry: Evidence, studio: Studio): void {
   const { onOpen, onCard } = studio.options;
-  el.querySelector('[data-act=source]')?.addEventListener('click', () => onOpen(entry.docId, entry.page, entry.text));
+  el.querySelector('[data-act=source]')?.addEventListener('click', () => onOpen(entry.docId, entry.page, verbatimText(entry)));
   el.querySelector('[data-act=edit]')?.addEventListener('click', () => studio.capture(undefined, entry));
   el.querySelector('[data-act=remove]')?.addEventListener('click', () => removeEvidence(studio, entry));
   el.querySelector('[data-act=idea]')?.addEventListener('click', () => studio.idea({
@@ -131,7 +132,7 @@ function bindEntry(el: HTMLElement, entry: Evidence, studio: Studio): void {
   el.querySelector('[data-act=card]')?.addEventListener('click', () => {
     const doc = studio.byId.get(entry.docId);
     if (!doc) return;
-    onCard(doc, recallQuestion(entry, paperTitle(doc)), recallAnswer(entry), entry.id);
+    onCard(doc, recallQuestion(entry, paperTitle(doc), doc.doc_kind.startsWith('epub')), recallAnswer(entry, doc.doc_kind.startsWith('epub')), entry.id);
   });
 }
 

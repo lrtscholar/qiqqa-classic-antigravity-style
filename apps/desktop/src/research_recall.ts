@@ -1,17 +1,17 @@
-import { STANCES, type Evidence, type RecallRating, type RecallReview } from './research_project';
+import { sourceLocator, STANCES, type Evidence, type RecallRating, type RecallReview } from './research_project';
 
 export const RATING_LABELS: Record<RecallRating, string> = {
   again: 'Again', partial: 'Partial', recalled: 'Recalled',
 };
 
-export function recallQuestion(e: Evidence, title: string): string {
-  const location = e.page ? ` on page ${e.page}` : '';
+export function recallQuestion(e: Evidence, title: string, chapter = e.locator === 'chapter'): string {
+  const location = e.page ? ` ${chapter ? 'in chapter' : 'on page'} ${e.page}` : '';
   return e.claim ? `How does “${title}” bear on this claim? ${e.claim}`
     : `What did you record from “${title}”${location}?`;
 }
 
-export function recallAnswer(e: Evidence): string {
-  const label = [STANCES[e.stance], e.kind, e.page ? `p. ${e.page}` : '', e.checked ? '' : 'Source unchecked']
+export function recallAnswer(e: Evidence, chapter = e.locator === 'chapter'): string {
+  const label = [STANCES[e.stance], e.kind, sourceLocator(e.page, chapter), e.checked ? '' : 'Source unchecked']
     .filter(Boolean).join(' · ');
   return [label, e.text, e.interpretation ? `My interpretation — ${e.interpretation}` : ''].filter(Boolean).join('\n\n');
 }

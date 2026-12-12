@@ -4,6 +4,7 @@ import { html, type SafeHtml } from './html_util';
 import { icon } from './icons';
 import { isSampleDoc } from './sample_library';
 import type { AtlasFilter } from './research_atlas_core';
+import { sourceLocator } from './research_project';
 import type { Evidence, Idea, ProjectPatch, ResearchLayout, ResearchProject, ResearchSection, Source } from './research_project';
 
 export type ResearchTool = 'library' | 'matrix' | 'discourse' | 'discovery' | 'journals' | 'review' | 'copilot'
@@ -11,6 +12,7 @@ export type ResearchTool = 'library' | 'matrix' | 'discourse' | 'discovery' | 'j
 
 export interface ResearchStudioOptions {
   libraryId: string;
+  isCurrent: () => boolean;
   libraryTitle: string;
   docs: DocRecord[];
   getExtra: (doc: DocRecord) => DocExtraUserMeta;
@@ -33,6 +35,7 @@ export interface ResearchStudioOptions {
 
 export interface Studio {
   options: ResearchStudioOptions;
+  hasPendingDraft: () => boolean;
   project: ResearchProject;
   layout: ResearchLayout;
   /** All current sources keyed by their immutable library id. */
@@ -63,7 +66,7 @@ export function sampleTag(id: string): SafeHtml {
 
 export function paperButton(doc: DocRecord, page?: number): SafeHtml {
   return html`<button type="button" class="rs-link rs-paper-link" data-rs-open="${doc.id}" data-page="${page}">
-    ${icon('book', 15)}<span>${paperTitle(doc)}${page ? ` · p. ${page}` : ''}</span>
+    ${icon('book', 15)}<span>${paperTitle(doc)}${page ? ` · ${sourceLocator(page, doc.doc_kind.startsWith('epub'))}` : ''}</span>
   </button>`;
 }
 
@@ -94,7 +97,7 @@ export function formError(host: HTMLElement, message: string): void {
 /** Keep notes portable while preserving an exact Folio source link in the vault. */
 export function sourceLink(doc: DocRecord, page?: number): string {
   const title = paperTitle(doc).replace(/[\\[\]]/g, '\\$&').replace(/[\r\n]+/g, ' ');
-  return `[${title}${page ? `, p. ${page}` : ''}](folio://doc/${encodeURIComponent(doc.id)}${page ? `?page=${page}` : ''})`;
+  return `[${title}${page ? `, ${sourceLocator(page, doc.doc_kind.startsWith('epub'))}` : ''}](folio://doc/${encodeURIComponent(doc.id).replaceAll('(', '%28').replaceAll(')', '%29')}${page ? `?page=${page}` : ''})`;
 }
 
 export function clipText(value: string, length = 100): string {

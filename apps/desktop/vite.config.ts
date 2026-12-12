@@ -52,7 +52,7 @@ export default defineConfig({
               'journal_catalog', 'journal_pool_state', 'journal_pool_filter', 'journal_pool_sync', 'journal_pool_export', 'journal_saved_views',
               'synthesis_matrix', 'matrix_column_fill', 'citation_refs_core', 'citation_refs', 'cpu_lab_model', 'cpu_lab_state', 'cpu_lab_prompts', 'discourse_ledger', 'bib_linter', 'reading_queue',
               'home_pro_util', 'focus_soundscape', 'focus_productivity', 'quick_capture', 'library_pro', 'reader_pro_inspector', 'feature_atlas',
-              'focus_clock', 'focus_music', 'research_project', 'submission_desk_core',
+              'focus_clock', 'focus_music', 'writing_citations', 'research_project', 'research_renames', 'submission_desk_core',
               'clip_stack_list', 'clip_stack_view', 'clip_stack_picker', 'journal_radar', 'journal_triage', 'journal_pool_index', 'journal_preset_counts',
               'csl_style_store', 'csl_render', 'cite_output', 'bibliography_dialog', 'cite_settings_ui', 'auto_export', 'cayw_picker', 'cayw_answer', 'manuscript_scan_ui',
               'fulltext_search', 'feeds_store', 'feeds_panel', 'retraction_cited', 'cite_csl_bridge']],
@@ -79,7 +79,7 @@ export default defineConfig({
             // Opened on demand by Home. Keep the atlas, explorer and editor out of the boot path.
             ['shell-research', ['research_studio', 'research_shared', 'research_dialogs', 'research_dashboard',
               'research_atlas_core', 'research_atlas', 'research_charts', 'research_flow',
-              'research_evidence', 'research_ideas', 'research_recall', 'research_practice',
+              'research_recovery', 'research_evidence', 'research_ideas', 'research_recall', 'research_practice',
               'research_papers_core', 'research_papers_detail', 'research_papers', 'research_writing_core', 'research_writing']],
           ];
           for (const [chunk, mods] of layers) if (mods.includes(mod)) return chunk;

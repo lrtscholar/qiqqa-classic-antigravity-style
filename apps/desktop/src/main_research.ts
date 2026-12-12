@@ -2,7 +2,8 @@
 // between the two views for this window or make the Studio their startup view.
 import { shell } from './app_shell';
 import { setToast, state } from './app_state';
-import type { DocRecord } from './bridge';
+import { isTauriRuntime, type DocRecord } from './bridge';
+import { browserLibraryStatus } from './browser_library';
 import { setFocusGoal } from './focus_panel';
 import { html, setHtml } from './html_util';
 import { clearPendingEvidence, setPendingEvidence } from './reader_evidence';
@@ -150,19 +151,67 @@ function jumpToPaper(libraryId: string, id: string, page?: number, quote?: strin
   shell.openDocInReader(id, page);
 }
 
+/** Do not compute a chart or allow a write against the startup page of a larger library. */
+export function researchCatalogStatus(): 'ready' | 'error' | 'loading' {
+  if (isTauriRuntime()) {
+    if (state.nativeCatalogLoad) return state.nativeCatalogLoad;
+    // A completed empty desktop bootstrap can leave the labeled sample library visible.
+    return state.citationLibraryLoad?.libraryId === state.activeLibraryId ? 'ready' : 'loading';
+  }
+  const status = browserLibraryStatus();
+  return status === 'failed' ? 'error' : status === 'loading' ? 'loading' : 'ready';
+}
+
+function renderCatalogStatus(container: HTMLElement, status: 'loading' | 'error'): void {
+  const failed = status === 'error';
+  setHtml(container, html`<div class="rs-scope rs-root" data-accent="spruce" data-rs-loading>
+    <div class="rs-content"><div class="rs-empty">
+      <h2>Research Studio</h2>
+      <p role="status">${failed ? 'Could not load the full library. Retry to open your projects and charts.' : 'Loading your library…'}</p>
+      <div class="rs-actions">
+        ${failed && html`<button class="rs-button is-primary" data-rs-retry>Retry</button>`}
+        <button class="rs-button" data-rs-classic>Classic Home</button>
+      </div>
+    </div></div>
+  </div>`);
+  container.querySelector('[data-rs-classic]')!.addEventListener('click', classicHome);
+  container.querySelector('[data-rs-retry]')?.addEventListener('click', () => {
+    if (!isTauriRuntime()) {
+      window.location.reload();
+      return;
+    }
+    renderCatalogStatus(container, 'loading');
+    void shell.hydrateFromNativeDesktop().then((ok) => {
+      if (!ok && container.querySelector('[data-rs-loading]')) renderCatalogStatus(container, 'error');
+    }).catch((error) => {
+      problem('reload the library', error);
+      if (container.querySelector('[data-rs-loading]')) renderCatalogStatus(container, 'error');
+    });
+  });
+}
+
 /** A stale lazy load must never replace a different tab or consume the next
  * reader selection if the user switches libraries during the first import. */
 export function renderResearchHome(container: HTMLElement): boolean {
   if (!(showStudio ?? loadResearchLayout().home)) return false;
   const libraryId = state.activeLibraryId;
+  const status = researchCatalogStatus();
+  if (status !== 'ready') {
+    renderCatalogStatus(container, status);
+    return true;
+  }
   const request = pending;
   const mount = (module: typeof import('./research_studio')) => {
     if (libraryId !== state.activeLibraryId || request !== pending) return;
+    const latest = researchCatalogStatus();
+    if (latest !== 'ready') return renderCatalogStatus(container, latest);
     const target = request?.libraryId === libraryId ? request : undefined;
     pending = undefined;
+    const docs = state.docs;
     module.mountResearchStudio(container, {
+      isCurrent: () => container.isConnected && state.activeLibraryId === libraryId && docs === state.docs && researchCatalogStatus() === 'ready',
       libraryId, libraryTitle: state.libraries.find((l) => l.id === libraryId)?.title ?? 'Current library',
-      docs: state.docs, getExtra: shell.getDocExtra, section,
+      docs, getExtra: shell.getDocExtra, section,
       initialDocId: target?.initialDocId, initialSource: target?.initialSource, incomingPapers: target?.incomingPapers,
       onClassic: classicHome,
       onNavigate: (next) => { section = next; },

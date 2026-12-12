@@ -46,6 +46,7 @@ import {
 import { hydrateFromNativeDesktop, ingestBrowserFileObjects, setupGlobalDragAndDrop, setupNativeDaemonListeners } from './main_native';
 import { registerBrowserAppShell } from './pwa_register';
 import { installWebCaptureHandler } from './main_web_capture';
+import { researchCatalogStatus } from './main_research';
 import { startBrowserLibrary } from './browser_library';
 import { isTauriRuntime } from './bridge';
 import { syncLibraryModel } from './main_library_model';
@@ -191,6 +192,9 @@ if (isPortalWindowMode()) {
   void mountTearOffPortalWindow();
 } else {
   window.addEventListener('keydown', handleGlobalKeydown);
+  window.addEventListener('folio:draft-discarded', () => {
+    if (document.querySelector('.rs-root')) renderWorkspace();
+  });
   installClipStackCapture();
   installCiteWiring();
   installLocalApiWiring();
@@ -211,6 +215,7 @@ if (isPortalWindowMode()) {
     if (el) el.textContent = describeVaultSyncStatus(st);
   });
   installResearchBus({
+    getLibraryId: () => researchCatalogStatus() === 'ready' ? state.activeLibraryId : undefined,
     getDocs: () => state.docs,
     getExtra: (d) => getDocExtra(d),
     rewriteInMemoryCitekey: (from, to) => rewriteCitekeyInMemory(from, to),
@@ -240,10 +245,21 @@ if (isPortalWindowMode()) {
   renderApp();
   rebaselineResearchGraph();
   void setupNativeDaemonListeners();
-  void hydrateFromNativeDesktop();
+  if (isTauriRuntime()) void hydrateFromNativeDesktop().then((ok) => {
+    if (!ok && !state.citationLibraryLoad && state.nativeCatalogLoad === null) {
+      state.nativeCatalogLoad = 'error';
+      if (document.querySelector('[data-rs-loading]')) renderWorkspace();
+    }
+  });
   // Fill the card and note mirrors from the vault (the desktop hydrate also adopts older data).
   void syncKnowledgeMirrors();
-  void startBrowserLibrary().then(installWebCaptureHandler).then(() => syncLibraryModel()).then(() => {
+  void startBrowserLibrary().then(() => {
+    if (!isTauriRuntime()) {
+      rebaselineResearchGraph();
+      if (document.querySelector('[data-rs-loading]')) renderWorkspace();
+    }
+    return installWebCaptureHandler();
+  }).then(() => syncLibraryModel()).then(() => {
     if (isTauriRuntime()) return;
     const location = new URL(window.location.href);
     if (location.searchParams.get('openCatalog') !== '1') return;

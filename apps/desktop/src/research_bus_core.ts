@@ -245,11 +245,18 @@ export function rewriteCitekeyInText(text: string, from: string, to: string): { 
 export function rewriteCitekeyAcrossPayloads(
   payloads: Record<string, string>,
   from: string,
-  to: string
+  to: string,
+  libraryId = 'default'
 ): { changed: Record<string, string>; total: number } {
   const changed: Record<string, string> = {};
   let total = 0;
   for (const [k, v] of Object.entries(payloads)) {
+    // Project drafts have a typed per-library path. Recovery copies and exact
+    // source material (including original annotation text) are never rewritten.
+    if (k.includes('__unreadable_') || /^folio_(?:research_|focus_|clip_stack_|qiqqa_doc_extra_|browser_catalogs_)/.test(k)) continue;
+    const catalog = /:((?:lib|bundle|intranet)-[a-z0-9-]+)$/.exec(k)?.[1];
+    if (catalog && catalog !== libraryId) continue;
+    if (!catalog && libraryId !== 'default' && /^folio_(?:synthesis_matrix_|library_collections_|smart_collections_)/.test(k)) continue;
     // Payloads are JSON: rewrite inside the serialized string, then verify it still parses.
     const r = rewriteCitekeyInText(v, from, to);
     if (r.count > 0) {

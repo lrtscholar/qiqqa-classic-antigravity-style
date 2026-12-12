@@ -39,6 +39,7 @@ export function studioForm(studio: Studio, opts: FormOptions): void {
       form.querySelector('[data-cancel]')!.addEventListener('click', modal.close);
       form.addEventListener('submit', (event) => {
         event.preventDefault();
+        if (!studio.options.isCurrent()) return formError(form, 'The library changed. Close this form and reopen it in the correct library.');
         if (!opts.submit(new FormData(form), form)) return;
         modal.close();
         opts.afterSave?.();
@@ -73,6 +74,8 @@ export function projectEditor(studio: Studio, create = false, suggestion = ''): 
     `,
     render: (form, close) => {
       const change = (id: string, archive: boolean) => {
+        if (!options.isCurrent()) return formError(form, 'The library changed. Reopen Research Studio.');
+        if (archive && studio.hasPendingDraft()) return formError(form, 'Save the pending draft in Writing before archiving this project.');
         if (!selectProject(options.libraryId, id, archive)) return formError(form, 'Could not update the project archive.');
         close();
         studio.navigate('overview');
@@ -155,7 +158,7 @@ export function evidenceEditor(studio: Studio, source?: Source, existing?: Evide
       <label>${fixedText ? 'Source material' : 'Reading note'}<textarea name="text" rows="4" required ${fixedText ? 'readonly' : ''}
         placeholder="What did you find in this paper?">${input?.text ?? ''}</textarea></label>
       <div class="rs-form-grid">
-        <label>Page (optional)<input type="number" name="page" min="1" max="10000000" step="1" ${fixedPage ? 'readonly' : ''} value="${input?.page}"></label>
+        <label><span data-locator>${knownDoc?.doc_kind.startsWith('epub') || existing?.locator === 'chapter' ? 'Chapter' : 'Page'} (optional)</span><input type="number" name="page" min="1" max="10000000" step="1" ${fixedPage ? 'readonly' : ''} value="${input?.page}"></label>
         <label>Role in argument<select name="stance">
           ${Object.entries(STANCES).map(([key, label]) => html`<option value="${key}" ${(existing?.stance ?? 'context') === key ? 'selected' : ''}>${label}</option>`)}
         </select></label>
@@ -168,12 +171,17 @@ export function evidenceEditor(studio: Studio, source?: Source, existing?: Evide
       if (title) return;
       const select = form.querySelector<HTMLSelectElement>('[name=paper]')!;
       const search = form.querySelector<HTMLInputElement>('#rs-evidence-search')!;
+      const updateLocator = () => {
+        form.querySelector('[data-locator]')!.textContent = byId.get(select.value)?.doc_kind.startsWith('epub') ? 'Chapter (optional)' : 'Page (optional)';
+      };
+      select.addEventListener('change', updateLocator);
       const filter = () => {
         const term = search.value.trim().toLocaleLowerCase();
         const results = term ? studio.options.docs.filter((doc) =>
           `${doc.title} ${doc.authors_display} @${doc.citekey}`.toLocaleLowerCase().includes(term)) : choices;
         setHtml(select, html`<option value="">Choose a paper</option>${results.slice(0, 80).map((doc) =>
           html`<option value="${doc.id}">${paperTitle(doc)}${doc.year ? ` (${doc.year})` : ''}${isSampleDoc(doc.id) ? ' · Sample' : ''}</option>`)}`);
+        updateLocator();
         form.querySelector('[data-source-count]')!.textContent = !results.length ? 'No matching papers.'
           : results.length > 80 ? `Showing 80 of ${results.length}. Refine your search to find more.`
             : !term && studio.paperDocs.length ? 'Project papers. Search to include the whole library.' : '';
@@ -193,7 +201,8 @@ export function evidenceEditor(studio: Studio, source?: Source, existing?: Evide
       const cleanKind = doc && isSampleDoc(doc.id) && !/^sample\b/i.test(kind) ? `Sample · ${kind}` : kind;
       const entry: Evidence = {
         id: existing?.id ?? newId('evidence'), docId, title: doc ? paperTitle(doc) : existing!.title, text,
-        kind: cleanKind, page, claim: field(data, 'claim'), interpretation: field(data, 'interpretation'),
+        kind: cleanKind, page, locator: doc ? (doc.doc_kind.startsWith('epub') ? 'chapter' : 'page') : existing?.locator,
+        claim: field(data, 'claim'), interpretation: field(data, 'interpretation'),
         stance: field(data, 'stance') as Stance, checked: data.has('checked'),
         createdAt: existing?.createdAt ?? new Date().toISOString(),
       };

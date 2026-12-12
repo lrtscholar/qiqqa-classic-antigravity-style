@@ -10,9 +10,10 @@ import { mountResearchPapers } from './research_papers';
 import { mountPractice } from './research_practice';
 import {
   activeProject, addProject, createResearchProject, loadResearchLayout, patchProject, projectPapers, researchLibrary,
-  selectProject, type ResearchProject, type ResearchSection,
+  selectProject, type ResearchSection,
 } from './research_project';
 import { formError, paperTitle, plural, type ResearchStudioOptions, type Studio } from './research_shared';
+import { clearDraft, keepDraft, openDraftRecovery, pendingCount, pendingDraft } from './research_recovery';
 import { mountResearchWriting } from './research_writing';
 
 const SECTIONS: [ResearchSection, IconName, string][] = [
@@ -20,15 +21,19 @@ const SECTIONS: [ResearchSection, IconName, string][] = [
   ['evidence', 'quote', 'Evidence'], ['ideas', 'sparkles', 'Ideas'], ['writing', 'ink', 'Writing'], ['practice', 'cards', 'Practice'],
 ];
 
-type Draft = Pick<ResearchProject, 'draft' | 'wordTarget'>;
-// If the device runs out of space, changing tabs must not discard unsaved edits.
-// Keep the original base too, so retrying cannot overwrite a newer draft.
-const pending = new Map<string, { base: ResearchProject; patch: Draft }>();
 let lastAtlas: { key: string; filter: AtlasFilter } | undefined;
+
+function refreshDraftNotice(host: HTMLElement) {
+  const notice = host.closest('.rs-root')?.querySelector<HTMLButtonElement>('[data-unsaved]');
+  if (!notice) return;
+  const count = pendingCount();
+  notice.hidden = !count;
+  notice.textContent = `${plural(count, 'unsaved draft')}`;
+}
 
 function mountWriter(host: HTMLElement, studio: Studio, key: string) {
   const { project, options } = studio;
-  const saved = pending.get(key);
+  const saved = pendingDraft(key);
   setHtml(host, html`<aside class="rs-pending" data-recovery hidden>
       <span>Unsaved draft in this window. Retry in the editor or preserve this version separately.</span>
       <button class="rs-button" data-clone>Save as a new project</button>
@@ -36,14 +41,14 @@ function mountWriter(host: HTMLElement, studio: Studio, key: string) {
   const recovery = host.querySelector<HTMLElement>('[data-recovery]')!;
   recovery.hidden = !saved;
   recovery.querySelector('[data-clone]')!.addEventListener('click', () => {
-    const entry = pending.get(key);
-    if (!entry) return;
+    const entry = pendingDraft(key);
+    if (!entry || !options.isCurrent()) return;
     const copy = createResearchProject(`${project.title.slice(0, 108)} (recovery)`);
     if (!addProject(options.libraryId, { ...entry.base, ...entry.patch, id: copy.id, title: copy.title, archived: false })) {
       options.onToast('Could not create a recovery project. Download your draft before closing this window.');
       return;
     }
-    pending.delete(key);
+    clearDraft(key);
     studio.navigate('writing');
   });
   mountResearchWriting(host.querySelector<HTMLElement>('[data-workspace]')!, {
@@ -52,14 +57,16 @@ function mountWriter(host: HTMLElement, studio: Studio, key: string) {
     docs: options.docs, paperIds: project.paperIds, evidence: project.evidence, savePending: !!saved,
     onSave: (draft, wordTarget) => {
       const patch = { draft, wordTarget };
-      const base = pending.get(key)?.base ?? studio.project;
-      const result = patchProject(options.libraryId, base, patch);
-      recovery.hidden = result.ok;
-      if (!result.ok) {
-        pending.set(key, { base, patch });
+      const base = pendingDraft(key)?.base ?? studio.project;
+      const result = options.isCurrent() && patchProject(options.libraryId, base, patch);
+      recovery.hidden = !!result && result.ok;
+      if (!result || !result.ok) {
+        keepDraft(key, base, patch);
+        refreshDraftNotice(host);
         return false;
       }
-      pending.delete(key);
+      clearDraft(key);
+      refreshDraftNotice(host);
       studio.project = { ...studio.project, ...patch };
       return true;
     },
@@ -118,8 +125,13 @@ export function mountResearchStudio(container: HTMLElement, options: ResearchStu
     const visible = lib.projects.filter((p) => !p.archived);
     const studio: Studio = {
       options, project, layout, byId, paperDocs: papers,
+      hasPendingDraft: () => !!pendingDraft(key),
       save: (patch) => {
-        if (pending.has(key) && ('draft' in patch || 'wordTarget' in patch)) {
+        if (!options.isCurrent()) {
+          options.onToast('The library changed. Reopen Research Studio to continue.');
+          return false;
+        }
+        if (!!pendingDraft(key) && ('draft' in patch || 'wordTarget' in patch)) {
           options.onToast('Open Writing and save the pending draft before appending to it.');
           return false;
         }
@@ -163,13 +175,14 @@ export function mountResearchStudio(container: HTMLElement, options: ResearchStu
           <button class="rs-button" data-new-project aria-label="New project" title="New project">${icon('plus', 17)}</button>
         </div>
         <div class="rs-actions">
+          <button class="rs-button rs-unsaved" data-unsaved hidden>Review unsaved drafts</button>
           <button class="rs-button is-quiet" data-customize>${icon('settings', 16)} Customize</button>
           <button class="rs-button" data-classic>${icon('arrow_left', 15)} Classic Home</button>
         </div>
       </div>
       <nav aria-label="Research Studio" class="rs-nav">
         ${SECTIONS.map(([id, glyph, label]) => html`<button data-section-nav="${id}" aria-current="${nav === id ? 'page' : 'false'}">
-          ${icon(glyph, 17)}${label}${id === 'writing' && pending.has(key) ? ' •' : ''}
+          ${icon(glyph, 17)}${label}
         </button>`)}
       </nav>
       <div class="rs-scroll">
@@ -181,9 +194,11 @@ export function mountResearchStudio(container: HTMLElement, options: ResearchStu
       </div>
     </div>`);
     const body = container.querySelector<HTMLElement>('[data-section-body]')!;
+    refreshDraftNotice(body);
+    container.querySelector('[data-unsaved]')!.addEventListener('click', openDraftRecovery);
     const chooser = container.querySelector<HTMLSelectElement>('[data-project]')!;
     chooser.addEventListener('change', () => {
-      if (selectProject(libraryId, chooser.value)) studio.navigate('overview');
+      if (options.isCurrent() && selectProject(libraryId, chooser.value)) studio.navigate('overview');
       else chooser.value = project.id;
     });
     container.querySelector('[data-new-project]')!.addEventListener('click', () => projectEditor(studio, true));

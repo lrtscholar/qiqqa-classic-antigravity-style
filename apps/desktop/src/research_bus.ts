@@ -22,6 +22,7 @@ import {
   type ResearchSnapshot,
   type SnapshotExtraInput,
 } from './research_bus_core';
+import { renameProjectCitations, unambiguousChanges } from './research_renames';
 import { collectSuiteEntries } from './studio_vault_core';
 import { getLoadedSuite, withSuite } from './suite_loader';
 import { escapeHtml, openStudioModal } from './ui_modal';
@@ -100,6 +101,8 @@ export function countPapersReadSince(isoDate: string): number {
 
 export interface ResearchBusCtx {
   getDocs: () => DocRecord[];
+  /** Absent while a native catalog is partial or the browser library is still opening. */
+  getLibraryId: () => string | undefined;
   getExtra: (d: DocRecord) => SnapshotExtraInput & {
     highlights?: { id: string; page: number; text: string; semanticLabel: string; color: string; comment: string; rects?: { left: number; top: number; width: number; height: number }[] }[];
   };
@@ -114,6 +117,7 @@ export interface ResearchBusCtx {
 
 let ctxRef: ResearchBusCtx | null = null;
 let lastSnapshot: ResearchSnapshot | null = null;
+let baselineLibrary: string | undefined;
 let observeTimer: number | null = null;
 const listeners = new Set<(events: ResearchEvent[]) => void>();
 
@@ -134,7 +138,7 @@ function snapshotNow(): ResearchSnapshot {
 
 export function installResearchBus(ctx: ResearchBusCtx) {
   ctxRef = ctx;
-  lastSnapshot = snapshotNow();
+  rebaselineResearchGraph();
   document.addEventListener('click', (e) => {
     const a = (e.target as HTMLElement).closest<HTMLElement>('[data-folio-prov]');
     if (!a) return;
@@ -147,7 +151,9 @@ export function installResearchBus(ctx: ResearchBusCtx) {
 
 /** Re-baselines without emitting (e.g. after the desktop vault replaces seed documents). */
 export function rebaselineResearchGraph() {
-  if (ctxRef) lastSnapshot = snapshotNow();
+  if (!ctxRef) return;
+  lastSnapshot = snapshotNow();
+  baselineLibrary = ctxRef.getLibraryId();
 }
 
 /** Schedules a diff of the research graph; call after any persisted mutation. */
@@ -157,13 +163,16 @@ export function observeResearchGraph() {
   observeTimer = window.setTimeout(() => {
     observeTimer = null;
     const next = snapshotNow();
-    const events = lastSnapshot ? diffResearchSnapshots(lastSnapshot, next) : [];
+    const previous = lastSnapshot;
+    const libraryId = ctxRef?.getLibraryId();
+    const events = previous && libraryId && baselineLibrary === libraryId ? diffResearchSnapshots(previous, next) : [];
     lastSnapshot = next;
-    if (events.length > 0) void propagate(events);
+    baselineLibrary = libraryId;
+    if (previous && libraryId && events.length > 0) void propagate(events, previous, libraryId);
   }, 350);
 }
 
-async function propagate(events: ResearchEvent[]) {
+async function propagate(events: ResearchEvent[], previous: ResearchSnapshot, libraryId: string) {
   const ctx = ctxRef!;
   const bus = loadBus();
   const rules = bus.rules;
@@ -173,11 +182,17 @@ async function propagate(events: ResearchEvent[]) {
   let needsSuiteRefresh = false;
 
   // 1. Citekey renames first so later steps write the new key.
+  const renames = events.filter((ev) => ev.type === 'doc.citekey');
+  const verified = rules.citekeyRewrite && renames.length
+    ? unambiguousChanges(Object.entries(previous).map(([id, d]) => ({ id, citekey: d.citekey })), docs, renames) : [];
+  const eligible = new Set(verified.map((ev) => ev.docId));
+  const projects = renameProjectCitations(libraryId, verified);
+  if (projects) journal.push({ ts: Date.now(), summary: 'Updated draft citations', targets: [`${projects} Research Studio project(s)`] });
   for (const ev of events) {
     if (ev.type !== 'doc.citekey') continue;
     const targets: string[] = [];
-    if (rules.citekeyRewrite) {
-      const { changed, total } = rewriteCitekeyAcrossPayloads(collectSuiteEntries(localStorage), ev.from, ev.to);
+    if (eligible.has(ev.docId)) {
+      const { changed, total } = rewriteCitekeyAcrossPayloads(collectSuiteEntries(localStorage), ev.from, ev.to, libraryId);
       for (const [k, v] of Object.entries(changed)) saveLocal(k, v, `the renamed citekey @${ev.to}`);
       const mem = ctx.rewriteInMemoryCitekey(ev.from, ev.to);
       getLoadedSuite('knowledge')?.invalidateKnowledgeSuiteCache();

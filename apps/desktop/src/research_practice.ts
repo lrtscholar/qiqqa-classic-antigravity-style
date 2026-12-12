@@ -1,6 +1,7 @@
 import { html, setHtml } from './html_util';
 import { icon } from './icons';
 import { STANCES, type RecallRating, type RecallReview } from './research_project';
+import { sourceLocator, verbatimText } from './research_project';
 import { rateRecall, recallAnswer, recallQuestion, recallQueue, RATING_LABELS } from './research_recall';
 import { emptyPanel, formError, paperTitle, plural, sampleTag, type Studio } from './research_shared';
 
@@ -68,7 +69,7 @@ export function mountPractice(host: HTMLElement, studio: Studio): void {
     }
     const doc = studio.byId.get(e.docId);
     const title = doc ? paperTitle(doc) : e.title;
-    const prompt = recallQuestion(e, title);
+    const prompt = recallQuestion(e, title, doc?.doc_kind.startsWith('epub') || e.locator === 'chapter');
     const prior = reviews.find((r) => r.evidenceId === e.id);
     const key = JSON.stringify([options.libraryId, project.id, e.id]);
     setHtml(panel, html`<div class="rs-heading-row">
@@ -95,16 +96,16 @@ export function mountPractice(host: HTMLElement, studio: Studio): void {
         <p class="rs-passage">${e.text}</p>
         ${e.interpretation && html`<p class="rs-response"><strong>My interpretation</strong> ${e.interpretation}</p>`}
         ${prior?.answer && html`<details><summary>Previous answer</summary><p>${prior.answer}</p></details>`}
-        ${doc ? html`<div class="rs-actions"><button class="rs-link" data-source>${icon('book', 15)} ${title}${e.page ? ` · p. ${e.page}` : ''}</button>
+        ${doc ? html`<div class="rs-actions"><button class="rs-link" data-source>${icon('book', 15)} ${title}${e.page ? ` · ${sourceLocator(e.page, doc.doc_kind.startsWith('epub'))}` : ''}</button>
           <button class="rs-button" data-card>Make flashcard</button></div>` : html`<small>Source no longer in this library</small>`}
       </article>
       <p>How much did you remember? Your rating saves this answer.</p>
       <p data-rs-error hidden role="alert" class="rs-error"></p>
       <div class="rs-actions">${ratings.map((r) => html`<button class="rs-button" data-rating="${r}">${RATING_LABELS[r]}</button>`)}</div>`);
       solution.querySelector('h4')?.focus();
-      solution.querySelector('[data-source]')?.addEventListener('click', () => options.onOpen(e.docId, e.page, e.text));
+      solution.querySelector('[data-source]')?.addEventListener('click', () => options.onOpen(e.docId, e.page, verbatimText(e)));
       solution.querySelector('[data-card]')?.addEventListener('click', () => {
-        if (doc) options.onCard(doc, prompt, recallAnswer(e), e.id);
+        if (doc) options.onCard(doc, prompt, recallAnswer(e, doc.doc_kind.startsWith('epub')), e.id);
       });
       solution.querySelectorAll<HTMLButtonElement>('button[data-rating]').forEach((button) =>
         button.addEventListener('click', () => {
