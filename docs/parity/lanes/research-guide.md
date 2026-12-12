@@ -65,3 +65,14 @@ Commit `01d89b1` addresses both findings from the [round 4 review](judge-researc
 | 2. An old answer marked a corrected passage recalled | Done. In `research_practice.ts` and `research_project.ts`, the project writer checks the source and the exact passage the user rated. If a correction wins, the old answer stays visible for copying and the session does not advance. Reviewing the corrected passage starts with a blank answer. If the rating wins, the stale editor keeps its changes for review. A fresh correction removes the old rating and preserves other passages’ ratings. |
 
 All 38 serial Node 22 tests in `research_studio.test.ts`, `research_brief.test.ts` and `research_guide.test.ts` passed. Three new cases cover delayed delivery, missing or altered passages and both write orders. Four new scenarios in `e2e/research_guide_handoffs.spec.ts` exercise a withdrawn check, a replacement preview and the two orders of a queued correction and rating. The integration run owns browser and build verification. This lane did not rerun those checks or the full unit suite.
+
+## Round 5 fixes
+
+The [round 5 review](judge-research-guide-r5.md) confirmed the round 4 repairs and identified two further Practice conflicts. Commit `2d9d71e` addresses both in `research_practice.ts`.
+
+| Finding | Resolution |
+| --- | --- |
+| 1. A correction before the rating click hid the typed answer | Done. Practice checks the displayed project without leaving the revealed answer. A conflict before or during a save keeps the answer visible, announces the failure and focuses Review latest evidence. Select answer lets the learner copy the text. After review, a revised passage starts with a blank field. The earlier answer remains available separately in a read-only disclosure until the learner starts another attempt or closes the window. |
+| 2. A queued card could capture obsolete evidence | Done. Make flashcard checks the frozen source and displayed project again at insertion through the existing Knowledge writer. A failed check leaves the deck unchanged and offers the same recovery controls. Practice ignores duplicate clicks during the pending action. A retry uses the revised passage and preserves existing card history. |
+
+All 78 serial Node 22 tests passed across Practice, Studio, Brief, Guide, Knowledge writes and the Knowledge legacy bridge. The four new tests in `tests/unit/research_practice.test.ts` use the actual Practice handlers, synthetic markup controls, in-memory storage and the Knowledge card writer. They cover a correction before rating, a queued rating, a queued card correction and a changed source. Two new cases in `e2e/research_guide_handoffs.spec.ts` cover keyboard recovery and a delayed card write across two windows. This lane did not run Chrome, a build or the full suite in round 5.
