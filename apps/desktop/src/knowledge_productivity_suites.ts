@@ -102,9 +102,10 @@ export function createResearchNote(...args: [...Parameters<typeof insertResearch
   return withKnowledgeWrite(() => insertResearchNote(title, text, libraryId, source, captures, bindings), false, verify);
 }
 
-export async function addCardsToStudio(...args: Parameters<typeof insertCards>): Promise<number> {
-  const added = await withKnowledgeWrite(() => insertCards(...args), null);
-  if (added === null) throw new Error('The flashcards could not be saved.');
+export async function addCardsToStudio(...args: [...Parameters<typeof insertCards>, verify?: (commit: () => boolean) => Promise<boolean>]): Promise<number> {
+  const [cards, tags, verify] = args;
+  const added = await withKnowledgeWrite(() => insertCards(cards, tags), null, verify);
+  if (added === null) throw new Error(verify ? 'Check the latest evidence and source before trying again.' : 'The flashcards could not be saved.');
   return added;
 }
 // ============================================================================

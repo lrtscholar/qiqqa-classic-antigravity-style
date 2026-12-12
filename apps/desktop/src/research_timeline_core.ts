@@ -107,7 +107,8 @@ export function cellName(point: Coordinate): string {
 }
 
 export function comparisonPrompt(a: Coordinate, b: Coordinate, scope: TimelineScope): string {
-  const topic = scope.claim ? ` for “${scope.claim}”` : scope.claim === '' ? ' among entries without a claim' : '';
+  const topic = scope.claim ? ` for “${scope.claim}”` : scope.claim === '' ? ' without a claim' : '';
   const filter = scope.status === 'all' ? 'all entries' : scope.status === 'checked' ? 'checked entries' : 'entries still to check';
-  return `${CLOCKS[scope.clock]} · ${filter}${topic}\nCompare ${cellName(a)} with ${cellName(b)}. Which differences in samples, methods or context could explain the patterns you see? What would challenge that explanation?`;
+  const focus = topic || scope.status !== 'all' ? ` Focus on ${filter}${topic}.` : '';
+  return `Compare ${cellName(a)} with ${cellName(b)}.${focus} Which differences in samples, methods or context could explain the patterns you see? What would challenge that explanation?`;
 }

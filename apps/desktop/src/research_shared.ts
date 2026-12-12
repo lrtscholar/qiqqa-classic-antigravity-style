@@ -38,23 +38,35 @@ export function canFollowStep(studio: Studio, shown: ResearchProject, restore: s
 }
 
 export type VerifyDraft = (commit: () => boolean) => Promise<boolean>;
+export type IdeaInput = { prompt?: string; paperIds?: string[]; text?: string; verify?: VerifyDraft };
+export type SelectionHandoff = (verify: VerifyDraft) => void | Promise<void>;
 
-/** A selection can change while IndexedDB is checking the papers. Recheck
- * the view too, including at the destination lock for a Notes handoff. */
-export async function deliverSelection(studio: Studio, ids: Iterable<string>, button: HTMLButtonElement,
-  restore: string, current: () => boolean, send: (verify: VerifyDraft) => void) {
-  const { project, options, byId } = studio;
+/** A live DocRecord can be updated in place. A chart can freeze the sources
+ * when showing a selection, before the user chooses a destination. */
+export function selectionSources(studio: Studio, ids: Iterable<string>): VerifyDraft {
+  return studio.options.sourceVerifier(new Map([...new Set(ids)].map((id) => [id, studio.byId.get(id)])));
+}
+
+/** Recheck a selection after the catalog read and at the destination lock.
+ * Lists can supply IDs at click time, or a chart can supply its frozen view. */
+export async function deliverSelection(studio: Studio, selected: Iterable<string> | VerifyDraft, button: HTMLButtonElement,
+  restore: string, current: () => boolean, send: SelectionHandoff) {
+  const { project, options } = studio;
   const live = () => button.isConnected && !button.disabled && current();
   const ready = () => live() && canFollowStep(studio, project, restore);
   if (!ready() || button.getAttribute('aria-busy') === 'true') return;
-  const sources = options.sourceVerifier(new Map([...new Set(ids)].map((id) => [id, byId.get(id)])));
+  const sources = typeof selected === 'function' ? selected : selectionSources(studio, selected);
   const verify: VerifyDraft = (commit) => sources(() => ready() && commit());
   button.setAttribute('aria-busy', 'true');
   try {
+    // The catalog authorizes synchronous work only. Await an asynchronous
+    // destination outside that read transaction and keep the action busy.
+    let pending: Promise<void> | void = undefined;
     const ok = await verify(() => {
-      send(verify);
+      pending = send(verify);
       return true;
     });
+    await pending;
     if (!ok && live()) options.onToast('Could not verify the selection. Review the latest project and sources before continuing.');
   } finally {
     button.removeAttribute('aria-busy');
@@ -83,8 +95,8 @@ export interface ResearchStudioOptions {
   onWriter: (text: string, captures?: import('./writing_ranges').TextRange[], bindings?: import('./writing_ranges').CitationBinding[],
     verify?: VerifyDraft) => void;
   onNote: (title: string, text: string, source?: 'draft', captures?: import('./writing_ranges').TextRange[],
-    bindings?: import('./writing_ranges').CitationBinding[], verify?: VerifyDraft) => void;
-  onCard: (doc: DocRecord, front: string, back: string, evidenceId: string) => void;
+    bindings?: import('./writing_ranges').CitationBinding[], verify?: VerifyDraft) => Promise<void>;
+  onCard: (doc: DocRecord, front: string, back: string, evidenceId: string, verify?: VerifyDraft) => Promise<void>;
   onTable: (title: string, rows: string[][]) => void;
   onFocus: (goal: string) => Promise<boolean>;
   onRefresh: () => void;
@@ -98,15 +110,15 @@ export interface Studio {
   /** All current sources keyed by their immutable library id. */
   byId: Map<string, DocRecord>;
   paperDocs: DocRecord[];
-  save: (patch: ProjectPatch, sourceIds?: string[], verify?: () => Promise<boolean>) => Promise<boolean>;
+  save: (patch: ProjectPatch, sourceIds?: string[], preflight?: () => Promise<boolean>, verify?: VerifyDraft) => Promise<boolean>;
   refresh: (focusSelector?: string, afterSave?: 'saved') => Studio | undefined;
   /** Only after an explicit choice, creation, archive or recovery. */
   openProject: (id: string, section?: ResearchSection) => void;
   navigate: (section: ResearchSection, docId?: string, start?: StudioStart) => void;
   atlas: (filter: AtlasFilter) => void;
   capture: (source?: Source, existing?: Evidence, claim?: string) => void;
-  idea: (input?: { prompt?: string; paperIds?: string[]; text?: string }, existing?: Idea) => void;
-  addTask: (text: string, docIds?: string[]) => void;
+  idea: (input?: IdeaInput, existing?: Idea) => void;
+  addTask: (text: string, docIds?: string[], verify?: VerifyDraft) => void;
   focus: (goal: string) => void;
   editProject: () => void;
 }
