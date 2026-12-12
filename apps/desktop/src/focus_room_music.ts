@@ -149,8 +149,15 @@ export function bindMusic(dialog: HTMLDialogElement, actions: MusicActions) {
     find('local').hidden = !queue.current;
     find('use').hidden = queue.selected;
     find('seek-line').hidden = !queue.selected;
-    find<HTMLButtonElement>('prev').disabled = queue.tracks.length < 2 || (!queue.repeat && queue.index === 0);
-    find<HTMLButtonElement>('next').disabled = queue.tracks.length < 2 || (!queue.repeat && queue.index === queue.tracks.length - 1);
+    const prev = find<HTMLButtonElement>('prev'), next = find<HTMLButtonElement>('next');
+    const disablePrev = queue.tracks.length < 2 || (!queue.repeat && queue.index === 0);
+    const disableNext = queue.tracks.length < 2 || (!queue.repeat && queue.index === queue.tracks.length - 1);
+    // Move focus before disabling its owner. WebViews can deliver blur
+    // asynchronously and leave keyboard users at the top of the document.
+    if (queue.current && ((prev === document.activeElement && disablePrev) ||
+        (next === document.activeElement && disableNext))) list.focus();
+    prev.disabled = disablePrev;
+    next.disabled = disableNext;
     repeat.checked = queue.repeat;
     progress();
     updateMeter();
@@ -179,7 +186,6 @@ export function bindMusic(dialog: HTMLDialogElement, actions: MusicActions) {
     actions.silence();
     if (select() && resume) actions.playLocal();
     else actions.refresh();
-    if (document.activeElement === document.body) list.focus({ preventScroll: true });
   };
   list.onchange = () => choose(() => queue.select(list.selectedIndex));
   find('use').onclick = () => {

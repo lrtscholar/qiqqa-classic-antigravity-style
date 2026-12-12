@@ -261,6 +261,24 @@ test('a bad track cannot skip into autoplay, a good track advances and the last 
   expect(externalRequests).toEqual([]);
 });
 
+test('keyboard track changes at either end keep focus in the music queue', async ({ page, pageErrors }) => {
+  await boot(page);
+  await enter(page);
+  const ui = room(page), queue = ui.locator('[data-fr-queue]');
+  await ui.locator('[data-fr-files]').setInputFiles([track('First.wav', 1), track('Last.wav', 1)]);
+  await ui.locator('[data-fr-loop]').uncheck();
+  for (const [control, key, track] of [['next', 'Enter', '1'], ['prev', 'Space', '0']] as const) {
+    const button = ui.locator(`[data-fr-${control}]`);
+    await button.press(key);
+    await expect(button).toBeDisabled();
+    await expect(queue).toHaveValue(track);
+    await expect(queue).toBeFocused();
+    await expectReachable(queue);
+    await expect(ui.locator('[data-ff-play]')).toHaveText('Play');
+  }
+  expect(pageErrors).toEqual([]);
+});
+
 test('a successful playback retry clears only its own failure', async ({ page, pageErrors, externalRequests }) => {
   await boot(page);
   await enter(page);
@@ -557,6 +575,32 @@ test('a compact first-run Home leaves the room launcher usable below the welcome
   await expect(launcher).toBeFocused();
   await expectReachable(launcher);
   await expect(page.locator('.folio-first-run')).toBeAttached();
+  expect(pageErrors).toEqual([]);
+});
+
+test('a single pointer click chooses the first day even if details start below the fold', async ({ page, pageErrors }) => {
+  await page.clock.install({ time: new Date(2026, 2, 10, 12, 0) });
+  await page.addInitScript(() => localStorage.setItem('folio_focus_sessions_v1', JSON.stringify({
+    focusMinutes: 25, breakMinutes: 5, dailyTarget: 55, volume: 0.25, sound: 'quiet_keys', stopAtEnd: true,
+    days: { '2026-02-11': { count: 1, minutes: 35 }, '2026-03-10': { count: 1, minutes: 10 } },
+  })));
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await boot(page);
+  await enter(page);
+  const ui = room(page), details = ui.locator('[data-fr-details]');
+  for (const size of [{ width: 1280, height: 720 }, { width: 768, height: 500 }, { width: 360, height: 420 }]) {
+    await page.setViewportSize(size);
+    await ui.locator('[data-fr-days="28"]').click();
+    const first = ui.locator('[data-fr-day="2026-02-11"]');
+    await expect(details).toContainText('10 min');
+    await first.click();
+    await expect(first).toHaveAttribute('aria-pressed', 'true');
+    await expect(details).toContainText('35 min');
+    await expectReachable(first);
+    await expectReachable(details);
+    await first.press('End');
+    await expect(details).toContainText('10 min');
+  }
   expect(pageErrors).toEqual([]);
 });
 

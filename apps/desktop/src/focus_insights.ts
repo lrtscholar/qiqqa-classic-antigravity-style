@@ -66,7 +66,11 @@ export function bindInsights(panel: HTMLElement): (sessions: FocusSessions) => v
     button.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   };
   chart.addEventListener('focusin', (event) => {
-    if (event.target instanceof HTMLButtonElement) reveal(event.target);
+    // Mouse-down focuses the day before mouse-up delivers the click.
+    // Moving it under the pointer in between can cancel that first click.
+    if (event.target instanceof HTMLButtonElement && event.target.matches(':focus-visible:not(:active)')) {
+      reveal(event.target);
+    }
   });
   const show = (ymd: string, move: boolean) => {
     const day = range.current.find((d) => d.ymd === ymd);
@@ -83,8 +87,8 @@ export function bindInsights(panel: HTMLElement): (sessions: FocusSessions) => v
     setHtml(details, html`<span>${today ? 'Today' : weekdays.format(day.date)} · ${short.format(day.date)}</span>
       <strong>${describeMinutes(day.minutes)} · ${sessionsLabel(day.count)}</strong>`);
     if (move && selected) {
-      if (selected === document.activeElement) reveal(selected);
-      else selected.focus({ preventScroll: true });
+      if (selected !== document.activeElement) selected.focus({ preventScroll: true });
+      reveal(selected);
     }
   };
   const draw = (next: FocusSessions) => {
