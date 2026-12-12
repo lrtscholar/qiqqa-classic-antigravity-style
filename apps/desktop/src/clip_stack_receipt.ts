@@ -85,7 +85,10 @@ export function protectOlderQueue(before: ClipStackState): boolean {
  * Retire only the values already settled BEFORE this replacement started. */
 export function reserveOutput(output: StackOutput, event = false) {
   const previous = receipts();
-  if (!previous || !output.text || !output.clips.length || output.clips.length > MAX_CLIPS) return;
+  // A partial preview selection deliberately has no owner. Its digest can
+  // veto a link in another window but never authorize one.
+  const literal = event && !output.queue && output.format === 'plain';
+  if (!previous || !output.text || (!output.clips.length && !literal) || output.clips.length > MAX_CLIPS) return;
   const revision = output.queue?.receipt?.revision ?? newId('copy');
   const key = OUTPUT_PREFIX + revision;
   const events = previous.filter((r) => r.status === 'event');
