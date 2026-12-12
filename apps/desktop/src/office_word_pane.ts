@@ -25,7 +25,7 @@ import {
   canFormatWordReference, insideWordReference, pinWordReferences, wordCitationPlan, wordMarkerCopy, wordReviewWarning,
   wordContexts, wordWithoutList, wordSourceIndex, type WordCitationPlan,
 } from './word_citation_plan';
-import { formatWordExport, reformatWordReferences, wordFormattingReview } from './word_citations';
+import { formatWordExport, projectWordEdits, reformatWordReferences, wordFormattingReview } from './word_citations';
 
 export interface WordPaneContext {
   libraryId: string;
@@ -141,11 +141,12 @@ export function insertTextIntoWordModelAtCursor(
   const insertion = prefix + snippet + suffix;
   const start = at + prefix.length;
   const draft = structuredClone(block);
-  setWordText(draft, left + insertion + right, [{ start: at, end: at, replacement: insertion }]);
+  if (!projectWordEdits(draft, [{ start: at, end: at, replacement: insertion }])) return false;
   if (generatedKeys?.length) {
     const ref = { start, text: snippet, keys: [...generatedKeys], docIds, ...(keepLabel && { keepLabel: true }),
       ...(typeof keepLabel === 'object' && { cluster: structuredClone(keepLabel) }) };
     (draft.formatted ??= []).push(ref);
+    draft.formatted.sort((a, b) => a.start - b.start);
     const blocks = docModel.blocks.slice();
     blocks[idx] = draft;
     if (!canFormatWordReference(draft, start, snippet, wordContexts(blocks)[idx])) return false;

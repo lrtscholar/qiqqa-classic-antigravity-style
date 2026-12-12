@@ -51,7 +51,7 @@ export function plainWordLabel(site: WordCitationSpan, papers: DocRecord[], plan
 export function projectWordEdits(block: WritingOrigins & { text: string }, edits: readonly Replacement[]) {
   let next = '', cursor = 0;
   for (const { start, end, replacement } of edits) {
-    if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < cursor || end <= start || end > block.text.length) return false;
+    if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < cursor || end < start || end > block.text.length) return false;
     next += block.text.slice(cursor, start) + replacement;
     cursor = end;
   }
@@ -73,6 +73,8 @@ export function projectWordEdits(block: WritingOrigins & { text: string }, edits
     }
     return result;
   }
+  if (block.formatted !== undefined && (!Array.isArray(block.formatted) || block.formatted.some((r) =>
+    !Number.isSafeInteger(r?.start) || r.start < 0 || typeof r.text !== 'string' || !r.text || !block.text.startsWith(r.text, r.start)))) return false;
   const captures = shift(verifiedCaptures(block.text, block.captured), false);
   const formatted = shift([...(block.formatted ?? [])].sort((a, b) => a.start - b.start), true);
   if (!captures || !formatted) return false;
@@ -89,7 +91,7 @@ export function reformatWordReferences(
   if (labelsOnly === true && !model.blocks.some((b) => b.formatted?.length)) return 0;
   const plan = wordCitationPlan(model, docs, !labelsOnly);
   const numeric = style === 'ieee' || style === 'nature';
-  return reformatPlan(model, plan, numeric, labelsOnly, onEdit);
+  return reformatPlan(model, plan, numeric, labelsOnly, onEdit).total;
 }
 
 function reformatPlan(model: WordDocumentModelDto, plan: WordCitationPlan, numeric: boolean,
@@ -117,11 +119,13 @@ function reformatPlan(model: WordDocumentModelDto, plan: WordCitationPlan, numer
     changes.push({ start: site.start, end: site.start + site.text.length, replacement, reference });
     edits.set(site.block, changes);
   }
-  let total = 0;
+  let total = 0, complete = true;
   for (const [idx, changes] of edits) {
     const block = model.blocks[idx];
-    if (block.kind === 'table' || block.kind === 'quote') continue;
-    if (!projectWordEdits(block, changes)) continue;
+    if (block.kind === 'table' || block.kind === 'quote' || !projectWordEdits(block, changes)) {
+      complete = false;
+      continue;
+    }
     let shift = 0;
     for (const edit of changes) {
       edit.reference.start = edit.start + shift;
@@ -132,7 +136,7 @@ function reformatPlan(model: WordDocumentModelDto, plan: WordCitationPlan, numer
     onEdit?.(idx, changes);
     total += changes.length;
   }
-  return total;
+  return { total, complete };
 }
 
 /** Compare every occurrence, not just the bibliography. Losing a repeated use
@@ -158,10 +162,10 @@ export function sameWordOccurrences(before: WordCitationPlan, after: WordCitatio
 export function formatWordExport(copy: WordDocumentModelDto, docs: DocRecord[], numeric: boolean) {
   const before = wordCitationPlan(copy, docs);
   if (before.issues.length) return wordReviewWarning(before)!;
-  reformatPlan(copy, before, numeric, 'export');
+  const { complete } = reformatPlan(copy, before, numeric, 'export');
   const after = wordCitationPlan(copy, docs);
   if (after.issues.length) return wordReviewWarning(after)!;
-  if (!sameWordOccurrences(before, after) || after.spans.some((site) => site.kind === 'author' && site.cluster)) {
+  if (!complete || !sameWordOccurrences(before, after) || after.spans.some((site) => site.kind === 'author' && site.cluster)) {
     return 'Formatting changed a citation. Check the cited passages or turn off Format Citations to save the original text.';
   }
   return after;
