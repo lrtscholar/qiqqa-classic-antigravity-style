@@ -578,6 +578,36 @@ for (const mode of ['obsidian', 'bulleted', 'legacy'] as const) {
   });
 }
 
+test('Shared FIFO advances a foreign Writer quote to the local head without crediting a local reference', async ({ page, pageErrors }) => {
+  await boot(page);
+  await runPaletteAction(page, 'Writer Pro');
+  const writer = page.locator('#aos-w-body-ta');
+  await writer.fill('Private draft. ');
+  const sender = await peerOf(page, pageErrors);
+  await prepareTransfer(sender, 'bulleted');
+  await sender.locator('#cs-queue').click();
+  await expect.poll(async () => (await stack(sender)).queue?.receipt?.confirmed).toBe(true);
+  const copied = await fakeClipboard(sender);
+  await sender.locator('#cs-format').selectOption('plain');
+  await expect.poll(async () => (await stack(sender)).format).toBe('plain');
+  await page.evaluate((text) => navigator.clipboard.writeText(text), copied);
+  await writer.press('Control+End');
+  await pasteHead(page, '#aos-w-body-ta');
+  await expect(writer).toHaveValue('Private draft. ' + copied);
+  await expect.poll(async () => (await stack(sender)).queue?.index).toBe(1);
+  await expect.poll(() => fakeClipboard(page)).toContain('Local Ye excerpt');
+  await expect.poll(async () => (await stack(sender)).queue?.receipt?.confirmed).toBe(true);
+  await writer.blur();
+  await expect(page.locator('.aos-root')).toContainText('0 cited');
+  await page.reload();
+  await expect(page.locator('.qiqqa-statusbar')).toBeVisible();
+  await runPaletteAction(page, 'Writer Pro');
+  await expect(writer).toHaveValue('Private draft. ' + copied);
+  await expect(page.locator('.aos-root')).toContainText('0 cited');
+  expect(pageErrors).toEqual([]);
+});
+
+
 test('Shared FIFO confirms a local Writer insertion once after cancellation and a format change', async ({ page, pageErrors }) => {
   await boot(page);
   await runPaletteAction(page, 'Writer Pro');
