@@ -59,7 +59,6 @@ import {
   computeOcrStatusSummary,
   getDocExtra,
   importCrossrefJournalWork,
-  mountPendingUnifiedBackupLibrary,
   openDocInReader,
   openFeatureAtlasNow,
   openQuickAppearanceDrawerNow,
@@ -203,7 +202,6 @@ if (isPortalWindowMode()) {
 
   setupGlobalDragAndDrop();
   installSvgTextScaler();
-  mountPendingUnifiedBackupLibrary();
   applyUiCustomizationToDom();
   installToolbarDisclosureEngine();
   onUiCustomizationChange(() => {

@@ -2,7 +2,7 @@
 
 The Papers view uses the active library supplied by Research Studio. It adds no network requests,
 models or background polling. The host handles project writes, the evidence editor,
-Reader, Focus and the full synthesis matrix. Four review rounds requested fixes. Independent re-review is pending.
+Reader, Focus and the full synthesis matrix. Five review rounds requested fixes. Independent re-review is pending.
 
 | Workflow | Implementation | Checks |
 | --- | --- | --- |
@@ -145,3 +145,35 @@ and a queued writer, replace the inspector, switch rows, and verify the saved te
 Four additional desktop close checks passed across those profiles with both the pinned and updated
 simulated Tauri fixtures, including the recovery dialog accessibility audit, retry and confirmed
 discard. This lane did not run an installed desktop executable or the full suite.
+
+## Round 5 backup ownership and deleted papers
+
+This lane merged `327c083` and handled findings 1 and 3. The integration branch tracks
+project membership and focus in finding 2.
+
+- A unified restore checks the library and paper identities before writing. It checks again at
+  confirmation, including the current IndexedDB records and permanent deletions. Restoration adds
+  missing browser references, leaves existing records and PDF links intact, and rolls back suite
+  changes on a failed write. Startup no longer mounts an unowned pending backup.
+- A named browser library can be recreated after its directory is lost. A backup for another
+  existing library must be opened there for full restore. Browser users can also recover portable
+  references and annotations separately in a new library, including from an older file without an
+  owner. This leaves existing suites untouched. Desktop restore requires the original vault and its
+  live papers. Ordinary suite-only backups retain their full restore operation.
+- The private suite snapshot includes saved reading notes, ink, OCR and custom metadata.
+  The restore protects other catalogs’ annotations and collections and retains local PDF passwords.
+  The portable reference block excludes those passwords, file paths, cached chapters and page OCR.
+  Shared CSL citations exclude private extra notes, archive locations and URLs with credentials,
+  malformed authorities, queries, fragments or session parameters. Plain bibliographic links remain.
+- If another window permanently deletes a paper with a draft, a dialog keeps the exact text
+  available for copying. The reader can keep it in the window, review it again or explicitly
+  confirm discarding it. The draft cannot recreate the paper and remains vulnerable to a forced exit.
+
+TypeScript, the production build and 171 targeted unit and guardrail checks passed. Vite reported
+the existing mixed import of `main_library_actions.ts`.
+
+All 22 targeted production Chrome checks passed on port 45722 across Mateo and Arthur. They
+covered two-window deletion and draft recovery, conflicting notes, desktop close, cross-library
+ID collisions, changes between preview and confirmation, a fresh browser profile, legacy files,
+the old pending key, full suite round trips, a denied storage write and simulated desktop restore.
+This lane did not run an installed desktop binary or the full suite.

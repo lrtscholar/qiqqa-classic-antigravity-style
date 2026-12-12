@@ -193,14 +193,6 @@ export function referenceItems(refs: ReturnType<typeof projectMarkdown>['refs'],
     delete item.archive_location;
     delete item['call-number'];
     if (!includeUrls) delete item.URL;
-    if (item.URL) {
-      try {
-        const url = new URL(String(item.URL));
-        if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) delete item.URL;
-      } catch {
-        delete item.URL;
-      }
-    }
     items.push({ ...item, id: code });
   }
   return items;

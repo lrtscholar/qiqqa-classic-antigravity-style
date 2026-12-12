@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { DocRecord } from '../../src/bridge';
 import {
-  changedStoredDocs, hasStoredChanges, idsDeletedByThisTab, mergeBrowserUpdate, storedVersion, toStoredDoc,
+  changedStoredDocs, hasStoredChanges, idsDeletedByThisTab, mergeBrowserUpdate, missingBackupRows, storedVersion, toStoredDoc,
 } from '../../src/browser_library_store';
 
 function paper(id: string, fields: Partial<DocRecord> = {}): DocRecord {
@@ -15,6 +15,21 @@ function paper(id: string, fields: Partial<DocRecord> = {}): DocRecord {
 }
 
 const saved = (...docs: DocRecord[]) => new Map(docs.map((doc) => [doc.id, storedVersion(doc)]));
+
+test('backup inserts are strictly additive and reject an ambiguous, trashed or deleted identifier', () => {
+  const source = paper('same', { year: 1970, doi: 'backup-fixture' });
+  const stored = { ...source, browserStoredPdf: true, rating: 4, tags: ['newer'] };
+  const added = paper('new');
+  assert.deepEqual(missingBackupRows([source, added], [stored]), [added]);
+  assert.equal(stored.browserStoredPdf, true);
+  assert.deepEqual(stored.tags, ['newer']);
+  for (const fields of [{ title: 'Different title' }, { year: 2001 }, { doi: 'different-identifier' }]) {
+    assert.throws(() => missingBackupRows([added, source], [{ ...stored, ...fields }]), /different paper/);
+  }
+  assert.throws(() => missingBackupRows([source], [{ ...stored, trashed_at_ms: 123 }]), /deleted/);
+  assert.throws(() => missingBackupRows([source], [], new Set([source.id])), /deleted/);
+  assert.throws(() => missingBackupRows([source, source], []), /repeats/);
+});
 
 test('a delayed startup import stays pending and its metadata is fixed at the start of the write', () => {
   const loaded = paper('loaded');

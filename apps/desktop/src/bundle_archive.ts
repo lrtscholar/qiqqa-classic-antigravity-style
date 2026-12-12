@@ -3,7 +3,7 @@
 import type { DocRecord, LibraryRecord } from './bridge';
 import { asRecord } from './local_store';
 import type { DocExtraUserMeta, PdfBoxAnnotationItem, PdfHighlightItem } from './qiqqa_doc_extra';
-import { CREATOR_ROLES, ITEM_FIELDS, isCslItem, type CslItem } from './csl_item';
+import { CREATOR_ROLES, isCslItem, type CslItem } from './csl_item';
 import { isPlaceholder } from './metadata_resolve_core';
 import { isSampleDoc } from './sample_library';
 
@@ -63,18 +63,42 @@ function readableAbstract(value: unknown) {
   return isPlaceholder('abstract', abstract) ? '' : abstract;
 }
 
-// CSL accepts extension keys, including attachment paths and arbitrary nested
-// data. Export only bibliographic values, known names and dates.
+// New editor fields (including private notes and archive locations) must never
+// become public by default. Keep this list independent of the editor's schema.
+const citationFields = [
+  'title', 'title-short', 'container-title', 'container-title-short', 'collection-title', 'collection-number',
+  'volume', 'issue', 'page', 'number-of-pages', 'number-of-volumes', 'edition', 'publisher', 'publisher-place',
+  'number', 'genre', 'medium', 'section', 'authority', 'dimensions', 'scale', 'version', 'status', 'event',
+  'event-place', 'ISBN', 'ISSN', 'DOI', 'language', 'archive', 'call-number', 'license',
+  'keyword', 'PMID', 'PMCID', 'original-title', 'volume-title',
+];
+
+// Accept plain web links only. URL() can repair malformed authorities, so
+// check the original as well. Queries, fragments and path parameters can
+// contain access tokens or signatures. Stripping them can change the source.
+function portableLink(value: unknown): value is string {
+  if (typeof value !== 'string' || /[\s\\?#;@\x00-\x1f\x7f]/.test(value)
+    || !/^https?:\/\/[^/%]+(?:\/|$)/i.test(value)) return false;
+  try {
+    const url = new URL(value);
+    const path = decodeURIComponent(url.pathname);
+    return !url.username && !url.password && !!url.hostname
+      && !/[\\?#;@]/.test(path) && !/\/(?:access[-_]?token|session(?:id)?|signature|token)(?:[=/]|$)/i.test(path);
+  } catch {
+    // Malformed addresses and broken escapes are omitted from the citation.
+    return false;
+  }
+}
+
 export function portableCitation(input: unknown): CslItem | undefined {
   if (!isCslItem(input)) return;
   const copy: CslItem = { type: input.type };
   const scalar = (value: unknown) => typeof value === 'string' || typeof value === 'number';
-  for (const key of [...Object.keys(ITEM_FIELDS), 'keyword', 'PMID', 'PMCID', 'original-title', 'volume-title']) {
+  for (const key of citationFields) {
     const field = input[key];
-    if (!scalar(field)) continue;
-    if (key === 'URL' && !/^https?:\/\//i.test(text(field))) continue;
-    copy[key] = field;
+    if (scalar(field)) copy[key] = field;
   }
+  if (portableLink(input.URL)) copy.URL = input.URL;
   const abstract = readableAbstract(input.abstract);
   if (abstract) copy.abstract = abstract;
   for (const { id } of CREATOR_ROLES) {

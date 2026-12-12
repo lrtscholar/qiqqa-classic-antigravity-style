@@ -359,6 +359,58 @@ test('a missed permanent deletion cannot be undone by opening a stale copy and i
   expect(pageErrors).toEqual([]);
 });
 
+test('a permanently deleted paper leaves a recoverable draft without resurrecting the paper', async ({ page, pageErrors }) => {
+  await boot(page);
+  await importReference(page, first);
+  await showTagEditor(page);
+  const note = page.getByLabel('Personal review comments');
+  const id = (await note.getAttribute('data-catalog-doc'))!;
+  await writeNote(page, 'Earlier version');
+  await expect.poll(() => readDetails(page, id)).toMatchObject({ comments: 'Earlier version' });
+  const peer = await secondTab(page, pageErrors, true);
+  await showTagEditor(peer);
+  await note.fill(readingNote);
+  await peer.locator('#lc-listview').getByText(first, { exact: true }).first().click({ button: 'right' });
+  await peer.getByText('Move to trash').first().click();
+  const confirm = peer.locator('#del-ok');
+  if (await confirm.isVisible()) await confirm.click();
+  await expect(peer.locator('#status-toast')).toContainText('Moved 1 paper to the trash');
+  await peer.locator('[data-lm-scope="trash"]').click();
+  await peer.locator('[data-purge-doc]').click();
+  await peer.locator('#lm-confirm-ok').click();
+  await expect(peer.locator('#status-toast')).toContainText('Deleted 1 paper permanently');
+  await expect(note).toBeFocused();
+  await note.press('Tab');
+  const recovery = page.getByRole('dialog', { name: 'Unsaved reading note' });
+  await expect(recovery.getByLabel('Unsaved reading note')).toHaveValue(readingNote);
+  await expect(recovery).toContainText('permanently deleted');
+  await expect(recovery.getByRole('button', { name: 'Retry save' })).toHaveCount(0);
+  await expect(page.locator('#lc-listview')).not.toContainText(first);
+  expectAccessible(await audit(page), 'Recover note from deleted paper');
+  await recovery.getByRole('button', { name: 'Keep in this window' }).click();
+  await page.getByRole('button', { name: /Review note:/ }).click();
+  await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', {
+    value: { writeText: async (text: string) => { document.body.dataset.testCopy = text; } },
+  }));
+  await recovery.getByRole('button', { name: 'Copy note' }).click();
+  await expect(recovery.getByRole('status')).toContainText('copied');
+  expect(await page.locator('body').getAttribute('data-test-copy')).toBe(readingNote);
+  await recovery.getByRole('button', { name: 'Discard…' }).click();
+  expect(await canClose(page)).toBe(false);
+  await recovery.getByRole('button', { name: 'Discard unsaved note' }).click();
+  await expect(recovery).toHaveCount(0);
+  await expect.poll(() => canClose(page)).toBe(true);
+  await importReference(page, other);
+  await expect.poll(() => tagsOnDisk(page, other)).toEqual(['imported']);
+  await expect.poll(() => canClose(page)).toBe(true);
+  await page.reload();
+  await expect(page.locator('#status-toast')).toContainText('Loaded 1 reference');
+  expect(await tagsOnDisk(page)).toBeUndefined();
+  expect(await readDetails(page, id)).toBeUndefined();
+  await peer.close();
+  expect(pageErrors).toEqual([]);
+});
+
 test('the active reading note keeps its selection, then remains a local draft on conflict', async ({ page, pageErrors }) => {
   await boot(page);
   await importReference(page, first);

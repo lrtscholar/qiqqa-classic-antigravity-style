@@ -34,7 +34,7 @@ function hasEdits(local: DocExtraUserMeta, before?: DocExtraUserMeta): boolean {
 
 /** Sparse records from older releases are valid. A malformed collection must not be
  * silently replaced by an empty one when an unrelated field is saved. */
-function readable(value: unknown): boolean {
+export function readableDocExtra(value: unknown): boolean {
   const record = asRecord(value);
   if (!record || (record.comments !== undefined && typeof record.comments !== 'string')) return false;
   return ['highlights', 'boxAnnotations', 'customBibFields', 'userOutline'].every((key) => {
@@ -49,7 +49,7 @@ function read(key: string): Extras | null {
   if (raw === null) return Object.create(null);
   try {
     const map = asRecord(JSON.parse(raw));
-    if (map && Object.values(map).every(readable)) return Object.assign(Object.create(null), map);
+    if (map && Object.values(map).every(readableDocExtra)) return Object.assign(Object.create(null), map);
   } catch {
     // Preserve the user's original bytes and refuse to replace them with a partial catalog.
   }
@@ -203,9 +203,9 @@ export class DocExtraStore {
     if (protectedBefore !== this.hasPendingNotes) this.onNoteProtectionChanged?.();
   }
 
-  /** A synchronous desktop save has returned by the time a close request arrives. */
-  unsavedNote(): PendingNote | undefined {
-    return [...this.pendingNotes.values()].find((note) => note.phase === 'submitted');
+  /** Only offer recovery after the editor has yielded its current text. */
+  unsavedNote(ids?: ReadonlySet<string>): PendingNote | undefined {
+    return [...this.pendingNotes.values()].find((note) => note.phase === 'submitted' && (!ids || ids.has(note.id)));
   }
 
   discardNote(note: PendingNote): boolean {
