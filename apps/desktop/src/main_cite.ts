@@ -4,6 +4,7 @@
 
 import { setToast, state } from './app_state';
 import { catalogKey } from './browser_catalog';
+import { fullTextResultFor, withFullTextDocuments } from './fulltext_search';
 import type { DocRecord } from './bridge';
 import { desktopStep, invokeDesktopOrThrow, isTauriRuntime, listenDesktopEvent } from './bridge';
 import { getDocExtra, openToolMdiTab, saveDocExtrasToStorage } from './main_shell_actions';
@@ -40,14 +41,24 @@ const withExtra = (docs: DocRecord[]): DocWithExtra[] => docs.map((doc) => ({ do
 const exportExtra = (doc: DocRecord) => getDocExtra(doc, null);
 const withExportExtra = (docs: DocRecord[]): DocWithExtra[] => docs.map((doc) => ({ doc, extra: exportExtra(doc) }));
 
-/** The library's checked papers, else the selected one. */
+/** The optional treegrid owns the whole selection, including an explicit
+ * empty selection. Classic keeps the checked-papers, then current-paper rule. */
 function selectedPaperIds(): Set<string> {
+  const tree = state.libFilters.treeSelection;
+  if (tree) {
+    if (state.tab === 'library') return new Set(tree.libraryId === state.activeLibraryId ? tree.ids : []);
+    return new Set([state.selectedDocId]);
+  }
   const checked = new Set(state.libFilters.checkedDocIds);
   return checked.size ? checked : new Set([state.selectedDocId]);
 }
 
 function selectedPapers(docs = state.docs, ids = selectedPaperIds()): DocRecord[] {
-  return docs.filter((doc) => ids.has(doc.id));
+  if (state.tab !== 'library' || !state.libFilters.treeSelection) return docs.filter((doc) => ids.has(doc.id));
+  const available = docs === state.docs
+    ? withFullTextDocuments(docs, fullTextResultFor(state.searchQuery, state.activeLibraryId)) : docs;
+  const byId = new Map(available.map((doc) => [doc.id, doc]));
+  return Array.from(ids, (id) => byId.get(id)).filter((doc): doc is DocRecord => !!doc);
 }
 
 /** Papers a smart collection shows (same rules as clicking it in the library). */
@@ -296,10 +307,11 @@ const dragCache = new Map<string, { html: string; text: string }>();
 function installDragProvider(): void {
   setQuickCopyDragProvider({
     warm: (ids) => {
-      const key = ids.join('|');
+      if (!ids.length || ids.length > 50) return;
+      const key = JSON.stringify([state.activeLibraryId, ids]);
       if (dragCache.has(key)) return;
-      const docs = state.docs.filter((d) => ids.includes(d.id));
-      if (docs.length === 0 || docs.length > 50) return;
+      const docs = selectedPapers(state.docs, new Set(ids));
+      if (docs.length !== ids.length) return;
       void quickCopyPieces(docs, 'bibliography')
         .then(({ pieces, exportText }) => {
           if (dragCache.size > 30) dragCache.clear();
@@ -314,7 +326,7 @@ function installDragProvider(): void {
           // Without a formatted version the drag still carries the citekeys as plain text.
         });
     },
-    get: (ids) => dragCache.get(ids.join('|')) ?? null,
+    get: (ids) => dragCache.get(JSON.stringify([state.activeLibraryId, ids])) ?? null,
   });
   // Formatting depends on the records and the settings; drop stale entries when either changes.
   onLocalStoreChange((key) => {

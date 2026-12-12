@@ -54,6 +54,7 @@ export interface ZoteroFrameOpts {
   /** Resolves the current visible row, including changes made without a render. */
   currentDoc: () => DocRecord | null;
   checkedSet: Set<string>;
+  checked: () => DocRecord[];
   setScope: (s: LibraryScope) => void;
   lm: LibraryModelActions;
   filteredDocs: DocRecord[];
@@ -67,7 +68,7 @@ let tagFilter = '';
 const TAG_LIMIT = 400;
 
 function selectedPaper(o: ZoteroFrameOpts): DocRecord | null {
-  return o.f.checkedDocIds.length >= 2 ? null : o.currentDoc();
+  return o.checkedSet.size === 1 ? o.currentDoc() : null;
 }
 
 function attachToSelection(o: ZoteroFrameOpts, expectedId?: string) {
@@ -171,7 +172,7 @@ function itemsHtml(o: ZoteroFrameOpts, notes: Map<string, LinkedNote[]>): SafeHt
     const open = kids && expanded.has(d.id);
     const sel = d.id === selectedId;
     body.push(html`<tr role="row" class="q-cat-item zl-row ${sel ? 'selected' : ''} ${o.checkedSet.has(d.id) ? 'zl-checked' : ''}" data-cat-id="${d.id}" aria-level="1"
-        aria-selected="${String(sel || o.checkedSet.has(d.id))}" ${kids ? rawHtml(`aria-expanded="${open}"`) : ''} aria-rowindex="${win.start + i + 2}">
+        aria-selected="${String(o.checkedSet.has(d.id))}" ${kids ? rawHtml(`aria-expanded="${open}"`) : ''} aria-rowindex="${win.start + i + 2}">
       <td role="gridcell" class="zl-td zl-td-title">
         <div class="zl-title-row">
           ${kids
@@ -215,7 +216,7 @@ function itemsHtml(o: ZoteroFrameOpts, notes: Map<string, LinkedNote[]>): SafeHt
       </label>
     </div>
     <div class="zl-items" id="lc-listview">
-      <table class="zl-table" role="treegrid" aria-label="Items" aria-rowcount="${rows.length + 1}" data-lib-window="${win.start}:${win.end}:${rows.length}">
+      <table class="zl-table" role="treegrid" aria-multiselectable="true" aria-label="Items" aria-rowcount="${rows.length + 1}" data-lib-window="${win.start}:${win.end}:${rows.length}">
         <thead><tr role="row">${cols.map(th)}</tr></thead>
         <tbody>
           ${win.start > 0 ? html`<tr class="zl-spacer" aria-hidden="true" data-zl-spacer="${String(win.start)}"><td colspan="4"></td></tr>` : ''}
@@ -229,7 +230,7 @@ function itemsHtml(o: ZoteroFrameOpts, notes: Map<string, LinkedNote[]>): SafeHt
 
 /** Writes the Zotero-familiar library screen into `container` and wires its own controls. */
 export function renderZoteroLibraryFrame(container: HTMLElement, o: ZoteroFrameOpts) {
-  const notes = loadLinkedNotesIndex();
+  const notes = loadLinkedNotesIndex(o.ctx.libraryId);
   const trash = o.f.scope?.kind === 'trash';
   setHtml(container, html`
     <div class="zl-root" data-zotero-layout="on">
@@ -253,7 +254,7 @@ export function renderZoteroLibraryFrame(container: HTMLElement, o: ZoteroFrameO
     act: o.lm,
     scope: o.f.scope,
     setScope: o.setScope,
-    checkedDocs: () => o.ctx.allDocs.filter((d) => o.f.checkedDocIds.includes(d.id)),
+    checkedDocs: o.checked,
     docsInView: () => o.filteredDocs,
     findDocs: (ids) => o.ctx.allDocs.filter((d) => ids.includes(d.id)),
     allDocs: () => o.ctx.allDocs,
@@ -293,10 +294,10 @@ function wireToolbar(container: HTMLElement, o: ZoteroFrameOpts) {
   });
   container.querySelector('#zl-attach')?.addEventListener('click', () => attachToSelection(o));
   container.querySelector('#zl-sync')?.addEventListener('click', ctx.onSyncLibrary);
-  const docs = () => {
-    if (o.f.scope?.kind === 'trash') return [];
-    const checked = ctx.allDocs.filter((d) => o.checkedSet.has(d.id));
-    return checked.length ? checked : o.filteredDocs;
+  const forSelectedPapers = (action: (docs: DocRecord[]) => void) => () => {
+    const docs = o.checked();
+    if (docs.length && o.currentDoc()) action(docs);
+    else ctx.onToast('Select papers in this view.');
   };
   const opt = (label: string, fn: (() => void) | undefined): PopupMenuEntry[] => (fn ? [{ label, onClick: fn }] : []);
   const forCurrentPaper = (action: (doc: DocRecord) => void) => () => {
@@ -315,21 +316,22 @@ function wireToolbar(container: HTMLElement, o: ZoteroFrameOpts) {
     ...opt('3D Shelf and Citation Galaxy', ctx.onOpenShelf3dTab),
     ...opt('CPU AI search', ctx.onOpenCpuAiTab),
     { label: 'Expedition', onClick: () => ctx.onOpenExpedition() },
-    { label: 'Brainstorm', onClick: () => ctx.onOpenBrainstorm(docs()) },
+    { label: 'Brainstorm', onClick: forSelectedPapers(ctx.onOpenBrainstorm) },
     { label: 'Pivot table', onClick: ctx.onOpenPivot },
     { label: 'Citation graph', onClick: ctx.onOpenCitationGraph },
     { label: 'Systematic review', onClick: ctx.onOpenSystematicReview },
     ...opt('Synthesis matrix', ctx.onOpenSynthesisMatrix),
     ...(o.f.scope?.kind === 'trash' ? [] : [
       { kind: 'header', label: 'Write and export' },
-      { label: 'Annotation report…', onClick: () => ctx.onOpenAnnotationReportModal(docs()) },
-      ...(ctx.onCreateBibliography ? [{ label: 'Create bibliography…', onClick: () => ctx.onCreateBibliography!(docs(), o.checkedSet.size ? 'the selected items' : 'the items in view') }] : []),
+      { label: 'Annotation report…', onClick: forSelectedPapers(ctx.onOpenAnnotationReportModal) },
+      ...(ctx.onCreateBibliography ? [{ label: 'Create bibliography…', onClick: forSelectedPapers((docs) =>
+        ctx.onCreateBibliography!(docs, 'the selected items')) }] : []),
       ...opt('Scan a manuscript for citekeys…', ctx.onScanManuscript),
       { label: 'Export BibTeX…', onClick: ctx.onExportBibtex },
       { label: 'Export RIS…', onClick: ctx.onExportRis },
       { label: 'Export Word (.docx)…', onClick: ctx.onExportWordDocx },
       { label: 'Export the citation matrix (Excel)…', onClick: ctx.onExportCitationMatrixExcel },
-      { label: 'Export annotations (JSON)…', onClick: () => ctx.onExportAnnotationsJson(docs()) },
+      { label: 'Export annotations (JSON)…', onClick: forSelectedPapers(ctx.onExportAnnotationsJson) },
     ] satisfies PopupMenuEntry[]),
     { kind: 'header', label: 'Library' },
     { label: 'Sync details…', onClick: ctx.onOpenSyncDetails },
@@ -357,6 +359,7 @@ async function newNote(doc: DocRecord | null, o: ZoteroFrameOpts) {
     title,
     folder: '00 Inbox / Fleeting',
     pinned: false,
+    ...(doc ? { citationLibraryId: ctx.libraryId, citationSource: 'literature' as const } : {}),
     frontmatter: { tags: [] as string[], aliases: [] as string[], status: 'seedling' as const, citekey: doc?.citekey ?? '', ...(doc ? { docId: doc.id } : {}) },
     body: `# ${title}\n\n`,
     createdAt: now,
@@ -369,8 +372,11 @@ async function newNote(doc: DocRecord | null, o: ZoteroFrameOpts) {
   else ctx.onToast(`Created "${title}" in the notes vault.`);
 }
 
-async function openNote(id: string, ctx: QiqqaLibraryCtx) {
-  const result = await withSuite('knowledge', (k) => k.upsertVaultNotes([], id));
+async function openNote(id: string, docId: string, ctx: QiqqaLibraryCtx) {
+  const belongs = () => !!ctx.resolveDocument(docId) &&
+    !!loadLinkedNotesIndex(ctx.libraryId).get(docId)?.some((n) => n.id === id);
+  if (!belongs()) return ctx.onToast('This note is no longer linked to this paper in the active library.');
+  const result = await withSuite('knowledge', (k) => k.upsertVaultNotes([], id, undefined, belongs));
   if (!result.saved) return ctx.onToast('Could not open the selected note. Check storage and retry.');
   if (ctx.onOpenKnowledgeSuiteTab) ctx.onOpenKnowledgeSuiteTab('obsidian');
 }
@@ -446,7 +452,7 @@ function wireItems(container: HTMLElement, o: ZoteroFrameOpts) {
     b.addEventListener('click', () => {
       const doc = b.dataset.zlDoc!;
       const kind = b.dataset.zlChild;
-      if (kind === 'note') void openNote(b.dataset.zlId!, ctx);
+      if (kind === 'note') void openNote(b.dataset.zlId!, doc, ctx);
       else if (kind === 'annotation' && b.dataset.zlPage) ctx.onOpenDocTab(doc, Number(b.dataset.zlPage));
       else ctx.onOpenDocTab(doc);
     })
@@ -457,14 +463,14 @@ function wireItems(container: HTMLElement, o: ZoteroFrameOpts) {
     if (e.target instanceof Element && e.target.closest('input, textarea, select, a[href], [contenteditable="true"]')) return;
     if (e.key === '+' || e.key === '-') {
       e.preventDefault();
-      const notes = loadLinkedNotesIndex();
+      const notes = loadLinkedNotesIndex(ctx.libraryId);
       const ids = o.filteredDocs.filter((d) => hasChildRows(d, notes.get(d.id) ?? [])).map((d) => d.id);
       const p = loadZoteroLayoutPrefs();
       updateZoteroLayoutPrefs({ expanded: e.key === '+' ? Array.from(new Set([...p.expanded, ...ids])) : p.expanded.filter((id) => !ids.includes(id)) });
       rerenderLibraryTable(container, ctx.onRerender);
     } else if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
-      const doc = o.currentDoc();
-      if (!doc || !hasChildRows(doc, loadLinkedNotesIndex().get(doc.id) ?? [])) return;
+      const doc = selectedPaper(o);
+      if (!doc || !hasChildRows(doc, loadLinkedNotesIndex(ctx.libraryId).get(doc.id) ?? [])) return;
       e.preventDefault();
       toggle(doc.id, e.key === 'ArrowRight');
     }
@@ -515,8 +521,15 @@ export function mountZoteroItemPane(container: HTMLElement, doc: DocRecord | nul
   const host = container.querySelector<HTMLElement>('#zl-item-pane');
   if (!host) return;
   const { ctx, lm } = o;
-  container.querySelectorAll<HTMLElement>('tr[data-cat-id]').forEach((tr) => tr.setAttribute('aria-selected', String(tr.dataset.catId === doc?.id || o.f.checkedDocIds.includes(tr.dataset.catId!))));
-  const checked = ctx.allDocs.filter((d) => o.f.checkedDocIds.includes(d.id));
+  const checked = o.checked();
+  const count = container.querySelector<HTMLElement>('.zl-count');
+  if (count) count.textContent = `${o.rows.length} item${o.rows.length === 1 ? '' : 's'}, ${checked.length} selected`;
+  container.querySelectorAll<HTMLElement>('tr[data-cat-id]').forEach((tr) => {
+    const id = tr.dataset.catId!;
+    tr.classList.toggle('selected', id === doc?.id);
+    tr.classList.toggle('zl-checked', o.checkedSet.has(id));
+    tr.setAttribute('aria-selected', String(o.checkedSet.has(id)));
+  });
   const attach = container.querySelector<HTMLButtonElement>('#zl-attach');
   if (attach) {
     attach.disabled = selectedPaper(o)?.doc_kind !== 'vanilla';
@@ -536,7 +549,7 @@ export function mountZoteroItemPane(container: HTMLElement, doc: DocRecord | nul
   }
   const collapsed = new Set<string>(loadZoteroLayoutPrefs().collapsedSections);
   const ex = ctx.getExtra(doc);
-  const notes = loadLinkedNotesIndex().get(doc.id) ?? [];
+  const notes = loadLinkedNotesIndex(ctx.libraryId).get(doc.id) ?? [];
   const annCount = (ex.highlights?.length ?? 0) + (ex.boxAnnotations?.length ?? 0);
   const cols = collectionIdsOfDoc(doc.id).map((id) => getCollection(id)).filter((c) => c !== undefined);
   const related = relatedDocIds(doc.id).map((id) => ctx.allDocs.find((d) => d.id === id)).filter((d): d is DocRecord => d !== undefined);
@@ -599,7 +612,7 @@ export function mountZoteroItemPane(container: HTMLElement, doc: DocRecord | nul
   on('#zl-open-file', () => ctx.onOpenDocTab(doc.id));
   on('#zl-pane-attach', () => attachToSelection(o, doc.id));
   on('#zl-pane-note', () => void newNote(doc, o));
-  host.querySelectorAll<HTMLButtonElement>('[data-zl-note]').forEach((b) => b.addEventListener('click', () => void openNote(b.dataset.zlNote!, ctx)));
+  host.querySelectorAll<HTMLButtonElement>('[data-zl-note]').forEach((b) => b.addEventListener('click', () => void openNote(b.dataset.zlNote!, doc.id, ctx)));
   host.querySelector('[data-zl-scope]')?.addEventListener('click', () => o.setScope({ kind: 'library' }));
   host.querySelectorAll<HTMLButtonElement>('[data-zl-col]').forEach((b) => b.addEventListener('click', () => o.setScope({ kind: 'collection', id: b.dataset.zlCol! })));
   host.querySelectorAll<HTMLButtonElement>('[data-zl-uncol]').forEach((b) =>
