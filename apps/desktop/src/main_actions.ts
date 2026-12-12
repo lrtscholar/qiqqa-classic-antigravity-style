@@ -540,7 +540,11 @@ export async function sendMatrixToIronCalcTab(sheetTitle: string, matrix: string
   for (let r = 0; r < matrix.length; r++) {
     for (let c = 0; c < matrix[r].length; c++) {
       const val = matrix[r][c] ?? '';
-      cells.push({ row: r + 1, col: c + 1, input: val, display: val });
+      // Clips and tables are evidence, not executable workbook expressions.
+      // Only count an unambiguous numeric measure or a single page as a number.
+      const numeric = val.length <= 15 && /^-?(?:0|[1-9]\d*)(?:\.\d+)?$/.test(val) && String(Number(val)) === val;
+      const literal = !numeric || (fromClips && c !== 2);
+      cells.push({ row: r + 1, col: c + 1, input: val, display: val, literal });
     }
   }
   const cleanBase =

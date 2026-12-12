@@ -80,7 +80,7 @@ export function findNoteByTarget(notes: VaultNote[], rawTarget: string): VaultNo
 
 /** A clipboard snapshot is scoped by the papers selected at capture time.
  * Never reinterpret a foreign collection in the currently active library. */
-export function notePaperScope(note: VaultNote) {
+export function notePaperScope(note: Partial<VaultNote>) {
   const libraryId = note.citationLibraryId;
   const unknown = { docIds: [] as string[], libraryId: undefined };
   if (note.capturedPapers !== undefined || note.citationSource === 'snapshot') {
@@ -97,7 +97,7 @@ export function notePaperScope(note: VaultNote) {
   if (libraryId || note.id?.startsWith('excerpts-') || note.frontmatter?.tags?.includes('clipboard')) return unknown;
 }
 
-export function documentsForNote(note: VaultNote | undefined, docs: DocRecord[], libraryId?: string): DocRecord[] {
+export function documentsForNote(note: Partial<VaultNote> | undefined, docs: DocRecord[], libraryId?: string): DocRecord[] {
   const scope = note && notePaperScope(note);
   if (!scope) return docs;
   if (!libraryId || scope.libraryId !== libraryId || !scope.docIds.length) return [];

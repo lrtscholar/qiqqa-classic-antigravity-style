@@ -1,8 +1,9 @@
 // Notion database side-peek page editor, typed property modal and CSV/Markdown/JSON export and import.
 
 import { cellDisplayText, exportDbToCsv, exportDbToMarkdownTable, parseRfc4180Csv } from './knowledge_db_engine';
-import { saveSuiteState } from './knowledge_state';
-import { bindKnowledgeText } from './knowledge_text_drafts';
+import { commitSuiteState, saveSuiteState, withKnowledgeWrite } from './knowledge_state';
+import { bindKnowledgeText, hasPendingBoardEdit } from './knowledge_text_drafts';
+import { memoSources } from './knowledge_memo_sources';
 import { openAddPropertyModal } from './knowledge_notion_props';
 import type {
   DbCellValue,
@@ -91,38 +92,58 @@ export function wireNotionPeekDrawer({
       });
     });
 
-    host.querySelector('#not-peek-to-obsidian')?.addEventListener('click', () => {
-      const rowTitle = String(peekRow.cells.title ?? 'Database Record');
-      const propsBullets = db.properties
-        .map((p) => {
-          const val = cellDisplayText(db, peekRow, p);
-          return `- **${p.name}**: ${val || '—'}`;
-        })
-        .join('\n');
-      const chkMd = peekRow.checklist.map((c) => `- [${c.done ? 'x' : ' '}] ${c.text}`).join('\n');
-      const note: VaultNote = {
-        id: uid('dbnote'),
-        title: `${db.name} — ${rowTitle.slice(0, 42)}`,
-        folder: '20 Permanent Zettels',
-        pinned: false,
-        frontmatter: {
-          tags: ['database-record', db.id.replace(/^db-/, '')],
-          aliases: [rowTitle],
-          status: 'budding',
-          citekey: '',
-        },
-        body: `# ${rowTitle}\n\n> [!note] Promoted from Relational Database: ${db.name}\n${propsBullets}\n\n${chkMd ? `## Action Checklist\n${chkMd}\n\n` : ''}## Research Notes\n${peekRow.notesMd || ''}\n`,
-        createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString(),
-      };
-      state.obsidian.notes.unshift(note);
-      state.obsidian.activeNoteId = note.id;
-      state.activeSubSuite = 'obsidian';
-      saveSuiteState(state);
-      ctx.onToast(`Promoted "${rowTitle}" to Obsidian Vault.`);
-      rerender();
+    const promote = host.querySelector<HTMLButtonElement>('#not-peek-to-obsidian');
+    promote?.addEventListener('click', async () => {
+      if (promote.disabled) return;
+      promote.disabled = true;
+      const saved = await withKnowledgeWrite((fresh) => promoteBoardRow(fresh, db.id, peekRow.id), null);
+      promote.disabled = false;
+      if (saved === null) {
+        ctx.onToast('Note not saved. Check the row and any pending edits, then retry.');
+        return;
+      }
+      ctx.onToast(`Promoted "${saved}" to Obsidian Vault.`);
+      if (host.isConnected) rerender();
     });
   }
+}
+
+function promoteBoardRow(state: PersistedKnowledgeSuitesState, dbId: string, rowId: string): string | null {
+  if (hasPendingBoardEdit(dbId, rowId)) return null;
+  const dbs = state.notion.databases.filter((item) => item.id === dbId);
+  if (dbs.length !== 1) return null;
+  const db = dbs[0];
+  const rows = db.rows.filter((item) => item.id === rowId);
+  if (rows.length !== 1) return null;
+  const peekRow = rows[0];
+  const rowTitle = String(peekRow.cells.title ?? 'Database Record');
+  const propsBullets = db.properties
+    .map((p) => {
+      const val = cellDisplayText(db, peekRow, p);
+      return `- **${p.name}**: ${val || '—'}`;
+    })
+    .join('\n');
+  const chkMd = peekRow.checklist.map((c) => `- [${c.done ? 'x' : ' '}] ${c.text}`).join('\n');
+  const note: VaultNote = {
+    id: uid('dbnote'),
+    ...memoSources(peekRow),
+    title: `${db.name} — ${rowTitle.slice(0, 42)}`,
+    folder: '20 Permanent Zettels',
+    pinned: false,
+    frontmatter: {
+      tags: ['database-record', db.id.replace(/^db-/, '')],
+      aliases: [rowTitle],
+      status: 'budding',
+      citekey: '',
+    },
+    body: `# ${rowTitle}\n\n> [!note] Promoted from Relational Database: ${db.name}\n${propsBullets}\n\n${chkMd ? `## Action Checklist\n${chkMd}\n\n` : ''}## Research Notes\n${peekRow.notesMd || ''}\n`,
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+  };
+  state.obsidian.notes.unshift(note);
+  state.obsidian.activeNoteId = note.id;
+  state.activeSubSuite = 'obsidian';
+  return commitSuiteState(state) ? rowTitle : null;
 }
 
 export function wireNotionPropertyModal({

@@ -8,6 +8,7 @@ import {
   commitSuiteState, getActiveMountCtx, loadSuiteState, refreshActiveMountUnlessEditing, withKnowledgeWrite,
 } from './knowledge_state';
 import type { PersistedKnowledgeSuitesState as Suite, VaultNote } from './knowledge_types';
+import { appendMemoSources } from './knowledge_memo_sources';
 import { todayIsoDate, uid } from './knowledge_util';
 
 export interface ClipPaperRef {
@@ -144,11 +145,16 @@ export function listNotionRowTargets(): NotionRowTarget[] {
  * Appends the clips to a row's memo (its page body). `rowId` null adds a new row titled `newTitle`.
  * Returns the row title, or null when the database no longer exists.
  */
-export function appendClipsToNotionRow(dbId: string, rowId: string | null, markdown: string, newTitle: string) {
-  return transfer((state) => appendMemo(state, dbId, rowId, markdown, newTitle));
+export function appendClipsToNotionRow(
+  dbId: string, rowId: string | null, markdown: string, newTitle: string,
+  sources: ClipPaperRef[] = [], verify?: () => boolean,
+) {
+  return transfer((state) => verify && !verify() ? null : appendMemo(state, dbId, rowId, markdown, newTitle, sources));
 }
 
-function appendMemo(state: Suite, dbId: string, rowId: string | null, markdown: string, newTitle: string) {
+function appendMemo(
+  state: Suite, dbId: string, rowId: string | null, markdown: string, newTitle: string, sources: ClipPaperRef[],
+) {
   const matches = state.notion.databases.filter((d) => d.id === dbId);
   if (matches.length !== 1) return null;
   const db = matches[0];
@@ -161,6 +167,7 @@ function appendMemo(state: Suite, dbId: string, rowId: string | null, markdown: 
     db.rows.unshift(row);
   }
   if (typeof row.notesMd !== 'string') return null;
+  appendMemoSources(row, sources);
   row.notesMd += row.notesMd ? `\n\n${block}` : block;
   state.notion.activeDbId = db.id;
   return String(row.cells.title ?? '') || 'Untitled row';

@@ -125,6 +125,10 @@ async function commit(draft: Draft, asCopy = false): Promise<void> {
   if (asCopy && !drafts.has(key)) refreshActiveMountUnlessEditing();
 }
 
+export function hasPendingBoardEdit(dbId: string, rowId: string): boolean {
+  return ['rowTitle', 'memo'].some((kind) => drafts.has(JSON.stringify([dbId, rowId, kind])));
+}
+
 export function bindKnowledgeText(
   input: HTMLInputElement | HTMLTextAreaElement, view: Suite, field: Field, preview?: (body: string) => void,
 ): void {

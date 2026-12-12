@@ -443,3 +443,46 @@ test('a desktop restore locks Cancel and Escape during the read and releases the
   await expect(modal).toHaveCount(0);
   expect(pageErrors).toEqual([]);
 });
+
+test('Sheet rows preserve evidence as text until the researcher selects Auto', async ({ page, pageErrors }) => {
+  await boot(page);
+  const text = '=SUM(C2:C2)';
+  expect(await page.evaluate((text) => !window.dispatchEvent(new CustomEvent('folio:clip', {
+    detail: { text, contentType: 'quote', sourceDocId: 'doc-fsrs', sourceLibraryId: 'default', page: 3 },
+    cancelable: true,
+  })), text)).toBe(true);
+  await expect.poll(() => pending(page)).toBe(0);
+  await stack(page);
+  await page.locator('.cs-card').filter({ hasText: text }).locator('.cs-check').click();
+  await page.locator('[data-target="calc"]').click();
+  const cell = page.locator('[data-sr="2"][data-sc="4"]');
+  const input = page.locator('[data-sact="fx-input"]');
+  const mode = page.getByRole('combobox', { name: 'Cell format' });
+  const apply = page.locator('[data-sact="fx-apply"]');
+  const storedCell = () => page.evaluate(() => {
+    const book = JSON.parse(localStorage.getItem('folio_workbook_v8')!);
+    return book.sheets[0].cells.find((item: { row: number; col: number }) => item.row === 2 && item.col === 4);
+  });
+  await expect(cell).toHaveText(text);
+  await page.locator('[data-sr="3"][data-sc="3"]').click();
+  await input.fill('2');
+  await apply.click();
+  await expect(cell).toHaveText(text);
+  await cell.click();
+  await expect(mode).toHaveValue('text');
+  await apply.click();
+  await expect(cell).not.toHaveClass(/formula/);
+  await expect.poll(storedCell).toMatchObject({ input: text, display: text, literal: true });
+  await input.fill('=SUM(C2:C2)\nA verbatim second line');
+  await apply.click();
+  await expect(input).toHaveValue('=SUM(C2:C2)\nA verbatim second line');
+  await input.fill(text);
+  await apply.click();
+  await mode.selectOption('auto');
+  await expect(cell).toHaveText('3');
+  await expect.poll(storedCell).toMatchObject({ input: text, display: '3', literal: false });
+  await mode.selectOption('text');
+  await expect(cell).toHaveText(text);
+  await expect.poll(storedCell).toMatchObject({ input: text, display: text, literal: true });
+  expect(pageErrors).toEqual([]);
+});

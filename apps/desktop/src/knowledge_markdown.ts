@@ -27,7 +27,7 @@ function renderKatexSafe(latex: string, displayMode: boolean): string {
 // --- Full Academic Markdown + Callouts + WikiLinks + Transclusion + KaTeX Renderer ---
 
 interface NoteScope {
-  note?: VaultNote;
+  note?: Partial<VaultNote>;
   libraryId?: string;
 }
 

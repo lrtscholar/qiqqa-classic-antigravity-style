@@ -556,3 +556,50 @@ test('unified restore requires a new preview after a peer changes only a note', 
   expect((await notes(peer))[0].body).toBe(revised);
   expect(pageErrors).toEqual([]);
 });
+
+for (const source of ['foreign', 'local']) test('promoting a ' + source + ' Notion memo respects its paper identity and commentary', async ({ page, pageErrors }) => {
+  await boot(page);
+  const text = 'Quoted result for the row [' + source + '](folio://doc/doc-fsrs?library=default&page=3)';
+  const owner = source === 'local' ? 'default' : 'peer-B';
+  expect(await page.evaluate(({ text, owner }) => !window.dispatchEvent(new CustomEvent('folio:clip', {
+    detail: { text, contentType: 'quote', sourceDocId: 'doc-fsrs', sourceLibraryId: owner, citekey: 'ye2022stochastic', page: 3 },
+    cancelable: true,
+  })), { text, owner })).toBe(true);
+  await expect.poll(() => page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('folio_clip_pending/')))).toEqual([]);
+  await select(page, 'Quoted result for the row');
+  await page.locator('#cs-format').selectOption('obsidian');
+  await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('folio_clip_stack_v1')!).format)).toBe('obsidian');
+  await page.locator('[data-target="notion"]').click();
+  await page.locator('#cs-n-title').fill('Evidence, ' + source);
+  await page.locator('#cs-n-go').click();
+  const memo = async () => (await saved(page))?.notion.databases[0]?.rows[0]?.notesMd;
+  await expect.poll(memo).toContain('Quoted result for the row');
+  // The stack opens this row's database after confirming the save.
+  await expect(page.locator('button[data-db-peek]').first()).toBeVisible();
+  await page.locator('button[data-db-peek]').first().click();
+  const editor = page.locator('#not-peek-md');
+  await expect(editor).toHaveValue(/Quoted result/);
+  const links = '[data-fks-open-doc], [data-folio-prov]';
+  const verifyLinks = async (selector: string) => {
+    const targets = page.locator(selector).locator(links);
+    if (source === 'local') await expect(targets.first()).toBeVisible();
+    else await expect(targets).toHaveCount(0);
+  };
+  await verifyLinks('.fks-peek-drawer');
+  const comment = (await editor.inputValue()) + '\nPrivate interpretation [[@ye2022stochastic]]';
+  await editor.fill(comment);
+  await editor.blur();
+  await expect.poll(memo).toBe(comment);
+  await page.locator('#not-peek-to-obsidian').click();
+  await expect(page.locator('#obs-md-textarea')).toHaveValue(/Private interpretation/);
+  await verifyLinks('#obs-live-preview');
+  const note = (await notes(page))[0];
+  expect(note.body).toContain(comment);
+  expect(note.citationSource).toBe('snapshot');
+  expect(note.capturedPapers?.map((paper) => paper.docId)).toEqual(source === 'local' ? ['doc-fsrs'] : []);
+  await installLocalNotesRequest(page);
+  await page.reload();
+  await expect(page.locator('.qiqqa-statusbar')).toBeVisible();
+  expect((await linkedNotes(page)).map((n) => n.id)).toEqual(source === 'local' ? [note.id] : []);
+  expect(pageErrors).toEqual([]);
+});

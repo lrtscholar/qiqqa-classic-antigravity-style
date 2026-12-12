@@ -24,7 +24,8 @@ function isWorkbook(data: unknown): data is SpreadsheetWorkbookDto {
   return !!book && (book.title === undefined || typeof book.title === 'string') && Array.isArray(book.sheets) && book.sheets.length > 0 &&
     book.sheets.every((sheet) => typeof sheet?.name === 'string' && Array.isArray(sheet.cells) &&
       sheet.cells.every((cell: SpreadsheetCellDto) =>
-        Number.isInteger(cell?.row) && Number.isInteger(cell?.col) && typeof cell.input === 'string' && typeof cell.display === 'string'));
+        Number.isInteger(cell?.row) && Number.isInteger(cell?.col) && typeof cell.input === 'string' && typeof cell.display === 'string' &&
+        (cell.literal === undefined || typeof cell.literal === 'boolean')));
 }
 
 export const wordFile = new OfficeFile<WordDocumentModelDto>({

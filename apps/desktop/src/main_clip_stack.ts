@@ -437,7 +437,12 @@ function chooseNotionRow(clips: Clip[], formatted: string): void {
           submit.disabled = true;
           const rowId = body.querySelector<HTMLSelectElement>('#cs-n-row')?.value || null;
           const title = body.querySelector<HTMLInputElement>('#cs-n-title')?.value.trim() || defaultTitle;
-          const row = await k.appendClipsToNotionRow(db.dbId, rowId, formatted, title);
+          const owner = state.activeLibraryId;
+          const sources = clips.every(ownsClipSource) ? clips.map((c) => ({
+            libraryId: c.sourceLibraryId, docId: c.sourceDocId, citekey: c.citekey, title: c.title,
+          })) : [];
+          const row = await k.appendClipsToNotionRow(db.dbId, rowId, formatted, title, sources,
+            () => state.activeLibraryId === owner && (!sources.length || clips.every(ownsClipSource)));
           if (row === null) {
             submit.disabled = false;
             setToast('Memo not saved. Check the database, row and available storage, then try again.');
