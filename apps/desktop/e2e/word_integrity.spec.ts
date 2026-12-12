@@ -396,6 +396,58 @@ for (const match of [true, false]) test('a sentence swap preserves ' +
     expect(pageErrors).toEqual([]);
   });
 
+test('adding and removing a third copy preserves the real citation and the example through undo, redo and export',
+  async ({ page, pageErrors }) => {
+    await start(page);
+    const example = 'Use ' + marker + ' as an example.';
+    const source = 'Compare ' + marker + ' for details.';
+    const extra = 'See ' + marker + ' again.';
+    const before = example + ' ' + source, after = source + ' ' + example + ' ' + extra;
+    await openWord(page, [example], false);
+    await page.locator('[data-wact=toggle-num]').first().check();
+    await field(page).press('Control+End');
+    await page.keyboard.insertText(' ' + source);
+    const warnings = page.locator('[data-ww-warnings]');
+    const replace = async (text: string) => {
+      await field(page).press('Control+a');
+      await page.keyboard.insertText(text);
+    };
+    for (const [action, text] of [['', before], ['replace', after], ['Control+z', before], ['Control+y', after],
+      ['replace', before], ['Control+z', after], ['Control+y', before]]) {
+      if (action === 'replace') await replace(text);
+      else if (action) await field(page).press(action);
+      await savedText(page).toBe(text);
+      await expect(warnings).toBeHidden();
+      const block = (await draft(page)).blocks[0];
+      expect(block.captured).toEqual([{ start: text.indexOf(example) + example.indexOf(marker), text: marker }]);
+      const pins = block.formatted.map((r: { start: number; text: string; docIds: string[] }) => [r.start + r.text.indexOf('@'), r.docIds]);
+      const live = text === before ? [source] : [source, extra];
+      expect(pins).toEqual(live.map((s) => [text.indexOf(s) + s.indexOf('@'), ['doc-fsrs']]));
+      const output = await download(page);
+      expect(output).toContain(example);
+      expect(output).toContain('Compare [1] for details.');
+      expect(output.includes('See [1] again.')).toBe(text === after);
+      expect(output).toContain('Stochastic Shortest Path');
+    }
+    const ambiguous = 'Revised ' + marker + '. Revised ' + marker + '.';
+    await replace(ambiguous);
+    await savedText(page).toBe(ambiguous);
+    await expect(warnings).toBeVisible();
+    await page.locator('[data-wact=save-docx]').first().click();
+    await expect(page.locator('#status-toast')).toContainText('Check @' + key);
+    for (const choice of ['current', 'literal']) {
+      await warnings.click();
+      await page.locator('[data-ww-review]').first().click();
+      await page.locator('[data-ww-choice=' + choice + ']').click();
+      await expect(page.locator('#ww-review')).toBeHidden();
+    }
+    await expect(warnings).toBeHidden();
+    const reviewed = await download(page);
+    expect(reviewed).toContain('Revised [1]. Revised ' + marker + '.');
+    expect(reviewed).toContain('Stochastic Shortest Path');
+    expect(pageErrors).toEqual([]);
+  });
+
 test('Writer keeps relocated DOCX examples available for explicit matching after a sentence swap', async ({ page, pageErrors }) => {
   await start(page);
   await runPaletteAction(page, 'Writer Pro');
@@ -508,6 +560,39 @@ for (const locator of [true, false]) test('competing inch marks require confirma
       expect(output).toContain('How to Take Smart Notes');
       expect(output).not.toContain('Stochastic Shortest Path');
     }
+    expect(pageErrors).toEqual([]);
+  });
+
+for (const accept of [false, true]) test('a late closing quote rechecks automatic matches and lets the author ' +
+  (accept ? 'approve the citation' : 'keep the example literal'), async ({ page, pageErrors }) => {
+    await start(page);
+    await runPaletteAction(page, 'Open Built-In Word');
+    await page.locator('[data-wact=toggle-num]').first().check();
+    const sample = '[@' + key + ', p. 4]';
+    const opening = 'The instructions read "Use a 12" display ' + sample + ' in Trial 2';
+    const closing = '" and cite ' + other + '.';
+    await field(page).fill(opening);
+    await savedText(page).toBe(opening);
+    const warnings = page.locator('[data-ww-warnings]');
+    await expect(warnings).toBeHidden();
+    expect((await draft(page)).blocks[0].formatted[0].docIds).toEqual(['doc-fsrs']);
+    await field(page).press('Control+End');
+    await page.keyboard.insertText(closing);
+    await savedText(page).toBe(opening + closing);
+    await expect(warnings).toContainText('1 to check');
+    await page.locator('[data-wact=save-docx]').first().click();
+    await expect(page.locator('#status-toast')).toContainText('part of a quotation');
+    await warnings.click();
+    await page.locator('[data-ww-review]').first().click();
+    await expect(page.locator('#ww-review blockquote')).toContainText(sample + ' in Trial 2');
+    await expect(page.locator('#ww-review')).toContainText('Stochastic Shortest Path');
+    await page.locator(accept ? '[data-ww-choice=current]' : '[data-ww-choice=literal]').click();
+    await expect(warnings).toBeHidden();
+    const output = await download(page);
+    expect(output).toContain(accept ? 'display [1, page 4] in Trial 2' : 'display ' + sample + ' in Trial 2');
+    expect(output).toContain(accept ? 'and cite [2].' : 'and cite [1].');
+    expect(output.includes('Stochastic Shortest Path')).toBe(accept);
+    expect(output).toContain('How to Take Smart Notes');
     expect(pageErrors).toEqual([]);
   });
 
