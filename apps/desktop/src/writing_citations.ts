@@ -42,9 +42,11 @@ export function* texCitationCalls(text: string) {
  * their arguments with spaces, comments or a soft break. Read balanced
  * groups in order, without interpreting arbitrary TeX or expanding macros. */
 function scanCommands(
-  body: string, captured: TextRange[] | undefined, quotes: TextRange[], lines: WritingLine[], verbatimOnly = false,
+  body: string, captured: TextRange[] | undefined, quotes: TextRange[], lines: WritingLine[],
+  quotedNames?: ReadonlyMap<number, number>,
 ): TextRange[] {
   if (!body.includes('\\')) return [];
+  const verbatimOnly = !!quotedNames;
   // A copied or quoted command name, code sample or URL cannot consume
   // an independently authored placeholder in the following prose.
   const skip = [...quotes];
@@ -126,6 +128,10 @@ function scanCommands(
         if (/^\{(?:[vV]erbatim\*?|lstlisting|minted)\}$/.test(environment)) {
           const closing = '\\end' + environment;
           const finish = body.indexOf(closing, pos);
+          // Separate quoted instructions can each name a delimiter. Keep
+          // parsing their intervening prose, including real verbatim calls.
+          const opener = quotedNames?.get(m.index), closer = quotedNames?.get(finish);
+          if (opener !== undefined && closer !== undefined && opener !== closer) break;
           completeVerbatim = finish >= 0;
           pos = finish < 0 ? body.length : finish + closing.length;
           break;
@@ -151,8 +157,13 @@ export function writingProtection(body: string, captured?: TextRange[], lines = 
   if (/\\(?:[vV]erb|begin|lstinline|mintinline)/.test(body)) {
     // “\begin{verbatim}” and “\end{verbatim}” can themselves be examples.
     // Do not turn the prose between two quoted names into a code sample.
-    const names = quoteRanges(body, opaque, lines).filter((q) => /\\(?:begin\s*\{[^}\r\n]+\}|[vV]erb\*?)[ \t]*.$/u.test(q.text));
-    verbatim = scanCommands(body, opaque, names, lines, true);
+    const provisional = quoteRanges(body, opaque, lines);
+    const names = provisional.filter((q) => /\\(?:begin\s*\{[^}\r\n]+\}|[vV]erb\*?)[ \t]*.$/u.test(q.text));
+    const quotedNames = new Map<number, number>();
+    for (const q of provisional) for (const name of q.text.matchAll(/\\(?:begin|end)\s*\{/g)) {
+      quotedNames.set(q.start + name.index!, q.start);
+    }
+    verbatim = scanCommands(body, opaque, names, lines, quotedNames);
     if (verbatim.length) {
       opaque = compactCaptures(body, [...opaque, ...verbatim].sort((a, b) => a.start - b.start));
       // A Markdown fence in a verbatim example has no effect on later lines.
