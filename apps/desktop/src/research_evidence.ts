@@ -8,7 +8,8 @@ import { openStudioModal } from './ui_modal';
 import { downloadBlobFile } from './home_pro_util';
 import { groupEvidence, sourceLocator, STANCES, uniqueSourceCount, verbatimText, type Evidence, type ResearchProject } from './research_project';
 import {
-  canFollowStep, clipText, deliverSelection, emptyPanel, formError, paperTitle, plural, sourceLink, type Studio, type VerifyDraft,
+  canFollowStep, clipText, deliverSelection, emptyPanel, formError, paperTitle, plural, selectionSources, sourceLink,
+  type SelectionHandoff, type Studio, type VerifyDraft,
 } from './research_shared';
 import { mountClaimMap, selectMapClaim } from './research_map';
 import { mountTimeline } from './research_timeline';
@@ -109,7 +110,7 @@ function evidenceCard(e: Evidence, studio: Studio): SafeHtml {
     <div class="rs-actions">
       <button class="rs-button" data-act="edit">Edit</button>
       ${available && html`<button class="rs-button" data-act="card">${icon('cards', 15)} Make flashcard</button>`}
-      <button class="rs-button" data-act="idea">Explore an idea</button>
+      <button class="rs-button" data-act="idea">${doc ? 'Explore an idea' : 'Explore an unlinked idea'}</button>
       <button class="rs-button is-quiet" data-act="remove">Remove</button>
     </div>
   </article>`;
@@ -140,14 +141,19 @@ function bindEntry(el: HTMLElement, entry: Evidence, studio: Studio): void {
   });
   el.querySelector('[data-act=edit]')?.addEventListener('click', () => studio.capture(undefined, entry));
   el.querySelector('[data-act=remove]')?.addEventListener('click', () => { if (ready()) removeEvidence(studio, entry); });
-  el.querySelector('[data-act=idea]')?.addEventListener('click', () => studio.idea({
-    prompt: `How might this observation change the argument? “${clipText(entry.text, 200)}”`, paperIds: [entry.docId],
+  const doc = studio.byId.get(entry.docId);
+  const source = selectionSources(studio, [entry.docId]);
+  const bind = (selector: string, send: SelectionHandoff) => {
+    const button = el.querySelector<HTMLButtonElement>(selector);
+    button?.addEventListener('click', () => void deliverSelection(studio, source, button,
+      '[data-view][aria-pressed=true]', () => el.isConnected, send));
+  };
+  bind('[data-act=idea]', (verify) => studio.idea({
+    prompt: `${doc ? '' : 'Source unavailable. This idea will be saved without a paper link.\n'}How might this observation change the argument? “${clipText(entry.text, 200)}”`,
+    paperIds: doc ? [entry.docId] : [], verify,
   }));
-  el.querySelector('[data-act=card]')?.addEventListener('click', () => {
-    const doc = studio.byId.get(entry.docId);
-    if (!doc || !ready()) return;
-    onCard(doc, recallQuestion(entry, paperTitle(doc), isChapterSource(doc)), recallAnswer(entry, isChapterSource(doc)), entry.id);
-  });
+  if (doc) bind('[data-act=card]', (verify) =>
+    onCard(doc, recallQuestion(entry, paperTitle(doc), isChapterSource(doc)), recallAnswer(entry, isChapterSource(doc)), entry.id, verify));
 }
 
 function downloadRows(rows: string[][], filename: string) {
@@ -350,7 +356,7 @@ export function mountEvidence(host: HTMLElement, studio: Studio, initialId?: str
     host.querySelectorAll('[data-filter]').forEach((el) => el.setAttribute('aria-pressed', String(el === b)));
     reset();
   }));
-  const bindExport = (selector: string, send: (items: Evidence[], verify: VerifyDraft) => void) => {
+  const bindExport = (selector: string, send: (items: Evidence[], verify: VerifyDraft) => void | Promise<void>) => {
     const button = host.querySelector<HTMLButtonElement>(selector)!;
     button.addEventListener('click', () => {
       const items = filtered;

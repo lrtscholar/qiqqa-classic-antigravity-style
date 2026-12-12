@@ -14,7 +14,7 @@ import {
   selectProject, type Evidence, type ResearchLayout, type Source, type Stance,
 } from './research_project';
 import { projectWrite } from './research_store_lock';
-import { clipText, formError, paperTitle, themeStudioModal, type Studio } from './research_shared';
+import { clipText, formError, paperTitle, themeStudioModal, type Studio, type VerifyDraft } from './research_shared';
 
 type Commit = (save: () => boolean | Promise<boolean>, done?: () => void) => Promise<void>;
 
@@ -392,7 +392,7 @@ export function evidenceEditor(studio: Studio, source?: Source, existing?: Evide
   });
 }
 
-export function taskEditor(studio: Studio, text: string, docIds: string[] = []): void {
+export function taskEditor(studio: Studio, text: string, docIds: string[] = [], verify?: VerifyDraft): void {
   let pendingActivity = false;
   const docs = docIds.map((id) => studio.byId.get(id)).filter((d) => !!d);
   const keys = [...new Set(docs.map((d) => d.citekey).filter(Boolean))].filter((key) =>
@@ -418,8 +418,10 @@ export function taskEditor(studio: Studio, text: string, docIds: string[] = []):
         priority: field(data, 'priority') as 'high' | 'medium' | 'low', dueDate: field(data, 'due'),
         createdAt: localYmd(), milestone: projectMilestone(studio.project.title),
         linkedCitekeys: [...new Set([...keys, ...Array.from(entry.matchAll(/@([a-zA-Z0-9_-]+)/g), (m) => m[1])])],
-      });
-      if (result === 'failed') formError(form, 'Could not save this task.');
+      }, verify);
+      if (result === 'failed') formError(form, verify
+        ? 'Could not save this task. Check the latest project, evidence and sources. Your text is still here.'
+        : 'Could not save this task.');
       pendingActivity = result === 'activity-failed';
       return result !== 'failed';
     },

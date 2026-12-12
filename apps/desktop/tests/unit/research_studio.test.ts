@@ -8,7 +8,7 @@ import {
   sameProjectVersion, saveResearchLayout, selectProject, uniqueSourceCount, verifiedLibrary, verifiedProject, verbatimText, type Evidence,
 } from '../../src/research_project.ts';
 import { recallAnswer, recallQuestion, recallQueue, rateRecall } from '../../src/research_recall.ts';
-import { deliverSelection, sourceLink, type Studio, type VerifyDraft } from '../../src/research_shared.ts';
+import { deliverSelection, selectionSources, sourceLink, type Studio, type VerifyDraft } from '../../src/research_shared.ts';
 import { claimQuestions, evidenceNote, evidenceRows, filterEvidence } from '../../src/research_evidence.ts';
 import { ideaPrompt } from '../../src/research_ideas.ts';
 import { renameProjectCitations, unambiguousChanges, updateDraftKeys } from '../../src/research_renames.ts';
@@ -286,6 +286,55 @@ test('a pending export checks selection identity again after verification and at
   await submit();
   assert.equal(refreshes, 2);
   assert.equal(releases, 1);
+});
+
+test('a timeline selection freezes its displayed sources and stays busy until the destination settles', async () => {
+  const live = { ...doc, year: 2021 };
+  const byId = new Map([[doc.id, live]]);
+  const studio = {
+    project: current(), byId,
+    options: {
+      libraryId: first, isCurrent: () => true, onToast: () => {},
+      sourceVerifier: (shown: Map<string, DocRecord | undefined>) => {
+        assert.deepEqual([...shown.keys()], [doc.id, 'missing']);
+        const versions = [...shown].map(([id, record]) => [id, record?.year] as const);
+        return async (commit: () => boolean) => versions.every(([id, year]) => byId.get(id)?.year === year) && commit();
+      },
+    },
+  } as unknown as Studio;
+  const frozen = selectionSources(studio, [doc.id, doc.id, 'missing']);
+  const attrs = new Map<string, string>();
+  const button = {
+    isConnected: true, disabled: false, getAttribute: (key: string) => attrs.get(key),
+    setAttribute: (key: string, value: string) => attrs.set(key, value), removeAttribute: (key: string) => attrs.delete(key),
+  } as unknown as HTMLButtonElement;
+  let release!: () => void;
+  const lock = new Promise<void>((resolve) => { release = resolve; });
+  let queued = 0, writes = 0;
+  const submit = () => deliverSelection(studio, frozen, button, '[data-view=timeline]', () => true, async (verify) => {
+    queued++;
+    await lock;
+    await verify(() => { writes++; return true; });
+  });
+  const firstClick = submit();
+  await Promise.resolve();
+  await submit();
+  assert.equal(queued, 1);
+  assert.equal(attrs.get('aria-busy'), 'true');
+  live.year = 2022;
+  release();
+  await firstClick;
+  assert.equal(writes, 0);
+  assert.equal(attrs.has('aria-busy'), false);
+  await submit();
+  assert.equal(queued, 1, 'an in-place edit before a new click still requires a chart refresh');
+  live.year = 2021;
+  byId.set('missing', { ...live, id: 'missing' });
+  await submit();
+  assert.equal(queued, 1, 'a restored paper invalidates an unavailable-source snapshot');
+  byId.delete('missing');
+  await submit();
+  assert.equal(writes, 1);
 });
 
 test('claim and research question prompts reflect selection, including disagreement and missing independent sources', () => {

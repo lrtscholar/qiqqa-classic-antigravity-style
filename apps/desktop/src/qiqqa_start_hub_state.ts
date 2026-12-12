@@ -389,7 +389,9 @@ export async function retryTaskActivity(id: string): Promise<boolean> {
   return finishTaskActivity(credit);
 }
 
-export async function addHomeTask(task: ResearchTodoItem): Promise<'saved' | 'activity-failed' | 'failed'> {
+export async function addHomeTask(task: ResearchTodoItem,
+  verify?: (commit: () => boolean) => Promise<boolean>,
+): Promise<'saved' | 'activity-failed' | 'failed'> {
   const added = structuredClone(task);
   const credit = await withHomeKnowledgeWrite(() => {
     const home = loadHomeHubState();
@@ -397,7 +399,7 @@ export async function addHomeTask(task: ResearchTodoItem): Promise<'saved' | 'ac
     home.todos.unshift(added);
     const pending = stageTaskActivity(home, added.id, 'added');
     return saveHomeHubState(home) ? pending : null;
-  }, null);
+  }, null, verify);
   if (!credit) return 'failed';
   return await finishTaskActivity(credit) ? 'saved' : 'activity-failed';
 }
