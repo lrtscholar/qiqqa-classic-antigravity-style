@@ -180,6 +180,9 @@ export function wireAnkiCardCreators({
   // --- Card Creators & Auto-Generator ---
   host.querySelectorAll<HTMLElement>('[data-ank-creator]').forEach((btn) => {
     btn.addEventListener('click', async () => {
+      // The selected kind already owns the visible fields. Re-selecting it
+      // must not enqueue a redraw over the first line the user starts typing.
+      if (btn.dataset.ankCreator === anki.creatorKind) return;
       anki.creatorKind = btn.dataset.ankCreator as AnkiCreatorKind;
       if (!await persistSuiteView(state)) return;
       rerender();

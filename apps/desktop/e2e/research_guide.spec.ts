@@ -30,6 +30,16 @@ test('guide opens from commands and the toolbar, remembers a goal, and leaves a 
     await expect(guide.locator('[data-guide-step]').first()).toBeVisible();
   }
   expectAccessible(await audit(page), 'Project guide');
+  const viewport = page.viewportSize()!;
+  for (const width of [700, 390, 320]) {
+    await page.setViewportSize({ width, height: 760 });
+    await expect.poll(() => guide.locator('[data-goal]').evaluateAll((buttons) => buttons.filter((button) => {
+      const text = document.createRange();
+      text.selectNodeContents(button.lastChild!);
+      return button.scrollWidth > button.clientWidth + 1 || text.getBoundingClientRect().height > 1.8 * parseFloat(getComputedStyle(button).fontSize);
+    }).map((button) => button.textContent?.trim()))).toEqual([]);
+  }
+  await page.setViewportSize(viewport);
   await page.keyboard.press('Escape');
   await expect(page.locator('[data-guide]')).toBeFocused();
   await page.keyboard.press('Enter');

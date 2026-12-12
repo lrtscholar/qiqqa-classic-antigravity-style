@@ -678,7 +678,10 @@ export function refreshActiveMountUnlessEditing(): void {
   const mount = activeMount;
   if (!mount || !mount.container.isConnected) return;
   const container = mount.container;
-  if (isEditingInside(container)) {
+  // A completed background save can run between pressing Study and
+  // releasing the button. Replacing its node there cancels the click.
+  // The navigation itself renders the current saved cards.
+  if (isEditingInside(container) || container.querySelector('[data-ank-view]:active')) {
     // One waiting refresh per live view; a swapped-out or removed view gets a fresh one.
     if (deferredFor === container && container.isConnected) return;
     clearDeferred();

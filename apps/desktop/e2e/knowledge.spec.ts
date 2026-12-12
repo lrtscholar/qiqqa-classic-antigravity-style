@@ -48,6 +48,43 @@ test('a type-in-answer card shows what was typed against the answer', async ({ p
   expect(pageErrors).toEqual([]);
 });
 
+test('reselecting Basic and pressing Study during save keeps the card and the click', async ({ page, pageErrors }) => {
+  await boot(page);
+  await runPaletteAction(page, 'Open FSRS-6 flashcards');
+  await page.locator('[data-ank-view="create"]').click();
+  const front = page.locator('#ank-new-front');
+  await expect(front).toBeVisible();
+  await page.evaluate(() => new Promise<void>((resolve) => {
+    void navigator.locks.request('folio-home-knowledge-writes', () => new Promise<void>((release) => {
+      window.addEventListener('finish-card', () => release(), { once: true });
+      resolve();
+    }));
+  }));
+  const creator = page.locator('[data-ank-creator="basic"]');
+  await creator.click();
+  await front.fill('What is a rival explanation?');
+  await page.locator('#ank-new-back').fill('A competing account of the observation');
+  await page.locator('#ank-new-typeans').check();
+  await page.locator('#ank-save-card-btn').click();
+  const study = page.locator('[data-ank-view="study"]');
+  await study.hover();
+  const pos = (await study.boundingBox())!;
+  await page.mouse.move(pos.x + pos.width / 2, pos.y + pos.height / 2);
+  await page.mouse.down();
+  await page.evaluate(() => window.dispatchEvent(new Event('finish-card')));
+  await expect(front).toHaveValue('');
+  await page.mouse.up();
+  await expect(page.locator('#ank-type-answer')).toBeVisible();
+  await expect(page.locator('#fks-subsuite-host')).toContainText('What is a rival explanation?');
+  await page.reload();
+  await expect(page.locator('.qiqqa-statusbar')).toBeVisible();
+  await expect(page.locator('#dtl-root')).toBeVisible();
+  await runPaletteAction(page, 'Open FSRS-6 flashcards');
+  await expect(page.locator('#ank-type-answer')).toBeVisible();
+  await expect(page.locator('#fks-subsuite-host')).toContainText('What is a rival explanation?');
+  expect(pageErrors).toEqual([]);
+});
+
 test('the Anki export view is honest about what the browser can write', async ({ page, pageErrors }) => {
   await boot(page);
   await runPaletteAction(page, 'Anki');

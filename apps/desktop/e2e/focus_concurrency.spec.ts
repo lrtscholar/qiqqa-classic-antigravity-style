@@ -719,6 +719,8 @@ test('board memo quota failure preserves the draft through redraw and retry', as
   await page.locator('[data-db-peek]').first().click();
   const memo = page.locator('#not-peek-md');
   const recovery = page.locator('#fks-field-recovery');
+  // Open the drawer successfully before simulating a failed edit.
+  await expect(memo).toBeVisible();
   await blockWrites(page);
   await memo.fill('An unsaved memo');
   await memo.blur();
@@ -752,6 +754,7 @@ test('a drawer checklist retains rejected additions and never leaks a failed tog
   const checkbox = page.locator('[data-peek-chk]');
   const remove = page.locator('[data-peek-del-chk]');
   const step = 'Review inclusion criteria';
+  await expect(input).toBeVisible();
   await blockWrites(page);
   await input.fill(step);
   await add.click();

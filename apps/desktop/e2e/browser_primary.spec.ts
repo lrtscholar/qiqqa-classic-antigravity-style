@@ -70,6 +70,14 @@ test('a custom name, annotations and saved evidence follow their original file t
   await expect(layer(page)).toContainText(supplementText);
   await expect(page.locator('.pdf-mark-underline')).toHaveCount(0);
   await underline(page, before.id, 1);
+  // Finish the automatic capture and its research links before opening a
+  // restore preview. A changed suite must invalidate an existing preview.
+  await expect.poll(() => page.evaluate(() => {
+    const events = JSON.parse(localStorage.getItem('folio_research_bus_v1') || '{}');
+    const clips = JSON.parse(localStorage.getItem('folio_clip_stack_v1') || '{}');
+    return (!Object.keys(localStorage).some((key) => key.startsWith('folio_clip_pending/')) &&
+      clips.clips?.length > 1 && events.journal?.length > 1);
+  })).toBe(true);
   await page.keyboard.press('Control+Alt+b');
   await page.locator('#svm-restore-file').setInputFiles({ name: 'earlier.json', mimeType: 'application/json', buffer: backup });
   await Promise.all([page.waitForEvent('load'), page.locator('#svm-restore-confirm').click()]);

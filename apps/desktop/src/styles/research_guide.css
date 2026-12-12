@@ -15,7 +15,13 @@
 }
 .rs-guide-heading { display: grid; gap: 4px; }
 .rs-guide-heading h2 { font: 600 clamp(21px, 4cqi, 26px)/1.18 var(--rs-display); letter-spacing: -.025em; }
-.rs-goals { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 7px; }
+.rs-goals {
+  display: grid;
+  /* Size tracks in the user's type scale, including large-text themes.
+     Long goal labels keep their own line next to the icon. */
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15.75em), 1fr));
+  gap: 7px;
+}
 .rs-goals button {
   display: flex;
   align-items: center;
@@ -102,7 +108,6 @@
 .rs-steps button:is(:hover, :focus-visible) .rs-step-number { color: var(--rs-on-accent); background: var(--rs-accent); }
 @container research-guide (width < 605px) {
   .rs-guide-sheet { padding: 15px; gap: 12px; }
-  .rs-goals { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .rs-goals button { padding-inline: 9px; }
   .rs-steps button {
     grid-template-columns: 31px 1fr 18px;

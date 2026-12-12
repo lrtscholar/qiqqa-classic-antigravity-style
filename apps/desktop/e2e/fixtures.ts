@@ -332,11 +332,16 @@ export function expectAccessible(r: AuditResult, where: string) {
 /** Clicks a toolbar button, opening its toolbar's More menu first when the button has been moved there. */
 export async function clickToolbarButton(page: Page, selector: string) {
   const btn = page.locator(selector).first();
-  if (!(await btn.isVisible())) {
-    const moreWrap = page.locator(`.tb-more-wrap:has(${selector})`).first();
-    await moreWrap.locator('.tb-more-btn').click();
-    await expect(page.locator('.tb-more-panel:not([hidden])')).toBeVisible();
-  }
+  const more = page.locator(`.tb-more-wrap:has(${selector})`).first().locator('.tb-more-btn');
+  // Late PDF hydration can remount the entire toolbar, closing More while
+  // the control settles. Reopen it during actionability checks only. Never
+  // replay the action itself, which could create or delete data.
+  await expect(async () => {
+    if (!await btn.isVisible() && await more.isVisible() && await more.getAttribute('aria-expanded') !== 'true') {
+      await more.click({ timeout: 1500 });
+    }
+    await btn.click({ trial: true, timeout: 1500 });
+  }).toPass({ timeout: 12000, intervals: [100, 200, 450] });
   await btn.click();
 }
 
