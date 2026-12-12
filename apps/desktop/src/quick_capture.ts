@@ -2,12 +2,37 @@
 
 import type { DocRecord } from './bridge';
 import { copyTextReporting } from './copy_text';
-import { loadFocusText, saveFocusText } from './focus_productivity';
-import { escapeHtml, html, setHtml } from './html_util';
+import { readScratchpad, saveScratchpadDraft, type ScratchpadWrite } from './focus_productivity';
+import { html, setHtml } from './html_util';
+import { openStudioModal } from './ui_modal';
 
-// The editor may close via the backdrop, Done, its close button or the shortcut itself.
-// Keep a failed write, including an intentional empty note, until it can be saved.
-let pendingDraft: string | undefined;
+interface ScratchpadDraft {
+  /** Exact saved text when the user began this edit. Keep it across dismissals and retries. */
+  base: string;
+  text: string;
+}
+
+let pendingDraft: ScratchpadDraft | undefined;
+let notifyEditor: ((result: ScratchpadWrite) => void) | undefined;
+
+/** Keep the user's original draft even if a requested conflict resolution cannot be committed. */
+function submitDraft(draft: ScratchpadDraft, expected = draft.base, text = draft.text): void {
+  pendingDraft = draft;
+  const finish = (result: ScratchpadWrite) => {
+    if (pendingDraft !== draft) return;
+    if (result.status === 'saved') pendingDraft = undefined;
+    notifyEditor?.(result);
+  };
+  const commit = () => {
+    // A later keystroke or an explicit discard supersedes a queued write.
+    if (pendingDraft === draft) finish(saveScratchpadDraft(expected, text));
+  };
+  if (navigator.locks) {
+    void navigator.locks.request('folio-focus-scratchpad', commit).catch(() => finish({ status: 'unsaved' }));
+  } else {
+    commit();
+  }
+}
 
 // ============================================================================
 // 3. Global Quick-Capture Scratchpad Modal (`Alt+N` from anywhere!)
@@ -21,71 +46,122 @@ export function openGlobalQuickCaptureModal(opts: {
 }) {
   const existing = document.getElementById('folio-quick-capture-modal');
   if (existing) {
-    existing.remove();
+    existing.querySelector<HTMLButtonElement>('[data-close-modal]')?.click();
     return;
   }
-  const wrap = document.createElement('div');
-  wrap.id = 'folio-quick-capture-modal';
-  wrap.className = 'qiqqa-modal-backdrop';
-
-  const close = () => wrap.remove();
-  wrap.innerHTML = `
-    <div class="qiqqa-modal-window qiqqa-modal-card" style="width:min(620px,94vw);">
-      <div class="qiqqa-modal-titlebar">
-        <span>⚡ Global Quick-Capture Research Scratchpad (Alt+N)</span>
-        <button class="aug-small-btn" id="qcm-close" aria-label="Close quick capture" title="Close quick capture">✕</button>
-      </div>
-      <div style="padding:12px 14px;background:var(--q-surface);color:var(--q-text);display:flex;flex-direction:column;gap:9px;">
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;font-size:max(11px, calc(11.5px * var(--q-fs, 1)));color:var(--q-muted);">
-          <span>Jot fleeting hypotheses, equations, or <code>@citekey</code> notes without leaving your current view.</span>
-          <select id="qcm-insert-cite" style="padding:3px 6px;font-size:max(11px, calc(11px * var(--q-fs, 1)));max-width:210px;">
+  const { root: wrap, close } = openStudioModal({
+    id: 'folio-quick-capture-modal',
+    title: 'Quick capture · Research scratchpad',
+    width: '620px',
+    onClose: () => { notifyEditor = undefined; },
+    render: (body) => setHtml(body, html`
+      <div class="ff-scratchpad">
+        <div class="ff-scratch-row">
+          <span>Capture an idea, equation or <code>@citekey</code> note.</span>
+          <select id="qcm-insert-cite" aria-label="Insert citekey">
             <option value="">+ Insert @citekey…</option>
-            ${opts.docs
-              .map(
-                (d) =>
-                  `<option value="@${escapeHtml(d.citekey)}">@${escapeHtml(d.citekey)} — ${escapeHtml(d.title.slice(0, 32))}</option>`
-              )
-              .join('')}
+            ${opts.docs.map((d) => html`
+              <option value="@${d.citekey}">@${d.citekey} — ${d.title.slice(0, 32)}</option>`)}
           </select>
         </div>
-        <textarea id="qcm-editor" aria-label="Quick research scratchpad" placeholder="Jot a fleeting thought, a question or a @citekey to follow up…" style="width:100%;min-height:210px;padding:10px;font-family:inherit;font-size:12.5px;line-height:1.5;"></textarea>
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
-          <span id="qcm-wc" style="font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--q-muted);"></span>
-          <div style="display:flex;gap:6px;flex-wrap:wrap;">
-            <button class="aug-small-btn" id="qcm-to-todo">+ Convert Selection/Line to Home To-Do</button>
-            <button class="aug-small-btn primary" id="qcm-to-obsidian">💎 Send to Obsidian Vault Daily Note</button>
-            <button class="aug-small-btn" id="qcm-copy">📋 Copy</button>
+        <textarea id="qcm-editor" aria-label="Quick research scratchpad" placeholder="What would you like to follow up?"></textarea>
+        <div class="ff-scratch-row">
+          <span id="qcm-wc"></span>
+          <div class="ff-scratch-row">
+            <button class="aug-small-btn" id="qcm-to-todo">Add selection or line to Home to-dos</button>
+            <button class="aug-small-btn primary" id="qcm-to-obsidian">Send to Obsidian vault</button>
+            <button class="aug-small-btn" id="qcm-copy">Copy</button>
             <button class="aug-small-btn" id="qcm-done">Done</button>
           </div>
         </div>
       </div>
-    </div>
-  `;
+    `),
+  });
+  const closeButton = wrap.querySelector<HTMLButtonElement>('[data-close-modal]')!;
+  closeButton.id = 'qcm-close';
+  closeButton.setAttribute('aria-label', 'Close quick capture');
 
   const ed = wrap.querySelector<HTMLTextAreaElement>('#qcm-editor')!;
-  ed.value = pendingDraft ?? loadFocusText('quickScratchpad');
+  const stored = readScratchpad();
+  let base = pendingDraft?.base ?? stored ?? '';
+  let reviewed: string | undefined;
+  ed.value = pendingDraft?.text ?? base;
   const recovery = document.createElement('div');
   recovery.setAttribute('role', 'status');
   setHtml(recovery, html`<span>Not saved. Retry or copy this draft before closing this window.</span>
     <button type="button" class="aug-small-btn" id="qcm-retry">Retry save</button>`);
-  recovery.hidden = pendingDraft === undefined;
-  ed.after(recovery);
+  recovery.hidden = pendingDraft === undefined && stored !== null;
+  const conflict = document.createElement('div');
+  conflict.className = 'ff-draft-conflict';
+  conflict.hidden = true;
+  setHtml(conflict, html`
+    <p role="status">The saved text changed. Your draft is above. Review the other version before saving.</p>
+    <label>Saved version<textarea readonly aria-label="Saved version" rows="3"></textarea></label>
+    <div>
+      <button type="button" class="aug-small-btn" id="qcm-append">Append draft to saved text</button>
+      <button type="button" class="aug-small-btn" id="qcm-use-draft">Replace saved text with draft</button>
+      <button type="button" class="aug-small-btn" id="qcm-use-saved">Discard draft and load saved text</button>
+    </div>`);
+  ed.after(recovery, conflict);
   const wc = wrap.querySelector<HTMLElement>('#qcm-wc')!;
-  const updateWc = (edited: boolean) => {
+  const updateWc = (status = '') => {
     const words = ed.value.trim() ? ed.value.trim().split(/\s+/).length : 0;
-    wc.textContent = `${words} word${words === 1 ? '' : 's'}`;
-    if (!edited) return;
-    const saved = saveFocusText('quickScratchpad', ed.value);
-    pendingDraft = saved ? undefined : ed.value;
-    recovery.hidden = saved;
-    if (saved) wc.textContent += ' · Saved locally';
+    wc.textContent = `${words} word${words === 1 ? '' : 's'}${status ? ` · ${status}` : ''}`;
   };
-  recovery.querySelector('button')!.addEventListener('click', () => {
-    updateWc(true);
-    if (recovery.hidden) ed.focus();
+  const showOtherVersion = (other: string) => {
+    reviewed = other;
+    conflict.querySelector('textarea')!.value = other;
+    conflict.hidden = false;
+    recovery.hidden = true;
+    updateWc('Draft not saved');
+  };
+  const adopt = (text: string) => {
+    base = text;
+    reviewed = undefined;
+    if (ed.value !== text) ed.value = text;
+    recovery.hidden = true;
+    conflict.hidden = true;
+    updateWc('Saved locally');
+  };
+  notifyEditor = (result) => {
+    const refocus = recovery.contains(document.activeElement) || conflict.contains(document.activeElement);
+    if (result.status === 'saved') adopt(result.text);
+    else if (result.status === 'conflict') showOtherVersion(result.current);
+    else {
+      recovery.hidden = false;
+      updateWc();
+    }
+    if (refocus) ed.focus();
+  };
+  const edit = () => {
+    updateWc('Saving');
+    submitDraft({ base, text: ed.value });
+  };
+  const resolve = (append: boolean) => {
+    if (reviewed === undefined) return;
+    const text = append ? [reviewed, ed.value].filter(Boolean).join('\n\n') : ed.value;
+    submitDraft({ base, text: ed.value }, reviewed, text);
+  };
+  recovery.querySelector('button')!.addEventListener('click', edit);
+  conflict.querySelector('#qcm-append')!.addEventListener('click', () => resolve(true));
+  conflict.querySelector('#qcm-use-draft')!.addEventListener('click', () => resolve(false));
+  conflict.querySelector('#qcm-use-saved')!.addEventListener('click', () => {
+    const latest = readScratchpad();
+    if (latest === null) {
+      recovery.hidden = false;
+      return;
+    }
+    if (latest !== reviewed) {
+      showOtherVersion(latest);
+      return;
+    }
+    pendingDraft = undefined;
+    adopt(latest);
+    ed.focus();
   });
-  updateWc(false);
-  ed.addEventListener('input', () => updateWc(true));
+  updateWc();
+  if (pendingDraft && stored !== null && stored !== base && stored !== ed.value) showOtherVersion(stored);
+  ed.addEventListener('input', edit);
 
   wrap.querySelector<HTMLSelectElement>('#qcm-insert-cite')?.addEventListener('change', (e) => {
     const sel = e.target as HTMLSelectElement;
@@ -93,7 +169,7 @@ export function openGlobalQuickCaptureModal(opts: {
     const pos = ed.selectionStart ?? ed.value.length;
     ed.value = `${ed.value.slice(0, pos)} ${sel.value} ${ed.value.slice(pos)}`;
     sel.value = '';
-    updateWc(true);
+    edit();
     ed.focus();
   });
 
@@ -121,11 +197,6 @@ export function openGlobalQuickCaptureModal(opts: {
   wrap.querySelector('#qcm-copy')?.addEventListener('click', () => {
     void copyTextReporting(ed.value, 'Copied scratchpad Markdown to clipboard', opts.onToast);
   });
-  wrap.querySelector('#qcm-close')?.addEventListener('click', close);
   wrap.querySelector('#qcm-done')?.addEventListener('click', close);
-  wrap.addEventListener('click', (e) => {
-    if (e.target === wrap) close();
-  });
-  document.body.appendChild(wrap);
   ed.focus();
 }

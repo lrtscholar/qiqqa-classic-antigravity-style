@@ -183,7 +183,7 @@
   accent-color: var(--q-link);
 }
 .ff-stats { gap: 6px; }
-.ff-stats progress {
+:is(.ff-stats, .ff-library-chart) progress {
   --ff-track: color-mix(in srgb, var(--q-text) 13%, var(--q-surface));
   display: block;
   appearance: none;
@@ -193,9 +193,10 @@
   background: var(--ff-track, var(--q-light));
   color: var(--q-link);
 }
-.ff-stats progress::-webkit-progress-bar { background: var(--ff-track, var(--q-light)); }
-.ff-stats progress::-webkit-progress-value { background: var(--q-link); border-radius: 6px; }
-.ff-stats progress::-moz-progress-bar { background: var(--q-link); border-radius: 6px; }
+:is(.ff-stats, .ff-library-chart) progress::-webkit-progress-bar { background: var(--ff-track, var(--q-light)); }
+:is(.ff-stats, .ff-library-chart) progress::-webkit-progress-value { background: var(--q-link); border-radius: 6px; }
+:is(.ff-stats, .ff-library-chart) progress::-moz-progress-bar { background: var(--q-link); border-radius: 6px; }
+.ff-stage-meter { width: 100%; height: 12px; min-width: 0; }
 .ff-progress { width: 100%; height: 6px; }
 .ff-week { margin: 5px 0 0; }
 .ff-week ol {
@@ -212,7 +213,7 @@
   height: 48px;
   margin-bottom: 3px;
 }
-.ff-week progress {
+.ff-bar progress {
   position: absolute;
   top: 50%;
   left: 50%;
@@ -246,3 +247,34 @@
   .ff-week ol { display: flex; flex-wrap: wrap; gap: 8px; }
   .ff-week li { flex: 1 0 30px; }
 }
+
+/* Keep both versions and the resolution controls reachable on a short or zoomed screen. */
+#folio-quick-capture-modal .qiqqa-modal-titlebar { flex-shrink: 0; }
+#folio-quick-capture-modal .studio-modal-body { min-height: 0; overflow-y: auto; }
+#folio-quick-capture-modal button, #folio-quick-capture-modal select { min-height: 28px; }
+.ff-scratchpad, .ff-draft-conflict:not([hidden]) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  color: var(--q-text);
+  font: 400 max(13px, calc(13px * var(--q-fs, 1)))/1.4 system-ui, sans-serif;
+}
+.ff-scratch-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; }
+#qcm-insert-cite { max-width: min(100%, 210px); padding: 3px 6px; font: inherit; }
+#qcm-editor { min-height: min(30vh, 210px); line-height: 1.5; }
+.ff-draft-conflict p { margin: 0; }
+.ff-draft-conflict label { font-weight: 600; }
+.ff-scratchpad textarea {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  margin-top: 4px;
+  padding: 6px;
+  background: var(--q-surface);
+  color: var(--q-text);
+  border: 1px solid var(--q-veryverydark);
+  font: inherit;
+  font-weight: 400;
+}
+.ff-draft-conflict > div { display: flex; gap: 6px; flex-wrap: wrap; }
+.ff-scratchpad :focus-visible { outline: 2px solid var(--q-link); outline-offset: 2px; }

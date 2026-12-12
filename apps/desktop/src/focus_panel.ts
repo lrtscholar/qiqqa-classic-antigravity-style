@@ -2,9 +2,9 @@
 // Only one scheduler owns the deadline. Redrawing any of these views never restarts the clock.
 import { localYmd } from './date_local';
 import {
-  FOCUS_LIMITS, FOCUS_RUN_KEY, FOCUS_SESSIONS_KEY, finishIfDue, focusWeek, idleTimer,
+  FOCUS_LIMITS, FOCUS_PREFERENCES_KEY, FOCUS_RUN_KEY, FOCUS_SESSIONS_KEY, finishIfDue, focusWeek, idleTimer,
   loadFocusRun, loadFocusSessions, millisecondsLeft, sameFocusRun, saveFocusRun,
-  saveFocusSessions, startOrPause, type FocusRun, type FocusSessions,
+  saveFocusPreferences, startOrPause, type FocusPreferences, type FocusRun, type FocusSessions,
 } from './focus_clock';
 import {
   FOCUS_SOUNDS, getFocusSoundscapeState, setFocusSoundscape, setFocusSoundscapeVolume,
@@ -12,16 +12,14 @@ import {
 } from './focus_soundscape';
 import {
   FOCUS_GOAL_KEY, FOCUS_PROD_KEY, loadFocusProductivityState, loadFocusText,
-  render365DayContributionHeatmapHtml, saveFocusText,
+  render365DayContributionHeatmapHtml, saveFocusIntention,
 } from './focus_productivity';
 import { html, setHtml, type SafeHtml } from './html_util';
 import { icon } from './icons';
-import { isLocalStoreLocked } from './local_store';
-import { formatPomoClock } from './qiqqa_start_format';
+import { formatPomoClock, renderWeeklyActivityHtml } from './qiqqa_start_format';
 import { loadHomeHubState } from './qiqqa_start_hub_state';
 
 type Toast = (message: string) => void;
-type FocusPreferences = Partial<Omit<FocusSessions, 'days'>>;
 const PRESETS = { focus: [10, 25, 50], break: [5, 10, 15] } as const;
 
 function goalHtml(): SafeHtml {
@@ -66,7 +64,7 @@ function controlsHtml(): SafeHtml {
         </form>
       </details>
     </div>
-    <p class="ff-save-error" data-ff-retry role="status" hidden>Timer finished. Free storage space and retry to save it.</p>
+    <p class="ff-save-error" data-ff-retry role="status" hidden>Timer finished. Check access to your local data and free space, then retry.</p>
     <div class="ff-sound">
       <select aria-label="Background sound" data-ff-track>
         ${FOCUS_SOUNDS.map((track) => html`<option value="${track.id}">${track.label}</option>`)}
@@ -133,7 +131,7 @@ function updateGoal(text = unsavedGoal ?? loadFocusText('sprintIntention'), forc
 
 /** Called by article and project actions as well as both timer panels. */
 export function setFocusGoal(goal: string): boolean {
-  const saved = saveFocusText('sprintIntention', goal);
+  const saved = saveFocusIntention(goal);
   unsavedGoal = saved ? undefined : goal;
   if (typeof document !== 'undefined') updateGoal(goal, true);
   return saved;
@@ -240,7 +238,11 @@ function schedule(): void {
 }
 
 /** Leave Home editors and the user's place in the daily counts alone when a sprint finishes. */
-function refreshHeatmap(): void {
+function refreshActivityCharts(): void {
+  const activity = loadFocusProductivityState().dailyActivityByYmd;
+  document.querySelectorAll<HTMLElement>('[data-library-weekly-activity]').forEach((host) => {
+    setHtml(host, renderWeeklyActivityHtml(activity));
+  });
   document.querySelectorAll<HTMLElement>('[data-ff-heat]').forEach((host) => {
     const oldScroll = host.querySelector<HTMLElement>('[data-heat-scroll]');
     const left = oldScroll?.scrollLeft;
@@ -249,7 +251,7 @@ function refreshHeatmap(): void {
     const target = focused && host.contains(focused)
       ? focused.closest('summary') ? 'summary' : '[data-heat-scroll]'
       : null;
-    setHtml(host, render365DayContributionHeatmapHtml(loadFocusProductivityState().dailyActivityByYmd));
+    setHtml(host, render365DayContributionHeatmapHtml(activity));
     if (wasOpen) host.querySelector('details')!.open = true;
     if (left != null) host.querySelector<HTMLElement>('[data-heat-scroll]')!.scrollLeft = left;
     if (target) host.querySelector<HTMLElement>(target)?.focus({ preventScroll: true });
@@ -260,15 +262,16 @@ function refresh(): void {
   const previous = run;
   const previousDays = settings?.days;
   run = loadFocusRun();
-  const saved = loadFocusSessions(loadHomeHubState);
-  // Do not substitute fallback gain, totals or settings while the saved data is unreadable.
-  if (!settings || !isLocalStoreLocked(FOCUS_SESSIONS_KEY)) settings = saved;
+  settings = loadFocusSessions(loadHomeHubState, settings);
   if (!sameFocusRun(previous, run)) {
     retryCompletion = false;
     if (previous.session?.endsAt && previous.session.endsAt <= Date.now() && settings.stopAtEnd) silence();
   }
-  if (previousDays && Object.entries(settings.days).some(([date, day]) => previousDays[date]?.count !== day.count)) {
-    refreshHeatmap();
+  if (previousDays && (dayAtPaint !== localYmd()
+    || Object.keys(previousDays).length !== Object.keys(settings.days).length
+    || Object.entries(settings.days).some(([date, day]) =>
+      previousDays[date]?.count !== day.count || previousDays[date].priorActivityCount !== day.priorActivityCount))) {
+    refreshActivityCharts();
   }
   const { mode } = getFocusSoundscapeState();
   if (mode !== 'off' && mode !== settings.sound) silence();
@@ -300,7 +303,7 @@ async function settle(): Promise<void> {
   savingCompletion = true;
   await locked(() => {
     const actual = loadFocusRun();
-    const st = loadFocusSessions(loadHomeHubState);
+    const st = loadFocusSessions(loadHomeHubState, settings);
     if (actual.session?.endsAt && actual.session.endsAt <= Date.now() && st.stopAtEnd) silence();
     const result = finishIfDue(actual, Date.now(), loadHomeHubState);
     retryCompletion = result.status === 'unsaved';
@@ -324,23 +327,22 @@ function changeTimer(action: 'toggle' | 'reset' | 'break' | 'focus', duration?: 
     if (!sameFocusRun(actual, expected)) return;
     const now = Date.now();
     if (actual.session?.endsAt && actual.session.endsAt <= now) return;
-    const st = loadFocusSessions(loadHomeHubState);
+    const st = loadFocusSessions(loadHomeHubState, settings);
     if (action === 'toggle') saveFocusRun(startOrPause(actual, st, now));
     else if (action === 'reset') saveFocusRun(idleTimer(actual.phase));
     else if (!actual.session) {
       if (duration) {
         const key = action === 'focus' ? 'focusMinutes' : 'breakMinutes';
-        if (!saveFocusSessions({ ...st, [key]: duration })) return;
+        if (!saveFocusPreferences({ [key]: duration })) return;
       }
       if (action !== actual.phase) saveFocusRun(idleTimer(action));
     }
   });
 }
 
-function changePreferences(values: FocusPreferences, onSaved?: () => void): void {
+function changePreferences(values: Partial<FocusPreferences>, onSaved?: () => void): void {
   void locked(() => {
-    const st = loadFocusSessions(loadHomeHubState);
-    if (saveFocusSessions({ ...st, ...values })) onSaved?.();
+    if (saveFocusPreferences(values)) onSaved?.();
   });
 }
 
@@ -361,7 +363,7 @@ function init(onToast: Toast): void {
   if (installed) return;
   installed = true;
   window.addEventListener('storage', (e) => {
-    if (!e.key || e.key === FOCUS_RUN_KEY || e.key === FOCUS_SESSIONS_KEY) refresh();
+    if (!e.key || e.key === FOCUS_RUN_KEY || e.key === FOCUS_SESSIONS_KEY || e.key === FOCUS_PREFERENCES_KEY) refresh();
     if (!e.key || e.key === FOCUS_PROD_KEY || e.key === FOCUS_GOAL_KEY) updateGoal();
   });
   document.addEventListener('visibilitychange', () => {
@@ -396,7 +398,7 @@ function bindPanel(panel: HTMLElement, onToast: Toast): void {
   form.addEventListener('submit', (event) => {
     event.preventDefault();
     // A second window may have changed unrelated settings while this form was open.
-    const edits: FocusPreferences = {};
+    const edits: Partial<FocusPreferences> = {};
     const dirty = form.querySelectorAll<HTMLInputElement>('input[data-dirty]');
     for (const input of dirty) {
       const key = input.name;
