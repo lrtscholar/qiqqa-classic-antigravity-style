@@ -58,6 +58,12 @@ export function buildPaletteActions(): PaletteActionItem[] {
       onExecute: () => openResearchStudio('atlas'),
     },
     {
+      id: 'research:brief', category: 'Research Suites',
+      title: 'Research Studio · Project brief', subtitle: 'Check evidence, assess alternatives and export a research or decision brief',
+      keywords: 'research assessment synthesis gaps evidence memo report summary', iconName: 'review',
+      onExecute: () => openResearchStudio('brief'),
+    },
+    {
       id: 'research:writing', category: 'Research Suites',
       title: 'Research Studio · Project draft', subtitle: 'Write with evidence and check your argument',
       keywords: 'writing outline manuscript references', iconName: 'ink',

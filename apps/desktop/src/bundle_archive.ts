@@ -65,7 +65,7 @@ function readableAbstract(value: unknown) {
 
 // CSL accepts extension keys, including attachment paths and arbitrary nested
 // data. Export only bibliographic values, known names and dates.
-function citation(input: unknown): CslItem | undefined {
+export function portableCitation(input: unknown): CslItem | undefined {
   if (!isCslItem(input)) return;
   const copy: CslItem = { type: input.type };
   const scalar = (value: unknown) => typeof value === 'string' || typeof value === 'number';
@@ -116,7 +116,7 @@ function reference(input: unknown, exporting = false): DocRecord {
     page_or_spine_cnt: page(d.page_or_spine_cnt),
     citekey: text(d.citekey), doi: text(d.doi) || null, tags: strings(d.tags), auto_tags: strings(d.auto_tags),
     abstract_text: readableAbstract(d.abstract_text), excerpt_html: '', portals: [],
-    csl: citation(d.csl),
+    csl: portableCitation(d.csl),
   };
 }
 

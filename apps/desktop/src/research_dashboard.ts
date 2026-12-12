@@ -62,6 +62,7 @@ function projectCard(studio: Studio) {
     <div class="rs-actions">
       <button class="rs-button is-primary" data-go="${dest}">${icon(glyph, 16)} ${action}</button>
       <button class="rs-button" data-capture-idea>${icon('sparkles', 16)} Capture idea</button>
+      <button class="rs-button" data-go="brief">${icon('review', 16)} Project brief</button>
       ${started && html`<button class="rs-button is-quiet" data-go="practice">${icon('cards', 16)} Practice</button>`}
     </div>
     ${started && html`<div class="rs-milestones">
