@@ -55,8 +55,29 @@ export function captureReaderCopy(clip: ReaderClip): boolean {
   return !!automaticClipMode() && emitReaderClip(clip);
 }
 
-export function copyReaderText(clip: ReaderClip, text: string, success: string, onToast: (m: string) => void): void {
-  const accepted = captureReaderCopy(clip);
+/** Decode the exact crop we are about to send. A cancelable clip event has
+ * to finish synchronously, so prepare the preview before enabling Add.
+ * Copying the equation as text stays available even if this image fails. */
+export function checkCrop(modal: HTMLElement, selector: string, source: string): () => boolean {
+  if (!source) return () => true; // text-only crop
+  const img = modal.querySelector('img');
+  const button = modal.querySelector<HTMLButtonElement>(selector);
+  if (!button || !img || img.src !== source) return () => false;
+  let ready = false;
+  button.disabled = true;
+  button.setAttribute('aria-busy', 'true');
+  const finish = (ok: boolean) => {
+    if (!modal.isConnected) return;
+    ready = ok;
+    button.removeAttribute('aria-busy');
+    button.disabled = false; // A failed preview offers the alternate action on click.
+  };
+  void img.decode().then(() => finish(img.naturalWidth > 0 && img.naturalHeight > 0), () => finish(false));
+  return () => ready && img.src === source && modal.isConnected;
+}
+
+export function copyReaderText(clip: ReaderClip | null, text: string, success: string, onToast: (m: string) => void): void {
+  const accepted = clip && captureReaderCopy(clip);
   void copyTextReporting(text, success, onToast, undefined, accepted ? 'reader-captured' : 'internal');
 }
 

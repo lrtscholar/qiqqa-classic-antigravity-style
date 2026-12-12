@@ -6,7 +6,7 @@ import type { EpubChapterPayload } from './epub_reader';
 import type { PdfReaderTabState, QiqqaReaderCtx } from './qiqqa_reader_types';
 import { openHighlightInspectorPopover } from './qiqqa_reader_highlights';
 import { emitReaderClip } from './reader_clip_events';
-import { makeReaderClip } from './reader_copy';
+import { checkCrop, makeReaderClip } from './reader_copy';
 import { openEquationCropDialog } from './reader_equation';
 import { escapeHtml } from './qiqqa_widgets';
 import type { DocExtraUserMeta, PdfHighlightItem } from './qiqqa_widgets';
@@ -200,6 +200,7 @@ export function openCameraActionChooserDialog(
     </div>
   `;
   document.body.appendChild(modal);
+  const cropReady = checkCrop(modal, '#cam-stack', snap.imageDataUrl);
 
   const closeCam = () => {
     window.removeEventListener('keydown', onEscCam, true);
@@ -219,6 +220,10 @@ export function openCameraActionChooserDialog(
     openEquationCropDialog(doc, page, snap, ctx);
   });
   modal.querySelector('#cam-stack')?.addEventListener('click', () => {
+    if (!cropReady()) {
+      ctx.onToast('Snapshot not saved. The image could not be read. Copy the text or try another crop.');
+      return;
+    }
     const isTable = snap.tableRows.length > 1 && snap.tableRows.some((r) => r.length > 1);
     const accepted = emitReaderClip(
       makeReaderClip(doc, false, isTable ? tsvText : rawText, page, isTable ? 'table' : 'image', {

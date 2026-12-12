@@ -6,7 +6,7 @@ import { loadDeepOcrSettings, runDeepOcrOnImage } from './deep_ocr';
 import { html, rawHtml, safeUrl, setHtml } from './html_util';
 import { runLocalCanvasOcr } from './pdf_reader';
 import { emitReaderClip } from './reader_clip_events';
-import { copyReaderText, makeReaderClip } from './reader_copy';
+import { checkCrop, copyReaderText, makeReaderClip } from './reader_copy';
 import { cleanModelLatex, latexDraftFromText } from './reader_equation_core';
 import type { QiqqaReaderCtx } from './qiqqa_reader_types';
 
@@ -61,6 +61,7 @@ export function openEquationCropDialog(
     </div>`
   );
   document.body.appendChild(modal);
+  const cropReady = checkCrop(modal, '#eq-stack', snap.imageDataUrl);
   const ta = modal.querySelector<HTMLTextAreaElement>('#eq-latex')!;
   const src = modal.querySelector<HTMLElement>('#eq-source')!;
   const preview = modal.querySelector<HTMLElement>('#eq-preview')!;
@@ -155,11 +156,11 @@ export function openEquationCropDialog(
   };
   modal.querySelector('#eq-copy')?.addEventListener('click', () => {
     if (!needTex()) return;
-    copyReaderText(clip(), ta.value.trim(), 'Copied LaTeX', ctx.onToast);
+    copyReaderText(cropReady() ? clip() : null, ta.value.trim(), 'Copied LaTeX', ctx.onToast);
   });
   modal.querySelector('#eq-copy-md')?.addEventListener('click', () => {
     if (!needTex()) return;
-    copyReaderText(clip(), `$$${ta.value.trim()}$$`, 'Copied $$LaTeX$$ for Markdown', ctx.onToast);
+    copyReaderText(cropReady() ? clip() : null, `$$${ta.value.trim()}$$`, 'Copied $$LaTeX$$ for Markdown', ctx.onToast);
   });
   const toNote = modal.querySelector<HTMLButtonElement>('#eq-clip-note')!;
   toNote.addEventListener('click', async () => {
@@ -181,6 +182,10 @@ export function openEquationCropDialog(
   });
   modal.querySelector('#eq-stack')?.addEventListener('click', () => {
     if (!needTex()) return;
+    if (!cropReady()) {
+      ctx.onToast('Equation not saved. The image could not be read. Copy the LaTeX or try another crop.');
+      return;
+    }
     const accepted = emitReaderClip(clip());
     ctx.onToast(accepted ? `Added equation (p.${page}) to the Clipboard Stack` : 'Equation not saved to the stack. Use Copy LaTeX or retry.');
   });

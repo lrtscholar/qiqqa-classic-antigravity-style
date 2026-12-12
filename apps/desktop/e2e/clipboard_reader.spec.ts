@@ -101,6 +101,44 @@ test('identical words in different places get distinct highlight links on the sa
   expect(pageErrors).toEqual([]);
 });
 
+async function cameraCrop(page: Page) {
+  await clickToolbarButton(page, '#pr-tool-cam');
+  const sheet = (await page.locator('#pr-stage [data-page-sheet="1"]').boundingBox())!;
+  const x = sheet.x + sheet.width * 0.1, y = sheet.y + sheet.height * 0.12;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 145, y + 83, { steps: 6 });
+  await page.mouse.up();
+}
+
+test('a failed image decoder keeps both crop fallbacks and still allows a plain LaTeX copy', async ({ page, pageErrors }) => {
+  await reader(page);
+  await page.evaluate(() => {
+    const decode = HTMLImageElement.prototype.decode;
+    HTMLImageElement.prototype.decode = function () {
+      if (this.alt === 'Snapshot' || this.alt === 'Cropped equation') return Promise.reject(new DOMException('Invalid image'));
+      return decode.call(this);
+    };
+    Object.defineProperty(navigator, 'clipboard', { value: {
+      writeText: async (text: string) => { document.body.dataset.testCopied = text; },
+    } });
+    window.addEventListener('folio:clip', () => { document.body.dataset.testEmitted = 'true'; });
+  });
+  await cameraCrop(page);
+  await page.locator('#cam-stack').click();
+  await expect(page.locator('.qiqqa-statusbar')).toContainText('Snapshot not saved. The image could not be read.');
+  await page.locator('#cam-equation').click();
+  await page.locator('#eq-latex').fill('S = a + b');
+  await page.locator('#eq-stack').click();
+  await expect(page.locator('.qiqqa-statusbar')).toContainText('Equation not saved. The image could not be read.');
+  await page.locator('#eq-copy').click();
+  await expect(page.locator('body')).toHaveAttribute('data-test-copied', 'S = a + b');
+  expect(await page.locator('body').getAttribute('data-test-emitted')).toBeNull();
+  expect(await pending(page)).toBe(0);
+  expect((await saved(page)).clips).toEqual([]);
+  expect(pageErrors).toEqual([]);
+});
+
 test('a camera or equation that could not be saved never reports success', async ({ page, pageErrors }) => {
   await reader(page);
   await page.evaluate(() => {
@@ -110,13 +148,7 @@ test('a camera or equation that could not be saved never reports success', async
       set.call(this, key, value);
     };
   });
-  await clickToolbarButton(page, '#pr-tool-cam');
-  const sheet = (await page.locator('#pr-stage [data-page-sheet="1"]').boundingBox())!;
-  const x = sheet.x + sheet.width * 0.1, y = sheet.y + sheet.height * 0.12;
-  await page.mouse.move(x, y);
-  await page.mouse.down();
-  await page.mouse.move(x + 145, y + 83, { steps: 6 });
-  await page.mouse.up();
+  await cameraCrop(page);
   await page.locator('#cam-stack').click();
   await expect(page.locator('.qiqqa-statusbar')).toContainText('Snapshot not saved');
   await page.locator('#cam-equation').click();
