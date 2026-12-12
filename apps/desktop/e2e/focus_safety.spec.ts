@@ -133,13 +133,19 @@ test('R10 an exported empty board pauses a queued peer sync, keeps Home and resu
   await expect(review).toContainText('Home sync will pause');
   await expect(review).toContainText('50 most recent removals');
   const confirm = review.getByRole('button', { name: 'Replace saved Knowledge' });
+  // Force the peer's follow-up sync now. Otherwise its last-sync timestamp
+  // can invalidate a later decision between the storage failure and retry.
+  const revision = (await home(page)).homeRevision;
+  await other.locator('#sp-todo-sync-now').click();
+  await expect.poll(async () => (await home(page)).homeRevision).not.toBe(revision);
+  await confirm.click();
+  const alert = review.getByRole('alert');
+  await expect(alert).toContainText('changed since your last review');
+  expect((await home(page)).todos).toEqual(before);
+  expect(await rows()).toHaveLength(1);
   const allow = await deny(page, homeKey);
   await confirm.click();
-  // A peer's follow-up sync can confirm its timestamp after the first review.
-  const alert = review.getByRole('alert');
-  await expect(alert).toBeVisible();
-  if ((await alert.innerText()).includes('changed')) await confirm.click();
-  await expect(review.getByRole('alert')).toContainText('Could not pause Home');
+  await expect(alert).toContainText('Could not pause Home');
   expect((await home(page)).todoSync.enabled).toBe(true);
   expect(await rows()).toHaveLength(1);
   await allow();
