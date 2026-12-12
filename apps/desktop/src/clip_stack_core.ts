@@ -4,7 +4,7 @@
 // content type). The stack keeps clips in collection order so a researcher can gather 5, 10 or 30
 // passages across papers and paste them all at once in one of the formats below.
 
-import { clipLocator, compatibleCapture, imageOrNull, storedClipImage } from './clip_stack_capture';
+import { clipLocator, clipTextKey, compatibleCapture, imageOrNull, keepClipOriginals, storedClipImage } from './clip_stack_capture';
 export { imageOrNull, MAX_IMAGE_CHARS } from './clip_stack_capture';
 import { formatInTextAuthors, formatReferenceAuthors, parseAuthors, toSentenceCase } from './citation_format';
 
@@ -35,7 +35,7 @@ export interface FolioClipDetail {
   highlightColor?: string;
   /** data:image/png|jpeg|webp URL. */
   imageDataUrl?: string;
-  /** Table cells, used when `text` is empty. */
+  /** Structured table cells take precedence over a flattened selection. */
   tableRows?: string[][];
   /** Short note shown under the clip (e.g. the comment on an annotation). */
   note?: string;
@@ -214,8 +214,9 @@ export function parseClipStackState(v: unknown): ClipStackState | null {
  * their layout because tabs and spacing carry meaning there.
  */
 export function normalizeClipText(text: string, type: ClipContentType = 'text'): string {
-  const t = text.replace(/\r\n?/g, '\n').replace(/ /g, ' ');
-  if (type === 'table' || type === 'equation') return t.replace(/^\n+|\n+$/g, '').replace(/[ \t]+$/gm, '');
+  const lines = text.replace(/\r\n?/g, '\n');
+  if (type === 'table' || type === 'equation') return lines.trim() ? lines.replace(/\n$/, '') : '';
+  const t = lines.replace(/ /g, ' ');
   return t
     .replace(/(\p{L})-\n(\p{Ll})/gu, '$1$2')
     .split(/\n{2,}/)
@@ -225,7 +226,7 @@ export function normalizeClipText(text: string, type: ClipContentType = 'text'):
 }
 
 function dedupeKey(source: ClipInput, text = source.text): string {
-  return JSON.stringify([source.sourceLibraryId, source.sourceDocId, text.replace(/\s+/g, ' ').trim().toLowerCase()]);
+  return JSON.stringify([source.sourceLibraryId, source.sourceDocId, clipTextKey(source.contentType, text)]);
 }
 
 export interface AddClipResult {
@@ -596,6 +597,8 @@ export function mergeClips(state: ClipStackState, ids: string[], now: number, ne
   const set = new Set(ids);
   const parts = state.clips.filter((c) => set.has(c.id));
   if (parts.length < 2) return state;
+  const keep = keepClipOriginals(parts);
+  if (keep && state.clips.length >= MAX_CLIPS) return state;
   const first = parts[0];
   const samePaper = parts.every((p) => p.sourceDocId === first.sourceDocId && p.sourceLibraryId === first.sourceLibraryId &&
     p.citekey === first.citekey);
@@ -605,7 +608,7 @@ export function mergeClips(state: ClipStackState, ids: string[], now: number, ne
     id: newId,
     text: parts.map((p) => p.text).join(joiner),
     note: parts.map((p) => p.note).filter(Boolean).join(' · '),
-    provenanceUrl: parts.every((p) => p.provenanceUrl === first.provenanceUrl) ? first.provenanceUrl : undefined,
+    provenanceUrl: samePaper && parts.every((p) => p.provenanceUrl === first.provenanceUrl) ? first.provenanceUrl : undefined,
     sourceDocId: samePaper ? first.sourceDocId : null,
     sourceLibraryId: samePaper ? first.sourceLibraryId : undefined,
     citekey: samePaper ? first.citekey : '',
@@ -617,14 +620,17 @@ export function mergeClips(state: ClipStackState, ids: string[], now: number, ne
     pageEnd: samePaper && spans.length ? Math.max(...spans.map((s) => s[1])) : null,
     contentType: parts.every((p) => p.contentType === first.contentType) ? first.contentType : 'text',
     tags: Array.from(new Set(parts.flatMap((p) => p.tags))),
-    pinned: parts.some((p) => p.pinned),
+    pinned: !keep && parts.some((p) => p.pinned),
+    highlightColor: keep ? null : parts.find((p) => p.highlightColor)?.highlightColor ?? null,
+    ...(keep && { contentType: 'text' as const, imageDataUrl: null,
+      origin: 'Joined text', recaptures: 0 }),
     createdAt: now,
   };
   if (merged.page != null && merged.pageEnd === merged.page) merged.pageEnd = null;
   const clips: Clip[] = [];
   for (const c of state.clips) {
     if (c.id === first.id) clips.push(merged);
-    else if (!set.has(c.id)) clips.push(c);
+    if (keep || !set.has(c.id)) clips.push(c);
   }
   return pruneQueue({ ...state, clips });
 }

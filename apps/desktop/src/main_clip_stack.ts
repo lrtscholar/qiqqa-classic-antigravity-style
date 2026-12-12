@@ -3,7 +3,7 @@
 
 import { shell } from './app_shell';
 import { automaticClipMode } from './clip_stack_settings';
-import { clipLocator } from './clip_stack_capture';
+import { clipLocator, clipTableText } from './clip_stack_capture';
 import { flashProvenanceRect } from './research_bus';
 import { parseProvenanceUrl } from './research_bus_core';
 import { saveWordDocToStorage, setToast, state } from './app_state';
@@ -287,7 +287,7 @@ const str = (v: unknown) => (typeof v === 'string' ? v : undefined);
 function onClipEvent(e: Event): void {
   const d = (e as CustomEvent<ReaderClipDetail>).detail;
   if (!d || typeof d !== 'object') return;
-  const type = clipTypeFromEvent(d.contentType);
+  const type = d.contentType === undefined && Array.isArray(d.tableRows) ? 'table' : clipTypeFromEvent(d.contentType);
   if ((type === 'image' || d.imageDataUrl !== undefined) && !imageOrNull(d.imageDataUrl)) {
     setToast('Clipboard Stack could not keep this image. Use a smaller PNG, JPEG or WebP crop.');
     return;
@@ -297,11 +297,13 @@ function onClipEvent(e: Event): void {
   const prov = owner && owner !== state.activeLibraryId ? { sourceLibraryId: owner } : docProvenance(docId);
   const page = typeof d.page === 'number' && Number.isFinite(d.page) ? d.page : null;
   let text = (type === 'equation' ? str(d.latex) : undefined) ?? str(d.text) ?? '';
-  if (!text.trim() && Array.isArray(d.tableRows)) {
-    text = d.tableRows
-      .filter((r): r is unknown[] => Array.isArray(r))
-      .map((r) => r.map((cell) => (typeof cell === 'string' ? cell : '')).join('\t'))
-      .join('\n');
+  if (type === 'table' && Array.isArray(d.tableRows) && d.tableRows.length) {
+    const table = clipTableText(d.tableRows);
+    if (table === undefined) {
+      setToast('Clipboard Stack could not read the table rows. Check the selection and copy again.');
+      return;
+    }
+    text = table;
   }
   const pageEnd = typeof d.pageEnd === 'number' && Number.isFinite(d.pageEnd) && page != null && d.pageEnd > page ? d.pageEnd : null;
   if (!text.trim() && type === 'image') text = `Snapshot${str(d.citekey) ? ` from @${str(d.citekey)}` : ''}${page != null ? `, p. ${page}` : ''}`;

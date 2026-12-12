@@ -9,6 +9,31 @@ interface Details {
   pageEnd?: number | null;
 }
 
+/** Mathematical symbols, case and column boundaries are significant.
+ * Only ordinary prose uses the loose, case-insensitive match. */
+export function clipTextKey(type: string | undefined, text: string): string | string[] {
+  return type === 'table' || type === 'equation' || type === 'image' ? [type, text] : text.replace(/\s+/g, ' ').trim().toLowerCase();
+}
+
+/** Preserve columns including a final empty one. Quote literal separators
+ * and newlines, so a single cell cannot look like a different row. */
+export function clipTableText(rows: unknown[]): string | undefined {
+  const lines: string[] = [];
+  for (const row of rows) {
+    if (!Array.isArray(row) || !row.length || !row.every((value) => typeof value === 'string')) return;
+    const cells = row.map((text: string) => /[\t"\r\n]/.test(text) ? '"' + text.replace(/"/g, '""') + '"' : text);
+    lines.push(cells.length === 1 && !cells[0] ? '""' : cells.join('\t'));
+  }
+  return lines.join('\n');
+}
+
+/** One clip cannot store multiple images, rectangles or independent data
+ * tables. Join their text as a new item without removing any original. */
+export function keepClipOriginals(parts: readonly (Details & { contentType: string })[]): boolean {
+  return parts.some((c) => c.imageDataUrl || ['image', 'equation', 'table'].includes(c.contentType) ||
+    c.provenanceUrl !== parts[0].provenanceUrl) || new Set(parts.map((c) => c.highlightColor).filter(Boolean)).size > 1;
+}
+
 export function compatibleCapture(clip: Details, input: Details): boolean {
   for (const key of ['note', 'imageDataUrl', 'highlightColor', 'provenanceUrl'] as const) {
     if (clip[key] && input[key] && clip[key] !== input[key]) return false;
