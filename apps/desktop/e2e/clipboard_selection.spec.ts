@@ -178,7 +178,7 @@ test('The scoped export preserves a quoted reference and attributes the extract 
   const linked = await linkedNotes(page, review);
   expect(linked).toHaveLength(1);
   expect(linked[0].markdown).toContain(literal);
-  expect(linked[0].markdown).toContain('[[@' + source + ']]');
+  expect(linked[0].markdown).toContain(`[[@folio://doc/${review}?library=default|@${source}]]`);
   expect(linked[0].markdown).not.toContain(personal);
   expect((await notes(page)).some((note) => note.body === personal)).toBe(true);
   expect(pageErrors).toEqual([]);
