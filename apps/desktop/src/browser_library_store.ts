@@ -655,21 +655,31 @@ export function idsDeletedByThisTab(known: Iterable<string>, current: Set<string
   return [...known].filter((id) => !current.has(id));
 }
 
+/** Read the identity and bytes of one primary together. A portal opening
+ * during a promotion must never pair the old name with the new bytes. */
+export async function readBrowserPdfSource(docId: string) {
+  const db = await openDb();
+  const tx = db.transaction([DOCS, PDFS], 'readonly');
+  const [saved, raw] = await Promise.all([
+    request(tx.objectStore(DOCS).get(docId)), request(tx.objectStore(PDFS).get(docId)),
+  ]);
+  const bytes = pdfBytes(raw);
+  if (!bytes || !isStoredDoc(saved) || saved.id !== docId || !saved.browserStoredPdf ||
+      saved.doc_kind !== 'pdf' || saved.trashed_at_ms != null) return;
+  return { saved, bytes };
+}
+
 export async function ensureBrowserPdfBytes(doc: DocRecord): Promise<PdfBytesResult> {
   if (doc.localPdfBytes && doc.localPdfBytes.byteLength > 0) return { ok: true };
   if (!doc.browserStoredPdf) return { ok: false, missing: true, reason: 'no PDF is saved for this record' };
   try {
     const revision = doc.browserPdfRevision;
-    const db = await openDb();
-    const tx = db.transaction([DOCS, PDFS], 'readonly');
-    const [saved, raw] = await Promise.all([
-      request(tx.objectStore(DOCS).get(doc.id)), request(tx.objectStore(PDFS).get(doc.id)),
-    ]);
+    const source = await readBrowserPdfSource(doc.id);
     if (doc.browserPdfRevision !== revision) return ensureBrowserPdfBytes(doc);
-    const bytes = pdfBytes(raw);
-    if (!bytes || !isStoredDoc(saved) || !saved.browserStoredPdf || saved.doc_kind !== 'pdf' || saved.trashed_at_ms != null) {
+    if (!source) {
       return { ok: false, missing: true, reason: 'the saved PDF is no longer in this browser' };
     }
+    const { saved, bytes } = source;
     if (saved.browserPdfRevision !== revision || saved.content_blake3 !== doc.content_blake3) {
       if (primaryChanged) primaryChanged(doc, saved);
       else Object.assign(doc, saved);

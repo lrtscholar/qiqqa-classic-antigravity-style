@@ -1,5 +1,6 @@
 // Reader shell markup: the top toolbar tray and the adaptive stage with its left and right sidebars.
 import { getPendingEvidence } from './reader_evidence';
+import { activePdfId } from './pdf_file_details';
 import { icon } from './icons';
 import { renderToolbarButtonHtml } from './qiqqa_widgets';
 import { estimateReadingMinutes } from './home_library_reader_pro';
@@ -304,7 +305,10 @@ export function mountReaderLayout(rv: ReaderSession, left: { sectionsMeta: Sideb
                         html`<div class="is-09d8dd3">
                           <strong>${doc.portals[rs.activePortalIdx]?.target}</strong>
                           <p class="is-63e775f" data-portal-caption>${doc.portals[rs.activePortalIdx]?.caption || ''}</p>
-                          ${doc.portals[rs.activePortalIdx]?.page && html`<button class="aug-small-btn" id="pr-jump-portal">Open page ${doc.portals[rs.activePortalIdx].page}</button>`}
+                          ${doc.portals[rs.activePortalIdx]?.page && html`
+                            <button class="aug-small-btn" id="pr-jump-portal">Open page ${doc.portals[rs.activePortalIdx].page}</button>
+                            ${activePdfId(doc) && html`<button class="aug-small-btn" data-open-portal>Open in new window</button>`}
+                          `}
                         </div>`,
                       ]
                   }

@@ -203,6 +203,7 @@ export async function nativePdfPair(page: Page, primary = original) {
         attachmentId?: string;
         blake3: string;
         expectedBlake3?: string; docId?: string; libraryId?: string;
+        targetDocId?: string; fileId?: string; page?: number;
         sourcePage?: number; targetPage?: number; label?: string; caption?: string;
         expected?: { doc_id: string; library_id: string; previous_blake3: string; next_blake3: string };
       }) => {
@@ -236,6 +237,12 @@ export async function nativePdfPair(page: Page, primary = original) {
               !args.sourcePage || !args.targetPage || !args.label || !args.caption) throw new Error('Wrong portal target');
           sessionStorage.setItem('pin:' + doc.content_blake3, JSON.stringify(args));
           return { id: 'portal-user', library_id: library.id };
+        }
+        if (cmd === 'open_portal_window') {
+          if (args.libraryId !== library.id || args.targetDocId !== id || args.fileId !== 'blake3-' + doc.content_blake3 ||
+              !args.page) throw new Error('Wrong portal window');
+          sessionStorage.setItem('portal-window', JSON.stringify(args));
+          return true;
         }
         if (cmd === 'get_document_detail') {
           const pin = JSON.parse(sessionStorage.getItem('pin:' + doc.content_blake3) || 'null');

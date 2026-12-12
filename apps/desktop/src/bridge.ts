@@ -592,18 +592,9 @@ export function mapNativeDocToRecord(
     auto_tags: autoTags,
     abstract_text: dto.abstract_text || '',
     excerpt_html: `<p>${(dto.abstract_text || 'Open in the Reader to inspect full pages, create highlights, or pin Sioyek Portals.').replaceAll('<', '&lt;')}</p>`,
-    portals:
-      kind === 'pdf' && (dto.page_or_spine_cnt || 1) > 1
-        ? [
-            {
-              id: `p-fig-${dto.id}`,
-              label: 'Page 2 Preview Portal',
-              target: 'Page 2',
-              page: 2,
-              caption: 'Live synchronized Sioyek Portal rendering target page directly from local PDF.',
-            },
-          ]
-        : [],
+    // A catalog row has no targets. Only a matching detail response can
+    // supply a saved pin or a detected jump for this file.
+    portals: [],
     content_blake3: dto.content_blake3,
     ocr_status: dto.ocr_status,
     ...(nativeCsl(dto.csl_json) ? { csl: dto.csl_json as DocRecord['csl'] } : {}),
