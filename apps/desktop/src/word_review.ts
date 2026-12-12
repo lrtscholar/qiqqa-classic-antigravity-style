@@ -2,9 +2,9 @@ import type { DocRecord, WordDocumentModelDto } from './bridge';
 import { html, setHtml } from './html_util';
 import { openStudioModal } from './ui_modal';
 import { CSL_LOCATOR_TYPES } from './qiqqa_incite_state';
-import { wordCitationPlan, wordSourceIndex, type WordSite } from './word_citation_plan';
-import { reformatWordReferences } from './word_citations';
-import { compactCaptures, overlaps, setWordText, verifiedCaptures, type WordCluster } from './writing_ranges';
+import { wordCitationPlan, wordOccurrence, wordSourceIndex, type WordSite } from './word_citation_plan';
+import { projectWordEdits, reformatWordReferences } from './word_citations';
+import { compactCaptures, overlaps, verifiedCaptures, type WordCluster } from './writing_ranges';
 import { citationLocator, WRITER_KEY } from './writing_citations';
 
 export type ReviewSite = WordSite & { block: number };
@@ -84,12 +84,7 @@ export function reviewedWord(
   const generated = !!cluster || site.kind === 'generated';
   const replacement = generated ? keys.map((k) => '[@' + k + ']').join(' ')
     : reviewedMarker(site, keys, block.text.slice(end, end + 48));
-  if (replacement !== block.text.slice(start, end)) {
-    setWordText(block, block.text.slice(0, start) + replacement + block.text.slice(end), [{ start, end, replacement }]);
-    // A neighboring duplicate can cause the edit tracker to flag this
-    // replacement as unresolved. Only the reviewed range has a new owner.
-    block.formatted = block.formatted?.filter((ref) => ref.start < start || ref.start + ref.text.length > start + replacement.length);
-  }
+  if (!projectWordEdits(block, [{ start, end, replacement }])) return;
   const priorSource = site.source ?? (active.length === 1 ? active[0].source : undefined);
   const source = priorSource?.docId === docIds[0] ? { ...priorSource } : undefined;
   if (source && (cluster || site.cluster)) {
@@ -134,8 +129,9 @@ export function reviewWordCitation(
   const editable = restore || reassign;
   const unresolved = site.owners?.includes('') || site.docIds?.includes('');
   const context = model.blocks[site.block];
-  const passage = site.possibleQuote && context.kind !== 'table'
-    ? context.text.slice(Math.max(0, site.start - 80), site.start + site.text.length + 60) : site.text;
+  const occurrence = wordOccurrence(context, site);
+  const prose = (site.possibleQuote || occurrence) && context.kind !== 'table' ? context.text : '';
+  const end = site.start + site.text.length;
   const warning = site.possibleQuote && reassign
     ? 'This marker may belong to a quotation. Check the passage before linking the source, or keep the text literal.'
     : !unresolved ? 'A key changed or belongs to another paper. Check each title before choosing a source.'
@@ -146,8 +142,8 @@ export function reviewWordCitation(
     render: (body, modal) => {
       body.classList.add('rs-scope', 'ww-review');
       setHtml(body, html`
-        <p>Block ${site.block + 1} · Current text</p>
-        <blockquote>${passage}</blockquote>
+        <p>Block ${site.block + 1}${occurrence && ' · ' + occurrence} · Current text</p>
+        <blockquote>${prose.slice(Math.max(0, site.start - 80), site.start)}<mark>${site.text}</mark>${prose.slice(end, end + 80)}</blockquote>
         ${site.damaged && html`<p role="alert">The label was edited by hand. Check the saved details below before replacing the text shown above.</p>`}
         ${site.checkExtent && editable && html`<label>We could not identify the full label. Select the marker and any old display text to replace.
           <textarea data-ww-range readonly rows="4" aria-label="Citation text to replace"></textarea>
