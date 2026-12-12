@@ -5,11 +5,11 @@ import { resetLocalStoreForTests } from '../../src/local_store.ts';
 import {
   activeProject, addProject, createResearchProject, DEFAULT_RESEARCH_LAYOUT, groupEvidence, loadResearchLayout,
   parseResearchData, patchProject, projectPapers, PROJECTS_KEY, researchLibrary, saveEvidencePatch,
-  saveResearchLayout, selectProject, uniqueSourceCount, verbatimText, type Evidence,
+  sameProjectVersion, saveResearchLayout, selectProject, uniqueSourceCount, verifiedLibrary, verifiedProject, verbatimText, type Evidence,
 } from '../../src/research_project.ts';
 import { recallAnswer, recallQuestion, recallQueue, rateRecall } from '../../src/research_recall.ts';
-import { sourceLink } from '../../src/research_shared.ts';
-import { claimQuestions, evidenceNote, evidenceRows } from '../../src/research_evidence.ts';
+import { deliverSelection, sourceLink, type Studio, type VerifyDraft } from '../../src/research_shared.ts';
+import { claimQuestions, evidenceNote, evidenceRows, filterEvidence } from '../../src/research_evidence.ts';
 import { ideaPrompt } from '../../src/research_ideas.ts';
 import { renameProjectCitations, unambiguousChanges, updateDraftKeys } from '../../src/research_renames.ts';
 import { rewriteCitekeyAcrossPayloads } from '../../src/research_bus_core.ts';
@@ -83,6 +83,38 @@ test('a stale form may change separate fields, but two windows cannot silently r
   assert.equal(current().draft, 'A');
   assert.deepEqual(projectPapers(['x', 'y'], ['y', 'z', 'z'], true), ['x', 'y', 'z']);
   assert.deepEqual(projectPapers(['x', 'y'], ['y', 'z'], false), ['x']);
+});
+
+test('a peer switch keeps a form write in its own project and the active choice in the peer project', () => {
+  const blank = current();
+  assert.equal(verifiedLibrary(first, blank)?.activeId, 'inbox');
+  assert.equal(patchProject(first, blank, { evidence: [evidence], title: 'Alpha' }).ok, true);
+  const shown = current();
+  const beta = createResearchProject('Beta', '', 'other');
+  assert.ok(addProject(first, beta));
+  const active = current();
+  const result = patchProject(first, shown, { evidence: [{ ...evidence, checked: true }] });
+  assert.ok(result.ok);
+  assert.equal(result.project.title, 'Alpha');
+  assert.equal(result.project.evidence[0].checked, true);
+  const latest = verifiedLibrary(first, result.project)!;
+  assert.equal(latest.activeId, active.id);
+  assert.deepEqual(activeProject(latest), active);
+  assert.equal(sameProjectVersion(active, result.project), false);
+  assert.deepEqual(verifiedProject(first, shown), active);
+  memory.delete(PROJECTS_KEY);
+  assert.equal(verifiedLibrary(first, result.project), null);
+  failRead = true;
+  assert.equal(verifiedLibrary(first, blank), null);
+});
+
+test('project checks distinguish edits at the same timestamp, allowing reordered optional fields', () => {
+  const shown = { ...current(), evidence: [evidence] };
+  const { title, ...rest } = structuredClone(shown);
+  assert.ok(sameProjectVersion(shown, { ...rest, title, brief: undefined }));
+  assert.equal(sameProjectVersion(shown, { ...shown, evidence: [{ ...evidence, checked: true }] }), false);
+  assert.equal(sameProjectVersion(shown, { ...shown, id: second }), false);
+  assert.equal(sameProjectVersion(shown, { ...shown, updatedAt: 'later' }), false);
 });
 
 test('malformed projects, broken source locators and duplicate identities are never silently accepted', () => {
@@ -196,6 +228,64 @@ test('evidence export keeps the original passage separate and spreadsheet input 
   const missing = evidenceNote(current(), [evidence], new Map());
   assert.match(missing, /ch\. 3 \(source unavailable\)/);
   assert.doesNotMatch(missing, /folio:\/\//);
+});
+
+test('partial checks, query text and source intersect before grouping questions or preparing exports', () => {
+  const byId = new Map([[doc.id, doc]]);
+  const entries: Evidence[] = [
+    evidence, { ...evidence, id: 'e2', docId: 'hidden', stance: 'challenges' },
+    { ...evidence, id: 'e3', text: 'Unrelated' }, { ...evidence, id: 'e4', checked: true, stance: 'challenges' },
+  ];
+  const scope = { source: doc.id, query: ' LINE 1 ', filter: 'unchecked' };
+  const filtered = filterEvidence(entries, byId, scope);
+  assert.deepEqual(filtered, [evidence]);
+  assert.match(claimQuestions(groupEvidence(filtered).get('A claim')!)[0], /overturn/);
+  assert.equal(evidenceRows(filtered, byId).length, 2);
+  assert.doesNotMatch(evidenceNote(current(), filtered, byId), /Unrelated|Challenges/);
+  assert.deepEqual(filterEvidence(entries.slice(1), byId, scope), []);
+  assert.deepEqual(filterEvidence(entries, byId, { ...scope, source: 'removed' }), []);
+  assert.deepEqual(filterEvidence(entries, byId, { ...scope, filter: 'unassigned' }), []);
+  assert.deepEqual(filterEvidence(entries, byId, { ...scope, filter: 'invalid' }), []);
+});
+
+test('a pending export checks selection identity again after verification and at the receiving lock', async () => {
+  const project = current();
+  let changed = false;
+  let refreshes = 0;
+  let releases = 0;
+  let downstream: VerifyDraft | undefined;
+  const linked: string[][] = [];
+  const studio = {
+    project, byId: new Map([[doc.id, doc]]),
+    options: {
+      libraryId: first, isCurrent: () => true, onToast: () => {},
+      sourceVerifier: (docs: Map<string, DocRecord | undefined>) => {
+        linked.push([...docs.keys()]);
+        return async (commit: () => boolean) => { await Promise.resolve(); return commit(); };
+      },
+    },
+    refresh: () => { refreshes++; },
+  } as unknown as Studio;
+  const target = { isConnected: true, disabled: false, getAttribute: () => null,
+    setAttribute: () => {}, removeAttribute: () => {} } as unknown as HTMLButtonElement;
+  const submit = () => deliverSelection(studio, [doc.id, doc.id], target, '[data-query]', () => !changed, (verify) => {
+    releases++;
+    downstream = verify;
+  });
+  const pending = submit();
+  changed = true;
+  await pending;
+  assert.equal(releases, 0);
+  changed = false;
+  await submit();
+  assert.deepEqual(linked, [[doc.id], [doc.id]]);
+  assert.equal(releases, 1);
+  assert.ok(addProject(first, createResearchProject('Beta', '', 'beta')));
+  assert.equal(await downstream!(() => { releases++; return true; }), false);
+  assert.equal(refreshes, 1);
+  await submit();
+  assert.equal(refreshes, 2);
+  assert.equal(releases, 1);
 });
 
 test('claim and research question prompts reflect selection, including disagreement and missing independent sources', () => {

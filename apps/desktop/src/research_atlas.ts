@@ -9,7 +9,7 @@ import {
 import { sampleSummary, scopeButtons } from './research_charts';
 import { mountFlow } from './research_flow';
 import { projectPapers } from './research_project';
-import { emptyPanel, paperButton, paperLabel, plural, sampleTag, wirePaperButtons, type Studio } from './research_shared';
+import { canFollowStep, emptyPanel, paperButton, paperLabel, plural, sampleTag, wirePaperButtons, type Studio } from './research_shared';
 
 function dimensionSelect(side: 'left' | 'right', filter: AtlasFilter) {
   return html`<label>${side === 'left' ? 'Group papers by' : 'Compare with'}
@@ -88,6 +88,7 @@ function mountMatches(
       });
       el.querySelector('[data-paper-details]')!.addEventListener('click', () => studio.navigate('papers', doc.id));
       el.querySelector('[data-add-paper]')?.addEventListener('click', async () => {
+        if (!canFollowStep(studio, studio.project, '[data-project]')) return;
         const trigger = document.activeElement;
         if (!await studio.save({ paperIds: projectPapers(studio.project.paperIds, [doc.id], true) })) return;
         inProject.add(doc.id);
@@ -167,11 +168,12 @@ export function mountAtlas(host: HTMLElement, studio: Studio, filter: AtlasFilte
         render(`[data-atlas-view="${view}"]`);
       }));
     host.querySelectorAll<HTMLButtonElement>('[data-scope]').forEach((button) => button.addEventListener('click', () => {
+      if (filter.scope === button.dataset.scope) return;
       filter.scope = button.dataset.scope as AtlasScope;
       reset(`[data-scope="${filter.scope}"]`);
     }));
     host.querySelector('[data-choose]')?.addEventListener('click', () =>
-      filter.scope === 'library' ? options.onTool('library') : studio.navigate('papers'));
+      filter.scope === 'library' ? options.onTool('library') : studio.navigate('papers', undefined, 'choose'));
     if (focusSelector) host.querySelector<HTMLElement>(focusSelector)?.focus({ preventScroll: true });
     if (!docs.length) return;
     const list = host.querySelector<HTMLElement>('[data-matches]')!;
@@ -195,6 +197,7 @@ export function mountAtlas(host: HTMLElement, studio: Studio, filter: AtlasFilte
       render('[data-swap]');
     });
     host.querySelector('[data-send-chart]')!.addEventListener('click', () => {
+      if (!canFollowStep(studio, studio.project, '[data-send-chart]')) return;
       const scope = filter.scope === 'project' ? studio.project.title : options.libraryTitle;
       options.onTable(`Atlas — ${scope}`, atlasTable(atlas, filter.left, filter.right));
     });

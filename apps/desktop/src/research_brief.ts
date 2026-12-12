@@ -12,9 +12,9 @@ import { openClaimMap } from './research_evidence';
 import { field, studioForm } from './research_dialogs';
 import { mapQuestion, type ClaimRow } from './research_map_core';
 import {
-  BRIEF_FIELDS, emptyBrief, PROJECTS_KEY, verifiedProject, STANCES, type BriefField, type Evidence, type ProjectBrief,
+  BRIEF_FIELDS, emptyBrief, PROJECTS_KEY, verifiedProject, STANCES, type BriefField, type Evidence, type ProjectBrief, type ResearchProject,
 } from './research_project';
-import { clipText, formError, paperButton, plural, sampleTag, wirePaperButtons, type Studio } from './research_shared';
+import { canFollowStep, clipText, formError, paperButton, plural, sampleTag, wirePaperButtons, type Studio } from './research_shared';
 import { projectWrite } from './research_store_lock';
 import { writingLocation } from './research_writing_core';
 
@@ -62,8 +62,8 @@ function editBrief(studio: Studio, target?: BriefField, mode?: BriefMode) {
       return ok;
     },
     afterSave: () => {
-      studio.options.onToast('Saved the project brief.');
-      studio.refresh(target ? `[data-edit-point="${target}"]` : '[data-edit-brief]');
+      studio.options.onToast(`Saved the brief for “${studio.project.title}”.`);
+      studio.refresh(target ? `[data-edit-point="${target}"]` : '[data-edit-brief]', 'saved');
     },
   });
 }
@@ -208,14 +208,14 @@ function mountChecks(host: HTMLElement, studio: Studio, view: ProjectReview, sta
     list.onclick = handle;
     function handle(event: Event) {
       const button = (event.target as Element).closest('button');
-      if (!button) return;
+      if (!button || button.hasAttribute('data-rs-open') || !canFollowStep(studio, view.project, '[data-lens]')) return;
       const data = button.dataset;
       if (data.previous !== undefined) render(lens, state.page - 1, true);
       else if (data.next !== undefined) render(lens, state.page + 1, true);
-      else if (data.browse !== undefined) studio.navigate('papers');
+      else if (data.browse !== undefined) studio.navigate('papers', undefined, 'choose');
       else if (data.evidence !== undefined) studio.navigate('evidence');
       else if (data.entry) studio.capture(undefined, entries[Number(data.entry)]);
-      else if (data.openPaper) studio.navigate('papers', uncovered[Number(data.openPaper)]);
+      else if (data.openPaper) studio.navigate('papers', uncovered[Number(data.openPaper)], 'project');
       else if (data.newEntry) studio.capture({ docId: uncovered[Number(data.newEntry)], text: '', kind: 'Reading note' });
       else if (data.test) {
         const row = claims[Number(data.test)];
@@ -247,11 +247,10 @@ function watchExport(panel: Element, check: () => void) {
   });
 }
 
-function mountExport(host: HTMLElement, studio: Studio) {
+function mountExport(host: HTMLElement, studio: Studio, verified: ResearchProject | null) {
   const { options } = studio;
   const latest = () => verifiedProject(options.libraryId, studio.project);
   // An export is a new read, even when the Review pane has been open for hours.
-  const verified = latest();
   const project = verified ?? studio.project;
   const review = reviewProject(project, options.docs);
   const verify = options.sourceVerifier(new Map([...review.linked].map((id) => [id, review.byId.get(id)])));
@@ -471,21 +470,27 @@ export function mountBrief(host: HTMLElement, studio: Studio, start?: 'export' |
     </div>`);
     const select = mountChecks(body, studio, review, state);
     body.querySelectorAll<HTMLButtonElement>('[data-link-point]').forEach((button) =>
-      button.addEventListener('click', () => linkBriefEvidence(studio, button.dataset.linkPoint as BriefField)));
+      button.addEventListener('click', () => {
+        if (canFollowStep(studio, review.project, '[data-edit-brief]')) linkBriefEvidence(studio, button.dataset.linkPoint as BriefField);
+      }));
     body.querySelectorAll<HTMLButtonElement>('[data-point-entry]').forEach((button) =>
       button.addEventListener('click', () => {
         const entry = studio.project.evidence.find((e) => e.id === button.dataset.pointEntry);
         if (entry) studio.capture(undefined, entry);
       }));
-    body.querySelector('[data-edit-brief]')!.addEventListener('click', () => editBrief(studio));
+    const edit = (field?: BriefField) => {
+      if (canFollowStep(studio, review.project, '[data-edit-brief]')) editBrief(studio, field);
+    };
+    body.querySelector('[data-edit-brief]')!.addEventListener('click', () => edit());
     body.querySelector('[data-question]')?.addEventListener('click', studio.editProject);
     body.querySelectorAll<HTMLButtonElement>('[data-edit-point]').forEach((button) => button.addEventListener('click',
-      () => editBrief(studio, button.dataset.editPoint as BriefField)));
+      () => edit(button.dataset.editPoint as BriefField)));
     body.querySelector('[data-test-task]')?.addEventListener('click', () => studio.addTask(studio.project.brief!.nextStep));
     body.querySelector('[data-test-idea]')?.addEventListener('click', () =>
       studio.idea({ prompt: studio.project.question, text: studio.project.brief!.nextStep }));
     body.querySelector('[data-check-map]')!.addEventListener('click', () => openClaimMap(studio));
     body.querySelectorAll<HTMLButtonElement>('[data-metric]').forEach((button) => button.addEventListener('click', () => {
+      if (!canFollowStep(studio, review.project, '[data-lens]')) return;
       const metric = button.dataset.metric;
       if (metric === 'practice' || metric === 'writing') studio.navigate(metric);
       else select(metric as Lens);
@@ -495,8 +500,15 @@ export function mountBrief(host: HTMLElement, studio: Studio, start?: 'export' |
   const modes = host.querySelectorAll<HTMLButtonElement>('[data-brief-view]');
   for (const button of modes) button.addEventListener('click', () => {
     if (button.getAttribute('aria-pressed') === 'true') return;
+    // Export reads the latest version of this project, including fresh checks.
+    // A different project must never supply its preview to this brief.
+    const live = verifiedProject(studio.options.libraryId, studio.project);
+    if (live && live.id !== studio.project.id) {
+      studio.refresh('[data-brief-view=review]');
+      return;
+    }
     for (const b of modes) b.setAttribute('aria-pressed', String(button === b));
-    if (button.dataset.briefView === 'export') mountExport(body, studio);
+    if (button.dataset.briefView === 'export') mountExport(body, studio, live);
     else renderReview();
   });
   if (start === 'export') {

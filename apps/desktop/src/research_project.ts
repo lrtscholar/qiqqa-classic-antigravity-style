@@ -227,24 +227,33 @@ export function activeProject(library: ResearchLibrary): ResearchProject {
 /** Review may be open while someone edits the project elsewhere. A new
  * snapshot may include those edits, but removing a saved library must never
  * substitute the default project, even though both can have the id 'inbox'. */
-export function verifiedProject(libraryId: string, shown: ResearchProject): ResearchProject | null {
+export function verifiedLibrary(libraryId: string, shown: ResearchProject): ResearchLibrary | null {
   const data = loadProjects();
   if (!data) return null;
   const stored = data.libraries.find((lib) => lib.libraryId === libraryId);
-  if (stored) return activeProject(stored);
-  const fresh = activeProject(researchLibrary(libraryId, data));
-  return JSON.stringify(fresh) === JSON.stringify(shown) ? fresh : null;
+  if (stored) return stored;
+  const fresh = researchLibrary(libraryId, data);
+  return sameProjectVersion(activeProject(fresh), shown) ? fresh : null;
+}
+
+export function verifiedProject(libraryId: string, shown: ResearchProject): ResearchProject | null {
+  const lib = verifiedLibrary(libraryId, shown);
+  return lib && activeProject(lib);
+}
+
+export function sameProjectVersion(saved: ResearchProject, expected: ResearchProject): boolean {
+  if (saved.id !== expected.id || saved.updatedAt !== expected.updatedAt) return false;
+  // Saving an empty optional field removes it from JSON. Adding the same
+  // field back can change property order without changing the project.
+  const keys = Object.keys({ ...saved, ...expected }) as (keyof ResearchProject)[];
+  return keys.every((key) => JSON.stringify(saved[key]) === JSON.stringify(expected[key]));
 }
 
 /** A different tab can choose another active project without changing
  * this draft. Require the exact saved project version, even when inactive. */
 export function savedProjectMatches(libraryId: string, expected: ResearchProject): boolean {
   const saved = loadProjects()?.libraries.find((l) => l.libraryId === libraryId)?.projects.find((p) => p.id === expected.id);
-  if (!saved || saved.archived) return false;
-  // Saving an empty optional field removes it from JSON. Adding the same
-  // field back can change property order without changing the project.
-  const keys = Object.keys({ ...saved, ...expected }) as (keyof ResearchProject)[];
-  return keys.every((key) => JSON.stringify(saved[key]) === JSON.stringify(expected[key]));
+  return !!saved && !saved.archived && sameProjectVersion(saved, expected);
 }
 
 function saveLibrary(data: ResearchData, library: ResearchLibrary): boolean {

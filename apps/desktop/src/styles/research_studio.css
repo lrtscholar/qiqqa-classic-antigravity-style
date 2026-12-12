@@ -218,6 +218,9 @@
 .rs-empty { display: grid; justify-items: center; gap: 13px; text-align: center; padding: 34px 20px; }
 .rs-empty p { max-width: 54ch; color: var(--rs-muted); }
 .rs-empty .rs-actions { justify-content: center; }
+.rs-project-choice { max-width: 42rem; margin-inline: auto; overflow-wrap: anywhere; }
+.rs-project-choice label { display: grid; gap: 6px; width: min(25rem, 100%); min-width: 0; }
+.rs-project-choice select { width: 100%; }
 .rs-kicker { font-weight: 650; font-size: var(--rs-fine); letter-spacing: .07em; text-transform: uppercase; color: var(--rs-accent); }
 .rs-list { min-width: 0; display: grid; grid-template-columns: minmax(0,1fr); }
 .rs-list > * + * { border-top: 1px solid var(--rs-line); }

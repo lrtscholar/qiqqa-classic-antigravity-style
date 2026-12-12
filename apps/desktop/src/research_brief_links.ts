@@ -100,7 +100,7 @@ export function linkBriefEvidence(studio: Studio, field: BriefField, pending?: P
           return available;
         }, () => {
           const latest = studio.refresh(focusTarget);
-          if (latest.project.id !== project.id || !latest.project.brief) {
+          if (!latest || latest.project.id !== project.id || !latest.project.brief) {
             studio.options.onToast('The active project changed. No links were saved.');
             return;
           }
@@ -172,6 +172,6 @@ export function linkBriefEvidence(studio: Studio, field: BriefField, pending?: P
       }
       return ok;
     },
-    afterSave: () => studio.refresh(focusTarget),
+    afterSave: () => studio.refresh(focusTarget, 'saved'),
   });
 }

@@ -152,6 +152,7 @@ export function projectEditor(studio: Studio, create = false, suggestion = ''): 
   const mayArchive = lib.projects.length - archived.length > 1;
   const title = create ? '' : project.title;
   const question = create ? suggestion : project.question;
+  const createdId = create ? newId('project') : project.id;
   studioForm(studio, {
     title: create ? 'New research project' : 'Project details', save: create ? 'Create project' : 'Save project',
     body: html`
@@ -172,7 +173,7 @@ export function projectEditor(studio: Studio, create = false, suggestion = ''): 
           const ok = await projectWrite(() => options.isCurrent() && selectProject(options.libraryId, id, archive), false);
           if (!ok) formError(form, 'Could not update the project archive.');
           return ok;
-        }, () => studio.navigate('overview'));
+        }, () => studio.openProject(archive ? lib.projects.find((p) => !p.archived && p.id !== id)!.id : id));
       };
       form.querySelector('[data-archive]')?.addEventListener('click', () => change(project.id, true));
       form.querySelectorAll<HTMLButtonElement>('[data-restore]').forEach((b) =>
@@ -187,12 +188,13 @@ export function projectEditor(studio: Studio, create = false, suggestion = ''): 
       const nextQuestion = field(data, 'question');
       const wordTarget = Number(field(data, 'target'));
       const ok = create
-        ? await projectWrite(() => options.isCurrent() && addProject(options.libraryId, { ...createResearchProject(nextTitle, nextQuestion), wordTarget }), false)
+        ? await projectWrite(() => options.isCurrent() && addProject(options.libraryId,
+          { ...createResearchProject(nextTitle, nextQuestion, createdId), wordTarget }), false)
         : await studio.save({ title: nextTitle, question: nextQuestion, wordTarget });
       if (!ok) formError(form, 'Could not save these details. Your edits are still here.');
       return ok;
     },
-    afterSave: () => create ? studio.navigate('overview') : studio.refresh(),
+    afterSave: () => create ? studio.openProject(createdId) : studio.refresh(undefined, 'saved'),
   });
 }
 
@@ -384,8 +386,8 @@ export function evidenceEditor(studio: Studio, source?: Source, existing?: Evide
       return true;
     },
     afterSave: () => {
-      studio.options.onToast(existing ? 'Updated the evidence.' : 'Saved the evidence with its source.');
-      studio.refresh();
+      studio.options.onToast(`${existing ? 'Updated' : 'Saved'} the evidence in “${studio.project.title}”.`);
+      studio.refresh(undefined, 'saved');
     },
   });
 }

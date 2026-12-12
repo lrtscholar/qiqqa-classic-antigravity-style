@@ -7,14 +7,14 @@ import { html, setHtml, type SafeHtml } from './html_util';
 import { icon } from './icons';
 import { isSampleDoc } from './sample_library';
 import type { AtlasFilter } from './research_atlas_core';
-import { verifiedProject, sourceLocator } from './research_project';
+import { sameProjectVersion, verifiedProject, sourceLocator } from './research_project';
 import type { Evidence, Idea, ProjectPatch, ResearchLayout, ResearchProject, ResearchSection, Source } from './research_project';
 
 export type ResearchTool = 'library' | 'matrix' | 'discourse' | 'discovery' | 'journals' | 'review' | 'copilot'
   | 'commands' | 'quick' | 'brainstorm' | 'notes' | 'anki' | 'writer' | 'themes' | 'submission' | 'clips';
 
 /** A one-shot destination within a section. Ordinary navigation retains the last view. */
-export type StudioStart = 'unchecked' | 'unassigned' | 'export' | 'decision' | 'missing' | 'choose' | 'timeline';
+export type StudioStart = 'unchecked' | 'unassigned' | 'export' | 'decision' | 'missing' | 'choose' | 'project' | 'timeline';
 
 /** A draft-only save can update the timestamp without refreshing the question,
  * evidence or brief on screen. Compare exactly what this action was based on. */
@@ -24,20 +24,43 @@ export function canFollowStep(studio: Studio, shown: ResearchProject, restore: s
     // A peer import may have replaced both the workspace and its opener.
     // Never repaint the current catalog with a detached Studio snapshot.
     const current = document.querySelector<HTMLElement>(`.rs-root ${restore}`)
-      ?? document.querySelector<HTMLElement>('.rs-root [data-guide]');
+      ?? document.querySelector<HTMLElement>('.rs-root [data-guide], .rs-project-choice [data-project]');
     current?.focus();
     options.onToast(current ? 'The library changed. Review the updated project and try again.'
       : 'The library changed. Reopen Research Studio to continue.');
     return false;
   }
   const live = verifiedProject(options.libraryId, shown);
-  if (live && live.id === shown.id && live.updatedAt === shown.updatedAt && JSON.stringify(live) === JSON.stringify(shown)) return true;
+  if (live && sameProjectVersion(live, shown)) return true;
   options.onToast('The project changed. Review the latest steps before continuing.');
   studio.refresh(restore);
   return false;
 }
 
 export type VerifyDraft = (commit: () => boolean) => Promise<boolean>;
+
+/** A selection can change while IndexedDB is checking the papers. Recheck
+ * the view too, including at the destination lock for a Notes handoff. */
+export async function deliverSelection(studio: Studio, ids: Iterable<string>, button: HTMLButtonElement,
+  restore: string, current: () => boolean, send: (verify: VerifyDraft) => void) {
+  const { project, options, byId } = studio;
+  const live = () => button.isConnected && !button.disabled && current();
+  const ready = () => live() && canFollowStep(studio, project, restore);
+  if (!ready() || button.getAttribute('aria-busy') === 'true') return;
+  const sources = options.sourceVerifier(new Map([...new Set(ids)].map((id) => [id, byId.get(id)])));
+  const verify: VerifyDraft = (commit) => sources(() => ready() && commit());
+  button.setAttribute('aria-busy', 'true');
+  try {
+    const ok = await verify(() => {
+      send(verify);
+      return true;
+    });
+    if (!ok && live()) options.onToast('Could not verify the selection. Review the latest project and sources before continuing.');
+  } finally {
+    button.removeAttribute('aria-busy');
+  }
+}
+
 export interface ResearchStudioOptions {
   initialGuide?: boolean;
   libraryId: string;
@@ -76,7 +99,9 @@ export interface Studio {
   byId: Map<string, DocRecord>;
   paperDocs: DocRecord[];
   save: (patch: ProjectPatch, sourceIds?: string[], verify?: () => Promise<boolean>) => Promise<boolean>;
-  refresh: (focusSelector?: string) => Studio;
+  refresh: (focusSelector?: string, afterSave?: 'saved') => Studio | undefined;
+  /** Only after an explicit choice, creation, archive or recovery. */
+  openProject: (id: string, section?: ResearchSection) => void;
   navigate: (section: ResearchSection, docId?: string, start?: StudioStart) => void;
   atlas: (filter: AtlasFilter) => void;
   capture: (source?: Source, existing?: Evidence, claim?: string) => void;
@@ -106,7 +131,10 @@ export function paperButton(doc: DocRecord, page?: number): SafeHtml {
 
 export function wirePaperButtons(host: HTMLElement, studio: Studio): void {
   host.querySelectorAll<HTMLButtonElement>('[data-rs-open]').forEach((el) => {
-    el.addEventListener('click', () => studio.options.onOpen(el.dataset.rsOpen!, Number(el.dataset.page) || undefined, undefined, el.dataset.sourceFile || undefined));
+    el.addEventListener('click', () => {
+      if (!canFollowStep(studio, studio.project, '[data-project]')) return;
+      studio.options.onOpen(el.dataset.rsOpen!, Number(el.dataset.page) || undefined, undefined, el.dataset.sourceFile || undefined);
+    });
   });
 }
 
