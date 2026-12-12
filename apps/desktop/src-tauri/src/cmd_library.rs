@@ -214,10 +214,12 @@ pub(crate) fn add_document_annotation(
     quote: String,
     comment: String,
     color_argb: u32,
+    expected_blake3: Option<String>,
+    quads: Option<Vec<folio_model::NormRect>>,
 ) -> Result<Annotation, String> {
     let mut engine = state.engine.lock().map_err(|e| e.to_string())?;
     engine
-        .add_document_annotation(
+        .add_document_annotation_for_file(
             &doc_id,
             AnnotationKind::parse(&kind),
             page,
@@ -225,6 +227,8 @@ pub(crate) fn add_document_annotation(
             quote,
             comment,
             color_argb,
+            expected_blake3,
+            quads.unwrap_or_default(),
         )
         .map_err(|e| e.to_string())
 }

@@ -1,6 +1,7 @@
 // Desktop (Tauri) hydration and daemon events, status-bar fitting, drag-and-drop ingestion and the reading ruler.
 import { newId } from './new_id';
-import { escapeHtml, setToast, state } from './app_state';
+import { docExtraStore, escapeHtml, setToast, state } from './app_state';
+import { NO_PDF, activePdfId, pdfRevision } from './pdf_file_details';
 import {
   argbToHex,
   bytesToBase64,
@@ -117,6 +118,9 @@ function reconcileCatalog(
       fresh.localPdfBytes = live.localPdfBytes;
       fresh.epubChapters = live.epubChapters;
       if (live.portals.length) fresh.portals = live.portals;
+    } else if (live) {
+      delete state.marginNotes[live.id];
+      delete state.pdfPageByDoc[live.id];
     }
     // A legacy prefix is safe to expose only after the full library can check for collisions.
     Object.assign(fresh, { legacyNativeCitekey: undefined }, nativeCitationKeys(fresh.id, fresh.citekey, !options.partial));
@@ -137,6 +141,13 @@ function reconcileCatalog(
 
 function adoptCatalog(docs: DocRecord[], complete: boolean): void {
   state.docs = docs;
+  // A document ID survives primary attachment replacement. Project the
+  // matching archive before rendering or establishing the Research Bus baseline.
+  for (const doc of docs) {
+    const file = activePdfId(doc);
+    if (file) docExtraStore.selectFile(doc.id, file);
+    else if (state.docExtras[doc.id]?.browserPdfId) docExtraStore.selectFile(doc.id, NO_PDF);
+  }
   if (!complete) return;
   const live = new Set(docs.map((doc) => doc.id));
   if (!live.has(state.selectedDocId)) state.selectedDocId = docs[0]?.id ?? '';
@@ -167,9 +178,12 @@ function renderKeepingCatalogInput(render: () => void): void {
 function refreshCatalogView(refreshMissingReader = false): void {
   const { tabs, activeTabByGroup } = state.dockLayout;
   const visible = tabs.filter((tab) => activeTabByGroup[tab.location] === tab.id);
-  const missingReader = refreshMissingReader && visible.some((tab) =>
-    tab.kind === 'reader' && !state.docs.some((doc) => doc.id === tab.docId));
-  if (!missingReader && !visible.some((tab) => tab.kind === 'library' || tab.kind === 'start')) return;
+  const staleReader = refreshMissingReader && visible.some((tab) => {
+    if (tab.kind !== 'reader') return false;
+    const doc = state.docs.find((row) => row.id === tab.docId);
+    return !doc || state.readerStateByTab[tab.id]?.browserPdfRevision !== pdfRevision(state.activeLibraryId, doc);
+  });
+  if (!staleReader && !visible.some((tab) => tab.kind === 'library' || tab.kind === 'start')) return;
   renderKeepingCatalogInput(() => shell.renderWorkspace());
 }
 
@@ -256,6 +270,7 @@ async function applyNativeHydrationRead(silent: boolean, targetLibraryId: string
   if (boot.documents.length || targetLibraryId || state.usingNativeVaultDocs) {
     // An empty native library is distinct from the desktop's startup sample library.
     state.usingNativeVaultDocs = true;
+    if (!sameNativeLibrary) state.marginNotes = {};
     const docs = reconcileCatalog(boot.documents, bootBaseline, sameNativeLibrary ? state.docs : [], writes, {
       partial: needsCatalog,
       completeReadBaseline,

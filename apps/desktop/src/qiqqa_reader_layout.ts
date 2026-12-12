@@ -197,7 +197,7 @@ export function mountReaderLayout(rv: ReaderSession, left: { sectionsMeta: Sideb
             </span>
             <button aria-label="Previous match" class="aug-small-btn" id="pr-search-prev" title="Previous Match (Shift+Enter)" style="padding:0 4px;${rs.inPdfHits.length > 0 ? '' : 'display:none;'}">▲</button>
             <button aria-label="Next match" class="aug-small-btn" id="pr-search-next" title="Next Match (Enter)" style="padding:0 4px;${rs.inPdfHits.length > 0 ? '' : 'display:none;'}">▼</button>
-            <button aria-label="Clear search and evidence marks" class="aug-small-btn" id="pr-clear-search" title="Clear search and evidence marks (Esc)" style="padding:0 4px;${rs.inPdfHits.length > 0 || rs.inPdfQuery || getPendingEvidence(doc.id) ? '' : 'display:none;'}">✕</button>
+            <button aria-label="Clear search and evidence marks" class="aug-small-btn" id="pr-clear-search" title="Clear search and evidence marks (Esc)" style="padding:0 4px;${rs.inPdfHits.length > 0 || rs.inPdfQuery || getPendingEvidence(rv.source) ? '' : 'display:none;'}">✕</button>
           </div>
         </div>
       </div>

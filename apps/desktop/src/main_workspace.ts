@@ -81,7 +81,8 @@ import { countPapersReadSince } from './research_bus';
 import { withSuite } from './suite_loader';
 import { persistQiqqaConfigIfChosen } from './main_experience_mode';
 import { renderClipStackTab } from './main_clip_stack';
-import { setPendingEvidence } from './reader_evidence';
+import { activePdfId, pdfSourceAvailable, UNAVAILABLE_PDF } from './pdf_file_details';
+import { evidenceTarget, setPendingEvidence } from './reader_evidence';
 import { doiUrl } from './doi_url';
 
 function renderSplitStudioView(container: HTMLElement) {
@@ -311,6 +312,13 @@ function renderPaneByDockTab(container: HTMLElement, tab: DockTab) {
   // Lets the Clipboard Stack attribute copies made in this pane to its paper.
   if (tab.docId) container.dataset.clipDoc = tab.docId;
   else delete container.dataset.clipDoc;
+  const libraryId = state.activeLibraryId;
+  const openEvidence = (docId: string, page: number, quote: string, pdfId?: string) => {
+    const doc = state.docs.find((d) => d.id === docId);
+    if (!doc || state.activeLibraryId !== libraryId || !pdfSourceAvailable(doc, { page, pdfId })) return setToast(UNAVAILABLE_PDF);
+    setPendingEvidence(evidenceTarget(libraryId, doc), page, quote);
+    openDocInReader(docId, page);
+  };
   switch (tab.kind) {
     case 'clipboard':
       renderClipStackTab(container);
@@ -479,10 +487,7 @@ function renderPaneByDockTab(container: HTMLElement, tab: DockTab) {
         docs: state.docs,
         getExtra: getDocExtra,
         onOpenDoc: (docId) => openDocInReader(docId),
-        onOpenDocAtEvidence: (docId, page, quote) => {
-          setPendingEvidence(docId, page, quote);
-          openDocInReader(docId, page);
-        },
+        onOpenDocAtEvidence: openEvidence,
         onSplitDocBesideMatrix: (docId) => {
           const mTab = state.dockLayout.tabs.find((x) => x.kind === 'matrix');
           if (mTab) mTab.location = 'top-right';
@@ -572,6 +577,7 @@ function renderPaneByDockTab(container: HTMLElement, tab: DockTab) {
       break;
     }
     case 'cpu_ai': {
+      const files = new Map(state.docs.map((doc) => [doc.id, activePdfId(doc)]));
       const items: DocPassageInput[] = state.docs.map((doc) => {
         const ex = getDocExtra(doc);
         const ocrTextByPage: Record<number, string> = {};
@@ -593,10 +599,7 @@ function renderPaneByDockTab(container: HTMLElement, tab: DockTab) {
       mountSuite(container, 'cpu', (cpuMod) => cpuMod.renderCpuSemanticLlmLabTab(container, {
         items,
         onOpenDocAtPage: (docId, page) => openDocInReader(docId, page),
-        onOpenDocAtEvidence: (docId, page, quote) => {
-          setPendingEvidence(docId, page, quote);
-          openDocInReader(docId, page);
-        },
+        onOpenDocAtEvidence: (id, page, quote) => openEvidence(id, page, quote, files.get(id)),
         onSendToNotes: async (markdown, title) => {
           if (!await appendQuickCaptureToVaultLazy(`# ${title}\n\n${markdown}`, 'fleeting_note')) return;
           const credited = await recordResearchActivityPulse(2);

@@ -148,7 +148,7 @@ export function mountResearchStudio(container: HTMLElement, options: ResearchStu
     const studio: Studio = {
       options, project, layout, byId, paperDocs: papers,
       hasPendingDraft: () => !!pendingDraft(key),
-      save: async (patch, sources = []) => {
+      save: async (patch, sources = [], verify) => {
         if (!options.isCurrent()) {
           options.onToast('The library changed. Reopen Research Studio to continue.');
           return false;
@@ -163,7 +163,7 @@ export function mountResearchStudio(container: HTMLElement, options: ResearchStu
         const failure = { ok: false, conflict: false } as const;
         const result = await projectWrite(() => options.isCurrent(ids)
           ? patchProject(libraryId, base, patch) : failure, failure,
-        ids.length ? () => options.checkSources(ids) : undefined);
+        verify ?? (ids.length ? () => options.checkSources(ids) : undefined));
         if (!result.ok) return false;
         // Retain the rendered version of other fields for optimistic concurrency checks.
         studio.project = { ...studio.project, ...patch, updatedAt: result.project.updatedAt };

@@ -1,5 +1,6 @@
 // Loads the PDF stream into the primary and split stages and tracks observers/timers per render.
 import { isTauriRuntime, studioCasUrl } from './bridge';
+import { pdfRevision } from './pdf_file_details';
 import { loadPdfDocument } from './pdf_reader';
 import { escapeHtml } from './qiqqa_widgets';
 import { getOrBuildSyntheticPdfBytes } from './synthetic_pdf';
@@ -38,17 +39,12 @@ export function cleanupStageObservers(container: HTMLElement) {
 
 export function mountPdfStream(rv: ReaderSession) {
   const { container, ctx, doc, rs, extra } = rv;
-  const revision = doc.browserPdfRevision;
-  const pdfSource = doc.localPdfBytes
-    ? { data: doc.localPdfBytes, password: extra.pdfPassword }
-    : isTauriRuntime() && doc.content_blake3
-      ? {
-          url: studioCasUrl(doc.content_blake3, 'pdf'),
-          blake3: doc.content_blake3,
-          ext: 'pdf',
-          password: extra.pdfPassword,
-        }
-      : { data: getOrBuildSyntheticPdfBytes(doc), password: extra.pdfPassword };
+  const revision = pdfRevision(ctx.libraryId, doc);
+  const current = () => revision === rs.browserPdfRevision && revision === pdfRevision(ctx.libraryId, doc);
+  // The CAS hash is authoritative even if an earlier tool populated a byte buffer.
+  const pdfSource = isTauriRuntime() && doc.content_blake3
+    ? { url: studioCasUrl(doc.content_blake3, 'pdf'), blake3: doc.content_blake3, ext: 'pdf', password: extra.pdfPassword }
+    : { data: doc.localPdfBytes ?? getOrBuildSyntheticPdfBytes(doc), password: extra.pdfPassword };
 
   const cleanupGroup: StageCleanupGroup = {
     container,
@@ -63,9 +59,9 @@ export function mountPdfStream(rv: ReaderSession) {
 
   void loadPdfDocument(`reader-v8-${doc.id}-${extra.pdfPassword || ''}`, pdfSource)
     .then(async (handle) => {
-      if (cleanupGroup.disposed || !container.isConnected || doc.browserPdfRevision !== revision) return;
+      if (cleanupGroup.disposed || !container.isConnected || !current()) return;
       rv.loadedPdfProxy = handle.doc;
-      if (doc.browserStoredPdf) {
+      if (revision) {
         rs.browserPdfPages = handle.numPages;
         rs.page = Math.min(handle.numPages, Math.max(1, rs.page));
         rs.secondaryPage = Math.min(handle.numPages, Math.max(1, rs.secondaryPage));
@@ -121,7 +117,7 @@ export function mountPdfStream(rv: ReaderSession) {
       }
 
       const secStage = container.querySelector<HTMLElement>('#pr-stage-secondary');
-      if (secStage && !cleanupGroup.disposed && container.isConnected) {
+      if (current() && secStage && !cleanupGroup.disposed && container.isConnected) {
         rv.secondaryViewportCtrl = await setupLazyPdfViewport({
           stageEl: secStage,
           pdfDoc: handle.doc,
@@ -134,10 +130,10 @@ export function mountPdfStream(rv: ReaderSession) {
           initialPage: rs.secondaryPage,
         });
       }
-      if (!cleanupGroup.disposed && container.isConnected) wireReaderPdfExtras(rv, handle.doc, cleanupGroup);
+      if (current() && !cleanupGroup.disposed && container.isConnected) wireReaderPdfExtras(rv, handle.doc, cleanupGroup);
     })
     .catch((err) => {
-      if (cleanupGroup.disposed || !container.isConnected) return;
+      if (cleanupGroup.disposed || !container.isConnected || !current()) return;
       const hostEl = container.querySelector<HTMLElement>('#pr-pages-host');
       if (hostEl) {
         const msg = err instanceof Error ? err.message : String(err);

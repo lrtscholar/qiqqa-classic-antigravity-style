@@ -12,8 +12,8 @@
 // layout (markup), sidebar, nav, search, ocr, loader (PDF stream), tools, menus and keyboard.
 
 import { ensureBrowserPdfBytes } from './browser_library_store';
-import { activePdfId, UNAVAILABLE_PDF } from './pdf_file_details';
-import { clearPendingEvidence } from './reader_evidence';
+import { pdfRevision, UNAVAILABLE_PDF } from './pdf_file_details';
+import { clearPendingEvidence, discardSupersededEvidence, evidenceTarget } from './reader_evidence';
 import { openExternal } from './open_external';
 import { isTauriRuntime, type DocRecord } from './bridge';
 import type { EpubChapterPayload } from './epub_reader';
@@ -80,8 +80,10 @@ export function renderQiqqaReaderView(container: HTMLElement, ctx: QiqqaReaderCt
     });
     return;
   }
-  if (rs.requestedPdfId && activePdfId(doc) !== rs.requestedPdfId) {
-    clearPendingEvidence(doc.id);
+  const source = evidenceTarget(ctx.libraryId, doc);
+  discardSupersededEvidence(source);
+  if (rs.requestedPdfId && source.pdfId !== rs.requestedPdfId) {
+    clearPendingEvidence(source);
     const warning = document.createElement('p');
     warning.setAttribute('role', 'status');
     warning.textContent = UNAVAILABLE_PDF;
@@ -97,9 +99,10 @@ export function renderQiqqaReaderView(container: HTMLElement, ctx: QiqqaReaderCt
     container.replaceChildren(warning, open);
     return;
   }
-  rs.requestedPdfId = undefined;
-  if (doc.browserStoredPdf && rs.browserPdfRevision !== doc.browserPdfRevision) {
-    rs.browserPdfRevision = doc.browserPdfRevision;
+  const revision = pdfRevision(ctx.libraryId, doc);
+  if (rs.browserPdfRevision !== revision) {
+    if (rs.browserPdfRevision && !rs.requestedPdfId) rs.page = rs.secondaryPage = 1;
+    rs.browserPdfRevision = revision;
     rs.browserPdfPages = undefined;
     rs.inPdfHits = [];
     rs.inPdfActiveIdx = 0;
@@ -110,7 +113,9 @@ export function renderQiqqaReaderView(container: HTMLElement, ctx: QiqqaReaderCt
     rs.pageInkStrokes = {};
     rs.bookmarks = {};
     rs.visitedHistory = [];
+    rs.visitedCursor = 0;
   }
+  rs.requestedPdfId = undefined;
   if (rs.continuousScroll === undefined) rs.continuousScroll = true;
   if (!rs.fitMode) rs.fitMode = 'width';
   if (!rs.secondaryFitMode) rs.secondaryFitMode = 'width';
@@ -160,11 +165,11 @@ export function renderQiqqaReaderView(container: HTMLElement, ctx: QiqqaReaderCt
           ]
         : [];
 
-  const measured = doc.browserStoredPdf ? rs.browserPdfPages : undefined;
+  const measured = revision ? rs.browserPdfPages : undefined;
   const totalPages = isEpub ? Math.max(1, epubChapters.length) : Math.max(1, measured ?? (doc.page_or_spine_cnt || 1));
   // A newly promoted PDF can have a one-page estimate. Preserve a requested
   // annotation page until PDF.js has read the real page tree.
-  const limit = doc.browserStoredPdf && !measured ? Infinity : totalPages;
+  const limit = revision && !measured ? Infinity : totalPages;
   rs.page = Math.min(limit, Math.max(1, rs.page));
   rs.secondaryPage = Math.min(limit, Math.max(1, rs.secondaryPage));
   if (isEpub) {
@@ -174,6 +179,7 @@ export function renderQiqqaReaderView(container: HTMLElement, ctx: QiqqaReaderCt
   const appAppearance = loadAppearanceSettings();
 
   const rv: ReaderSession = {
+    source,
     container,
     ctx,
     doc,

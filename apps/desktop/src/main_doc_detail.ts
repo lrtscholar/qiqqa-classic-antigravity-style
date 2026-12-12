@@ -17,19 +17,22 @@ const pendingDetails = new Map<string, Promise<void>>();
 
 export function loadNativeDocumentDetail(docId: string): Promise<void> {
   const libraryId = state.activeLibraryId;
-  const key = JSON.stringify([libraryId, docId]);
+  const hash = state.docs.find((d) => d.id === docId)?.content_blake3;
+  const key = JSON.stringify([libraryId, docId, hash]);
   const pending = pendingDetails.get(key);
   if (pending) return pending;
-  const loading = readNativeDetail(libraryId, docId).finally(() => pendingDetails.delete(key));
+  const loading = readNativeDetail(libraryId, docId, hash).finally(() => pendingDetails.delete(key));
   pendingDetails.set(key, loading);
   return loading;
 }
 
-async function readNativeDetail(libraryId: string, docId: string) {
+async function readNativeDetail(libraryId: string, docId: string, hash?: string | null) {
   const detail = await invokeDesktop<NativeDocDetailPayload>('get_document_detail', { docId });
   if (!detail || libraryId !== state.activeLibraryId) return;
   const doc = state.docs.find((d) => d.id === docId);
-  if (!doc) return;
+  if (!doc || hash !== doc.content_blake3) return;
+  if (detail.document && (detail.document.id !== docId || detail.document.library_id !== libraryId ||
+      detail.document.content_blake3 !== hash)) return;
   if (detail.epub_chapters && detail.epub_chapters.length > 0) {
     doc.epubChapters = detail.epub_chapters;
   } else if (doc.doc_kind.startsWith('epub')) {
@@ -37,7 +40,11 @@ async function readNativeDetail(libraryId: string, docId: string) {
     return;
   }
   if (detail.annotations && detail.annotations.length > 0) {
-    state.marginNotes[docId] = detail.annotations.map(([ann, anc]) =>
+    // Keep prior or unverified pages in the native report, never on the current file.
+    const current = detail.annotations.filter(([, { locator }]) => doc.doc_kind === 'pdf'
+      ? !!hash && (locator?.kind === 'pdf_region' || locator?.kind === 'pdf_rect') && locator.content_blake3 === hash
+      : locator?.kind === 'epub_cfi' && doc.doc_kind.startsWith('epub'));
+    state.marginNotes[docId] = current.map(([ann, anc]) =>
       anc.quote?.exact
         ? `"${anc.quote.exact.slice(0, 120)}"${ann.body_md ? ` — ${ann.body_md}` : ''}`
         : ann.body_md

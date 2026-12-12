@@ -4,6 +4,7 @@ import { computeNormalizedRectsOnSheet } from './qiqqa_reader_interactions';
 import { scrollReaderToPage } from './qiqqa_reader_nav';
 import type { InPdfMatchItem, ReaderSession } from './qiqqa_reader_types';
 import { clearPendingEvidence, getPendingEvidence, locateEvidenceSpan } from './reader_evidence';
+import { activePdfId } from './pdf_file_details';
 import { html, rawHtml, setHtml } from './html_util';
 
 export function paintSearchHighlightsOnSheet(rv: ReaderSession, sheet: HTMLElement, pageNum: number) {
@@ -48,18 +49,18 @@ function rangeForOffsets(segs: TextSeg[], start: number, end: number): Range | n
  * view once, and tells the user when the sentence is only partly found or not on the page.
  */
 function paintEvidenceOnSheet(rv: ReaderSession, sheet: HTMLElement, pageNum: number) {
-  const ev = getPendingEvidence(rv.doc.id);
+  const ev = getPendingEvidence(rv.source);
   const layer = sheet.querySelector<HTMLElement>(`[data-pdf-search-layer="${pageNum}"]`);
   if (!layer) return;
   layer.querySelectorAll('.pdf-evidence-rect').forEach((el) => el.remove());
-  if (!ev || ev.page !== pageNum) return;
+  if (!ev || ev.page !== pageNum || activePdfId(rv.doc) !== rv.source.pdfId) return;
   const { segs, fullText } = textLayerSegments(sheet, pageNum);
   if (!fullText.trim()) {
     // The text layer may still be filling in; it repaints this page when ready. Only report a page
     // that is still without text a few seconds later (a scanned page with no OCR).
     if (!ev.reported) {
       window.setTimeout(() => {
-        if (ev.reported || getPendingEvidence(rv.doc.id) !== ev || !sheet.isConnected) return;
+        if (ev.reported || activePdfId(rv.doc) !== rv.source.pdfId || getPendingEvidence(rv.source) !== ev || !sheet.isConnected) return;
         if (textLayerSegments(sheet, pageNum).fullText.trim()) {
           paintEvidenceOnSheet(rv, sheet, pageNum);
           return;
@@ -192,7 +193,7 @@ export function updateSearchUiInPlace(rv: ReaderSession, jumpToActive = false) {
   }
   if (prevBtn) prevBtn.style.display = hasHits ? '' : 'none';
   if (nextBtn) nextBtn.style.display = hasHits ? '' : 'none';
-  if (clrBtn) clrBtn.style.display = hasHits || rs.inPdfQuery || getPendingEvidence(rv.doc.id) ? '' : 'none';
+  if (clrBtn) clrBtn.style.display = hasHits || rs.inPdfQuery || getPendingEvidence(rv.source) ? '' : 'none';
 
   if (drawer) {
     if (!hasHits) {
@@ -365,8 +366,8 @@ export function wireSearchBox(rv: ReaderSession) {
   });
   container.querySelector('#pr-clear-search')?.addEventListener('click', () => {
     if (pdfS) pdfS.value = '';
-    if (getPendingEvidence(rv.doc.id)) {
-      clearPendingEvidence(rv.doc.id);
+    if (getPendingEvidence(rv.source)) {
+      clearPendingEvidence(rv.source);
       container.querySelectorAll('.pdf-evidence-rect').forEach((el) => el.remove());
       rv.ctx.onToast('Cleared the evidence mark.');
     }

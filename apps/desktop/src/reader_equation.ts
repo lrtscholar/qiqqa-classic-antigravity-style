@@ -147,7 +147,7 @@ export function openEquationCropDialog(
     if (e.target === modal) close();
   });
   const clip = () =>
-    makeReaderClip(doc, false, ta.value.trim(), page, 'equation', { latex: ta.value.trim(), imageDataUrl: snap.imageDataUrl || undefined });
+    makeReaderClip(doc, false, ta.value.trim(), page, 'equation', { sourceLibraryId: ctx.libraryId, latex: ta.value.trim(), imageDataUrl: snap.imageDataUrl || undefined });
   const needTex = () => {
     if (ta.value.trim()) return true;
     ctx.onToast('Type or recognise the LaTeX first.');

@@ -83,6 +83,7 @@ fn studio_engine_end_to_end_research_loop() {
             &lib.id,
             &outcome.doc_id,
             AnchorLocator::PdfRect {
+                content_blake3: None,
                 page: 1,
                 rect: folio_model::NormRect::new(0.1, 0.2, 0.5, 0.05),
                 region_type: "highlight".into(),

@@ -9,6 +9,7 @@ import type { ReaderSession } from './qiqqa_reader_types';
 
 export function wireReaderKeyboard(rv: ReaderSession) {
   const { container, ctx, doc, rs, extra } = rv;
+  const displayed = { ...doc };
     const pageIn = container.querySelector<HTMLInputElement>('#pr-page-input');
   // Comprehensive Reader Keyboard Navigation & Shortcuts
   const rootFocus = container.querySelector<HTMLElement>('#pr-root-focus');
@@ -129,7 +130,7 @@ export function wireReaderKeyboard(rv: ReaderSession) {
       if (text && sel && sel.rangeCount > 0) {
         e.preventDefault();
         const page = rv.isEpub ? rs.epubChapterIdx + 1 : pageOfRange(sel.getRangeAt(0), rs.page);
-        emitReaderClip(makeReaderClip(doc, rv.isEpub, text, page, 'quote'));
+        emitReaderClip(makeReaderClip(displayed, rv.isEpub, text, page, 'quote', { sourceLibraryId: rv.source.libraryId }));
         ctx.onToast(`Added to Clipboard Stack (p.${page})`);
         return;
       }

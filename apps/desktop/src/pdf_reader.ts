@@ -53,6 +53,8 @@ export async function loadPdfDocument(
   if (source.data) {
     if (!pdfBuffers.has(source.data)) pdfBuffers.set(source.data, ++nextBuffer);
     cacheKey += ':bytes-' + pdfBuffers.get(source.data);
+  } else if (source.url) {
+    cacheKey = JSON.stringify([cacheKey, source.blake3, source.url, source.ext]);
   }
   let doc = pdfDocCache.get(cacheKey);
   if (!doc) {

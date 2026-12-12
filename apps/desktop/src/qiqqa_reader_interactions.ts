@@ -1,4 +1,5 @@
 // Stage-level hand pan, Ctrl+wheel zoom and multi-page selection highlighting.
+import { activePdfId } from './pdf_file_details';
 import { newId } from './new_id';
 import { getActiveHighlightColor } from './qiqqa_reader_scale';
 import { localYmd } from './date_local';
@@ -68,6 +69,7 @@ export function wireStageLevelInteractions(
   rescalePrimaryInPlace: () => void
 ) {
   const { doc, rState: rs } = ctx;
+  const displayed = { ...doc };
 
   for (const stageSel of ['#pr-stage', '#pr-stage-secondary']) {
     const stageEl = container.querySelector<HTMLElement>(stageSel);
@@ -211,7 +213,7 @@ export function wireStageLevelInteractions(
             ...styleField,
           });
           ctx.onSaveHighlight(doc, text, hex, cfi);
-          emitReaderClip(makeReaderClip(doc, true, text, rs.epubChapterIdx + 1, 'quote', { highlightColor: hex }));
+          emitReaderClip(makeReaderClip(displayed, true, text, rs.epubChapterIdx + 1, 'quote', { sourceLibraryId: ctx.libraryId, highlightColor: hex }));
           sel.removeAllRanges();
           ctx.onRerender();
           return;
@@ -232,13 +234,14 @@ export function wireStageLevelInteractions(
           });
           paintPageHighlightsInPlace(item.sheet, item.pageNum, ctx, extra, refreshRightMetadataInPlace);
         }
-        ctx.onSaveHighlight(doc, text, hex, cfi);
+        ctx.onSaveHighlight(displayed, text, hex, cfi, perSheetRects[0].rects);
         // Highlights double as quote clips for the Clipboard Manager (same contract as Copy).
         const pages = perSheetRects.map((r) => r.pageNum);
         const firstHlPage = pages.length ? Math.min(...pages) : firstPageNum;
         const lastHlPage = pages.length ? Math.max(...pages) : firstPageNum;
         emitReaderClip(
-          makeReaderClip(doc, false, text, firstHlPage, 'quote', {
+          makeReaderClip(displayed, false, text, firstHlPage, 'quote', {
+            sourceLibraryId: ctx.libraryId,
             highlightColor: hex,
             ...(lastHlPage > firstHlPage ? { pageEnd: lastHlPage } : {}),
           })
@@ -254,6 +257,7 @@ export function wireStageLevelInteractions(
       }
       const activeMarkCol = getActiveHighlightColor(rs);
       const clipPage = isEpub ? rs.epubChapterIdx + 1 : firstPageNum;
+      const passage = { page: clipPage, quote: text, pdfId: activePdfId(displayed) };
 
       openPopupMenuAt(ev.clientX, ev.clientY + 6, [
         { kind: 'header', label: 'Quick Highlight Selection (12 Semantic Colours)' },
@@ -298,28 +302,28 @@ export function wireStageLevelInteractions(
         {
           label: 'Save as evidence in Research Studio',
           iconName: 'quote',
-          onClick: () => ctx.onResearchStudio?.(doc, { text, page: clipPage }),
+          onClick: () => ctx.onResearchStudio?.(displayed, { text, page: clipPage }),
         },
         {
           label: 'Copy',
           iconName: 'copy',
           shortcut: 'Ctrl+C',
           onClick: () => {
-            emitReaderClip(makeReaderClip(doc, isEpub, text, clipPage, 'quote'));
+            emitReaderClip(makeReaderClip(displayed, isEpub, text, clipPage, 'quote', { sourceLibraryId: ctx.libraryId }));
             void copyTextReporting(text, 'Copied selected text', ctx.onToast);
           },
         },
         {
           label: 'Copy with Citation (Author, Year, p.)',
           iconName: 'quote',
-          onClick: () => copyClipWithCitation(makeReaderClip(doc, isEpub, text, clipPage, 'quote'), ctx.onToast),
+          onClick: () => copyClipWithCitation(makeReaderClip(displayed, isEpub, text, clipPage, 'quote', { sourceLibraryId: ctx.libraryId }), ctx.onToast),
         },
         {
           label: 'Add to Clipboard Stack',
           iconName: 'copy',
           shortcut: 'Ctrl+Shift+C',
           onClick: () => {
-            emitReaderClip(makeReaderClip(doc, isEpub, text, clipPage, 'quote'));
+            emitReaderClip(makeReaderClip(displayed, isEpub, text, clipPage, 'quote', { sourceLibraryId: ctx.libraryId }));
             ctx.onToast(`Added to Clipboard Stack with p.${clipPage} provenance`);
           },
         },
@@ -327,7 +331,7 @@ export function wireStageLevelInteractions(
           label: 'Send Selection → Matrix (Key Quantitative Metric)',
           iconName: 'sheet',
           onClick: async () => {
-            if (await setSynthesisCellValue(doc.id, 'metric', `[${cfi}] ${text}`, true, ctx.libraryId) !== 'saved') return;
+            if (await setSynthesisCellValue(doc.id, 'metric', `[${cfi}] ${text}`, true, ctx.libraryId, passage) !== 'saved') return;
             ctx.onToast('Saved selection to Synthesis Matrix → Key Quantitative Metric (✓ Verified)');
           },
         },
@@ -335,7 +339,7 @@ export function wireStageLevelInteractions(
           label: 'Send Selection → Matrix (Methodology)',
           iconName: 'sheet',
           onClick: async () => {
-            if (await setSynthesisCellValue(doc.id, 'methodology', `[${cfi}] ${text}`, true, ctx.libraryId) !== 'saved') return;
+            if (await setSynthesisCellValue(doc.id, 'methodology', `[${cfi}] ${text}`, true, ctx.libraryId, passage) !== 'saved') return;
             ctx.onToast('Saved selection to Synthesis Matrix → Methodology (✓ Verified)');
           },
         },

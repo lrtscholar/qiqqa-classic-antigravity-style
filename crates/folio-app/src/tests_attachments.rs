@@ -533,3 +533,131 @@ fn save_snapshot_endpoint_needs_the_token_and_stores_a_clean_snapshot() {
     );
     assert_eq!(code, 400);
 }
+
+#[test]
+fn annotations_and_portals_follow_the_file_across_primary_swaps() {
+    let (_d, mut engine, lib, id) = engine_with_doc();
+    let first = engine
+        .attach_bytes_to_vanilla_doc(&id, "paper.pdf", PDF_A)
+        .unwrap();
+    let rect = NormRect::new(0.21, 0.34, 0.12, 0.04);
+    let save = |engine: &mut StudioEngine| {
+        engine.add_document_annotation_for_file(
+            &id,
+            AnnotationKind::Highlight,
+            Some(1),
+            None,
+            "same words".into(),
+            String::new(),
+            0xffffff00,
+            first.content_blake3.clone(),
+            vec![rect],
+        )
+    };
+    save(&mut engine).unwrap();
+    engine
+        .pin_document_portal(&lib, &id, 1, 2, "see appendix".into())
+        .unwrap();
+    let extra = engine
+        .add_attachment_bytes(&id, "second.pdf", PDF_B, None, None)
+        .unwrap();
+    engine.set_attachment_primary(&extra.id, None).unwrap();
+    assert!(
+        save(&mut engine).is_err(),
+        "reject a delayed save against the old file"
+    );
+    let second = engine.get_document_detail(&id).unwrap().unwrap();
+    assert!(second.portals.is_empty());
+    assert_eq!(second.annotations.len(), 1);
+    let old = &second.annotations[0].1.locator;
+    assert!(old.matches_document_file(&first));
+    assert!(!old.matches_document_file(&second.document));
+    let (report, markdown) = engine
+        .generate_annotation_report("History", std::slice::from_ref(&id))
+        .unwrap();
+    assert!(markdown.contains("earlier or unverified PDF"));
+    // A remote copy replayed from the op log must also retain A's anchor on B.
+    let peer = StudioStore::open_in_memory().unwrap();
+    let ops = folio_sync::OpLogDir::open(engine.root()).unwrap();
+    let mut clock = folio_sync::HlcClock::new("DEV_B");
+    folio_sync::replay_ops_into_store(&ops, &peer, &mut clock).unwrap();
+    let copied = peer.list_annotations_for_document(&id).unwrap();
+    assert_eq!(copied.len(), 1);
+    assert_eq!(&copied[0].1.locator, old);
+    assert_eq!(peer.list_portals_for_document(&id).unwrap().len(), 1);
+    let peer_anchors = peer.list_anchors_for_target(&id).unwrap();
+    assert_eq!(peer_anchors.len(), 3);
+    assert!(
+        peer_anchors
+            .iter()
+            .all(|a| a.locator.matches_document_file(&first))
+    );
+    assert!(!copied[0].1.locator.matches_document_file(&second.document));
+    assert_eq!(report[0].quote, "same words");
+    assert!(report[0].location_label.contains("earlier"));
+    assert_eq!(report[0].page_rect, None);
+
+    let previous = engine.list_doc_attachments(&id, false, None).unwrap();
+    engine
+        .set_attachment_primary(&previous[0].attachment.id, None)
+        .unwrap();
+    let restored = engine.get_document_detail(&id).unwrap().unwrap();
+    assert_eq!(restored.portals.len(), 1);
+    let (report, _) = engine
+        .generate_annotation_report("Restored", &[id])
+        .unwrap();
+    assert_eq!(report[0].location_label, "Page 1");
+    assert_eq!(report[0].page_rect, Some(rect));
+}
+
+#[test]
+fn a_stale_menu_cannot_replace_a_new_primary_or_promote_a_different_file() {
+    let (_d, mut engine, lib, id) = engine_with_doc();
+    let first = engine
+        .attach_bytes_to_vanilla_doc(&id, "paper.pdf", PDF_A)
+        .unwrap();
+    let peer = engine
+        .add_attachment_bytes(&id, "second.pdf", PDF_B, None, None)
+        .unwrap();
+    let mine = engine
+        .add_attachment_bytes(
+            &id,
+            "third.pdf",
+            b"%PDF-1.4\n1 0 obj<<>>endobj\n%%EOF preprint",
+            None,
+            None,
+        )
+        .unwrap();
+    let mut selection = PrimarySelection {
+        library_id: lib,
+        doc_id: id.clone(),
+        previous_blake3: first.content_blake3,
+        next_blake3: mine.content_blake3.clone().unwrap(),
+    };
+    let current = engine.set_attachment_primary(&peer.id, None).unwrap();
+    let promote = |engine: &mut StudioEngine, shown: &PrimarySelection| {
+        engine.set_attachment_primary_if_current(&mine.id, Some("Previous"), Some(shown))
+    };
+    assert!(promote(&mut engine, &selection).is_err());
+    selection.previous_blake3 = current.content_blake3.clone();
+    selection.next_blake3 = peer.content_blake3.unwrap();
+    assert!(promote(&mut engine, &selection).is_err());
+    assert_eq!(
+        engine
+            .store()
+            .get_document(&id)
+            .unwrap()
+            .unwrap()
+            .content_blake3,
+        current.content_blake3
+    );
+    assert_eq!(
+        engine.list_doc_attachments(&id, false, None).unwrap().len(),
+        2
+    );
+    selection.next_blake3 = mine.content_blake3.clone().unwrap();
+    assert_eq!(
+        promote(&mut engine, &selection).unwrap().content_blake3,
+        mine.content_blake3
+    );
+}

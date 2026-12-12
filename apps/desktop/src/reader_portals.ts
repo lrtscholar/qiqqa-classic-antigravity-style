@@ -184,6 +184,7 @@ function positionPopup(pop: HTMLElement, anchor: DOMRect) {
 
 async function showPortal(rv: ReaderSession, pdfDoc: pdfjsLib.PDFDocumentProxy, hit: HoverHit, onEnter: () => void, onLeave: () => void) {
   const { ctx, doc, isEpub } = rv;
+  const displayed = { ...doc };
   const idx = await getDocIndex(pdfDoc);
   closePortalPopup();
   const pop = document.createElement('div');
@@ -234,7 +235,7 @@ async function showPortal(rv: ReaderSession, pdfDoc: pdfjsLib.PDFDocumentProxy, 
       b.addEventListener('click', () => {
         const e = entries[Number(b.dataset.rpCopy)];
         if (!e) return;
-        emitReaderClip(makeReaderClip(doc, isEpub, e.text, e.page, 'cite'));
+        emitReaderClip(makeReaderClip(displayed, isEpub, e.text, e.page, 'cite', { sourceLibraryId: rv.source.libraryId }));
         void copyTextReporting(e.text, 'Copied reference entry', ctx.onToast);
       })
     );

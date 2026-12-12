@@ -1,6 +1,6 @@
 // Reading and comparison panes share the same source, page and evidence actions.
 import { isChapterSource } from './source_metadata';
-import { pdfSourceAvailable, UNAVAILABLE_PDF } from './pdf_file_details';
+import { ORIGINAL_PDF, pdfSourceAvailable, UNAVAILABLE_PDF } from './pdf_file_details';
 import { html, type SafeHtml } from './html_util';
 import { icon } from './icons';
 import { docKindLabel } from './qiqqa_start_format';
@@ -81,6 +81,11 @@ function paperHeading(sheet: PaperSheet, options: DetailOptions): SafeHtml {
 
 function sourceCard(sheet: PaperSheet, source: PaperSource, register: DetailOptions['register'], cell?: PaperMatrixCell): SafeHtml {
   const available = pdfSourceAvailable(sheet.entry.doc, source);
+  const unavailable = !sheet.entry.doc.browserStoredPdf && sheet.entry.doc.content_blake3 &&
+    (!source.pdfId || source.pdfId === ORIGINAL_PDF)
+    ? 'The PDF for this older source could not be verified.'
+    : sheet.entry.doc.browserStoredPdf || sheet.entry.doc.content_blake3
+      ? UNAVAILABLE_PDF : 'The original PDF is unavailable. Attach the matching file to open this source.';
   const action = !available || cell?.unsupported ? undefined : register(source);
   const unit = isChapterSource(sheet.entry.doc) ? 'chapter' : 'p.';
   return html`<article class="rs-papers-source">
@@ -90,7 +95,7 @@ function sourceCard(sheet: PaperSheet, source: PaperSource, register: DetailOpti
     </div>
     <div data-rp-origin="${cell ? 'answer' : 'source'}">
       <p class="rs-papers-passage">${source.text}</p>
-      ${!available && html`<p class="rs-papers-muted">${source.pdfName && html`${source.pdfName} · `}${source.page && html`${unit} ${source.page} · `}${sheet.entry.doc.browserStoredPdf ? UNAVAILABLE_PDF : 'The original PDF is unavailable. Attach the matching file to open this source.'}</p>`}
+      ${!available && html`<p class="rs-papers-muted">${source.pdfName && html`${source.pdfName} · `}${source.page && html`${unit} ${source.page} · `}${unavailable}</p>`}
       ${cell?.unsupported && html`<p class="rs-papers-muted">The model could not match a quote. Check this answer in the matrix before using it.</p>`}
       <div class="rs-papers-actions">
         ${available && source.page && html`<button type="button" class="rs-button" data-rp-open="${source.docId}" data-rp-page="${source.page}" data-rp-file="${source.pdfId}">${sheet.entry.doc.doc_kind === 'vanilla' ? 'Open record' : 'Open'} ${unit} ${source.page}</button>`}

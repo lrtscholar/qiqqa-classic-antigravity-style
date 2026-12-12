@@ -1,4 +1,5 @@
 // Persistent 12-colour page highlights, the click inspector and the eraser.
+import { activePdfId } from './pdf_file_details';
 import type { QiqqaReaderCtx } from './qiqqa_reader_types';
 import { QIQQA_HIGHLIGHT_COLOURS, escapeHtml } from './qiqqa_widgets';
 import type { DocExtraUserMeta, PdfHighlightItem } from './qiqqa_widgets';
@@ -19,6 +20,7 @@ export function paintPageHighlightsInPlace(
 ) {
   const layer = sheet.querySelector<HTMLElement>(`[data-pdf-hl-layer="${pageNum}"]`);
   if (!layer) return;
+  const pdfId = activePdfId(ctx.doc);
   const pageHighlights = (extra.highlights ?? []).filter((h) => h.page === pageNum);
 
   layer.innerHTML = pageHighlights
@@ -77,7 +79,8 @@ export function paintPageHighlightsInPlace(
           refreshRightMetadataInPlace();
         },
         onSendMatrixSlot: async (colId, colName) => {
-          if (await setSynthesisCellValue(ctx.doc.id, colId, `[p.${hl.page}] ${hl.text}`, true, ctx.libraryId) !== 'saved') return;
+          const passage = { page: hl.page, quote: hl.text, pdfId };
+          if (await setSynthesisCellValue(ctx.doc.id, colId, `[p.${hl.page}] ${hl.text}`, true, ctx.libraryId, passage) !== 'saved') return;
           ctx.onToast(`Saved passage to Synthesis Matrix → "${colName}" (✓ Verified)`);
         },
         onMakeCard: () =>

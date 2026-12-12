@@ -203,13 +203,22 @@ async function toLinked(a: AttachmentRecord): Promise<void> {
   await afterChange();
 }
 
-async function setPrimary(doc: DocRecord, a: AttachmentRecord): Promise<void> {
+async function setPrimary(doc: DocRecord, a: AttachmentRecord, previousHash: DocRecord['content_blake3']): Promise<void> {
   const h = host();
   const name = primaryFileNameOf(doc, h.getExtra(doc));
   const prev = name.replace(/\.(pdf|epub)$/i, '');
   if (isTauriRuntime()) {
-    const r = await setAttachmentPrimaryDesktop(a, doc.doc_kind === 'vanilla' ? '' : `Previous: ${prev}`, h.toast);
+    if (doc.content_blake3 !== previousHash || !a.content_blake3 ||
+        a.library_id !== h.libraryId() || a.doc_id !== doc.id || !h.docs().includes(doc)) {
+      return h.toast('The paper changed. Reopen its attachments before trying again.');
+    }
+    const r = await setAttachmentPrimaryDesktop(a, doc.doc_kind === 'vanilla' ? '' : `Previous: ${prev}`, h.toast, previousHash);
     if (!r.ok) return;
+    if (doc.content_blake3 !== previousHash || r.value?.content_blake3 !== a.content_blake3 ||
+        !h.adoptDesktopPrimary?.(doc, r.value)) {
+      await afterChange();
+      return h.toast('The primary file changed. Review the updated attachments before continuing.');
+    }
   } else {
     if (!h.promotePdf) return h.toast('The browser library is not ready.');
     const r = await h.promotePdf(doc, a, name);
@@ -322,7 +331,8 @@ export function mountAttachmentsSection(el: HTMLElement, doc: DocRecord): void {
     });
     on('[data-att-locate]', (a) => locate(a));
     on('[data-att-rename]', (a) => openRenameDialog(doc, a));
-    on('[data-att-primary]', (a) => setPrimary(doc, a));
+    const displayedHash = doc.content_blake3;
+    on('[data-att-primary]', (a) => setPrimary(doc, a, displayedHash));
     on('[data-att-tostored]', async (a) => {
       const r = await convertLinkedToStored(a, h.toast);
       if (r.ok) h.toast(`"${a.title}" is now stored in Folio (the file on disk was left where it is).`);

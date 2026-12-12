@@ -318,11 +318,17 @@ pub struct TextQuoteSelector {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum AnchorLocator {
     PdfRegion {
+        /// File in the content store when this anchor was made. Older records are unverified.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        content_blake3: Option<String>,
         page: u32,
         quads: Vec<NormRect>,
         rotation: i16,
     },
     PdfRect {
+        /// File in the content store when this anchor was made. Older records are unverified.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        content_blake3: Option<String>,
         page: u32,
         rect: NormRect,
         region_type: String,
@@ -353,6 +359,24 @@ pub enum AnchorLocator {
 }
 
 impl AnchorLocator {
+    /// Reader overlays and live jumps must belong to this exact PDF. A document ID
+    /// alone can outlive its primary file. Preserve unverified annotations in reports.
+    pub fn matches_document_file(&self, doc: &Document) -> bool {
+        match self {
+            Self::PdfRegion { content_blake3, .. } | Self::PdfRect { content_blake3, .. } => {
+                doc.doc_kind == DocKind::Pdf
+                    && content_blake3.as_ref().is_some_and(|hash| {
+                        hash.len() == 64 && hash.bytes().all(|byte| byte.is_ascii_hexdigit())
+                    })
+                    && content_blake3 == &doc.content_blake3
+            }
+            Self::EpubCfi { .. } => {
+                matches!(doc.doc_kind, DocKind::EpubReflow | DocKind::EpubFixed)
+            }
+            _ => true,
+        }
+    }
+
     pub fn kind_str(&self) -> &'static str {
         match self {
             Self::PdfRegion { .. } => "pdf_region",

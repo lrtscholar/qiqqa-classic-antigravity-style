@@ -4,7 +4,7 @@ import type * as pdfjsLib from 'pdfjs-dist';
 import type { CitationNetworkDto, DocRecord, ExpeditionThemeDto } from './bridge';
 import type { EpubChapterPayload, EpubTypographyState } from './epub_reader';
 import type { DocExtraUserMeta, DocumentMetadataPanelState } from './qiqqa_widgets';
-import type { PdfMarkupStyle } from './qiqqa_doc_extra';
+import type { NormalizedPageRect, PdfMarkupStyle } from './qiqqa_doc_extra';
 import type { MarginCrop } from './reader_view_core';
 import type { AnnotFilter } from './reader_annot_core';
 import type { AppearanceSettings } from './theme_and_layout';
@@ -168,7 +168,7 @@ export interface QiqqaReaderCtx {
 
   onRerender: () => void;
   onMutateDoc: (doc: DocRecord, addTags?: string[]) => void;
-  onSaveHighlight: (doc: DocRecord, quote: string, colorHex: string, pageOrCfi: string) => void;
+  onSaveHighlight: (doc: DocRecord, quote: string, colorHex: string, pageOrCfi: string, rects?: NormalizedPageRect[]) => void;
   onCreateFlashcard: (doc: DocRecord, front: string, back: string) => void;
   /** True only after the destination note was saved. A failed transfer must leave the draft editable. */
   onClipToNote: (doc: DocRecord, passage: string, loc: string) => Promise<boolean>;
@@ -224,6 +224,8 @@ export interface ReaderViewportCtrl {
 
 /** State shared by the reader modules for one render of renderQiqqaReaderView. */
 export interface ReaderSession {
+  /** Immutable file and library that supplied the displayed pages. */
+  readonly source: import('./reader_evidence').EvidenceTarget;
   container: HTMLElement;
   ctx: QiqqaReaderCtx;
   doc: DocRecord;

@@ -24,6 +24,7 @@ mod engine_word_citations;
 pub mod local_api;
 pub use engine_attachments::{
     AttachmentIndex, AttachmentView, DocFileStats, IntegrityItem, IntegrityReport, OrphanBlob,
+    PrimarySelection,
 };
 pub use engine_desktop_collections::{LibraryModelState, TrashedDocument};
 pub use engine_desktop_docs::CitationExportSnapshot;

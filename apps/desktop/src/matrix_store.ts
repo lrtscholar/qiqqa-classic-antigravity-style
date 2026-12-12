@@ -6,6 +6,7 @@ import { nativeSaveWarning } from './native_close';
 import { newId } from './new_id';
 import { BASE_MATRIX_KEY, matrixLibraryKey } from './studio_vault_core';
 import { writingWrite } from './writing_store_lock';
+import { appendHighlight, contributorsOf, retractHighlight, type MarkId, type MatrixContributor } from './matrix_highlights';
 import { authoredSpans, type AuthoredSpan } from './matrix_authorship';
 
 export interface MatrixColumnDef {
@@ -29,6 +30,8 @@ export interface MatrixCellData {
   sourcePage?: number;
   /** The primary PDF that supplied a page quote, retained through later file swaps. */
   sourcePdfId?: string;
+  /** Deduplicated lines retain every synchronized mark that supplied them. */
+  contributors?: MatrixContributor[];
   sourceKind?: string;
   /** How the value was filled: best-matching sentence, or the local model (quote checked). */
   fillMethod?: 'sentence-match' | 'local-model';
@@ -231,10 +234,16 @@ function mergeCell(state: SynthesisMatrixPersistedState, delta: Delta): boolean 
   return true;
 }
 
-function commit(libraryId: string, edit: (state: SynthesisMatrixPersistedState) => boolean): Promise<MatrixResult> {
-  return writingWrite<MatrixResult>(matrixLibraryKey(libraryId), 'your synthesis matrix', () => {
+type SyncResult = MatrixResult | 'unchanged';
+
+function commit(libraryId: string, edit: (state: SynthesisMatrixPersistedState) => boolean): Promise<MatrixResult>;
+function commit(libraryId: string, edit: (state: SynthesisMatrixPersistedState) => boolean | 'unchanged'): Promise<SyncResult>;
+function commit(libraryId: string, edit: (state: SynthesisMatrixPersistedState) => boolean | 'unchanged'): Promise<SyncResult> {
+  return writingWrite<SyncResult>(matrixLibraryKey(libraryId), 'your synthesis matrix', () => {
     const state = fresh(libraryId);
-    if (!edit(state)) return 'conflict';
+    const change = edit(state);
+    if (change === 'unchanged') return change;
+    if (!change) return 'conflict';
     return persist(libraryId, state) ? 'saved' : 'failed';
   }, 'failed');
 }
@@ -319,8 +328,42 @@ export function acceptMatrixBase(view: SynthesisMatrixPersistedState, doc: strin
   else if (editor.before.cells[doc]) delete editor.before.cells[doc][col];
 }
 
+// A recolor or a text change can move the same annotation across columns.
+// Remove its previous contribution and add its new one in the same writer.
+export function syncMatrixHighlight(
+  libraryId: string, docId: string, mark: MarkId,
+  next?: { column: string; page: number; quote: string; line: string },
+): Promise<SyncResult> {
+  if (!mark.annotationId) return Promise.resolve('failed');
+  return commit(libraryId, (state) => {
+    let changed = false;
+    if (next && !state.columns.some((col) => col.id === next.column)) return false;
+    for (const [col, cell] of Object.entries(state.cells[docId] ?? {})) {
+      if (col === next?.column && contributorsOf(cell).some((c) => c.annotationId === mark.annotationId &&
+          c.pdfId === mark.pdfId && c.line === next.line && c.page === next.page && c.quote === next.quote)) continue;
+      const remaining = retractHighlight(cell, mark, libraryId);
+      if (remaining !== cell) {
+        put(state, docId, col, remaining);
+        changed = true;
+      }
+    }
+    if (next) {
+      const { column, ...source } = next;
+      const cell = state.cells[docId]?.[column];
+      const added = appendHighlight(cell, { ...source, ...mark }, libraryId);
+      if (added !== cell) {
+        put(state, docId, column, added);
+        changed = true;
+      }
+    }
+    // A replay or an unowned legacy passage did not edit anyone's Matrix.
+    return changed || 'unchanged';
+  });
+}
+
 export function setSynthesisCellValue(
   docId: string, colId: string, text: string, verified = true, libraryId = browserCatalogId,
+  passage?: { page: number; quote: string; pdfId?: string },
 ): Promise<MatrixResult> {
   const clean = text.trim();
   if (!clean) return Promise.resolve('failed');
@@ -338,6 +381,12 @@ export function setSynthesisCellValue(
       verified, autoExtracted: false,
       ...(spans.length && { citationLibraryId: libraryId }),
       authoredSpans: spans,
+      ...(previous && existing?.contributors && { contributors: existing.contributors }),
+      // A manual Reader selection has no deletion owner. A mixed cell cannot
+      // claim one passage as the source of all its lines.
+      ...(!previous && passage && {
+        sourceQuote: passage.quote, sourcePage: passage.page, sourcePdfId: passage.pdfId, sourceKind: 'Reader selection',
+      }),
     });
     return true;
   });

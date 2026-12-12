@@ -6,7 +6,7 @@ import { isTauriRuntime, type DocRecord } from './bridge';
 import { browserLibraryStatus, browserSourcesAvailable, refreshBrowserSources, sourceVerifier } from './browser_library';
 import { setFocusGoal } from './focus_panel';
 import { html, setHtml } from './html_util';
-import { clearPendingEvidence, setPendingEvidence } from './reader_evidence';
+import { clearPendingEvidence, evidenceTarget, setPendingEvidence } from './reader_evidence';
 import { pdfSourceAvailable, UNAVAILABLE_PDF } from './pdf_file_details';
 import { loadResearchLayout, type ResearchSection, type Source } from './research_project';
 import type { ResearchTool } from './research_shared';
@@ -167,9 +167,10 @@ function jumpToPaper(libraryId: string, id: string, page?: number, quote?: strin
     setToast('That paper is unavailable in the current library.');
     return;
   }
-  if (pdfId && !pdfSourceAvailable(doc, { page, pdfId })) return setToast(UNAVAILABLE_PDF);
-  if (page && quote && doc.doc_kind === 'pdf') setPendingEvidence(id, page, quote);
-  else clearPendingEvidence(id);
+  if (!pdfSourceAvailable(doc, { page, pdfId })) return setToast(UNAVAILABLE_PDF);
+  const target = evidenceTarget(libraryId, doc);
+  if (page && quote && doc.doc_kind === 'pdf') setPendingEvidence(target, page, quote);
+  else clearPendingEvidence(target);
   shell.openDocInReader(id, doc.doc_kind === 'vanilla' ? undefined : page);
 }
 

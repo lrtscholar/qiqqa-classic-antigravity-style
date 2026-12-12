@@ -307,7 +307,7 @@ export async function observeNativeClose(page: Page) {
       return invoke(command, args);
     };
   });
-  type CloseTest = Window & { noteClose: { count: number; listening: boolean; destroyed: boolean; request: () => void } };
+  type CloseTest = typeof window & { noteClose: { count: number; listening: boolean; destroyed: boolean; request: () => void } };
   const listening = () => page.evaluate(() => (window as CloseTest).noteClose.listening);
   return {
     listening,

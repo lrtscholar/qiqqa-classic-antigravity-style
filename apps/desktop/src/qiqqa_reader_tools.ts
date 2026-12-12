@@ -57,7 +57,7 @@ export function commitActiveSelectionHighlightIfPresent(rv: ReaderSession): bool
   }
 
   const sheets = Array.from(ownerStage.querySelectorAll<HTMLElement>('[data-page-sheet]'));
-  const createdPages: number[] = [];
+  let first: Pick<PdfHighlightItem, 'page' | 'rects'> | undefined;
   extra.highlights = extra.highlights ?? [];
   for (const sh of sheets) {
     const pNum = Number(sh.dataset.pageSheet) || 1;
@@ -75,12 +75,12 @@ export function commitActiveSelectionHighlightIfPresent(rv: ReaderSession): bool
       createdAt: new Date().toISOString(),
       ...(rs.markupStyle && rs.markupStyle !== 'highlight' ? { style: rs.markupStyle } : {}),
     });
-    createdPages.push(pNum);
+    first ??= { page: pNum, rects };
     paintPageHighlightsInPlace(sh, pNum, ctx, extra, () => refreshRightMetadataInPlace(rv));
   }
-  if (createdPages.length === 0) return false;
+  if (!first) return false;
   sel.removeAllRanges();
-  ctx.onSaveHighlight(doc, rawTxt, activeCol.hex, `p.${createdPages[0]}`);
+  ctx.onSaveHighlight(doc, rawTxt, activeCol.hex, `p.${first.page}`, first.rects);
   ctx.onMutateDoc(doc);
   refreshRightMetadataInPlace(rv);
   return true;
