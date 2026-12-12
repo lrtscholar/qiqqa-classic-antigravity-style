@@ -13,6 +13,7 @@ import type { CitationBinding, TextRange } from './writing_ranges';
 import type { ResearchTool, VerifyDraft } from './research_shared';
 import { loadSuite } from './suite_loader';
 import { openStudioModal } from './ui_modal';
+import { readAnnotationReportSource } from './main_doc_detail';
 
 interface Request {
   guide?: boolean;
@@ -252,6 +253,11 @@ export function renderResearchHome(container: HTMLElement): boolean {
       checkSources: async (ids) => isTauriRuntime() || browserSourcesAvailable(ids),
       libraryId, libraryTitle: state.libraries.find((l) => l.id === libraryId)?.title ?? 'Current library',
       docs, getExtra: shell.getDocExtra, section,
+      readAnnotations: state.usingNativeVaultDocs && isTauriRuntime() ? async (doc) => {
+        if (state.activeLibraryId !== libraryId || state.docs !== docs) return;
+        const source = await readAnnotationReportSource([doc]);
+        if (source?.native && !source.expired()) return source.highlights.get(doc);
+      } : undefined,
       initialGuide: target?.guide, initialDocId: target?.initialDocId, initialSource: target?.initialSource, incomingPapers: target?.incomingPapers,
       onClassic: classicHome,
       onNavigate: (next) => { section = next; },

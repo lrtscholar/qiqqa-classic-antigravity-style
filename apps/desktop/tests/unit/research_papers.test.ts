@@ -6,7 +6,7 @@ import { SEED_DOCUMENTS } from '../../src/data.ts';
 import type { DocExtraUserMeta, PdfHighlightItem } from '../../src/qiqqa_doc_extra.ts';
 import {
   annotationSources, compareTerms, filterPapers, indexPapers, matchPapers, paperAbstract, paperSource, savedMatrixCells,
-  sharedPaperLabels, type PaperFilters, type PaperSource,
+  sameSavedPassage, sharedPaperLabels, type PaperFilters, type PaperSource,
 } from '../../src/research_papers_core.ts';
 import { inspectPaper, paperDetailHtml, type PaperSection } from '../../src/research_papers_detail.ts';
 import type { MatrixCellData, SynthesisMatrixPersistedState } from '../../src/synthesis_matrix.ts';
@@ -167,6 +167,32 @@ test('comments, highlights and box excerpts are separate, ordered and page-addre
     { docId: 'a', page: 7, text: ' a  quote ', kind: 'Highlight' },
     { docId: 'a', page: 7, text: 'my comment', kind: 'Highlight comment' },
   ]);
+});
+
+test('Papers combines verified passages with separate comments and drafts without changing Reader data', () => {
+  const hash = 'a'.repeat(64);
+  const doc = paper('native', { content_blake3: hash });
+  const note = extra({ browserPdfId: 'blake3-' + hash, highlights: [
+    { ...highlight(2, 'Removed'), nativeAnnotation: { id: 'deleted', anchor_id: 'old', modified_at_ms: 1 } },
+    { ...highlight(3, 'Peer quote'), nativeDraft: { status: 'unknown', libraryId: 'lib', docId: 'native', contentBlake3: hash } },
+  ] });
+  const before = structuredClone(note);
+  const ref = { id: 'peer', anchor_id: 'a', modified_at_ms: 3 };
+  const rows = annotationSources(doc, note, [{
+    ...highlight(3, 'Peer quote', 'Local comment'), nativeAnnotation: ref, libraryComment: 'Peer comment',
+  }]);
+  assert.deepEqual(rows.map((s) => [s.text, s.kind, !!s.nativeDraft]), [
+    ['Peer quote', 'Highlight', false], ['Local comment', 'Highlight comment', false],
+    ['Peer comment', 'Library comment', false], ['Peer quote', 'Highlight', true],
+  ]);
+  assert.deepEqual(note, before);
+  const shown = rows[0];
+  assert.equal(sameSavedPassage(shown, structuredClone(shown)), true);
+  for (const changed of [rows[1], rows[3], { ...shown, page: 1 }, { ...shown, text: 'Edited' },
+    { ...shown, nativeFile: 'other' }, { ...shown, nativeAnnotation: { ...ref, id: 'other' } },
+    { ...shown, nativeAnnotation: { ...ref, modified_at_ms: 4 } }]) {
+    assert.equal(sameSavedPassage(shown, changed), false);
+  }
 });
 
 test('a saved matrix source and archived marks keep their own file, including when the PDF is absent', () => {

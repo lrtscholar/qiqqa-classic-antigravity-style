@@ -3,10 +3,11 @@ import type { DocRecord } from './bridge';
 import { html, setHtml, type SafeHtml } from './html_util';
 import { icon } from './icons';
 import type { DocExtraUserMeta } from './qiqqa_doc_extra';
+import type { ReportHighlight } from './reader_annotation_changes';
 import { isSampleDoc } from './sample_library';
 import { loadSynthesisMatrixState } from './synthesis_matrix';
 import {
-  filterPapers, indexPapers, matchPapers, type PaperFilters, type PaperMatch, type PaperSource,
+  annotationSources, filterPapers, indexPapers, matchPapers, sameSavedPassage, type PaperFilters, type PaperMatch, type PaperSource,
 } from './research_papers_core';
 import { inspectPaper, paperDetailHtml, type PaperSection } from './research_papers_detail';
 
@@ -16,6 +17,7 @@ export interface ResearchPapersOptions {
   docs: DocRecord[];
   /** Called only for visible papers in Annotations. */
   getExtra: (doc: DocRecord) => DocExtraUserMeta;
+  readAnnotations?: (doc: DocRecord) => Promise<ReportHighlight[] | undefined>;
   /** Unique within the active library and across library switches. */
   projectId: string;
   question: string;
@@ -28,7 +30,7 @@ export interface ResearchPapersOptions {
   /** False means saving failed, so membership and ranks must remain unchanged. */
   onTogglePaper: (docId: string, include: boolean) => Promise<boolean>;
   /** Opens an editor. A capture becomes evidence only after the user saves it. */
-  onCapture: (source: PaperSource) => void;
+  onCapture: (source: PaperSource, verify?: () => Promise<boolean>) => void;
   onFocus: (docId: string) => void;
   onCompareMatrix: () => void;
   onOpenLibrary?: () => void;
@@ -197,6 +199,7 @@ export function mountResearchPapers(host: HTMLElement, options: ResearchPapersOp
   let matches: PaperMatch[] = [];
   let byId = new Map<string, PaperMatch>();
   let rows: PaperMatch[] = [];
+  let detailRequest = 0;
 
   function rank() {
     matches = view.comparison
@@ -206,6 +209,7 @@ export function mountResearchPapers(host: HTMLElement, options: ResearchPapersOp
   }
 
   function paintDetail() {
+    const request = ++detailRequest;
     sources.length = 0;
     const papers = [view.comparison?.id, view.selected].flatMap((id) => id && byId.has(id) ? [byId.get(id)!] : []);
     detail.hidden = !papers.length;
@@ -214,14 +218,62 @@ export function mountResearchPapers(host: HTMLElement, options: ResearchPapersOp
       return;
     }
     const matrix = view.section === 'matrix' ? loadSynthesisMatrixState(options.libraryId) : undefined;
-    setHtml(detail, paperDetailHtml({
-      sheets: papers.map((paper) => inspectPaper(
-        paper, view.section === 'annotations' ? options.getExtra(paper.entry.doc) : undefined, matrix
-      )),
-      members, canCompare: entries.length > 1, comparing: Boolean(view.comparison),
-      section: view.section, sourcePage: view.sourcePage,
-      register: (source) => sources.push(source) - 1,
-    }));
+    const read = view.section === 'annotations' ? options.readAnnotations : undefined;
+    const verified = new Map<DocRecord, ReportHighlight[]>();
+    const render = (annotationStatus?: 'loading' | 'failed') => {
+      const restore = detail.contains(document.activeElement) && document.activeElement?.hasAttribute('data-rp-section');
+      sources.length = 0;
+      setHtml(detail, paperDetailHtml({
+        sheets: papers.map((paper) => {
+          const doc = paper.entry.doc;
+          const extra = view.section === 'annotations' && annotationStatus !== 'loading' ? options.getExtra(doc) : undefined;
+          return inspectPaper(paper, extra, matrix, read ? verified.get(doc) ?? [] : undefined);
+        }),
+        members, canCompare: entries.length > 1, comparing: Boolean(view.comparison),
+        section: view.section, sourcePage: view.sourcePage, annotationStatus,
+        register: (source) => sources.push(source) - 1,
+      }));
+      if (restore) detail.querySelector<HTMLButtonElement>('[data-rp-section][aria-pressed="true"]')?.focus({ preventScroll: true });
+    };
+    if (!read) return render();
+    render('loading');
+    // Only the one or two visible papers need a live read. A slow response
+    // must never replace a newer selection or another project.
+    void (async () => {
+      for (const { entry: { doc } } of papers) {
+        const marks = await read(doc);
+        if (request !== detailRequest || !root.isConnected) return;
+        if (marks) verified.set(doc, marks);
+      }
+      render(verified.size === papers.length ? undefined : 'failed');
+    })();
+  }
+
+  async function capture(button: HTMLButtonElement, source: PaperSource, selection: string) {
+    const selected = selection ? { ...source, text: selection } : source;
+    if (!source.nativeAnnotation) return options.onCapture(selected);
+    const doc = byId.get(source.docId)?.entry.doc;
+    if (!doc || !options.readAnnotations || button.getAttribute('aria-busy') === 'true') return;
+    const read = options.readAnnotations;
+    // Compare the full displayed source, including its native identity and
+    // version. Recheck at the project write lock as well as on this click.
+    const verify = async () => {
+      const marks = await read(doc);
+      return !!marks && annotationSources(doc, options.getExtra(doc), marks).some((candidate) =>
+        sameSavedPassage(source, candidate));
+    };
+    button.setAttribute('aria-busy', 'true');
+    try {
+      const current = await verify();
+      if (!button.isConnected) return;
+      if (current) options.onCapture(selected, verify);
+      else {
+        options.onToast('Could not verify this saved annotation. Check the latest annotations before capturing it.');
+        paintDetail();
+      }
+    } finally {
+      button.removeAttribute('aria-busy');
+    }
   }
 
   function paintResults(resetScroll: boolean) {
@@ -385,8 +437,8 @@ export function mountResearchPapers(host: HTMLElement, options: ResearchPapersOp
       search.focus();
     } else if (action.rpEnd !== undefined) {
       resetComparison();
-    } else if (action.rpSection) {
-      view.section = action.rpSection as PaperSection;
+    } else if (action.rpSection || action.rpRetry !== undefined) {
+      view.section = (action.rpSection ?? 'annotations') as PaperSection;
       view.sourcePage = 0;
       paintDetail();
       detail.querySelector<HTMLButtonElement>('[data-rp-section][aria-pressed="true"]')?.focus({ preventScroll: true });
@@ -406,7 +458,7 @@ export function mountResearchPapers(host: HTMLElement, options: ResearchPapersOp
         options.onToast('Select text in one passage and use its own Capture button.');
         return;
       }
-      options.onCapture(passage ? { ...source, text: passage } : source);
+      void capture(button, source, passage);
     } else if (action.rpNote) {
       options.onCapture({ docId: action.rpNote, text: '', kind: 'Reading note' });
     } else if (action.rpFocus) {

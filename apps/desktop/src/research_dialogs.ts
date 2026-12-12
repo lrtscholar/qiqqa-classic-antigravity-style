@@ -268,7 +268,8 @@ export function layoutEditor(studio: Studio, root: HTMLElement): void {
   });
 }
 
-export function evidenceEditor(studio: Studio, source?: Source, existing?: Evidence, claim?: string): void {
+export function evidenceEditor(studio: Studio, source?: Source, existing?: Evidence, claim?: string,
+  verifyAnnotation?: () => Promise<boolean>): void {
   const { project, byId } = studio;
   const input = existing ?? source;
   const knownDoc = input ? byId.get(input.docId) : undefined;
@@ -393,8 +394,16 @@ export function evidenceEditor(studio: Studio, source?: Source, existing?: Evide
         createdAt: existing?.createdAt ?? new Date().toISOString(),
       };
       const required = doc ? [docId] : [];
-      const checkLocation = newLocation ? displayed?.verify : undefined;
+      let annotationChanged = false;
+      const checkLocation = verifyAnnotation ? async () => {
+        annotationChanged = !await verifyAnnotation();
+        return !annotationChanged;
+      } : newLocation ? displayed?.verify : undefined;
       if (!await studio.save(saveEvidencePatch(studio.project, entry, rechecked), required, checkLocation)) {
+        if (annotationChanged) {
+          formError(form, 'Could not verify this saved annotation. Copy your changes and reopen Annotations to check the current passage.');
+          return false;
+        }
         formError(form, studio.options.isCurrent(required)
           ? 'Could not save this evidence. Check that the source is still in this library. Your changes are still here.'
           : 'The source is no longer available in this library. Restore it or copy your changes before closing.');

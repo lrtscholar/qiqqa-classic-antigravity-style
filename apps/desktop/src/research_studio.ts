@@ -451,10 +451,14 @@ export function mountResearchStudio(container: HTMLElement, options: ResearchStu
       case 'papers':
         mountResearchPapers(body, {
           libraryId: options.libraryId, projectId: key, docs: options.docs, getExtra: options.getExtra,
+          readAnnotations: options.readAnnotations,
           paperIds: [...project.paperIds], question: project.question, initialDocId: docId,
           initialScope: start === 'project' ? 'project' : start === 'choose' ? 'library' : undefined,
           onOpen: (...args) => { if (ready()) options.onOpen(...args); },
-          onCapture: studio.capture, onToast: options.onToast,
+          onCapture: (source, verify) => {
+            if (ready()) evidenceEditor(studio, source, undefined, undefined, verify);
+          },
+          onToast: options.onToast,
           onCompareMatrix: () => options.onTool('matrix'), onOpenLibrary: () => options.onTool('library'),
           onTogglePaper: async (id, include) => byId.has(id) && ready() && studio.save({
             paperIds: projectPapers(studio.project.paperIds, [id], include),

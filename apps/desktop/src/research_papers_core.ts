@@ -4,6 +4,7 @@ import type { DocRecord } from './bridge';
 import { parseAuthors } from './citation_format';
 import { isPlaceholder } from './metadata_resolve_core';
 import type { DocExtraUserMeta } from './qiqqa_doc_extra';
+import type { ReportHighlight } from './reader_annotation_changes';
 import { matrixParts } from './matrix_highlights';
 import type { MatrixEntry } from './matrix_store';
 import { NO_PDF, ORIGINAL_PDF, activePdfId } from './pdf_file_details';
@@ -190,6 +191,18 @@ export interface PaperSource {
   pdfId?: string;
   pdfName?: string;
   nativeDraft?: boolean;
+  nativeAnnotation?: ReportHighlight['nativeAnnotation'];
+  nativeFile?: string;
+}
+
+/** Recheck the identity and full displayed passage, even for a shorter selection.
+ * Repeated text at the same location can come from different annotations. */
+export function sameSavedPassage(shown: PaperSource, current: PaperSource) {
+  const ref = shown.nativeAnnotation, live = current.nativeAnnotation;
+  return !!ref && !!live && ref.id === live.id && ref.anchor_id === live.anchor_id &&
+    ref.modified_at_ms === live.modified_at_ms && shown.docId === current.docId &&
+    shown.pdfId === current.pdfId && shown.nativeFile === current.nativeFile && shown.page === current.page &&
+    shown.kind === current.kind && shown.text === current.text;
 }
 
 export function paperSource(doc: DocRecord, text: string, kind: string, page?: number): PaperSource {
@@ -200,21 +213,30 @@ export function paperSource(doc: DocRecord, text: string, kind: string, page?: n
 }
 
 /** User notes, OCR text and source quotations remain independently selectable, even for a single annotation. */
-export function annotationSources(doc: DocRecord, extra: DocExtraUserMeta): PaperSource[] {
+export function annotationSources(doc: DocRecord, extra: DocExtraUserMeta, verified?: ReportHighlight[]): PaperSource[] {
   const out: PaperSource[] = [];
   if (extra.comments?.trim()) out.push(paperSource(doc, extra.comments, 'Reading note'));
-  const addFile = (file: Partial<DocExtraUserMeta>, pdfId?: string) => {
-    const add = (text: string | undefined, kind: string, page?: number, draft = false) => {
+  const addFile = (file: Partial<DocExtraUserMeta>, pdfId?: string, saved?: ReportHighlight[]) => {
+    const add = (text: string | undefined, kind: string, page?: number, mark?: ReportHighlight) => {
       if (!text?.trim()) return;
       const source = paperSource(doc, text, kind, page);
-      if (draft) source.nativeDraft = true;
-      if (pdfId) source.pdfId = pdfId;
+      if (mark?.nativeDraft) source.nativeDraft = true;
+      else if (saved && mark?.nativeAnnotation) {
+        source.nativeAnnotation = mark.nativeAnnotation;
+        source.nativeFile = doc.content_blake3 ?? undefined;
+      }
+      if (pdfId && !source.nativeAnnotation) source.pdfId = pdfId;
       if (pdfId && file.primaryFileName) source.pdfName = file.primaryFileName;
       out.push(source);
     };
-    for (const mark of file.highlights ?? []) {
-      add(mark.text, 'Highlight', mark.page, !!mark.nativeDraft);
-      add(mark.comment, 'Highlight comment', mark.page, !!mark.nativeDraft);
+    const local = file.highlights ?? [];
+    // The vault list replaces only this file's confirmed overlays. Never match
+    // an unconfirmed draft to a saved quote, even if the text is identical.
+    const marks: ReportHighlight[] = saved ? [...saved, ...local.filter((h) => h.nativeDraft)] : local;
+    for (const mark of marks) {
+      add(mark.text, 'Highlight', mark.page, mark);
+      add(mark.comment, 'Highlight comment', mark.page, mark);
+      add(mark.libraryComment, 'Library comment', mark.page, mark);
     }
     for (const box of file.boxAnnotations ?? []) {
       add(box.text, 'Box note', box.page);
@@ -224,7 +246,7 @@ export function annotationSources(doc: DocRecord, extra: DocExtraUserMeta): Pape
   // Unversioned desktop marks are historical. They have no verified mapping to the current hash.
   const unverified = doc.doc_kind === 'pdf' && doc.content_blake3 && !doc.browserStoredPdf;
   const owner = extra.browserPdfId ?? (unverified ? ORIGINAL_PDF : undefined);
-  addFile(extra, owner === NO_PDF ? undefined : owner);
+  addFile(extra, owner === NO_PDF ? undefined : owner, verified);
   for (const [id, file] of Object.entries(extra.otherPdfFiles ?? {})) {
     addFile(file, id);
   }
