@@ -178,54 +178,11 @@ impl StudioEngine {
         numeric: bool,
         path: impl AsRef<Path>,
     ) -> Result<usize> {
-        let raw_docx = export_docx_bytes(doc)?;
-        let final_bytes = if format_csl {
-            let mut keys: Vec<String> = Vec::new();
-            for block in &doc.blocks {
-                let text = match block {
-                    WordBlock::Heading { text, .. }
-                    | WordBlock::Paragraph { text, .. }
-                    | WordBlock::Bullet { text }
-                    | WordBlock::Quote { text } => text.clone(),
-                    WordBlock::Table { rows } => rows
-                        .iter()
-                        .map(|r| r.join(" "))
-                        .collect::<Vec<_>>()
-                        .join(" "),
-                };
-                for (idx, _) in text.match_indices('@') {
-                    let prev_ch = text[..idx].chars().next_back().unwrap_or(' ');
-                    if prev_ch != '['
-                        && prev_ch != '('
-                        && prev_ch != ';'
-                        && !prev_ch.is_whitespace()
-                    {
-                        continue;
-                    }
-                    let after = &text[idx + 1..];
-                    let end = after
-                        .find(|c: char| {
-                            !(c.is_ascii_alphanumeric() || c == '_' || c == ':' || c == '-')
-                        })
-                        .unwrap_or(after.len());
-                    let candidate = &after[..end];
-                    if !candidate.is_empty() && !keys.iter().any(|k| k == candidate) {
-                        keys.push(candidate.to_string());
-                    }
-                }
-            }
-            if keys.is_empty() {
-                raw_docx
-            } else {
-                match self.format_docx_with_csl(library_id, &raw_docx, &keys, numeric) {
-                    Ok((formatted, _)) => formatted,
-                    Err(_) => raw_docx,
-                }
-            }
+        let spans = if format_csl {
+            engine_word_citations::plain_word_spans(doc)
         } else {
-            raw_docx
+            Vec::new()
         };
-        fs::write(path.as_ref(), &final_bytes)?;
-        Ok(final_bytes.len())
+        self.export_word_docx_selected(library_id, doc, &spans, numeric, path)
     }
 }

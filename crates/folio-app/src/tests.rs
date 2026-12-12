@@ -471,7 +471,7 @@ fn wave5_office_ink_search_refs_and_citations_end_to_end() {
     let mut engine = StudioEngine::open(dir.path()).unwrap();
     let lib = engine.ensure_default_library().unwrap();
 
-    let _doc = engine
+    let cited = engine
         .create_vanilla_reference(
             &lib.id,
             "FSRS Memory Stability Model",
@@ -506,7 +506,10 @@ fn wave5_office_ink_search_refs_and_citations_end_to_end() {
                 text: "Draft Synthesis".into(),
             },
             WordBlock::Paragraph {
-                text: "Spaced repetition improves retention [@ye2022fsrs].".into(),
+                text: format!(
+                    "Spaced repetition improves retention [@{}].",
+                    cited.citekey.as_deref().unwrap()
+                ),
                 bold: false,
                 italic: false,
             },
@@ -518,7 +521,10 @@ fn wave5_office_ink_search_refs_and_citations_end_to_end() {
         .unwrap();
     assert!(n_docx > 600);
     let imported_docx = engine.import_word_docx_file(&docx_path).unwrap();
-    assert!(!imported_docx.blocks.is_empty());
+    assert!(imported_docx.blocks.len() > word_doc.blocks.len());
+    assert!(
+        matches!(&imported_docx.blocks[1], WordBlock::Paragraph { text, .. } if text.contains("2022") && !text.contains("[@"))
+    );
 
     // 3. Searchable Stylus Ink page transcript + retrieval
     let nb = engine

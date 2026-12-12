@@ -34,6 +34,7 @@ import { persistCanvasToVault } from './main_notes_views';
 import { newId } from './new_id';
 import { withSuite } from './suite_loader';
 import { insertTextIntoWordModelAtCursor } from './office_panes';
+import { reformatWordReferences } from './word_citations';
 import type { DockLocation } from './qiqqa_dock_layout';
 import { queryCrossrefCandidates } from './qiqqa_incite_sniffer_config';
 import type { ScholarlySniffCandidate } from './qiqqa_incite_sniffer_config';
@@ -501,7 +502,7 @@ export function openSnifferForDoc(doc?: DocRecord, initialQuery?: string) {
   shell.openToolMdiTab('sniffer', 'BibTeX Sniffer', 'sniffer');
 }
 
-export async function insertCitationIntoManuscriptAndWord(formatted: string, citekeys: string[]) {
+export async function insertCitationIntoManuscriptAndWord(formatted: string, citekeys: string[], keepLabel = false) {
   const today = localYmd();
   for (const ck of citekeys) {
     const d = state.docs.find((x) => x.citekey === ck);
@@ -517,7 +518,8 @@ export async function insertCitationIntoManuscriptAndWord(formatted: string, cit
     const matches = state.docs.filter((doc) => doc.citekey.toLowerCase() === key.toLowerCase());
     return matches.length === 1 ? matches[0].id : '';
   });
-  insertTextIntoWordModelAtCursor(copy, inlineCitationText, citekeys, docIds);
+  insertTextIntoWordModelAtCursor(copy, inlineCitationText, citekeys, docIds, keepLabel);
+  reformatWordReferences(copy, state.docs, state.cslStyle, true);
   const [saved, copied] = await Promise.all([saveWordDocToStorage(copy), copyText(formatted)]);
   if (!saved) return;
   setToast(

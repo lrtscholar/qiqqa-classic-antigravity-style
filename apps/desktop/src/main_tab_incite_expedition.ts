@@ -3,6 +3,8 @@
 import { saveWordDocToStorage, setToast, state } from './app_state';
 import { isTauriRuntime } from './bridge';
 import { reformatWordReferences } from './word_citations';
+import { wordCitationPlan, wordWithList, wordWithoutList } from './word_citation_plan';
+import { precedingCitations, renderWordReferences } from './office_word_pane';
 import { literalMask } from './writing_ranges';
 import { openBrowserCatalog } from './browser_library';
 import { chordLabel } from './ui_customization';
@@ -26,6 +28,7 @@ export function renderQiqqaInCiteTab(container: HTMLElement) {
     libraries: state.libraries,
     docs: state.docs,
     cslStyle: state.cslStyle,
+    preceding: precedingCitations(state.wordDoc, state.docs),
     manuscriptContextText: `${wordPlainText}\n${state.manuscriptBody}`,
     rustBibLines: state.rustCslBibLines,
     marginNotes: state.marginNotes,
@@ -44,24 +47,29 @@ export function renderQiqqaInCiteTab(container: HTMLElement) {
         await openBrowserCatalog(libId);
       }
     },
-    onInsertCitationIntoWord: (formatted, keys) =>
-      shell.insertCitationIntoManuscriptAndWord(formatted, keys),
+    onInsertCitationIntoWord: (formatted, keys, keep) =>
+      shell.insertCitationIntoManuscriptAndWord(formatted, keys, keep),
     onAppendBibliographyToWord: async () => {
-      void refreshRustCslBibliography();
-      const bibLines =
-        state.rustCslBibLines.length > 0
-          ? state.rustCslBibLines
-          : state.docs.map(
-              (d) => `${d.authors_display} (${d.year ?? 'n.d.'}). ${d.title}. ${d.venue}.`
-            );
-      const copy = structuredClone(state.wordDoc);
-      copy.blocks.push({ kind: 'heading', level: 2, text: 'References' });
-      for (const line of bibLines) {
-        copy.blocks.push({ kind: 'paragraph', text: line, captured: [{ start: 0, text: line }] });
+      const { activeLibraryId, docs, wordDoc, cslStyle } = state;
+      const before = JSON.stringify(wordDoc);
+      const model = structuredClone(wordDoc);
+      if (!wordWithoutList(model)) {
+        setToast('The existing list has manual edits. Move your changes to a separate section before refreshing it.');
+        return;
       }
-      if (!await saveWordDocToStorage(copy)) return;
+      reformatWordReferences(model, docs, cslStyle, true);
+      const plan = wordCitationPlan(model, docs);
+      const lines = await renderWordReferences(activeLibraryId, plan, cslStyle === 'ieee' || cslStyle === 'nature', setToast);
+      if (!lines) return;
+      if (activeLibraryId !== state.activeLibraryId || cslStyle !== state.cslStyle ||
+          docs !== state.docs || before !== JSON.stringify(state.wordDoc)) {
+        setToast('The document, style or library changed. Review it before building the bibliography.');
+        return;
+      }
+      const next = wordWithList(model, lines);
+      if (!next || !await saveWordDocToStorage(next)) return;
       shell.openToolMdiTab('word', undefined, 'word', 'top-right');
-      setToast(`Appended ${bibLines.length} formatted CSL references into built-in Word (.docx).`);
+      setToast(`Updated the Quick Word bibliography with ${lines.length} cited source${lines.length === 1 ? '' : 's'}.`);
     },
     onReformatManuscript: async () => {
       const copy = structuredClone(state.wordDoc);
@@ -77,10 +85,10 @@ export function renderQiqqaInCiteTab(container: HTMLElement) {
     onOpenWordTab: () => shell.openToolMdiTab('word', undefined, 'word', 'top-right'),
     onOpenTypstPublisher: () => shell.openToolMdiTab('publish', 'Typst & DOCX Publisher', 'pdf'),
     onOpenPopupInCite: () =>
-      openPopupInCiteModal(state.docs, state.cslStyle, (formatted, keys) =>
-        shell.insertCitationIntoManuscriptAndWord(formatted, keys),
+      openPopupInCiteModal(state.docs, state.cslStyle, (formatted, keys, keep) =>
+        shell.insertCitationIntoManuscriptAndWord(formatted, keys, keep),
         shell.getDocExtra,
-        chordLabel('popupInCite')
+        chordLabel('popupInCite'), precedingCitations(state.wordDoc, state.docs)
       ),
     onOpenDocTab: (docId, page) => shell.openDocInReader(docId, page),
     onMutateDoc: (doc, addTags) => void shell.persistDocMutation(doc, addTags),

@@ -1,5 +1,6 @@
 // Global keyboard handling: configurable shortcut actions, scoped search focus and the window keydown handler.
 
+import { precedingCitations } from './office_word_pane';
 import { insertCitationIntoManuscriptAndWord, openSnifferForDoc } from './main_actions';
 import {
   applyWorkspacePresetNow,
@@ -54,9 +55,9 @@ function runShortcutAction(action: ShortcutActionId, isTyping: boolean): boolean
       openQuickCaptureNow();
       return true;
     case 'popupInCite':
-      openPopupInCiteModal(state.docs, state.cslStyle, (formatted, keys) => {
-        insertCitationIntoManuscriptAndWord(formatted, keys);
-      }, shell.getDocExtra, getActiveKeymap().popupInCite?.[0] ?? '');
+      openPopupInCiteModal(state.docs, state.cslStyle, (formatted, keys, keep) => {
+        insertCitationIntoManuscriptAndWord(formatted, keys, keep);
+      }, shell.getDocExtra, getActiveKeymap().popupInCite?.[0] ?? '', precedingCitations(state.wordDoc, state.docs));
       return true;
     case 'sniffer':
       if (isTyping) return false;

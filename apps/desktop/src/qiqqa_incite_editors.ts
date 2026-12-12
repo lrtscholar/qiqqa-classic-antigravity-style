@@ -5,7 +5,7 @@ import type { QiqqaInCiteCtx } from './qiqqa_incite';
 import {
   type CitationClusterItem,
   CSL_LOCATOR_TYPES,
-  formatClusterPreview,
+  formatClusterPreview, keepClusterLabel,
   type QiqqaInCiteState,
 } from './qiqqa_incite_state';
 import { doiUrl } from './doi_url';
@@ -18,7 +18,7 @@ export function renderClusterEditorHtml(
   st.clusterItems = items;
   st.activeClusterIdx = Math.min(Math.max(0, st.activeClusterIdx), Math.max(0, items.length - 1));
   const cur = items[st.activeClusterIdx] ?? null;
-  const preview = formatClusterPreview(items, ctx.docs, ctx.cslStyle, st.separateAuthorDate);
+  const preview = formatClusterPreview(items, ctx.docs, ctx.cslStyle, st.separateAuthorDate, ctx.preceding);
 
   return `
     <div class="is-079a3e3">
@@ -114,7 +114,7 @@ export function bindClusterEditorEvents(container: HTMLElement, st: QiqqaInCiteS
         st.clusterItems,
         ctx.docs,
         ctx.cslStyle,
-        st.separateAuthorDate
+        st.separateAuthorDate, ctx.preceding
       );
     }
   };
@@ -187,11 +187,11 @@ export function bindClusterEditorEvents(container: HTMLElement, st: QiqqaInCiteS
       st.clusterItems,
       ctx.docs,
       ctx.cslStyle,
-      st.separateAuthorDate
+      st.separateAuthorDate, ctx.preceding
     );
     ctx.onInsertCitationIntoWord(
       formatted,
-      st.clusterItems.map((i) => i.citekey)
+      st.clusterItems.map((i) => i.citekey), keepClusterLabel(st.clusterItems, st.separateAuthorDate)
     );
   });
   container.querySelector('#clus-revert-btn')?.addEventListener('click', () => {

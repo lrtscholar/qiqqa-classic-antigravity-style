@@ -70,9 +70,27 @@ pub(crate) fn render_library_csl_preview(
     state: State<'_, AppState>,
     library_id: String,
     citekeys: Vec<String>,
+    doc_ids: Option<Vec<String>>,
     numeric: bool,
 ) -> Result<(Vec<String>, Vec<String>), String> {
     let engine = state.engine.lock().map_err(|e| e.to_string())?;
+    if let Some(ids) = doc_ids {
+        if ids.len() != citekeys.len() {
+            return Err("Review the selected sources in Quick Word.".into());
+        }
+        let spans = citekeys
+            .into_iter()
+            .zip(ids)
+            .map(|(key, id)| folio_app::WordCitationSpan {
+                keys: vec![key],
+                doc_ids: vec![id],
+                ..Default::default()
+            })
+            .collect::<Vec<_>>();
+        return engine
+            .render_word_clusters(&library_id, &spans, numeric)
+            .map_err(|e| e.to_string());
+    }
     engine
         .render_library_csl_preview(&library_id, &citekeys, numeric)
         .map_err(|e| e.to_string())

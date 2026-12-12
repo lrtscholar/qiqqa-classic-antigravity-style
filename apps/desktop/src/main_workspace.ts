@@ -161,6 +161,9 @@ export function renderWordTabView(container: HTMLElement) {
     libraryId: state.activeLibraryId,
     docs: state.docs,
     docModel: openWord,
+    onOpenDoc: (id) => openDocInReader(id),
+    numeric: state.cslStyle === 'ieee' || state.cslStyle === 'nature',
+    isCurrent: () => state.wordDoc === openWord && state.activeLibraryId === libraryId,
     onMount: (root) => mountWritingRecovery(root, 'word', libraryId, wordRecovery(libraryId, renderWorkspace)),
     onChange: (next) => {
       if (state.activeLibraryId !== libraryId) return;

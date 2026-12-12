@@ -1,0 +1,147 @@
+// The editor knows which text came from a source. Build exact UTF-16 ranges
+// here, before those origins disappear in the Rust WordDocumentModel.
+import type { DocRecord, WordBlockDto, WordDocumentModelDto } from './bridge';
+import { writingInlineParts, writingLines, WRITER_KEY } from './writing_citations';
+import { overlaps, quotedText, verifiedCaptures, type TextRange } from './writing_ranges';
+
+export interface WordCitationSpan extends TextRange {
+  block: number;
+  keys: string[];
+  docIds: string[];
+  keepLabel?: string;
+}
+interface Site extends TextRange {
+  source: 'author' | 'generated' | 'placeholder';
+  keys: string[];
+  docIds?: string[];
+  keepLabel?: string;
+}
+export interface WordCitationPlan {
+  cited: DocRecord[];
+  issues: string[];
+  unresolved: (TextRange & { block: number; name: string })[];
+  spans: (WordCitationSpan & { source: Site['source'] })[];
+  order: Map<string, number>;
+}
+
+function candidates(block: WordBlockDto, placeholders: boolean) {
+  if (block.kind === 'quote' || block.kind === 'table' || block.generatedList) return [];
+  const body = block.text;
+  const frozen: TextRange[] = [...verifiedCaptures(body, block.captured), ...quotedText(body)];
+  const hits: Site[] = [];
+  for (const { raw, start, code } of writingLines(body)) {
+    if (code || /^\s*>/.test(raw)) {
+      frozen.push({ start, text: raw });
+      continue;
+    }
+    for (const part of writingInlineParts(raw, start)) {
+      if (part.citations) {
+        if (part.citations.every((c) => c.supported)) {
+          hits.push({ source: 'author', start: part.start, text: body.slice(part.start, part.end),
+            keys: part.citations.map((c) => c.key) });
+        }
+      } else if (part.kind === 'text') {
+        if (!placeholders) continue;
+        for (const match of part.text.matchAll(/(?<![\\{])\{(@?)([A-Za-z0-9_:-]+)\}(?!\})/g)) {
+          if (!match[1] && /^\d+$/.test(match[2])) continue;
+          hits.push({ source: 'placeholder', start: part.start + match.index!, text: match[0], keys: [match[2]] });
+        }
+      } else {
+        frozen.push({ start: part.start, text: body.slice(part.start, part.end) });
+      }
+    }
+  }
+  const generated: Site[] = [];
+  if (Array.isArray(block.formatted)) for (const ref of block.formatted) {
+    if (!Number.isSafeInteger(ref?.start) || ref.start < 0 || typeof ref.text !== 'string' ||
+        !ref.text || !body.startsWith(ref.text, ref.start) || !Array.isArray(ref.keys) || !ref.keys.length ||
+        ref.keys.some((name) => typeof name !== 'string' || !WRITER_KEY.test(name))) continue;
+    const tokens = ref.keys.map((name) => `[@${name}]`).join(' ');
+    if (ref.text !== tokens && !ref.text.endsWith(' ' + tokens)) continue;
+    if (!overlaps(frozen, ref.start, ref.start + ref.text.length)) {
+      const label = ref.text.slice(0, -tokens.length).trimEnd();
+      generated.push({ source: 'generated', start: ref.start, text: ref.text, keys: ref.keys, docIds: ref.docIds,
+        ...(ref.keepLabel && label && { keepLabel: label }) });
+    }
+    // Never treat the markers in an old generated cluster as a second, new
+    // citation after one of its document ids has been removed or reassigned.
+    frozen.push(ref);
+  }
+  return [...generated, ...hits.filter((hit) => !overlaps(frozen, hit.start, hit.start + hit.text.length))]
+    .sort((a, b) => a.start - b.start);
+}
+
+/** Resolve unambiguous keys in first-use order. The library sort is irrelevant. */
+export function wordSourceIndex(library: DocRecord[]) {
+  const byKey = new Map<string, DocRecord | null>();
+  for (const doc of library) {
+    const key = doc.citekey?.trim().toLowerCase();
+    if (key) byKey.set(key, byKey.has(key) ? null : doc);
+  }
+  return byKey;
+}
+
+export function wordCitationPlan(
+  model: WordDocumentModelDto, library: DocRecord[] | ReturnType<typeof wordSourceIndex>, placeholders = false,
+): WordCitationPlan {
+  const byKey = Array.isArray(library) ? wordSourceIndex(library) : library;
+  const unresolved: WordCitationPlan['unresolved'] = [];
+  const order = new Map<string, number>();
+  const cited: DocRecord[] = [];
+  const issues = new Set<string>();
+  const spans: WordCitationPlan['spans'] = [];
+  model.blocks.forEach((block, index) => {
+    for (const site of candidates(block, placeholders)) {
+      const found: DocRecord[] = [];
+      for (const [i, name] of site.keys.entries()) {
+        const doc = byKey.get(name.toLowerCase());
+        if (!doc || site.docIds && (site.docIds.length !== site.keys.length || site.docIds[i] !== doc.id)) {
+          unresolved.push({ block: index, start: site.start, text: site.text, name });
+          issues.add(name);
+        } else found.push(doc);
+      }
+      if (found.length !== site.keys.length) continue;
+      for (const doc of found) {
+        if (order.has(doc.id)) continue;
+        cited.push(doc);
+        order.set(doc.id, cited.length);
+      }
+      spans.push({ ...site, block: index, docIds: found.map((doc) => doc.id) });
+    }
+  });
+  return { cited, spans, order, unresolved, issues: [...issues] };
+}
+
+export function wordReferenceWarning(issues: string[]) {
+  const extra = issues.length > 3 ? ` and ${issues.length - 3} more` : '';
+  return `Check ${issues.slice(0, 3).map((x) => '@' + x).join(', ')}${extra}. A source is missing, ambiguous or has changed. You can save the current text with Format Citations off.`;
+}
+
+/** Only a complete, unchanged, explicitly generated list can be refreshed
+ * automatically. An author-created heading called "References" proves nothing. */
+export function wordWithoutList(model: WordDocumentModelDto): WordDocumentModelDto | undefined {
+  const owned = model.blocks.filter((b) => b.generatedList);
+  if (!owned.length) return model;
+  const start = model.blocks.indexOf(owned[0]);
+  if (!owned.every((block, index) => {
+    const mark = block.generatedList!;
+    const shape = index === 0 ? block.kind === 'heading' && block.level === 2 && block.text === 'References'
+      : block.kind === 'paragraph' && !block.bold && !block.italic;
+    return shape && model.blocks[start + index] === block && block.kind !== 'table' && mark.text === block.text &&
+      mark.index === index && mark.count === owned.length;
+  })) return;
+  return { ...model, blocks: model.blocks.filter((b) => !b.generatedList) };
+}
+
+export function wordWithList(model: WordDocumentModelDto, entries: string[]) {
+  const doc = wordWithoutList(model);
+  if (!doc || !entries.length) return;
+  const blocks: WordBlockDto[] = ['References', ...entries].map((text, index) => {
+    const generatedList = { text, index, count: entries.length + 1 };
+    return index === 0 ? { kind: 'heading', level: 2, text, generatedList }
+      : { kind: 'paragraph', text, generatedList, captured: [{ start: 0, text }] };
+  });
+  const index = model.blocks.findIndex((b) => b.generatedList);
+  const at = index < 0 ? doc.blocks.length : index;
+  return { ...doc, blocks: [...doc.blocks.slice(0, at), ...blocks, ...doc.blocks.slice(at)] };
+}

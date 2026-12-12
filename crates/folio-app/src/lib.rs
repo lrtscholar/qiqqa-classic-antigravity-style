@@ -20,6 +20,7 @@ mod engine_ingest_search;
 mod engine_io_sync;
 mod engine_research;
 mod engine_suites;
+mod engine_word_citations;
 pub mod local_api;
 pub use engine_attachments::{
     AttachmentIndex, AttachmentView, DocFileStats, IntegrityItem, IntegrityReport, OrphanBlob,
@@ -27,6 +28,7 @@ pub use engine_attachments::{
 pub use engine_desktop_collections::{LibraryModelState, TrashedDocument};
 pub use engine_desktop_docs::CitationExportSnapshot;
 pub use engine_suites::{SuiteBackupInfo, SuiteSnapshotSaveReport};
+pub use engine_word_citations::WordCitationSpan;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -41,9 +43,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use folio_canvas::JsonCanvas;
-use folio_citations::{
-    CLEAN_SHEET_AUTHOR_YEAR_CSL, CLEAN_SHEET_NUMERIC_CSL, export_bibtex, render_csl_bibliography,
-};
+use folio_citations::{CLEAN_SHEET_AUTHOR_YEAR_CSL, CLEAN_SHEET_NUMERIC_CSL, export_bibtex};
 use folio_epub::parse_epub_bytes;
 use folio_graph::{CitationNetworkAnalysis, analyze_citation_network};
 use folio_import_qiqqa::{

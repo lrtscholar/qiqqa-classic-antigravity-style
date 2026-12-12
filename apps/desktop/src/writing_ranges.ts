@@ -1,7 +1,12 @@
 // Browser selections and Markdown offsets use UTF-16. A stored offset alone
 // never proves that we can restyle an author's text.
 export interface TextRange { start: number; text: string }
-export interface GeneratedReference extends TextRange { keys: string[]; docIds?: string[] }
+export interface GeneratedReference extends TextRange {
+  keys: string[];
+  docIds?: string[];
+  /** The author supplied pages, affixes, or a narrative form to keep during export. */
+  keepLabel?: boolean;
+}
 export interface WritingOrigins {
   captured?: TextRange[];
   formatted?: GeneratedReference[];

@@ -101,40 +101,8 @@ impl StudioEngine {
         citekeys: &[String],
         numeric_style: bool,
     ) -> Result<(Vec<u8>, usize)> {
-        let page = self.store.query_documents_keyset(&LibraryQuery {
-            library_id: library_id.to_string(),
-            limit: 500,
-            ..Default::default()
-        })?;
-        let mut refs = Vec::new();
-        for row in page.rows {
-            if let Ok(Some(doc)) = self.store.get_document(&row.id) {
-                let ck = doc.citekey.clone().unwrap_or_else(|| doc.id.clone());
-                refs.push(folio_citations::ScholarlyReference {
-                    citekey: ck,
-                    entry_type: "article".into(),
-                    title: doc.title,
-                    authors: doc
-                        .authors_display
-                        .split(';')
-                        .map(|s| s.trim().to_string())
-                        .filter(|s| !s.is_empty())
-                        .collect(),
-                    year: doc.year,
-                    venue: doc.venue,
-                    doi: doc.doi,
-                    ..Default::default()
-                });
-            }
-        }
-        let bib_src = export_bibtex(&refs);
-        let style_xml = if numeric_style {
-            CLEAN_SHEET_NUMERIC_CSL
-        } else {
-            CLEAN_SHEET_AUTHOR_YEAR_CSL
-        };
-        let key_refs: Vec<&str> = citekeys.iter().map(String::as_str).collect();
-        let (inlines, bib_entries) = render_csl_bibliography(&bib_src, &key_refs, style_xml, &[])?;
+        let (inlines, bib_entries) =
+            self.render_library_csl_preview(library_id, citekeys, numeric_style)?;
         let mut inline_map = HashMap::new();
         for (k, formatted) in citekeys.iter().zip(inlines) {
             inline_map.insert(k.clone(), formatted);

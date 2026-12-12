@@ -41,8 +41,13 @@ test('formatClusterPreview builds APA-style author-date clusters', () => {
   assert.equal(formatClusterPreview([item('zz')], docs, 'chicago', false), '(zzkey, n.d.)');
 });
 
-test('formatClusterPreview numbers IEEE and Nature citations by library order', () => {
-  assert.equal(formatClusterPreview([item('b'), item('a', { locatorValue: '3' })], docs, 'ieee', false), '[2], [1, page 3]');
+test('formatClusterPreview numbers IEEE and Nature citations by first use, retaining repeat numbers and locators', () => {
+  for (const style of ['ieee', 'nature'] as const) {
+    const cluster = [item('b'), item('a', { locatorValue: '3' }), item('b')];
+    assert.equal(formatClusterPreview(cluster, docs, style, false), '[1], [2, page 3], [1]');
+    assert.equal(formatClusterPreview(cluster, [...docs].reverse(), style, false), '[1], [2, page 3], [1]');
+    assert.equal(formatClusterPreview(cluster, docs, style, false, ['a']), '[2], [1, page 3], [2]');
+  }
   assert.match(formatClusterPreview([], docs, 'apa', false), /Select one or more papers/);
 });
 

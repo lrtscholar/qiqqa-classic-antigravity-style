@@ -27,6 +27,7 @@ import './styles/research_workshop.css';
 import './styles/research_map.css';
 import './styles/research_papers.css';
 import './styles/research_writing.css';
+import './styles/word_workspace.css';
 import { reportLocalStoreProblem } from './local_store';
 import { hydrateSuitesFromNativeVault, installSuiteAutosave } from './studio_vault';
 

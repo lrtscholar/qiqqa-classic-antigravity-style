@@ -107,16 +107,23 @@ export function formatSingleAuthorShort(authorsDisplay: string): string {
   return `${surname} et al.`;
 }
 
+export function keepClusterLabel(items: CitationClusterItem[], narrative: boolean): boolean {
+  return narrative || items.some((item) => !!(item.locatorValue || item.prefix || item.suffix || item.suppressAuthor));
+}
+
 export function formatClusterPreview(
   items: CitationClusterItem[],
   docs: DocRecord[],
   cslStyle: 'apa' | 'ieee' | 'chicago' | 'nature',
-  separateAuthorDate: boolean
+  separateAuthorDate: boolean,
+  preceding: readonly string[] = [],
 ): string {
   if (items.length === 0) return '(Select one or more papers to build a citation cluster)';
   if (cslStyle === 'ieee' || cslStyle === 'nature') {
+    const numbers = new Map(preceding.map((id, index) => [id, index + 1]));
     const nums = items.map((it) => {
-      const idx = Math.max(1, docs.findIndex((d) => d.id === it.docId) + 1);
+      if (!numbers.has(it.docId)) numbers.set(it.docId, numbers.size + 1);
+      const idx = numbers.get(it.docId)!;
       const loc = it.locatorValue ? `, ${it.locatorType} ${it.locatorValue}` : '';
       return `${it.prefix ? `${it.prefix} ` : ''}[${idx}${loc}]${it.suffix || ''}`;
     });
