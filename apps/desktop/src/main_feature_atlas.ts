@@ -1,6 +1,7 @@
 // Feature Atlas (every suite and tool in one searchable list) and global Quick Capture.
 
 import { setToast, state } from './app_state';
+import { requirePaper } from './main_paper_selection';
 import { captureHomeTask, keepTaskOnHome } from './focus_tasks';
 import {
   LEAD_CORE_FEATURE_CATALOG,
@@ -99,9 +100,11 @@ export function openFeatureAtlasNow() {
         case 'library':
           shell.openToolMdiTab('library');
           break;
-        case 'reader':
-          shell.openDocInReader(state.selectedDocId || state.docs[0]?.id || '');
+        case 'reader': {
+          const paper = requirePaper();
+          if (paper) shell.openDocInReader(paper.id);
           break;
+        }
         case 'journals':
           shell.openToolMdiTab('journals', 'ABDC & Nature/Science Pool', 'journal');
           break;

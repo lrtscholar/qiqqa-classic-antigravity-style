@@ -106,7 +106,7 @@ export default defineConfig({
             // callbacks here so feature chunks never import the app entry.
             ['shell-workspace', ['app_shell', 'app_state', 'qiqqa_dock_layout', 'browser_library',
               'main_doc_detail', 'main_shell_actions', 'bib_details', 'command_palette', 'main_journal_import',
-              'main_journal_import_core', 'library_import', 'main_palette', 'main_metadata_lookup', 'metadata_lookup_ui',
+              'main_journal_import_core', 'library_import', 'main_palette', 'main_paper_selection', 'main_metadata_lookup', 'metadata_lookup_ui',
               'metadata_resolve', 'pdf_text_probe', 'research_bus', 'research_bus_core', 'ui_customization', 'keymap_core',
               'ui_customization_core', 'main_zotero_layout', 'main_clip_stack', 'main_publish_view', 'main_study_views',
               'screening_core', 'screening_panel', 'review_workflow', 'review_panels', 'main_feature_atlas', 'main_bundles',

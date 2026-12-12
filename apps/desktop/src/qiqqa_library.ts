@@ -165,6 +165,8 @@ const ZOTERO_PRIMARY: Partial<Record<QiqqaSortField, ZoteroPrimarySort>> = {
 
 export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibraryCtx) {
   const f = ctx.filters;
+  if (f.checkedLibraryId !== undefined && f.checkedLibraryId !== ctx.libraryId) f.checkedDocIds = [];
+  f.checkedLibraryId = ctx.libraryId;
   const lm = ctx.libraryModel;
   const modelPrefs = loadLibraryModelPrefs();
   const scope: LibraryScope = f.scope ?? { kind: 'library' };

@@ -4,7 +4,7 @@
 
 import { setToast, state } from './app_state';
 import { catalogKey } from './browser_catalog';
-import { fullTextResultFor, withFullTextDocuments } from './fulltext_search';
+import { selectedPaperIds, selectedPapers } from './main_paper_selection';
 import type { DocRecord } from './bridge';
 import { desktopStep, invokeDesktopOrThrow, isTauriRuntime, listenDesktopEvent } from './bridge';
 import { getDocExtra, openToolMdiTab, saveDocExtrasToStorage } from './main_shell_actions';
@@ -40,26 +40,6 @@ import { html } from './html_util';
 const withExtra = (docs: DocRecord[]): DocWithExtra[] => docs.map((doc) => ({ doc, extra: getDocExtra(doc) }));
 const exportExtra = (doc: DocRecord) => getDocExtra(doc, null);
 const withExportExtra = (docs: DocRecord[]): DocWithExtra[] => docs.map((doc) => ({ doc, extra: exportExtra(doc) }));
-
-/** The optional treegrid owns the whole selection, including an explicit
- * empty selection. Classic keeps the checked-papers, then current-paper rule. */
-function selectedPaperIds(): Set<string> {
-  const tree = state.libFilters.treeSelection;
-  if (tree) {
-    if (state.tab === 'library') return new Set(tree.libraryId === state.activeLibraryId ? tree.ids : []);
-    return new Set([state.selectedDocId]);
-  }
-  const checked = new Set(state.libFilters.checkedDocIds);
-  return checked.size ? checked : new Set([state.selectedDocId]);
-}
-
-function selectedPapers(docs = state.docs, ids = selectedPaperIds()): DocRecord[] {
-  if (state.tab !== 'library' || !state.libFilters.treeSelection) return docs.filter((doc) => ids.has(doc.id));
-  const available = docs === state.docs
-    ? withFullTextDocuments(docs, fullTextResultFor(state.searchQuery, state.activeLibraryId)) : docs;
-  const byId = new Map(available.map((doc) => [doc.id, doc]));
-  return Array.from(ids, (id) => byId.get(id)).filter((doc): doc is DocRecord => !!doc);
-}
 
 /** Papers a smart collection shows (same rules as clicking it in the library). */
 export function docsInSmartCollection(sc: SmartLibraryCollection, input?: CitationExportSource): DocRecord[] {
@@ -310,7 +290,7 @@ function installDragProvider(): void {
       if (!ids.length || ids.length > 50) return;
       const key = JSON.stringify([state.activeLibraryId, ids]);
       if (dragCache.has(key)) return;
-      const docs = selectedPapers(state.docs, new Set(ids));
+      const docs = selectedPapers(undefined, new Set(ids));
       if (docs.length !== ids.length) return;
       void quickCopyPieces(docs, 'bibliography')
         .then(({ pieces, exportText }) => {
