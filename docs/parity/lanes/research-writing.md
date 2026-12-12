@@ -60,6 +60,7 @@ The main regression files are `tests/unit/research_writing_scope.test.ts`, `test
 
 ### Round 2 verification
 
-- Node 22.24.0 passed all 991 desktop unit tests with zero skips, including 112 targeted checks. TypeScript, Vite production build and the license check passed. The shell core is 440.19 kB and all 55 shipped npm packages passed the permissive license gate.
-- The production build passed 63 distinct browser cases across `mateo-novice`, `samira-night-stylus` and `arthur-low-vision`. The set covers Writing, Office and review, Clipboard Stack, Submission Desk, Research Sync and vault restore. The initial run had 60 passes and three Windows line-ending failures. All 15 clipboard cases passed when rerun after correcting the test helper. The final nested LaTeX argument check passed in the full unit run.
+- Node 22.24.0 passed all 992 desktop unit tests with zero skips, including 113 targeted checks. TypeScript, Vite production build and the license check passed. The shell core is 440.19 kB and all 55 shipped npm packages passed the permissive license gate.
+- The production build passed all 63 browser cases together across `mateo-novice`, `samira-night-stylus` and `arthur-low-vision` after the Windows line-ending correction. The set covers Writing, Office and review, Clipboard Stack, Submission Desk, Research Sync and vault restore.
+- A follow-up found that native UUID libraries use the same underlying Synthesis Matrix key. Each hand-edited cell now records its own library ID. A rename skips other libraries, imported material and older unassigned cells. Six additional Matrix checks passed across the same three browser personas, for 69 distinct passing cases. A separate unit test uses two native UUIDs sharing one matrix.
 - No native Tauri window or live institutional library was used. The full ten-persona run and the new independent review remain integration checks.

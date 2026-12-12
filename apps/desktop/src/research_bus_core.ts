@@ -261,7 +261,10 @@ export function renameWordCitations(document: WordDocumentModelDto, from: string
 const NOTES = 'folio_knowledge_suites_v1';
 
 export function citationStores(libraryId: string) {
-  const matrix = 'folio_synthesis_matrix_v7' + (libraryId === 'default' ? '' : ':' + libraryId);
+  // The browser catalog suffix is used only for named browser libraries.
+  // Native UUIDs share the base matrix. The cell itself must prove ownership.
+  const browser = /^(?:lib|bundle|intranet)-[a-z0-9-]{1,45}$/.test(libraryId);
+  const matrix = 'folio_synthesis_matrix_v7' + (browser ? ':' + libraryId : '');
   return { office: officeLibraryKey(libraryId), notes: NOTES, matrix };
 }
 
@@ -333,7 +336,7 @@ export function renameSuiteCitations(
     for (const row of Object.values(asRecord(record.cells) ?? {})) {
       for (const value of Object.values(asRecord(row) ?? {})) {
         const cell = asRecord(value);
-        if (cell?.authored === true && cell.autoExtracted === false && !cell.sourceQuote) field(cell, 'value');
+        if (cell?.citationLibraryId === libraryId && cell.autoExtracted === false && !cell.sourceQuote) field(cell, 'value');
       }
     }
   }

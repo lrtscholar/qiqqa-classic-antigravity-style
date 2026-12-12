@@ -230,7 +230,7 @@ test('rename only unambiguous project citations in the same library, never quote
     'folio_qiqqa_doc_extra_v5:lib-a', 'folio_synthesis_matrix_v7:lib-b', 'folio_synthesis_matrix_v7'];
   const raw = Object.fromEntries(keys.map((key) => [key, '{"text":"@Old"}']));
   raw['folio_synthesis_matrix_v7:lib-b'] = JSON.stringify({ cells: { article: { claim: {
-    value: 'One conclusion [@Old].', autoExtracted: false, authored: true,
+    value: 'One conclusion [@Old].', autoExtracted: false, citationLibraryId: second,
   } } } });
   assert.equal(rewriteCitekeyAcrossPayloads(raw, 'Old', 'New', first).total, 0);
   assert.equal(rewriteCitekeyAcrossPayloads(raw, 'Old', 'New', second).total, 1);

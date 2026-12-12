@@ -196,7 +196,7 @@ test('typed renames leave unknown stores, extracted cells, quotes, comments, tit
     [officeLibraryKey(first)]: raw, folio_unknown_v1: raw,
     [matrix]: JSON.stringify({ cells: { doc: {
       source: { value: '[@Old]', autoExtracted: true }, legacy: { value: '[@Old]', autoExtracted: false },
-      manual: { value: '[@Old]', autoExtracted: false, authored: true },
+      manual: { value: '[@Old]', autoExtracted: false, citationLibraryId: second },
     } } }),
   };
   assert.equal(rewriteCitekeyAcrossPayloads(entries, 'Old', 'New', first).total, 0);
@@ -212,6 +212,19 @@ test('typed renames leave unknown stores, extracted cells, quotes, comments, tit
   assert.equal(cells.source.value, '[@Old]');
   assert.equal(cells.legacy.value, '[@Old]');
   assert.equal(cells.manual.value, '[@New]');
+});
+
+test('two native libraries sharing the matrix only update their own manually edited cells', () => {
+  const other = '98446dbe-70d7-4a04-abbb-3af5c75089bd';
+  const base = 'folio_synthesis_matrix_v7';
+  assert.equal(citationStores(other).matrix, base);
+  assert.equal(citationStores(second).matrix, base);
+  const field = (id: string) => ({ value: '[@Old]', autoExtracted: false, citationLibraryId: id });
+  const payloads = { [base]: JSON.stringify({ cells: { row: { left: field(second), right: field(other) } } }) };
+  const { changed, total } = rewriteCitekeyAcrossPayloads(payloads, 'Old', 'New', second);
+  assert.equal(total, 1);
+  assert.deepEqual(JSON.parse(changed[base]).cells.row, { left: { ...field(second), value: '[@New]' }, right: field(other) });
+  assert.equal(rewriteCitekeyAcrossPayloads(payloads, 'Old', 'New', first).total, 0);
 });
 
 test('Quick Word preserves the previous file and separates real documents, stale tabs, quotes and tables', () => {

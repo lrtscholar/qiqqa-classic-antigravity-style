@@ -52,8 +52,8 @@ export interface MatrixCellData {
   value: string;
   verified: boolean;
   autoExtracted: boolean;
-  /** The user edited this cell. Imported text and synced highlights stay verbatim. */
-  authored?: boolean;
+  /** A manual edit has a known library. Imported text and synced highlights stay verbatim. */
+  citationLibraryId?: string;
   /** Sentence in the paper the value came from (custom-column fills). */
   sourceQuote?: string;
   sourcePage?: number;
@@ -231,6 +231,7 @@ function cellStatusText(cell: MatrixCellData): string {
 }
 
 export interface SynthesisMatrixCallbacks {
+  libraryId: string;
   docs: DocRecord[];
   getExtra: (d: DocRecord) => DocExtraUserMeta;
   onOpenDoc: (docId: string) => void;
@@ -589,7 +590,7 @@ export function renderSynthesisMatrixTab(
           value: ta.value,
           verified: true,
           autoExtracted: false,
-          authored: true,
+          citationLibraryId: cb.libraryId,
         };
         saveSynthesisMatrixState(st);
         const statusSpan = ta.parentElement?.querySelector<HTMLElement>('[data-sm-status]');
