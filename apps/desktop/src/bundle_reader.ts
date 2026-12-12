@@ -1,5 +1,6 @@
 // Open an archive without mounting untrusted document ids or annotations into
 // the current library. The browser may save it as a new, isolated catalog.
+import { isChapterSource } from './source_metadata';
 import type { DocRecord } from './bridge';
 import { bundleMatches, type BundleArchive } from './bundle_archive';
 import { itemOf } from './csl_item';
@@ -20,7 +21,7 @@ export function openBundlePreview(bundle: BundleArchive, saveToBrowser?: () => P
       body.dataset.accent = loadResearchLayout().accent;
       setHtml(body, html`<div class="rs-form">
         <h2>${title}</h2>
-        <p>${plural(docs.length, 'reference')} · Read-only preview. PDFs are separate. Your open library stays unchanged.</p>
+        <p>${plural(docs.length, 'reference')} · Read-only preview. Books and PDFs are separate. Your open library stays unchanged.</p>
         <label>Search references and annotations<input type="search" data-bundle-search placeholder="Title, author, tags, passage or note"></label>
         <p role="status" data-count></p>
         <div class="rs-archive">
@@ -49,7 +50,7 @@ export function openBundlePreview(bundle: BundleArchive, saveToBrowser?: () => P
           return;
         }
         const note = extras[doc.id];
-        const chapter = doc.doc_kind.startsWith('epub');
+        const chapter = isChapterSource(doc);
         setHtml(details, html`<h3>${paperTitle(doc)}</h3>
           <p>${paperLabel(doc)}</p>
           <p>${[doc.citekey && `@${doc.citekey}`, doc.doi, ...doc.tags].filter(Boolean).join(' · ')}</p>

@@ -403,7 +403,7 @@ export function openIntranetLibraryDialog(
         <div class="is-ece4d1f">
           <div class="is-d3e5189">2. Qiqqa Bundle Libraries (<code>.qiqqa-bundle</code> Portable Snapshot)</div>
           <div class="is-6d318ae">
-            Share the current library’s references, notes, highlights and annotations as a <code>.qiqqa-bundle.json</code> file. Check the contents before sharing. PDFs, passwords and your separate Brainstorm board stay here.
+            Share reference details, tags, reading notes, highlights and box text in a <code>.qiqqa-bundle.json</code> file. Check the contents before sharing. Books, PDFs, page OCR, images, passwords and your separate Brainstorm board stay here.
           </div>
           <div class="is-3de8f98">
             <button class="aug-small-btn primary" id="intr-export-bundle">${icon('export', 13)} Build &amp; Download Bundle Library</button>

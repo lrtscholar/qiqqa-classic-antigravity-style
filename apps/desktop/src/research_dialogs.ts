@@ -1,3 +1,4 @@
+import { isChapterSource } from './source_metadata';
 import { html, setHtml, type SafeHtml } from './html_util';
 import { icon } from './icons';
 import { newId } from './new_id';
@@ -163,7 +164,7 @@ export function evidenceEditor(studio: Studio, source?: Source, existing?: Evide
       <label>${fixedText ? 'Source material' : 'Reading note'}<textarea name="text" rows="4" required ${fixedText ? 'readonly' : ''}
         placeholder="What did you find in this paper?">${input?.text ?? ''}</textarea></label>
       <div class="rs-form-grid">
-        <label><span data-locator>${knownDoc?.doc_kind.startsWith('epub') || existing?.locator === 'chapter' ? 'Chapter' : 'Page'} (optional)</span><input type="number" name="page" min="1" max="10000000" step="1" ${fixedPage ? 'readonly' : ''} value="${input?.page}"></label>
+        <label><span data-locator>${isChapterSource(knownDoc) || existing?.locator === 'chapter' ? 'Chapter' : 'Page'} (optional)</span><input type="number" name="page" min="1" max="10000000" step="1" ${fixedPage ? 'readonly' : ''} value="${input?.page}"></label>
         <label>Role in argument<select name="stance">
           ${Object.entries(STANCES).map(([key, label]) => html`<option value="${key}" ${(existing?.stance ?? 'context') === key ? 'selected' : ''}>${label}</option>`)}
         </select></label>
@@ -177,7 +178,7 @@ export function evidenceEditor(studio: Studio, source?: Source, existing?: Evide
       const select = form.querySelector<HTMLSelectElement>('[name=paper]')!;
       const search = form.querySelector<HTMLInputElement>('#rs-evidence-search')!;
       const updateLocator = () => {
-        form.querySelector('[data-locator]')!.textContent = byId.get(select.value)?.doc_kind.startsWith('epub') ? 'Chapter (optional)' : 'Page (optional)';
+        form.querySelector('[data-locator]')!.textContent = isChapterSource(byId.get(select.value)) ? 'Chapter (optional)' : 'Page (optional)';
       };
       select.addEventListener('change', updateLocator);
       const filter = () => {
@@ -206,7 +207,7 @@ export function evidenceEditor(studio: Studio, source?: Source, existing?: Evide
       const cleanKind = doc && isSampleDoc(doc.id) && !/^sample\b/i.test(kind) ? `Sample · ${kind}` : kind;
       const entry: Evidence = {
         id: existing?.id ?? newId('evidence'), docId, title: doc ? paperTitle(doc) : existing!.title, text,
-        kind: cleanKind, page, locator: doc ? (doc.doc_kind.startsWith('epub') ? 'chapter' : 'page') : existing?.locator,
+        kind: cleanKind, page, locator: doc ? (isChapterSource(doc) ? 'chapter' : 'page') : existing?.locator,
         claim: field(data, 'claim'), interpretation: field(data, 'interpretation'),
         stance: field(data, 'stance') as Stance, checked: data.has('checked'),
         createdAt: existing?.createdAt ?? new Date().toISOString(),

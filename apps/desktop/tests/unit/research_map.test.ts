@@ -4,6 +4,8 @@ import { evidenceMap, mapCell, mapQuestion, matrixRows, rowMatches } from '../..
 import type { Evidence, Stance } from '../../src/research_project.ts';
 import { bundleMatches, parseBundle, shareBundle } from '../../src/bundle_archive.ts';
 import type { DocRecord } from '../../src/bridge.ts';
+import { isChapterSource } from '../../src/source_metadata.ts';
+import { writingLocation, writingLocator } from '../../src/research_writing_core.ts';
 import type { DocExtraUserMeta } from '../../src/qiqqa_doc_extra.ts';
 
 function entry(docId: string, claim: string, stance: Stance, checked = true) {
@@ -73,6 +75,40 @@ test('shareable archives never contain passwords, watch paths, PDFs, inactive do
   const copy = parseBundle(JSON.parse(raw), 'Snapshot');
   assert.equal(copy.docs[0].doc_kind, 'vanilla');
   assert.equal(copy.extras.a.comments, 'Reading note');
+});
+
+test('opened and unopened books share the same reference and chapter locations without a copy of the work', () => {
+  const doc = {
+    id: 'book', title: 'Analytical frameworks', doc_kind: 'epub_reflow', page_or_spine_cnt: 8,
+    content_blake3: 'sensitive', abstract_text: 'Stored in local BLAKE3 CAS and indexed in Tantivy BM25F + SQLite WAL.',
+    csl: { type: 'book', title: 'Analytical frameworks', author: [{ family: 'Lo', given: 'J', custom: 'sensitive' }],
+      file: 'sensitive', issued: { 'date-parts': [[2025]], attachment: 'sensitive' }, URL: 'file:///sensitive' },
+  } as unknown as DocRecord;
+  const extra = {
+    rawBibtexOverride: 'sensitive', lastEvent: 'sensitive', pdfPassword: 'sensitive',
+    highlights: [{ page: 3, id: 'important', text: 'Retained passage', screenshot: 'sensitive' }],
+    boxAnnotations: [{ page: 4, id: 'box', text: 'Annotation', imageDataUrl: 'sensitive' }],
+    ocrPages: { '1': { text: 'sensitive' } }, deepOcrPages: { '1': { markdown: 'sensitive' } },
+  } as unknown as DocExtraUserMeta;
+  const library = { id: 'l', title: 'Studies' };
+  const cold = shareBundle(library, [doc], { book: extra });
+  const hot = shareBundle(library, [{ ...doc, epubChapters: [
+    { spine_index: 0, title: 'Chapter', cfi_prefix: '', href: 'private', plain_text: 'sensitive' },
+  ], excerpt_html: 'private' }], { book: extra });
+  assert.deepEqual(hot.docs, cold.docs);
+  assert.doesNotMatch(JSON.stringify(hot), /sensitive|private|BLAKE3|epubChapters|ocrPages|deepOcrPages/);
+  const restored = parseBundle(cold, 'Archive');
+  assert.equal(restored.docs[0].doc_kind, 'vanilla');
+  assert.ok(isChapterSource(restored.docs[0]));
+  assert.equal(restored.extras.book.highlights?.[0].text, 'Retained passage');
+  assert.equal(restored.extras.book.boxAnnotations[0].text, 'Annotation');
+  assert.deepEqual(restored.docs[0].csl?.author, [{ family: 'Lo', given: 'J' }]);
+  assert.deepEqual(restored.docs[0].csl?.issued, { 'date-parts': [[2025]] });
+  assert.equal(writingLocation(restored.docs[0], 3), 'ch. 3');
+  assert.equal(writingLocator(' (ch. 3)', restored.docs[0])?.page, 3);
+  const onward = parseBundle(shareBundle(library, restored.docs, restored.extras), 'Forwarded');
+  assert.ok(isChapterSource(onward.docs[0]));
+  assert.ok(!isChapterSource({ doc_kind: 'pdf', referenceUnit: 'chapter' }));
 });
 
 test('archive imports are isolated from desktop files and control keys, and search sees notes and passages', () => {

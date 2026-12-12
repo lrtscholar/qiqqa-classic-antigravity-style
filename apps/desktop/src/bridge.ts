@@ -32,6 +32,8 @@ export interface DocRecord extends CitationKeyRecord {
   /** Browser build: this record's PDF is kept in the browser's own storage (see browser_library_store.ts). */
   browserStoredPdf?: boolean;
   epubChapters?: EpubChapterPayload[];
+  /** Locator for a reference-only record imported without its original book. */
+  referenceUnit?: 'chapter';
   /** Structured item data (CSL-JSON: type, creators with roles, full date, type fields); see csl_item.ts. */
   csl?: import('./csl_item').CslItem;
   /** Last change to the record (ms since the epoch), when known. */
@@ -557,9 +559,7 @@ export function mapNativeDocToRecord(
     doi: dto.doi,
     tags: userTags,
     auto_tags: autoTags,
-    abstract_text:
-      dto.abstract_text ||
-      'Stored in local BLAKE3 CAS and indexed in Tantivy BM25F + SQLite WAL.',
+    abstract_text: dto.abstract_text || '',
     excerpt_html: `<p>${(dto.abstract_text || 'Open in the Reader to inspect full pages, create highlights, or pin Sioyek Portals.').replaceAll('<', '&lt;')}</p>`,
     portals:
       kind === 'pdf' && (dto.page_or_spine_cnt || 1) > 1

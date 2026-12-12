@@ -162,7 +162,7 @@ function jumpToPaper(libraryId: string, id: string, page?: number, quote?: strin
   }
   if (page && quote && doc.doc_kind === 'pdf') setPendingEvidence(id, page, quote);
   else clearPendingEvidence(id);
-  shell.openDocInReader(id, page);
+  shell.openDocInReader(id, doc.doc_kind === 'vanilla' ? undefined : page);
 }
 
 /** Do not compute a chart or allow a write against the startup page of a larger library. */

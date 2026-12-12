@@ -1,4 +1,5 @@
 // Local, inspectable connections between the active library, a question and selected papers.
+import { isChapterSource } from './source_metadata';
 import type { DocRecord } from './bridge';
 import { parseAuthors } from './citation_format';
 import { isPlaceholder } from './metadata_resolve_core';
@@ -47,7 +48,7 @@ function authorNames(doc: DocRecord): string[] {
 }
 
 function placeholder(text: string): boolean {
-  return isPlaceholder('abstract', text) || text.trim() === 'Stored in local BLAKE3 CAS and indexed in Tantivy BM25F + SQLite WAL.';
+  return isPlaceholder('abstract', text);
 }
 
 export function paperAbstract(doc: DocRecord): string {
@@ -222,7 +223,7 @@ export interface PaperMatrixCell {
 function matrixSourceKind(doc: DocRecord, kind?: string): string | undefined {
   const origin = typeof kind === 'string' ? kind.trim() : '';
   if (!origin) return undefined;
-  if (!doc.doc_kind.startsWith('epub')) return origin;
+  if (!isChapterSource(doc)) return origin;
   return origin.replace(/^(highlight|box) p\. (\d+)$/i, '$1 chapter $2')
     .replace(/^page (\d+) text$/i, 'chapter $1 text');
 }

@@ -57,7 +57,7 @@ async function previewTestBundle(page: Page) {
     format: 'qiqqa-bundle-v6', library: { title: 'Separate collection' },
     docs: [
       { id: 'current-native-paper', doc_kind: 'pdf', title: 'Overlapping ID', authors_display: 'Source author', tags: [] },
-      { id: 'outsider-b', doc_kind: 'vanilla', title: 'Foreign paper <img src=x>', tags: ['Boundary'] },
+      { id: 'outsider-b', doc_kind: 'epub_reflow', abstract_text: 'Stored in local BLAKE3 CAS and indexed in Tantivy BM25F + SQLite WAL.', title: 'Foreign paper <img src=x>', tags: ['Boundary'] },
     ],
     docExtras: {
       'current-native-paper': { comments: 'Separate reading note', pdfPassword: 'never-import-this' },
@@ -75,6 +75,8 @@ async function previewTestBundle(page: Page) {
   await expect(preview.locator('[data-bundle-item]')).toHaveCount(1);
   await expect(preview.locator('[data-detail]')).toContainText('Foreign paper <img src=x>');
   await expect(preview.locator('img')).toHaveCount(0);
+  await expect(preview.locator('[data-detail]')).toContainText('Highlight · ch. 2');
+  await expect(preview.locator('[data-detail]')).not.toContainText('BLAKE3');
   return preview;
 }
 
@@ -118,7 +120,16 @@ test('a bundle becomes an isolated browser catalog only on explicit save', async
   await expect(page.locator('.qiqqa-statusbar')).toBeVisible();
   await runPaletteAction(page, 'Research Studio');
   await page.locator('[data-section-nav=papers]').click();
-  await expect(page.locator('[data-rp-view=outsider-b]')).toBeVisible();
+  await page.locator('[data-rp-view=outsider-b]').click();
+  await page.getByRole('button', { name: 'Annotations', exact: true }).click();
+  const source = page.locator('.rs-papers-source').filter({ hasText: 'Distinctive bundle phrase' });
+  await expect(source).toContainText('chapter 2');
+  await source.locator('[data-rp-capture]').click();
+  const form = page.locator('#rs-editor form');
+  await expect(form.getByLabel('Chapter (optional)')).toHaveValue('2');
+  await form.getByRole('button', { name: 'Save evidence' }).click();
+  await page.locator('[data-section-nav=evidence]').click();
+  await expect(page.locator('[data-evidence]')).toContainText('ch. 2');
   await page.goto('/');
   await expect(page.locator('.qiqqa-statusbar')).toBeVisible();
   await runPaletteAction(page, 'Research Studio');

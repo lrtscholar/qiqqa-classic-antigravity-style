@@ -3,7 +3,8 @@
 import type { DocRecord, LibraryRecord } from './bridge';
 import { asRecord } from './local_store';
 import type { DocExtraUserMeta, PdfBoxAnnotationItem, PdfHighlightItem } from './qiqqa_doc_extra';
-import { isCslItem } from './csl_item';
+import { CREATOR_ROLES, ITEM_FIELDS, isCslItem, type CslItem } from './csl_item';
+import { isPlaceholder } from './metadata_resolve_core';
 import { isSampleDoc } from './sample_library';
 
 export interface BundleArchive {
@@ -14,15 +15,16 @@ export interface BundleArchive {
 }
 
 export function shareBundle(library: Pick<LibraryRecord, 'id' | 'title'>, docs: DocRecord[], extras: Record<string, DocExtraUserMeta>) {
-  const entries = docs.filter((d) => !isSampleDoc(d.id));
+  const entries = docs.filter((d) => !isSampleDoc(d.id) && !d.trashed_at_ms);
   return {
     format: 'qiqqa-bundle-v6', exportedAt: new Date().toISOString(),
     library: { id: library.id, title: library.title },
-    docs: entries.map(({ localPdfBytes: _bytes, browserStoredPdf: _stored, ...rest }) => rest),
+    // Build a portable reference from the same field list in both directions.
+    // Cached chapters, page OCR, thumbnails and machine-local fields never travel.
+    docs: entries.map((doc) => reference(doc, true)),
     docExtras: Object.fromEntries(entries.flatMap(({ id }) => {
       if (!Object.hasOwn(extras, id) || !extras[id]) return [];
-      const { pdfPassword: _password, primaryFileName: _localFile, ...details } = extras[id];
-      return [[id, details]];
+      return [[id, readExtra({ ...extras[id] })]];
     })),
   };
 }
@@ -51,34 +53,70 @@ function readExtra(ex: Record<string, unknown>): DocExtraUserMeta {
   return {
     bibType: text(ex.bibType), comments: text(ex.comments), volume: text(ex.volume), number: text(ex.number),
     pages: text(ex.pages), publisher: text(ex.publisher), colour: text(ex.colour) ? color(ex.colour) : '',
-    dateAdded: text(ex.dateAdded), dateLastRead: text(ex.dateLastRead), dateLastCited: text(ex.dateLastCited),
-    rawBibtexOverride: text(ex.rawBibtexOverride) || undefined, citekeyPinned: ex.citekeyPinned === true,
-    customBibFields: values(ex.customBibFields).map((f) => ({ key: text(f.key), value: text(f.value) })),
+    dateAdded: '', dateLastRead: '', dateLastCited: '', citekeyPinned: ex.citekeyPinned === true,
     highlights, boxAnnotations,
   };
 }
 
+function readableAbstract(value: unknown) {
+  const abstract = text(value);
+  return isPlaceholder('abstract', abstract) ? '' : abstract;
+}
+
+// CSL accepts extension keys, including attachment paths and arbitrary nested
+// data. Export only bibliographic values, known names and dates.
+function citation(input: unknown): CslItem | undefined {
+  if (!isCslItem(input)) return;
+  const copy: CslItem = { type: input.type };
+  const scalar = (value: unknown) => typeof value === 'string' || typeof value === 'number';
+  for (const key of [...Object.keys(ITEM_FIELDS), 'keyword', 'PMID', 'PMCID', 'original-title', 'volume-title']) {
+    const field = input[key];
+    if (!scalar(field)) continue;
+    if (key === 'URL' && !/^https?:\/\//i.test(text(field))) continue;
+    copy[key] = field;
+  }
+  const abstract = readableAbstract(input.abstract);
+  if (abstract) copy.abstract = abstract;
+  for (const { id } of CREATOR_ROLES) {
+    const names = values(input[id]).map((name) => Object.fromEntries(
+      ['family', 'given', 'literal', 'suffix', 'dropping-particle', 'non-dropping-particle', 'comma-suffix', 'static-ordering']
+        .filter((key) => typeof name[key] === 'string' || typeof name[key] === 'boolean')
+        .map((key) => [key, name[key]])));
+    if (names.length) copy[id] = names;
+  }
+  for (const key of ['issued', 'accessed', 'submitted', 'original-date', 'event-date', 'available-date']) {
+    const date = asRecord(input[key]);
+    if (!date) continue;
+    const parts = date['date-parts'];
+    const safe = Object.fromEntries(['raw', 'literal', 'season', 'circa']
+      .filter((key) => scalar(date[key]) || key === 'circa' && typeof date[key] === 'boolean')
+      .map((key) => [key, date[key]]));
+    if (Array.isArray(parts) && parts.every((v) => Array.isArray(v) && v.every(scalar))) safe['date-parts'] = parts;
+    if (Object.keys(safe).length) copy[key] = safe;
+  }
+  return copy;
+}
+
 /** Whitelist fields before a portable reference is used as a browser record.
  * Never request a CAS blob or an external path supplied by a bundle. */
-function reference(input: unknown): DocRecord {
+function reference(input: unknown, exporting = false): DocRecord {
   const d = asRecord(input);
   const id = text(d?.id);
   if (!d || !id.trim() || Object.hasOwn(Object.prototype, id) || typeof d.title !== 'string'
     || !['pdf', 'epub_fixed', 'epub_reflow', 'vanilla'].includes(text(d.doc_kind))) {
     throw new Error('The bundle contains an unreadable document record.');
   }
-  const chapters = values(d.epubChapters).map((ch, index) => ({
-    spine_index: index, title: text(ch.title), href: text(ch.href), cfi_prefix: text(ch.cfi_prefix), plain_text: text(ch.plain_text),
-  }));
-  const book = d.doc_kind === 'epub_fixed' || d.doc_kind === 'epub_reflow';
+  const book = d.doc_kind === 'epub_fixed' || d.doc_kind === 'epub_reflow'
+    || d.doc_kind === 'vanilla' && d.referenceUnit === 'chapter';
   return {
     id, title: d.title, authors_display: text(d.authors_display), year: page(d.year) || null, venue: text(d.venue),
-    doc_kind: book && chapters.length ? d.doc_kind as 'epub_fixed' | 'epub_reflow' : 'vanilla',
+    doc_kind: exporting ? d.doc_kind as DocRecord['doc_kind'] : 'vanilla',
+    ...(book && { referenceUnit: 'chapter' as const }),
     reading_stage: text(d.reading_stage), rating: Math.min(5, page(d.rating)), is_favourite: d.is_favourite === true,
-    page_or_spine_cnt: book && chapters.length ? chapters.length : page(d.page_or_spine_cnt),
+    page_or_spine_cnt: page(d.page_or_spine_cnt),
     citekey: text(d.citekey), doi: text(d.doi) || null, tags: strings(d.tags), auto_tags: strings(d.auto_tags),
-    abstract_text: text(d.abstract_text), excerpt_html: '', portals: [], epubChapters: book && chapters.length ? chapters : undefined,
-    csl: isCslItem(d.csl) ? d.csl : undefined,
+    abstract_text: readableAbstract(d.abstract_text), excerpt_html: '', portals: [],
+    csl: citation(d.csl),
   };
 }
 
@@ -88,7 +126,7 @@ export function parseBundle(input: unknown, fallback: string): BundleArchive {
     throw new Error('Choose a Qiqqa bundle library file.');
   }
   const ids = new Set<string>();
-  const docs = bundle.docs.map(reference).filter((d) => !isSampleDoc(d.id));
+  const docs = bundle.docs.map((doc) => reference(doc)).filter((d) => !isSampleDoc(d.id));
   const extras: Record<string, DocExtraUserMeta> = {};
   const incoming = asRecord(bundle.docExtras) ?? {};
   for (const doc of docs) {
