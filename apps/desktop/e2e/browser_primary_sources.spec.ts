@@ -1,8 +1,9 @@
 import type { Page } from '@playwright/test';
+import { readFile } from 'node:fs/promises';
 import { audit, AUDIT_SCRIPT, boot, clickToolbarButton, expect, expectAccessible, test } from './fixtures';
 import { pdfWithText } from './native_library_fixture';
 import {
-  details, inspect, layer, nativePdfPair, original, originalText, otherWindow, papers, promote, saved, setup,
+  details, file, inspect, layer, nativePdfPair, original, originalText, otherWindow, papers, promote, saved, setup,
   supplement, supplementText, underline,
 } from './browser_primary_fixture';
 
@@ -458,6 +459,75 @@ async function previewFigure(page: Page) {
   await page.keyboard.press('Alt+Enter');
   await expect(page.locator('#reader-portal-pop')).toContainText(caption);
   return page.locator('[data-rp-pin]');
+}
+
+for (const archived of [false, true]) {
+  test('a private backup reconnects ' + (archived ? 'an archived' : 'an active') +
+    ' portal only to its original PDF', async ({ page, browser, pageErrors }) => {
+    await setup(page, supplement, illustrated);
+    const { id, fileId } = await saved(page);
+    await (await previewFigure(page)).click();
+    await expect(page.locator('#status-toast')).toContainText('Pinned Figure 2');
+    if (archived) {
+      await inspect(page);
+      await promote(page);
+      await expect(page.locator('#status-toast')).toContainText('now the primary file');
+    }
+    const snapshot = async (owner: Page) => {
+      await owner.keyboard.press('Control+Alt+b');
+      const [download] = await Promise.all([owner.waitForEvent('download'), owner.locator('#svm-export').click()]);
+      const text = await readFile((await download.path())!, 'utf8');
+      await owner.keyboard.press('Escape');
+      return text;
+    };
+    const text = await snapshot(page);
+    const backup = JSON.parse(text).library;
+    const [pin] = backup.browserPortalFiles[id][fileId];
+    expect(pin).toMatchObject({ id: expect.any(String), pdfId: fileId, sourcePage: 1, page: 2, caption });
+    expect(backup.docs[0].portals).toEqual([]);
+    expect(text).not.toContain('localPdfBytes');
+    const fresh = await browser.newPage({ baseURL: new URL(page.url()).origin, serviceWorkers: 'block' });
+    try {
+      fresh.on('pageerror', (error) => pageErrors.push(error.message));
+      await fresh.route(/^https?:\/\/(?!127\.0\.0\.1|localhost)/, (route) => route.abort('internetdisconnected'));
+      await boot(fresh);
+      await fresh.keyboard.press('Control+Alt+b');
+      await fresh.locator('#svm-restore-file').setInputFiles({
+        name: 'backup.json', mimeType: 'application/json', buffer: Buffer.from(text),
+      });
+      await Promise.all([fresh.waitForEvent('load'), fresh.locator('#svm-restore-confirm').click()]);
+      await loaded(fresh);
+      expect(JSON.parse(await snapshot(fresh)).library.browserPortalFiles[id][fileId]).toEqual([pin]);
+      await inspect(fresh);
+      const [picker] = await Promise.all([fresh.waitForEvent('filechooser'), fresh.locator('#att-add').click()]);
+      const match = file('renamed.pdf', illustrated);
+      await picker.setFiles(archived ? [file('original.pdf', supplement), match] : [match]);
+      await expect(fresh.locator('#status-toast')).toContainText('Added');
+      if (archived) {
+        await open(fresh, supplementText);
+        await showPins(fresh);
+        await expect(fresh.locator('[data-portal-idx]')).toHaveCount(0);
+        await inspect(fresh);
+        await promote(fresh);
+        await expect(fresh.locator('#status-toast')).toContainText('now the primary file');
+      }
+      await open(fresh, 'Figure 2');
+      await showPins(fresh);
+      await expect(fresh.locator('[data-portal-caption]')).toHaveText(caption);
+      await fresh.locator('#pr-jump-portal').click();
+      await expect(fresh.locator('#pr-page-input')).toHaveValue('2');
+      await fresh.reload();
+      await loaded(fresh);
+      await inspect(fresh);
+      await open(fresh, 'Figure 2');
+      await showPins(fresh);
+      await expect(fresh.locator('[data-portal-idx]')).toHaveText('Figure 2');
+      await expect(fresh.locator('[data-portal-caption]')).toHaveText(caption);
+      expect(pageErrors).toEqual([]);
+    } finally {
+      await fresh.close();
+    }
+  });
 }
 
 test('a portal preview cannot write to a replacement PDF after a missed peer update', async ({ page, pageErrors }) => {

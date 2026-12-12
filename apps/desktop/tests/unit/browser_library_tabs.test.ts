@@ -2,8 +2,10 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { DocRecord } from '../../src/bridge';
 import {
-  changedStoredDocs, hasStoredChanges, idsDeletedByThisTab, mergeBrowserUpdate, missingBackupRows, storedVersion, toStoredDoc,
+  backupBrowserPins, changedStoredDocs, hasStoredChanges, idsDeletedByThisTab, mergeBrowserUpdate, mergeRestoredPins,
+  missingBackupRows, recoverBrowserPins, selectBrowserPortals, storedVersion, toStoredDoc,
 } from '../../src/browser_library_store';
+import { parseBundle, shareBundle } from '../../src/bundle_archive';
 
 function paper(id: string, fields: Partial<DocRecord> = {}): DocRecord {
   return {
@@ -15,6 +17,59 @@ function paper(id: string, fields: Partial<DocRecord> = {}): DocRecord {
 }
 
 const saved = (...docs: DocRecord[]) => new Map(docs.map((doc) => [doc.id, storedVersion(doc)]));
+
+const pin = { id: 'pin', pdfId: 'file-a', label: 'Figure 2', target: 'Page 2', page: 2, sourcePage: 1, caption: 'Private caption' };
+
+test('private pins retain their paper and file through backup, disconnected recovery and reattachment', () => {
+  const older = { ...pin, id: 'old', pdfId: 'file-b', formula: 'a + b' };
+  const doc = paper('one', { browserStoredPdf: true, browserPdfId: 'file-a', portals: [pin],
+    browserPortalFiles: { 'file-b': [older] } });
+  const portable = shareBundle({ id: 'library', title: 'Library' }, [doc], {});
+  const privatePins = backupBrowserPins([doc]);
+  assert.doesNotMatch(JSON.stringify(portable), /Private caption|browserPortalFiles/);
+  const recovered = parseBundle({ ...portable, browserPortalFiles: privatePins }, 'Archive').docs;
+  assert.equal(recovered[0].browserPortalFiles, undefined, 'a shared bundle cannot grant access to private pins');
+  recoverBrowserPins(recovered, JSON.parse(JSON.stringify(privatePins)));
+  assert.deepEqual(recovered[0].portals, []);
+  assert.equal(recovered[0].browserStoredPdf, undefined);
+  assert.deepEqual(backupBrowserPins(recovered), privatePins);
+  assert.deepEqual(selectBrowserPortals(recovered[0], 'file-c').portals, []);
+  assert.deepEqual(selectBrowserPortals(recovered[0], 'file-b').portals, [older]);
+  assert.deepEqual(selectBrowserPortals(recovered[0], 'file-a').portals, [pin]);
+  assert.deepEqual(doc.portals, [pin]);
+});
+
+test('restoring pins merges missing IDs without replacing local pins or changing the primary file', () => {
+  const local = { ...pin, id: 'local', pdfId: 'file-b' };
+  const doc = paper('one', { browserStoredPdf: true, browserPdfId: 'file-b', portals: [local], tags: ['later change'] });
+  const added = { ...pin, id: 'active', pdfId: 'file-b' };
+  const incoming = { 'file-a': [pin], 'file-b': [added] };
+  const merged = mergeRestoredPins(doc, incoming);
+  assert.deepEqual(merged.portals, [local, added]);
+  assert.deepEqual(merged.browserPortalFiles?.['file-a'], [pin]);
+  assert.equal(merged.browserPdfId, 'file-b');
+  assert.deepEqual(merged.tags, doc.tags);
+  assert.equal(mergeRestoredPins(merged, incoming), merged);
+  assert.throws(() => mergeRestoredPins(merged, { 'file-a': [{ ...pin, caption: 'Conflicting' }] }), /differs/);
+  assert.throws(() => mergeRestoredPins(merged, { 'file-a': [{ ...pin, id: local.id }] }), /differs/);
+  assert.deepEqual(doc.portals, [local]);
+});
+
+test('a pin cannot name another file, paper or invalid page and only approved fields travel', () => {
+  const doc = paper('one');
+  for (const invalid of [undefined, [], { ...pin, pdfId: undefined }, { ...pin, pdfId: 'file-b' },
+    { ...pin, sourcePage: 0 }, { ...pin, page: 1.1 }, { ...pin, page: -1 }, { ...pin, label: '' }]) {
+    assert.throws(() => recoverBrowserPins([doc], { one: { 'file-a': [invalid] } }), /invalid/);
+  }
+  assert.throws(() => recoverBrowserPins([doc], { one: { 'file-a': [pin, pin] } }), /invalid/);
+  assert.throws(() => recoverBrowserPins([doc], { two: { 'file-a': [pin] } }), /missing/);
+  assert.throws(() => recoverBrowserPins([doc], { one: { ['__proto__']: [] } }), /invalid/);
+  assert.throws(() => selectBrowserPortals({ ...doc, browserPortalFiles: { 'file-b': [pin] } }, 'file-b'), /invalid/);
+  recoverBrowserPins([doc], { one: { 'file-a': [{ ...pin, pdfPassword: 'secret', path: '/local.pdf' }] } });
+  assert.deepEqual(doc.browserPortalFiles?.['file-a'], [pin]);
+  const legacy = paper('old', { browserStoredPdf: true, portals: [{ ...pin, pdfId: undefined }] });
+  assert.equal(backupBrowserPins([legacy]).old.original[0].pdfId, 'original');
+});
 
 test('backup inserts are strictly additive and reject an ambiguous, trashed or deleted identifier', () => {
   const source = paper('same', { year: 1970, doi: 'backup-fixture' });

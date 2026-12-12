@@ -757,6 +757,8 @@ export function saveBrowserLibraryNow(): Promise<BrowserSaveResult> {
             currentDoc.browserStoredPdf = true;
             currentDoc.browserPdfId = doc.browserPdfId;
             currentDoc.browserPdfRevision = doc.browserPdfRevision;
+            currentDoc.portals = doc.portals;
+            currentDoc.browserPortalFiles = doc.browserPortalFiles;
             docExtraStore.selectFile(currentDoc.id, activePdfId(currentDoc), true);
           }
         }

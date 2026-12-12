@@ -7,6 +7,7 @@
 
 import type { DocRecord } from './bridge';
 import { browserCatalogId, catalogKey } from './browser_catalog';
+import { asRecord } from './local_store';
 import { newId } from './new_id';
 import { activePdfId, identifyPdf, NO_PDF, validPdfId } from './pdf_file_details';
 
@@ -297,6 +298,102 @@ export function missingBackupRows(
   return missing;
 }
 
+type PortalFiles = NonNullable<DocRecord['browserPortalFiles']>;
+type Pin = DocRecord['portals'][number];
+
+/** Only the private browser snapshot can carry pins. Validate both the
+ * grouping and each pin, and never copy credentials, URLs or file paths
+ * from unrelated properties on an imported record. */
+function readPinFiles(raw: unknown, legacy = false): PortalFiles {
+  const files = asRecord(raw);
+  const invalid = () => new Error('A portal pin has an invalid PDF, page or description. Check the backup and try again.');
+  if (!files) throw invalid();
+  const result: PortalFiles = Object.create(null);
+  const ids = new Set<string>();
+  const page = (value: unknown): value is number =>
+    typeof value === 'number' && Number.isSafeInteger(value) && value > 0 && value <= 10_000_000;
+  for (const [file, list] of Object.entries(files)) {
+    if (!validPdfId(file) || file === NO_PDF || !Array.isArray(list)) throw invalid();
+    for (const item of list) {
+      const pin = asRecord(item);
+      if (!pin || typeof pin.id !== 'string' || !pin.id.trim() || ids.has(pin.id) ||
+          (pin.pdfId !== file && !(legacy && pin.pdfId === undefined)) ||
+          typeof pin.label !== 'string' || !pin.label.trim() || typeof pin.caption !== 'string' ||
+          typeof pin.target !== 'string' || !page(pin.page) ||
+          (pin.sourcePage !== undefined && !page(pin.sourcePage)) ||
+          (pin.formula !== undefined && typeof pin.formula !== 'string')) throw invalid();
+      ids.add(pin.id);
+      (result[file] ??= []).push({
+        id: pin.id, pdfId: file, label: pin.label, caption: pin.caption, target: pin.target, page: pin.page,
+        ...(pin.sourcePage !== undefined && { sourcePage: pin.sourcePage }),
+        ...(pin.formula !== undefined && { formula: pin.formula }),
+      });
+    }
+  }
+  return result;
+}
+
+function pinsForDoc(doc: StoredDoc): PortalFiles {
+  if ((doc.browserPortalFiles !== undefined && !asRecord(doc.browserPortalFiles)) ||
+      (doc.portals !== undefined && !Array.isArray(doc.portals))) throw new Error('The saved portal pins are unreadable.');
+  const files = { ...doc.browserPortalFiles };
+  if (doc.portals?.length) {
+    const file = activePdfId(doc);
+    if (!doc.browserStoredPdf || !file || !validPdfId(file)) throw new Error('A pinned portal has no saved PDF.');
+    files[file] = [...doc.portals, ...(files[file] ?? [])];
+  }
+  return readPinFiles(files, true);
+}
+
+export function backupBrowserPins(docs: readonly StoredDoc[]) {
+  const records: Record<string, PortalFiles> = Object.create(null);
+  for (const doc of docs) {
+    const files = pinsForDoc(doc);
+    if (Object.keys(files).length) records[doc.id] = files;
+  }
+  return records;
+}
+
+/** Recovered references have no primary file. Keep pins offline until the
+ * user attaches the matching bytes, even after another backup and restore. */
+export function recoverBrowserPins(docs: DocRecord[], raw: unknown) {
+  if (raw === undefined) return;
+  const byId = new Map(docs.map((doc) => [doc.id, doc]));
+  const records = asRecord(raw);
+  if (!records) throw new Error('This backup has unreadable portal pins.');
+  for (const [id, files] of Object.entries(records)) {
+    const doc = byId.get(id);
+    if (!doc) throw new Error('A portal pin belongs to a paper missing from this backup.');
+    doc.browserPortalFiles = readPinFiles(files);
+  }
+}
+
+/** Preserve local pins added since export. A reused ID with different
+ * content is a conflict, even if it moved to a different PDF. */
+export function mergeRestoredPins(doc: StoredDoc, incoming: PortalFiles): StoredDoc {
+  const files = pinsForDoc(doc);
+  const originals = new Map<string, Pin>(Object.values(files).flat().map((pin) => [pin.id, pin]));
+  let changed = false;
+  for (const [file, list] of Object.entries(readPinFiles(incoming))) {
+    for (const pin of list) {
+      const existing = originals.get(pin.id);
+      if (existing) {
+        if (JSON.stringify(existing) !== JSON.stringify(pin)) {
+          throw new Error('A saved portal pin differs from the backup. Your current pins were left unchanged.');
+        }
+        continue;
+      }
+      (files[file] ??= []).push(pin);
+      changed = true;
+    }
+  }
+  if (!changed) return doc;
+  const active = activePdfId(doc);
+  const portals = active ? files[active] ?? [] : [];
+  if (active) delete files[active];
+  return { ...doc, portals, browserPortalFiles: Object.keys(files).length ? files : undefined };
+}
+
 /** Read the destination, check collisions and insert new references in one
  * transaction. The synchronous suite write may still abort the inserts. */
 export async function restoreStoredReferences(
@@ -321,9 +418,17 @@ export async function restoreStoredReferences(
       validate();
       if (!current.result.every(isStoredDoc)) throw new Error('The destination contains an unreadable paper.');
       const fresh = missingBackupRows(incoming, current.result, new Set(retired.result.map(String)));
-      // Never replace a saved row, its PDF pointer or its trash state.
+      // Retain the live row, PDF pointer and trash state. Only add missing
+      // pins after validating the paper and checking the latest file.
       let last: IDBRequest | undefined;
       for (const doc of fresh) last = docs.add(toStoredDoc(doc, false));
+      const stored = new Map<string, StoredDoc>(current.result.map((doc: StoredDoc) => [doc.id, doc]));
+      for (const doc of incoming) {
+        const prior = stored.get(doc.id);
+        if (!prior || !doc.browserPortalFiles) continue;
+        const merged = mergeRestoredPins(prior, doc.browserPortalFiles);
+        if (merged !== prior) last = docs.put(merged);
+      }
       // A failed insert never exposes replacements for the user's other suites.
       if (last) last.onsuccess = finish;
       else finish();
@@ -374,11 +479,13 @@ export async function readPrimaryForSwap(doc: DocRecord): Promise<Uint8Array | u
 /** Switch the visible list in the same transaction as the bytes. Older
  * untagged pins follow the file that was open when they were first archived. */
 export function selectBrowserPortals(doc: StoredDoc, fileId: string) {
+  if (!validPdfId(fileId) || fileId === NO_PDF) throw new Error('The attachment has an invalid file identifier.');
   const previous = activePdfId(doc) ?? NO_PDF;
   if (previous === fileId) return { portals: doc.portals, browserPortalFiles: doc.browserPortalFiles };
   const files = { ...doc.browserPortalFiles };
   if (doc.portals?.length) files[previous] = doc.portals;
-  const portals = Object.hasOwn(files, fileId) && Array.isArray(files[fileId]) ? files[fileId] : [];
+  const portals = Object.hasOwn(files, fileId) ? files[fileId] : [];
+  if (Object.hasOwn(files, fileId)) readPinFiles({ [fileId]: portals }, true);
   delete files[fileId];
   return { portals, browserPortalFiles: Object.keys(files).length ? files : undefined };
 }
@@ -459,7 +566,11 @@ export async function saveStoredDocs(
   docs: DocRecord[], deletedIds: string[] = [], catalogId = browserCatalogId,
   baseline: ReadonlyMap<string, string> = new Map(),
 ): Promise<{ written: string[]; purged: string[] }> {
-  for (const doc of docs) if (needsPdfWrite(doc)) doc.browserPdfId = await identifyPdf(doc.localPdfBytes!);
+  for (const doc of docs) if (needsPdfWrite(doc)) {
+    const fileId = await identifyPdf(doc.localPdfBytes!);
+    if (doc.browserPortalFiles) Object.assign(doc, selectBrowserPortals(doc, fileId));
+    doc.browserPdfId = fileId;
+  }
   const db = await openDb(catalogId);
   const tx = db.transaction([DOCS, PDFS, PURGES], 'readwrite');
   const docStore = tx.objectStore(DOCS);
