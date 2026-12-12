@@ -1,5 +1,5 @@
 import { rebaseComments, type CommentAnchor } from './writing_changes';
-import { quotedText, texCitationCalls, wordMarkerRanges, wordMarkerTokens, wordSpellings, type WordSpelling } from './writing_markers';
+import { citationLocator, quotedText, texCitationCalls, wordMarkerRanges, wordMarkerTokens, wordSpellings, type WordSpelling } from './writing_markers';
 export { citationGroupPattern, citationKeyAt, quotedText, wordMarkerRanges, wordMarkerTokens, wordSpellings } from './writing_markers';
 
 // Browser selections and Markdown offsets use UTF-16. A stored offset alone
@@ -410,7 +410,11 @@ function survivingWordTokens(before: string, after: string, pins: readonly (Gene
       const end = token.start + token.text.length;
       const quoted = sliceCaptures(quotes, token.start, end).length !== 0;
       const left = text.slice(Math.max(0, token.start - 96), token.start).split(boundary).at(-1)!.trim();
-      const right = text.slice(end, end + 96).split(boundary, 1)[0].trim();
+      // A period in "p. 4" belongs to the locator. Include its value
+      // and the following words when distinguishing repeated references.
+      const suffix = text.slice(end, end + 96);
+      const offset = text[token.start - 1] === '[' ? citationLocator(suffix)?.length ?? 0 : 0;
+      const right = (suffix.slice(0, offset) + suffix.slice(offset).split(boundary, 1)[0]).trim();
       // Matching punctuation alone cannot tell a newly inserted bare
       // marker from an old one the author has just placed in quotes.
       if (addedOrRemoved && !/[\p{L}\p{N}]/u.test(left + right)) continue;
