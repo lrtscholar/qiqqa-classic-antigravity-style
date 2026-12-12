@@ -80,6 +80,47 @@ function addHomeTodo(t: ResearchTodoItem) {
   saveHomeHubState(hub);
 }
 
+test('stale layout edits preserve other windows’ tasks, board retry marker and synced metadata', () => {
+  const stale = loadHomeHubState();
+  const current = loadHomeHubState();
+  current.todos.unshift({ ...todo('new', 'Evidence'), quickCaptureBoardPending: true });
+  current.todoSync.enabled = true;
+  assert.equal(saveHomeHubState(current), true);
+  stale.quoteIdx = (stale.quoteIdx + 1) % 5;
+  assert.equal(saveHomeHubState(stale), true);
+  const saved = loadHomeHubState();
+  assert.equal(saved.quoteIdx, stale.quoteIdx);
+  assert.equal(saved.todoSync.enabled, true);
+  assert.deepEqual(saved.todos, current.todos);
+  assert.deepEqual(stale.todos, current.todos);
+  assert.notEqual(stale.homeRevision, current.homeRevision);
+});
+
+test('independent tasks can be updated, but a stale edit cannot restore a deleted task or delete revised text', () => {
+  addHomeTodo(todo('a', 'First'));
+  addHomeTodo(todo('b', 'Second'));
+  const left = loadHomeHubState();
+  const right = loadHomeHubState();
+  left.todos.find((t) => t.id === 'b')!.text = 'Edited';
+  right.todos.find((t) => t.id === 'a')!.done = true;
+  assert.equal(saveHomeHubState(left), true);
+  assert.equal(saveHomeHubState(right), true);
+  assert.deepEqual(loadHomeHubState().todos.map(({ id, text, done }) => [id, text, done]), [['b', 'Edited', false], ['a', 'First', true]]);
+  const before = loadHomeHubState();
+  const other = loadHomeHubState();
+  other.todos[0].text = 'Revised again';
+  assert.equal(saveHomeHubState(other), true);
+  before.todos.splice(0, 1);
+  assert.equal(saveHomeHubState(before), false);
+  assert.equal(loadHomeHubState().todos[0].text, 'Revised again');
+  const staleEdit = loadHomeHubState();
+  other.todos.splice(0, 1);
+  assert.equal(saveHomeHubState(other), true);
+  staleEdit.todos[0].done = true;
+  assert.equal(saveHomeHubState(staleEdit), false);
+  assert.deepEqual(loadHomeHubState().todos.map((t) => t.id), ['a']);
+});
+
 test('a to-do added while the Notion suite is loading is kept and synced (no stale save)', async () => {
   addHomeTodo(todo('td-a', 'First'));
   setTodoBoardLoaderForTests(async () => {
@@ -154,7 +195,7 @@ test('edit-on-both-sides conflict: the board value can be taken back and syncs o
   const after = loadHomeHubState();
   assert.equal(after.todos[0].text, 'Home title');
   assert.deepEqual(after.todoSync.conflicts.map((c) => [c.field, c.homeValue, c.boardValue]), [['title', 'Home title', 'Board title']]);
-  assert.ok(resolveTodoConflict('td-a', 'title', true));
+  assert.ok(await resolveTodoConflict('td-a', 'title', true));
   await runTodoSync();
   assert.equal(loadHomeHubState().todos[0].text, 'Board title');
   assert.deepEqual(board.rows(), ['Board title']);

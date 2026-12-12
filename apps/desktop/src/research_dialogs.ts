@@ -4,7 +4,7 @@ import { icon } from './icons';
 import { newId } from './new_id';
 import { openStudioModal } from './ui_modal';
 import { localYmd } from './date_local';
-import { loadHomeHubState, saveHomeHubState } from './qiqqa_start_hub_state';
+import { loadHomeHubState, persistHomeChanges } from './qiqqa_start_hub_state';
 import { scheduleTodoSync } from './home_todo_sync_wiring';
 import { isSampleDoc } from './sample_library';
 import {
@@ -293,7 +293,7 @@ export function taskEditor(studio: Studio, text: string, docIds: string[] = []):
         createdAt: localYmd(), milestone: projectMilestone(studio.project.title),
         linkedCitekeys: [...new Set([...keys, ...Array.from(entry.matchAll(/@([a-zA-Z0-9_-]+)/g), (m) => m[1])])],
       });
-      const ok = saveHomeHubState(hub);
+      const ok = await persistHomeChanges(hub);
       if (!ok) formError(form, 'Could not save this task.');
       return ok;
     },

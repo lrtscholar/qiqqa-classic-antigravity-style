@@ -1,5 +1,6 @@
 // Home and the Notion-style board use separate stores. Keep a retry marker on
 // the Home task until both destinations have acknowledged this exact task id.
+import { withHomeKnowledgeWrite } from './knowledge_store_lock';
 import { localYmd } from './date_local';
 import { recordResearchActivityPulse } from './focus_productivity';
 import { newId } from './new_id';
@@ -11,8 +12,27 @@ export async function captureHomeTask(
   saveBoard: (task: ResearchTodoItem) => Promise<boolean>,
   retryId?: string,
 ): Promise<CaptureTaskResult> {
+  const prepared = await withHomeKnowledgeWrite<ResearchTodoItem | CaptureTaskResult>(
+    () => prepareTask(text.trim(), retryId), { status: 'home-failed' },
+  );
+  if ('status' in prepared) return prepared;
+  const task = prepared;
+  try {
+    if (!await saveBoard(task)) return { status: 'board-failed', taskId: task.id };
+  } catch {
+    // The knowledge suite may not have loaded. Preserve the durable Home task for retry.
+    return { status: 'board-failed', taskId: task.id };
+  }
+  const result = await withHomeKnowledgeWrite<CaptureTaskResult | 'credit'>(
+    () => confirmTask(task), { status: 'confirmation-failed', taskId: task.id },
+  );
+  if (result !== 'credit') return result;
+  await recordResearchActivityPulse(1);
+  return { status: 'saved' };
+}
+
+function prepareTask(line: string, retryId?: string): ResearchTodoItem | CaptureTaskResult {
   const hub = loadHomeHubState();
-  const line = text.trim();
   if (!line || hub.focusHistoryUnavailable) return { status: 'home-failed' };
   let task = retryId
     ? hub.todos.find((t) => t.id === retryId)
@@ -32,14 +52,10 @@ export async function captureHomeTask(
     hub.todos.unshift(task);
     if (!saveHomeHubState(hub)) return { status: 'home-failed' };
   }
+  return task;
+}
 
-  try {
-    if (!await saveBoard(task)) return { status: 'board-failed', taskId: task.id };
-  } catch {
-    // The knowledge suite may not have loaded. Preserve the durable Home task for retry.
-    return { status: 'board-failed', taskId: task.id };
-  }
-
+function confirmTask(task: ResearchTodoItem): CaptureTaskResult | 'credit' {
   // Re-read Home after the async import. Never restore an older list or a removed task.
   const latest = loadHomeHubState();
   if (latest.focusHistoryUnavailable) return { status: 'confirmation-failed', taskId: task.id };
@@ -48,7 +64,7 @@ export async function captureHomeTask(
   if (stored.quickCaptureBoardPending) {
     delete stored.quickCaptureBoardPending;
     if (!saveHomeHubState(latest)) return { status: 'confirmation-failed', taskId: task.id };
-    recordResearchActivityPulse(1);
+    return 'credit';
   }
   return { status: 'saved' };
 }
