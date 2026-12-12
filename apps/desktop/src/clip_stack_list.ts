@@ -12,6 +12,13 @@ import {
 } from './clip_stack_core';
 import { html, safeUrl, setHtml, type SafeHtml } from './html_util';
 
+/** A draggable card owns a handle gesture. A selection inside the card
+ * (including a Text target) or its editor is never a whole-card gesture. */
+export function dragCard(target: EventTarget | null): HTMLElement | null {
+  if (!(target instanceof Element) || !target.matches('.cs-card, .cs-grip')) return null;
+  return target.closest<HTMLElement>('.cs-card[draggable="true"]');
+}
+
 /** What the clipboard views need from the app shell (built in main_clip_stack.ts). */
 export interface ClipStackCtx {
   onToast(message: string): void;
@@ -343,7 +350,8 @@ export function renderClipList(o: ClipListOptions): (id: string) => void {
   if (!o.compact && o.onMove) {
     let dragIds: string[] = [];
     o.host.ondragstart = (e) => {
-      const card = (e.target as HTMLElement).closest<HTMLElement>('.cs-card');
+      if (e.defaultPrevented) return;
+      const card = dragCard(e.target);
       const id = card?.dataset.clipId;
       if (!id || !e.dataTransfer) return;
       dragIds = o.selected.has(id) ? order.filter((x) => o.selected.has(x)) : [id];
@@ -359,7 +367,7 @@ export function renderClipList(o: ClipListOptions): (id: string) => void {
     };
     o.host.ondragover = (e) => {
       if (dragIds.length === 0) return;
-      const card = (e.target as HTMLElement).closest<HTMLElement>('.cs-card');
+      const card = e.target instanceof Element ? e.target.closest<HTMLElement>('.cs-card') : null;
       if (!card) return;
       e.preventDefault();
       if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
@@ -370,7 +378,7 @@ export function renderClipList(o: ClipListOptions): (id: string) => void {
     };
     o.host.ondrop = (e) => {
       if (dragIds.length === 0) return;
-      const card = (e.target as HTMLElement).closest<HTMLElement>('.cs-card');
+      const card = e.target instanceof Element ? e.target.closest<HTMLElement>('.cs-card') : null;
       if (!card) return;
       e.preventDefault();
       const targetId = card.dataset.clipId ?? '';
