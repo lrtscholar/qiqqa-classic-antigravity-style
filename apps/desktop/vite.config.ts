@@ -40,7 +40,7 @@ export default defineConfig({
               'reader_clip_events', 'reader_view_core', 'reader_ref_index', 'reader_equation_core',
               'bib_formats', 'scholarly_fetch', 'citekey_pattern', 'identifier_core', 'library_dupes_core', 'library_view_prefs',
               'suite_loader', 'notion_db_merge', 'year_heatmap', 'home_card_layout', 'home_card_drag', 'home_todo_sync', 'home_hub_panels',
-              'clip_stack_core', 'clip_stack_capture', 'clip_stack_merge', 'clip_stack_store', 'clip_stack_restore', 'local_revision_lock', 'native_close',
+              'clip_stack_core', 'clip_stack_capture', 'clip_stack_merge', 'clip_stack_store', 'clip_stack_restore', 'knowledge_store_lock', 'local_revision_lock', 'native_close',
               'browser_library_store', 'scholarly_api_settings', 'metadata_resolve_core', 'web_capture', 'web_search_links',
               'csl_latex', 'csl_item', 'retraction_check', 'library_columns',
               'rename_template', 'attachment_prefs', 'browser_attachments_store', 'attachments_core', 'oa_pdf',

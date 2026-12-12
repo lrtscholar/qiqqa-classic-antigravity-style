@@ -2,6 +2,7 @@
 
 import { cellDisplayText, exportDbToCsv, exportDbToMarkdownTable, parseRfc4180Csv } from './knowledge_db_engine';
 import { saveSuiteState } from './knowledge_state';
+import { bindKnowledgeText } from './knowledge_text_drafts';
 import { openAddPropertyModal } from './knowledge_notion_props';
 import type {
   DbCellValue,
@@ -55,20 +56,9 @@ export function wireNotionPeekDrawer({
       return true;
     };
     const peekTitle = host.querySelector<HTMLInputElement>('#not-peek-title');
-    peekTitle?.addEventListener('change', () => {
-      if (rowGone()) return;
-      peekRow.cells.title = peekTitle.value;
-      saveSuiteState(state);
-      rerender();
-    });
-
+    if (peekTitle) bindKnowledgeText(peekTitle, state, { dbId: db.id, id: peekRow.id, kind: 'rowTitle' });
     const peekMd = host.querySelector<HTMLTextAreaElement>('#not-peek-md');
-    peekMd?.addEventListener('change', () => {
-      if (rowGone()) return;
-      peekRow.notesMd = peekMd.value;
-      saveSuiteState(state);
-      rerender();
-    });
+    if (peekMd) bindKnowledgeText(peekMd, state, { dbId: db.id, id: peekRow.id, kind: 'memo' });
 
     host.querySelector('#not-peek-add-chk')?.addEventListener('click', () => {
       if (rowGone()) return;

@@ -1,6 +1,8 @@
 // Programmatic knowledge-suite actions used by the rest of the app: literature notes, Anki decks from highlights, quick capture, summary metrics.
 import type { DocRecord, SrsCardItem } from './bridge';
 import {
+  commitSuiteState,
+  withKnowledgeWrite,
   getActiveMountCtx,
   loadSuiteState,
   refreshActiveMountIfConnected,
@@ -522,7 +524,7 @@ export function writeNotionDatabase(db: ResearchDatabase): boolean {
   const before = target ? (JSON.parse(JSON.stringify(target)) as ResearchDatabase) : null;
   if (target) mergeDatabaseInPlace(target, JSON.parse(JSON.stringify(db)) as ResearchDatabase);
   else dbs.push(JSON.parse(JSON.stringify(db)) as ResearchDatabase);
-  if (!saveSuiteState(state)) {
+  if (!commitSuiteState(state)) {
     if (target && before) mergeDatabaseInPlace(target, before);
     else dbs.pop();
     return false;
@@ -539,7 +541,7 @@ export function deleteNotionDatabase(id: string): boolean {
   const [removed] = state.notion.databases.splice(idx, 1);
   const prevActive = state.notion.activeDbId;
   if (prevActive === id) state.notion.activeDbId = state.notion.databases[0]?.id ?? '';
-  if (!saveSuiteState(state)) {
+  if (!commitSuiteState(state)) {
     state.notion.databases.splice(idx, 0, removed);
     state.notion.activeDbId = prevActive;
     return false;
@@ -569,7 +571,12 @@ export function upsertVaultNotes(
   notes: VaultNote[],
   activeId?: string,
   choices?: Record<string, boolean>
-): { added: number; updated: number; conflicts: { id: string; title: string; reason: ConflictReason }[]; saved: boolean } {
+) {
+  const failed = { added: 0, updated: 0, conflicts: [] as { id: string; title: string; reason: ConflictReason }[], saved: false };
+  return withKnowledgeWrite(() => upsertLockedNotes(notes, activeId, choices), failed);
+}
+
+function upsertLockedNotes(notes: VaultNote[], activeId?: string, choices?: Record<string, boolean>) {
   const current = loadSuiteState();
   const state = {
     ...current,
@@ -609,7 +616,7 @@ export function upsertVaultNotes(
     }
   }
   if (activeId && state.obsidian.notes.some((n) => n.id === activeId)) state.obsidian.activeNoteId = activeId;
-  const saved = saveSuiteState(state, { publishAfterSave: true });
+  const saved = commitSuiteState(state);
   if (saved) refreshActiveMountUnlessEditing();
   return { added, updated, conflicts, saved };
 }

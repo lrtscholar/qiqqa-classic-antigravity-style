@@ -7,7 +7,11 @@
 // the next start.
 
 import type { CanvasBoardEdge, CanvasBoardNode, NoteRecord, SrsCardItem } from './bridge';
-import { getActiveMountCtx, loadSuiteState, refreshActiveMountIfConnected, saveSuiteState } from './knowledge_state';
+import {
+  commitSuiteState, getActiveMountCtx, loadSuiteState, refreshActiveMountIfConnected,
+  refreshActiveMountUnlessEditing, saveSuiteState, withKnowledgeWrite,
+} from './knowledge_state';
+import { mergeDisplayedEdit } from './knowledge_changes';
 import type {
   JsonCanvasBoard,
   JsonCanvasNode,
@@ -222,21 +226,33 @@ export function vaultNoteRecords(): NoteRecord[] {
   return loadSuiteState().obsidian.notes.map((n) => ({ id: n.id, title: n.title, markdown_cache: n.body, ...(n.frontmatter.docId ? { doc_id: n.frontmatter.docId } : {}) }));
 }
 
-/** Saves a note from the split-workspace pane into the vault (creates it when the id is new). */
-export function saveVaultNoteRecord(rec: { id: string; title: string; markdown: string }): NoteRecord {
-  const st = loadSuiteState();
-  let note = rec.id ? st.obsidian.notes.find((n) => n.id === rec.id) : undefined;
-  if (!note) {
-    note = newVaultNote(rec.title, rec.markdown);
-    st.obsidian.notes.unshift(note);
-  } else {
-    note.title = rec.title;
-    note.body = rec.markdown;
-    note.updatedAt = new Date().toISOString();
-  }
-  saveSuiteState(st);
-  refreshActiveMountIfConnected();
-  return { id: note.id, title: note.title, markdown_cache: note.body };
+// Split and popped-out panes can outlive a peer append. Apply only edits to
+// the displayed strings and require a separate copy for a conflict or removal.
+export async function saveVaultNoteRecord(rec: {
+  id: string; title: string; markdown: string; base?: { title: string; markdown: string };
+}): Promise<NoteRecord> {
+  const saved = await withKnowledgeWrite<NoteRecord | string>((state) => {
+    let note: VaultNote;
+    if (!rec.id) {
+      note = newVaultNote(rec.title, rec.markdown);
+      state.obsidian.notes.unshift(note);
+    } else {
+      const matches = state.obsidian.notes.filter((n) => n.id === rec.id);
+      if (!rec.base || matches.length !== 1) return 'The original note is unavailable. Save your draft as a copy.';
+      note = matches[0];
+      const merged = mergeDisplayedEdit(rec.base, { title: rec.title, markdown: rec.markdown },
+        { title: note.title, markdown: note.body });
+      if (!merged) return 'This note changed in another window. Save a copy to keep your draft.';
+      note.title = merged.title;
+      note.body = merged.markdown;
+      note.updatedAt = new Date().toISOString();
+    }
+    if (!commitSuiteState(state)) return 'Check available storage and retry.';
+    return { id: note.id, title: note.title, markdown_cache: note.body };
+  }, 'The vault is unavailable. Retry the save.');
+  if (typeof saved === 'string') throw new Error(saved);
+  refreshActiveMountUnlessEditing();
+  return saved;
 }
 
 // --- Brainstorm board <-> vault canvas -------------------------------------------------------

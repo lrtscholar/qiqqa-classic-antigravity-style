@@ -50,7 +50,9 @@ export interface SplitWorkspaceHostCtx {
   onWorkbookChange: (next: SpreadsheetWorkbookDto) => void;
   onCitationNetChange: (next: CitationNetworkDto) => void;
   /** Saves a note into the vault (a new note when `id` is empty) and returns it as stored. */
-  onSaveNote: (note: { id: string; title: string; markdown: string }) => Promise<NoteRecord>;
+  onSaveNote: (note: {
+    id: string; title: string; markdown: string; base?: { title: string; markdown: string };
+  }) => Promise<NoteRecord>;
   onToast: (msg: string) => void;
   onPersistState: () => void;
 }
