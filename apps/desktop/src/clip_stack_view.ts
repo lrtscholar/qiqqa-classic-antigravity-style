@@ -31,7 +31,7 @@ import {
 } from './clip_stack_core';
 import { captureChoices, changeClipCapture } from './clip_stack_settings';
 import { TYPE_BADGE, renderClipList, type ClipStackCtx } from './clip_stack_list';
-import { sameQueueSource, stackOutput } from './clip_stack_output';
+import { sameQueueSource, selectedOutput, stackOutput, type StackOutput } from './clip_stack_output';
 import { deviceQueueMatches, withOutputWriter } from './clip_stack_receipt';
 import { canUndoClipStack, commitClipStack, discardUnsavedClip, getClipStack, latestClipStack,
   retryUnsavedClip, saveReviewedQueue, subscribeClipStack, undoClipStack, unsavedClips } from './clip_stack_store';
@@ -59,6 +59,28 @@ interface PaneUi {
 }
 
 const ui: PaneUi = { filter: {}, selected: new Set(), anchor: null, showPreview: true, tagDraft: '' };
+
+// Associate each rendered preview with its source snapshot. A stale pane
+// must never borrow the latest selection, format or queue from another pane.
+const previews = new WeakMap<Element, () => StackOutput>();
+
+export function stackTextSelection(selection: Selection | null): StackOutput | undefined {
+  if (!selection?.rangeCount || selection.isCollapsed) return;
+  const range = selection.getRangeAt(0);
+  const anchor = range.startContainer;
+  const element = anchor instanceof Element ? anchor : anchor.parentElement;
+  const preview = element?.closest('.cs-preview-text');
+  if (preview && previews.has(preview) && selection.rangeCount === 1 && preview.contains(range.endContainer)) {
+    return selectedOutput(selection.toString(), previews.get(preview)!());
+  }
+  // Card text, pending excerpts and selections spanning multiple previews
+  // have no single verified formatting. Keep only their literal selection.
+  for (const panel of document.querySelectorAll('.cs-pane, #cs-picker')) {
+    for (let i = 0; i < selection.rangeCount; i++) {
+      if (selection.getRangeAt(i).intersectsNode(panel)) return selectedOutput(selection.toString());
+    }
+  }
+}
 
 const protectEdit = nativeSaveWarning('Save the open clip or cancel the edit in Clipboard Stack before closing.', () => !!ui.edit);
 function guardEdit(event: BeforeUnloadEvent) {
@@ -243,6 +265,10 @@ export function renderClipStackPane(container: HTMLElement, ctx: ClipStackCtx): 
         </div>`
     );
 
+    const preview = root.querySelector('.cs-preview .cs-preview-text');
+    if (preview && toPaste.length) previews.set(preview, () => stackOutput(toPaste, s));
+    const review = root.querySelector('.cs-queue .cs-preview-text');
+    if (review && head) previews.set(review, () => stackOutput([head], { ...s, format: retryFormat }));
     const list = root.querySelector<HTMLElement>('#cs-list')!;
     const focusClip = renderClipList({
       host: list,
