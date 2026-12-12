@@ -125,6 +125,72 @@ test('Read next follows task completion and reopening without leaving Overview',
   expect(pageErrors).toEqual([]);
 });
 
+test('Overview follows peer task changes and checks delayed goals against the open list', async ({ page, pageErrors }) => {
+  await start(page);
+  const taskName = 'Recheck retention @ahrens2022smart';
+  const goal = page.locator('.rs-dashboard [data-ff-goal]');
+  const clock = page.locator('[data-home-tasks] [data-time-task]');
+  const queue = page.locator('[data-queue]');
+  const tasks = page.locator('[data-home-tasks]');
+  const reason = 'Linked to active To-Do';
+  const saved = 'Keep my existing research plan';
+  await page.locator('[data-add-task]').click();
+  await dialog(page).locator('[name=task]').fill(taskName);
+  await submit(page);
+  await goal.fill(saved);
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('folio_focus_goal_v1'))).toBe(JSON.stringify(saved));
+  await expect(queue).toContainText(reason);
+  await clock.focus();
+
+  const peer = await page.context().newPage();
+  peer.on('pageerror', (error) => pageErrors.push(error.message));
+  await peer.route(/^https?:\/\/(?!127\.0\.0\.1|localhost)/, (route) => route.abort('internetdisconnected'));
+  try {
+    await start(peer);
+    const check = peer.locator('[data-home-tasks] [data-task]');
+    await check.click();
+    await expect(tasks).toContainText('1 of 1 complete');
+    await expect(clock).toHaveCount(0);
+    await expect(queue).not.toContainText(reason);
+    await expect(goal).toHaveValue(saved);
+    await peer.locator('[data-home-tasks] [data-flip]').click();
+    await check.focus();
+    await peer.keyboard.press('Space');
+    await expect(clock).toHaveCount(1);
+    await expect(queue).toContainText(reason);
+
+    // Keep a write waiting while its source changes. Even a timely refresh
+    // cannot revoke a click that was already queued by the previous row.
+    await page.evaluate(async () => {
+      await new Promise<void>((resolve) => {
+        void navigator.locks.request('folio-focus-sprintIntention', () => new Promise<void>((unlock) => {
+          window.addEventListener('release-test-goal', () => unlock(), { once: true });
+          resolve();
+        }));
+      });
+    });
+    await clock.click();
+    await expect.poll(() => page.evaluate(async () => (await navigator.locks.query()).pending?.some(
+      (lock) => lock.name === 'folio-focus-sprintIntention'))).toBe(true);
+    await peer.locator('[data-home-tasks] [data-flip]').click();
+    await check.click();
+    await expect(tasks).toContainText('1 of 1 complete');
+    await page.evaluate(() => window.dispatchEvent(new Event('release-test-goal')));
+    await expect(page.getByText('Home tasks changed. Choose an open task again.').first()).toBeVisible();
+    await expect(goal).toHaveValue(saved);
+    await expect(queue).not.toContainText(reason);
+    await tasks.locator('[data-flip]').click();
+    await tasks.locator('[data-task]').click();
+    await tasks.locator('[data-flip]').click();
+    await clock.click();
+    await expect(goal).toHaveValue(taskName);
+    expect(pageErrors).toEqual([]);
+  } finally {
+    await page.evaluate(() => window.dispatchEvent(new Event('release-test-goal')));
+    await peer.close();
+  }
+});
+
 test('Library first follows keyboard order and previews cards without saving hidden choices', async ({ page, pageErrors }) => {
   await page.setViewportSize({ width: 1360, height: 890 });
   await start(page);

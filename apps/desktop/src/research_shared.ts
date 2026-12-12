@@ -100,7 +100,7 @@ export interface ResearchStudioOptions {
     bindings?: import('./writing_ranges').CitationBinding[], verify?: VerifyDraft) => Promise<void>;
   onCard: (doc: DocRecord, front: string, back: string, evidenceId: string, verify?: VerifyDraft) => Promise<void>;
   onTable: (title: string, rows: string[][]) => void;
-  onFocus: (goal: string) => Promise<boolean>;
+  onFocus: (goal: string, stillOpen?: () => boolean) => Promise<boolean>;
   onRefresh: () => void;
 }
 
@@ -121,7 +121,7 @@ export interface Studio {
   capture: (source?: Source, existing?: Evidence, claim?: string) => void;
   idea: (input?: IdeaInput, existing?: Idea) => void;
   addTask: (text: string, docIds?: string[], verify?: VerifyDraft) => void;
-  focus: (goal: string) => void;
+  focus: (goal: string, stillOpen?: () => boolean) => void;
   editProject: () => void;
 }
 
