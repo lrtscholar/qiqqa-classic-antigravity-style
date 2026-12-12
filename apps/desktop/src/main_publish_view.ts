@@ -7,14 +7,12 @@ import {
   desktopStep,
   invokeDesktop,
   invokeDesktopOrThrow,
-  invokeDesktopReporting,
   isTauriRuntime,
   pickNativeFiles,
   pickNativeSavePath,
   triggerBrowserDownload,
 } from './bridge';
 import type { CompiledTypstResult } from './bridge';
-import { copyTextReporting } from './copy_text';
 import { doiUrl } from './doi_url';
 
 // ============================================================================
@@ -296,39 +294,5 @@ export function renderPublishView(container: HTMLElement) {
     setToast(`Formatted ${count.value} citations and added the reference list in ${outPath}`);
   });
 
-  document.getElementById('btn-gen-ann-rep')?.addEventListener('click', async () => {
-    if (isTauriRuntime()) {
-      const rep = await invokeDesktopReporting<[number, string]>('generate_annotation_report_md', {
-        libraryId: state.activeLibraryId,
-        title: `${state.manuscriptTitle} — Annotation Report`,
-      }, setToast);
-      if (rep) {
-        const outPath = await pickNativeSavePath({
-          title: 'Save Markdown Annotation Report',
-          defaultPath: 'annotation-report.md',
-          extensions: ['md'],
-        });
-        if (outPath) {
-          const wrote = await desktopStep<number>(
-            'write_text_file',
-            { outputPath: outPath, content: rep[1] },
-            'save the file',
-            setToast
-          );
-          if (!wrote.ok) return;
-          setToast(`Saved Rust Annotation Report (${rep[0]} entries) -> ${outPath}`);
-        } else {
-          await copyTextReporting(rep[1], `Copied Rust Annotation Report (${rep[0]} entries) to clipboard`, setToast);
-        }
-        return;
-      }
-    }
-    const report = state.docs
-      .map(
-        (d) =>
-          `## ${d.title} (@${d.citekey})\n- Stage: ${d.reading_stage} | Rating: ${d.rating}/5\n- Key Excerpt: ${d.abstract_text}`
-      )
-      .join('\n\n');
-    await copyTextReporting(report, `Copied Markdown Annotation Report across ${state.docs.length} documents`, setToast);
-  });
+  document.getElementById('btn-gen-ann-rep')?.addEventListener('click', () => shell.handleGenerateAnnotationReport());
 }

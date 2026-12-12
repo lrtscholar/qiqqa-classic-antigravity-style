@@ -233,7 +233,7 @@ export function wireLibraryExploreAndExportMenus({
       {
         label: 'Export Code Annotations (.json)',
         iconName: 'report',
-        onClick: ctx.onExportAnnotationsJson,
+        onClick: () => ctx.onExportAnnotationsJson(checkedDocs.length ? checkedDocs : filteredDocs),
       },
       { kind: 'separator' },
       {
@@ -242,7 +242,7 @@ export function wireLibraryExploreAndExportMenus({
         onClick: () =>
           ctx.onExportBundleLibrary
             ? ctx.onExportBundleLibrary()
-            : ctx.onExportAnnotationsJson(),
+            : ctx.onToast('Library bundles are unavailable in this window.'),
       },
     ]);
   });

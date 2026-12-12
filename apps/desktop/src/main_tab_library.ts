@@ -4,7 +4,7 @@ import { getSelectedDoc, saveWorkbookToStorage, setToast, state } from './app_st
 import { openBibliographyForDocs, openManuscriptScanNow } from './main_cite';
 import { shell } from './app_shell';
 import { openResearchStudio } from './main_research';
-import { handleImportBibRis, openIdentifierLookupNow } from './main_actions';
+import { exportAnnotationsJson, handleImportBibRis, openIdentifierLookupNow } from './main_actions';
 import { applyMergeNow, deleteDocsNow, exportRenamedFilesNow, removeDocTags } from './main_library_actions';
 import { refreshReviewTabFromRust } from './main_study_views';
 import { createDefaultSpreadsheet } from './office_panes';
@@ -148,7 +148,7 @@ export function renderQiqqaLibraryTab(container: HTMLElement) {
       saveWorkbookToStorage(state.workbook);
       shell.openToolMdiTab('sheet');
     },
-    onExportAnnotationsJson: () => void shell.handleGenerateAnnotationReport(),
+    onExportAnnotationsJson: exportAnnotationsJson,
     onExportBundleLibrary: () => shell.exportBundleLibraryNow(),
     onOpenManualTab: () => shell.openToolMdiTab('manual', 'The Qiqqa Manual', 'book'),
     onOpenSynthesisMatrix: () => shell.openToolMdiTab('matrix', 'Synthesis Matrix', 'matrix'),

@@ -40,7 +40,7 @@ export function openAnnotationReportOptionsModal(
     if (getExtra) {
       const ex = ensureDocExtraNormalized(getExtra(d));
       for (const b of ex.boxAnnotations) for (const t of b.tags) annotTagSet.add(t);
-      for (const h of ex.highlights ?? []) for (const t of h.tags) annotTagSet.add(t);
+      for (const h of ex.highlights ?? []) if (!h.nativeDraft) for (const t of h.tags) annotTagSet.add(t);
     }
   }
   const allTags = Array.from(annotTagSet).sort();
@@ -211,7 +211,7 @@ export function openAnnotationReportOptionsModal(
         const ex = ensureDocExtraNormalized(getExtra(d));
         const hasAny =
           ex.boxAnnotations.length > 0 ||
-          (ex.highlights?.length ?? 0) > 0 ||
+          ex.highlights?.some((h) => !h.nativeDraft) ||
           Object.values(ex.inkStrokes ?? {}).some((arr) => arr.length > 0) ||
           Boolean(ex.comments);
         if (!hasAny) return false;
@@ -221,7 +221,7 @@ export function openAnnotationReportOptionsModal(
         if (getExtra) {
           const ex = ensureDocExtraNormalized(getExtra(d));
           for (const b of ex.boxAnnotations) for (const t of b.tags) docTags.add(t);
-          for (const h of ex.highlights ?? []) for (const t of h.tags) docTags.add(t);
+          for (const h of ex.highlights ?? []) if (!h.nativeDraft) for (const t of h.tags) docTags.add(t);
         }
         if (!Array.from(cfg.selectedTags).some((t) => docTags.has(t))) return false;
       }
@@ -235,6 +235,22 @@ export function openAnnotationReportOptionsModal(
   document.body.appendChild(backdrop);
 }
 
+/** Preserve the displayed text as text, including literal links, markup and line breaks. */
+function annotationMarkdown(report: WordDocumentModelDto): string {
+  const literal = (line: string) => line
+    .replace(/([\\`*_\[\]<>~|])/g, '\\$1')
+    .replace(/^(\s*)([#>+-]|\d+[.)])(?=\s)/, '$1\\$2');
+  const entries = report.blocks.map((block) => {
+    const body = block.kind === 'table' ? block.rows.map((r) => r.join('\t')).join('\n') : block.text;
+    const lines = body.split(/\r\n?|\n/).map(literal);
+    if (block.kind === 'heading') return '## ' + lines.join(' ');
+    if (block.kind === 'quote') return lines.map((line) => '> ' + line).join('  \n');
+    const value = lines.join('  \n');
+    return block.kind === 'paragraph' && block.bold ? '**' + value + '**' : value;
+  });
+  return ['# ' + report.title, ...entries].join('\n\n') + '\n';
+}
+
 export function renderAnnotationReportViewerTab(
   container: HTMLElement,
   reportDocs: DocRecord[],
@@ -242,7 +258,7 @@ export function renderAnnotationReportViewerTab(
   marginNotes: Record<string, string[]>,
   getExtra: (d: DocRecord) => DocExtraUserMeta,
   onOpenDocAtPage: (docId: string, page: number) => void,
-  onExportMarkdown: () => void,
+  onExportMarkdown: (content: string, expired: () => boolean) => void,
   onExportWord: (report: WordDocumentModelDto) => void,
   onToast: (message: string) => void = () => {}
 ) {
@@ -258,7 +274,7 @@ export function renderAnnotationReportViewerTab(
         <div class="aug-toolbar-left">
           ${rawHtml(renderToolbarButtonHtml({ id: 'rep-print', iconName: 'print', caption: 'Print /\nSave PDF', tooltip: 'Print or save Annotation Report as PDF.' }))}
           ${rawHtml(renderToolbarButtonHtml({ id: 'rep-word', iconName: 'word', caption: 'Export to\nWord (.docx)', tooltip: 'Save the report text as a separate Word file. Quick Word stays unchanged.' }))}
-          ${rawHtml(renderToolbarButtonHtml({ id: 'rep-md', iconName: 'export', caption: 'Save\nMarkdown', tooltip: 'Export Markdown Annotation Report via Rust core.' }))}
+          ${rawHtml(renderToolbarButtonHtml({ id: 'rep-md', iconName: 'export', caption: 'Save\nMarkdown', tooltip: 'Save the displayed report text as a Markdown file.' }))}
         </div>
       </div>
 
@@ -274,7 +290,10 @@ export function renderAnnotationReportViewerTab(
           ${reportDocs
             .map((d) => {
               const ex = ensureDocExtraNormalized(getExtra(d));
-              const notes = marginNotes[d.id] ?? [];
+              // Legacy margin text mirrors visual marks. Never use it to bypass a filter
+              // when this paper has structured marks but none matched.
+              const notes = ex.highlights?.length || (cfg.selectedTags.size && !d.tags.some((tag) => cfg.selectedTags.has(tag)))
+                ? [] : marginNotes[d.id] ?? [];
               const inkByPage = ex.inkStrokes ?? {};
               const inkPages = Object.keys(inkByPage)
                 .map((k) => Number(k))
@@ -285,7 +304,7 @@ export function renderAnnotationReportViewerTab(
                 0
               );
               const visualHls = (ex.highlights ?? []).filter(
-                (h) => cfg.selectedTags.size === 0 || h.tags.some((t) => cfg.selectedTags.has(t)) || d.tags.some((t) => cfg.selectedTags.has(t))
+                (h) => !h.nativeDraft && (cfg.selectedTags.size === 0 || h.tags.some((t) => cfg.selectedTags.has(t)) || d.tags.some((t) => cfg.selectedTags.has(t)))
               );
               const boxes = ex.boxAnnotations.filter((b) => {
                 if (cfg.followUpAfter && (!b.followUpDate || b.followUpDate < cfg.followUpAfter)) {
@@ -419,7 +438,7 @@ export function renderAnnotationReportViewerTab(
                   ${
                     cfg.includeHighlights && (visualHls.length > 0 || notes.length > 0)
                       ? html`<div style="margin-top:10px;">
-                          <div style="font-weight:700;font-size:12px;margin-bottom:6px;">Highlights (${visualHls.length + notes.length}):</div>
+                          <div style="font-weight:700;font-size:12px;margin-bottom:6px;">Highlights (${visualHls.length || notes.length}):</div>
                           ${visualHls
                             .map(
                               (hl) => html`
@@ -461,7 +480,11 @@ export function renderAnnotationReportViewerTab(
   `);
 
   container.querySelector('#rep-print')?.addEventListener('click', () => window.print());
-  container.querySelector('#rep-md')?.addEventListener('click', onExportMarkdown);
+  const markdown = container.querySelector('#rep-md');
+  markdown?.addEventListener('click', () => {
+    if (!reportDocs.length) return onToast('Choose papers for the annotation report before exporting.');
+    onExportMarkdown(annotationMarkdown(report), () => !markdown.isConnected);
+  });
   container.querySelector('#rep-word')?.addEventListener('click', () => {
     if (!reportDocs.length) return onToast('Choose papers for the annotation report before exporting.');
     onExportWord(report);

@@ -113,7 +113,7 @@ export interface QiqqaLibraryCtx {
   onExportRis: () => void;
   onExportWordDocx: () => void;
   onExportCitationMatrixExcel: () => void;
-  onExportAnnotationsJson: () => void;
+  onExportAnnotationsJson: (docs: DocRecord[]) => void;
   onExportBundleLibrary?: () => void;
   onOpenManualTab?: () => void;
   onOpenSynthesisMatrix?: () => void;

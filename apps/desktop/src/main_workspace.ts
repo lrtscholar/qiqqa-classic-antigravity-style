@@ -6,7 +6,7 @@ import { newId } from './new_id';
 import {
   createFlashcardFromExcerpt,
   handleEnrichDoi,
-  handleGenerateAnnotationReport,
+  saveAnnotationFile,
   handleOpenDocRefsSplit,
   importSniffCandidateToLibrary,
   popOutDockTabFloating,
@@ -427,7 +427,7 @@ function renderPaneByDockTab(container: HTMLElement, tab: DockTab) {
         state.marginNotes,
         getDocExtra,
         (docId, page) => openDocInReader(docId, page),
-        () => void handleGenerateAnnotationReport(),
+        (text, expired) => void saveAnnotationFile(text, 'md', () => expired() || libraryId !== state.activeLibraryId),
         (report) => void saveWordCopy(report, libraryId, () =>
           !container.isConnected || state.activeLibraryId !== libraryId || !container.querySelector('#rep-word'), setToast),
         setToast
