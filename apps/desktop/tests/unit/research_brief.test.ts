@@ -39,8 +39,27 @@ function fixture() {
 }
 function render(settings: Partial<BriefExport> = {}) {
   const { project, docs } = fixture();
-  return projectMarkdown(reviewProject(project, docs), { ...DEFAULT_BRIEF_EXPORT, ...settings }, 'lib + 1');
+  return projectMarkdown(reviewProject(project, docs, 'lib + 1'), { ...DEFAULT_BRIEF_EXPORT, ...settings }, 'lib + 1');
 }
+
+test('Guide and Brief use the draft binding’s library even when paper id and key are reused', () => {
+  const { docs } = fixture();
+  const project = createResearchProject('Recovered draft', '', 'p');
+  project.draft = 'A claim [@DraftOnly].';
+  const key = '@DraftOnly';
+  project.draftBindings = [{ libraryId: 'other', docId: 'z', text: key, start: project.draft.indexOf(key) }];
+  const saved = parseResearchData({ version: 1, libraries: [{ libraryId: 'lib', activeId: project.id, projects: [project] }] });
+  assert.ok(saved);
+  const library = saved.libraries[0];
+  const review = reviewProject(library.projects[0], docs, library.libraryId);
+  assert.deepEqual(review.draft.issues.map((issue) => issue.issue), ['Source changed']);
+  assert.equal(review.linked.size, 0);
+  const report = projectMarkdown(review, { ...DEFAULT_BRIEF_EXPORT, draft: true, links: true }, library.libraryId);
+  assert.deepEqual(report.refs, []);
+  assert.match(report.markdown, /1 citation to check in Writing/);
+  assert.doesNotMatch(report.markdown, /Outside project|folio:\/\/doc/);
+  assert.deepEqual([...reviewProject(project, docs, 'other').draft.citedIds], ['z']);
+});
 
 test('a historical PDF locator remains legible without linking a different primary or a missing file', () => {
   const { project, docs } = fixture();
@@ -48,7 +67,7 @@ test('a historical PDF locator remains legible without linking a different prima
   pdf.browserStoredPdf = true;
   pdf.browserPdfId = 'supplement';
   project.evidence[2].pdfId = 'original';
-  const report = () => projectMarkdown(reviewProject(project, docs), { ...DEFAULT_BRIEF_EXPORT, links: true }, 'library').markdown;
+  const report = () => projectMarkdown(reviewProject(project, docs, 'library'), { ...DEFAULT_BRIEF_EXPORT, links: true }, 'library').markdown;
   assert.match(report(), /p\. 5 · original PDF unavailable/);
   assert.doesNotMatch(report(), /folio:\/\/doc\/b\?page=5/);
   pdf.browserPdfId = 'original';
@@ -59,7 +78,7 @@ test('a historical PDF locator remains legible without linking a different prima
 
 test('brief counts preserve units, holes, disagreement within one source, and separate draft errors from recall', () => {
   const { docs, project } = fixture();
-  const review = reviewProject(project, docs);
+  const review = reviewProject(project, docs, 'lib');
   assert.equal(review.covered, 2);
   assert.equal(review.available, 3);
   assert.deepEqual(review.uncovered, ['d']);
@@ -133,7 +152,7 @@ test('Markdown renders imported text as literal content, keeping only deliberate
   docs[0].title = '![load](https://example.org/image) <img src=x> [bad](file:///q)';
   project.title = 'A\n## accidental heading';
   project.brief = { ...emptyBrief(), mode: 'decision', limits: '![data](https://example.org/i)\n# unsafe <b>bold</b>\n\n---' };
-  const { markdown } = projectMarkdown(reviewProject(project, docs), { ...DEFAULT_BRIEF_EXPORT, links: true }, 'A)& B');
+  const { markdown } = projectMarkdown(reviewProject(project, docs, 'A)& B'), { ...DEFAULT_BRIEF_EXPORT, links: true }, 'A)& B');
   assert.match(markdown, /Decision brief/);
   assert.match(markdown, /## Limits and uncertainty/);
   assert.doesNotMatch(markdown, /!\[data\]|\]\(file:|<img|<b>|\n# unsafe|\n---|\n## accidental/);
@@ -154,7 +173,7 @@ test('a brief section links only to the identified entries and respects omission
   const { project, docs } = fixture();
   project.brief = { ...emptyBrief(), synthesis: 'Compare the two decisions', limits: 'Bounded',
     links: { synthesis: ['e3', 'e1'], limits: ['gone'], context: ['e2'] } };
-  const review = reviewProject(project, docs);
+  const review = reviewProject(project, docs, 'lib');
   const report = (evidence: BriefExport['evidence']) => projectMarkdown(review, { ...DEFAULT_BRIEF_EXPORT, evidence }, 'lib');
   const linked = report('linked');
   assert.deepEqual(linked.refs.map((row) => row.id), ['b', 'a']);
@@ -208,7 +227,7 @@ test('Notes renders Markdown literals once without interpreting imported markup 
   const { project, docs } = fixture();
   project.question = 'A & B (p < 0.05) #1 and <img src=x> &lt;b&gt; *literal* [@bogus]';
   docs[0].title = 'A & B (early) #2';
-  const { markdown } = projectMarkdown(reviewProject(project, docs), { ...DEFAULT_BRIEF_EXPORT, links: true }, 'default');
+  const { markdown } = projectMarkdown(reviewProject(project, docs, 'default'), { ...DEFAULT_BRIEF_EXPORT, links: true }, 'default');
   const rendered = renderObsidianMarkdownToHtml(markdown, [], docs);
   assert.match(rendered, /A &amp; B \(p &lt; 0\.05\) #1 and &lt;img src=x&gt; &amp;lt;b&amp;gt; \*literal\* \[@bogus\]/);
   assert.match(rendered, /A &amp; B \(early\) #2<\/a>/);
@@ -221,7 +240,7 @@ test('brief text and reference titles preserve paired equality tests when opened
   project.question = 'p = .05, ' + expression;
   for (const doc of docs) doc.title = 'Rule === exact and a == b';
   for (const links of [true, false]) {
-    const { markdown } = projectMarkdown(reviewProject(project, docs), { ...DEFAULT_BRIEF_EXPORT, links }, 'default');
+    const { markdown } = projectMarkdown(reviewProject(project, docs, 'default'), { ...DEFAULT_BRIEF_EXPORT, links }, 'default');
     assert.match(markdown, /p = \.05/);
     const rendered = renderObsidianMarkdownToHtml(markdown, [], docs);
     assert.ok(rendered.includes(expression));

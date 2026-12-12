@@ -8,7 +8,7 @@ import { noteSourceUrl } from './reader_clip_events';
 import { attribution } from './literature_source';
 import { countWords } from './submission_desk_core';
 import { WRITER_KEY, citationLocator, writingCitations, writingLines } from './writing_citations';
-import { moveBindings, type CitationBinding, moveCaptures, overlaps, verifiedCaptures, type TextRange } from './writing_ranges';
+import { moveBindings, type CitationBinding, moveCaptures, overlaps, portableMarkdown, verifiedCaptures, type TextRange } from './writing_ranges';
 
 export interface WritingEvidence {
   id: string;
@@ -250,47 +250,89 @@ export function isSourceExcerpt(kind: string): boolean {
   return kind === 'Highlight' || kind === 'Abstract' || kind === 'Direct quote';
 }
 
-// A passage copied from a PDF or imported note is content, never raw Markdown instructions.
-function singleLine(value: string): string {
-  return value.trim().replace(/[\r\n]+/g, ' ').replace(/[\\`*_[\]<>$]|(?<![\p{L}\p{N}])@/gu, '\\$&');
+// Compose each span at its emission offset. A copied passage may repeat the
+// same marker as its genuine attribution or contain unbalanced quotes, braces,
+// and TeX commands. Only the label emitted by writingCitation is a live key.
+export interface WritingFragment {
+  text: string;
+  captured: TextRange[];
 }
 
-export function evidenceMarkdown(item: WritingEvidence, catalog: WritingCatalog): string {
+function singleLine(value: string) {
+  return value.trim().replace(/[\r\n]+/g, ' ');
+}
+
+function appendLiteral(draft: WritingFragment, text: string) {
+  if (text) draft.captured.push({ start: draft.text.length, text });
+  draft.text += text;
+}
+
+function appendEvidence(draft: WritingFragment, item: WritingEvidence, catalog: WritingCatalog) {
   const doc = catalog.byId.get(item.docId);
   const unavailable = doc && !pdfSourceAvailable(doc, item);
   const cite = unavailable ? '' : writingCitation(doc, catalog, item.page);
-  const title = singleLine(doc?.title || item.title || '');
-  const page = writingLocation(doc, item.page, item.locator);
-  const problem = doc && unavailable ? locatorIssue(doc, item)?.label ?? 'Original PDF unavailable' : 'Check source';
-  const citation = cite || `(${[problem, title, page].filter(Boolean).join(' · ')})`;
   const text = singleLine(item.text);
   const source = isSourceExcerpt(item.kind) ? `“${text}”` : `${singleLine(item.kind) || 'Note'} · ${text}`;
-  return `${source} ${citation}`;
+  if (cite) {
+    appendLiteral(draft, source);
+    draft.text += ' ' + cite;
+  } else {
+    const title = singleLine(doc?.title || item.title || '');
+    const page = writingLocation(doc, item.page, item.locator);
+    const problem = doc && unavailable ? locatorIssue(doc, item)?.label ?? 'Original PDF unavailable' : 'Check source';
+    appendLiteral(draft, `${source} (${[problem, title, page].filter(Boolean).join(' · ')})`);
+  }
 }
 
-export function argumentPlan(question: string, evidence: WritingEvidence[], catalog: WritingCatalog): string {
-  if (!evidence.length) return '';
+export function evidenceFragment(item: WritingEvidence, catalog: WritingCatalog): WritingFragment {
+  const draft: WritingFragment = { text: '', captured: [] };
+  appendEvidence(draft, item, catalog);
+  return draft;
+}
+
+export function argumentFragment(question: string, evidence: WritingEvidence[], catalog: WritingCatalog): WritingFragment {
+  const draft: WritingFragment = { text: '', captured: [] };
+  if (!evidence.length) return draft;
   const groups = new Map<string, WritingEvidence[]>();
   for (const item of evidence) {
     const claim = item.claim.trim();
     if (!groups.has(claim)) groups.set(claim, []);
     groups.get(claim)!.push(item);
   }
-  const sections: string[] = [];
-  if (question.trim()) sections.push(`## Research question\n\n${singleLine(question)}`);
+  if (question.trim()) {
+    draft.text = '## Research question\n\n';
+    appendLiteral(draft, singleLine(question));
+  }
   for (const [claim, items] of groups) {
-    const lines = items.map((item) => {
-      const explanation = item.interpretation.trim();
-      const note = explanation ? `\n  - My interpretation · ${singleLine(explanation)}` : '';
-      return `- ${STANCE_LABELS[item.stance]} · ${evidenceMarkdown(item, catalog)}${note}`;
-    });
+    draft.text += draft.text ? '\n\n## ' : '## ';
+    appendLiteral(draft, singleLine(claim) || 'Unassigned evidence');
+    draft.text += '\n';
+    for (const item of items) {
+      draft.text += `\n- ${STANCE_LABELS[item.stance]} · `;
+      appendEvidence(draft, item, catalog);
+      if (item.interpretation.trim()) {
+        draft.text += '\n  - My interpretation · ';
+        appendLiteral(draft, singleLine(item.interpretation));
+      }
+    }
     const prompt = !claim ? 'What claim could these sources help you test?'
       : items.some((item) => item.stance === 'challenges')
         ? 'How does the counterevidence narrow this claim?'
         : 'What evidence would change your interpretation?';
-    sections.push(`## ${singleLine(claim) || 'Unassigned evidence'}\n\n${lines.join('\n')}\n\n*${prompt}*`);
+    draft.text += `\n\n*${prompt}*`;
   }
-  return sections.join('\n\n');
+  return draft;
+}
+
+// Standalone Markdown has no sidecar for literal spans.
+export function evidenceMarkdown(item: WritingEvidence, catalog: WritingCatalog): string {
+  const draft = evidenceFragment(item, catalog);
+  return portableMarkdown(draft.text, draft.captured);
+}
+
+export function argumentPlan(question: string, evidence: WritingEvidence[], catalog: WritingCatalog): string {
+  const draft = argumentFragment(question, evidence, catalog);
+  return portableMarkdown(draft.text, draft.captured);
 }
 
 /** A jump can select just @key in a cluster. Keep a new source outside the closing

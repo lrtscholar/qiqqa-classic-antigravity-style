@@ -276,7 +276,10 @@ export function exportPassages(
 
 export function portableMarkdown(body: string, ranges?: TextRange[]) {
   return exportPassages(body, ranges, (text) => text, (text) =>
-    text.replace(/[\\`*_[\]<>$~#@^|]/g, (c) => '\\' + c).replace(/(^|\n)([ \t]*)([-+])(?=[ \t])/g, '$1$2\\$3'));
+    // Keep a simple email address intact. Escape every @ in a repeated
+    // run together so a partial escape cannot look like a TeX command.
+    text.replace(/[\\`*_[\]{}<>$~#^|]|(?<![\p{L}\p{N}])@|@(?![\p{L}\p{N}.-]+(?:\s|$))/gu, (c) => '\\' + c)
+      .replace(/(^|\n)([ \t]*)([-+])(?=[ \t])/g, '$1$2\\$3'));
 }
 
 type WordSnapshot = WritingOrigins & { text: string; selection?: { start: number; end: number } };

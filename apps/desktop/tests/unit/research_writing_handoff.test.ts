@@ -10,9 +10,15 @@ import { buildWriterLatex, buildWriterTypst, extractCitedKeysInOrder, renderRich
 import { readZip } from '../../src/ooxml_zip.ts';
 import { renderWritingPreview } from '../../src/research_writing.ts';
 import {
-  analyzeDraft, argumentPlan, evidenceMarkdown, markdownForNotes, sourceInsertionPoint, writingCatalog, writingCitation,
+  analyzeDraft, argumentFragment, argumentPlan, evidenceFragment, evidenceMarkdown, markdownForNotes,
+  sourceInsertionPoint, writingCatalog, writingCitation,
 } from '../../src/research_writing_core.ts';
+import { pinWordReferences, wordCitationPlan } from '../../src/word_citation_plan.ts';
+import { reformatWordReferences } from '../../src/word_citations.ts';
+import { writerToWord } from '../../src/word_transfer.ts';
+import { bindDraftCitations } from '../../src/writing_bindings.ts';
 import { writingCitations } from '../../src/writing_citations.ts';
+import { portableMarkdown } from '../../src/writing_ranges.ts';
 import { countWords } from '../../src/submission_desk_core.ts';
 
 function paper(id: string, citekey: string, title: string, authors: string): DocRecord {
@@ -182,6 +188,66 @@ test('Writer saves the exact previous ending, incoming indentation and hard brea
   const saved = loadState(docs, 'default');
   assert.equal(saved.activeSubSuite, 'writer');
   assert.equal(saved.writer.bodyMarkdown, before + draft);
+});
+
+test('generated evidence and argument plans preserve literal examples through Writer, Word and InCite', async () => {
+  const articles = [...docs, paper('author-record', 'Authored', 'Authored paper', 'Third, R.')];
+  const catalog = writingCatalog(articles, 'lib');
+  const phrase = 'Literal {SourceB} {@SourceB} [@SourceA] [@SourceB] {unknown} x@@SourceB';
+  const kinds = ['Clipboard clip', 'Box excerpt', 'Reading note', 'Highlight comment', 'Direct quote'];
+  const evidence = kinds.map((kind, i) => ({
+    id: String(i), docId: docs[0].id, kind, text: phrase, page: i + 1, stance: 'context' as const,
+    claim: 'A heading {SourceB}', interpretation: 'Interpreting {SourceB} and @SourceB',
+  }));
+  const question = 'What does {SourceB} imply?';
+  const plan = argumentFragment(question, evidence, catalog);
+  const drafts = [...evidence.map((item) => evidenceFragment(item, catalog)), plan];
+  for (const fragment of drafts) {
+    const count = fragment === plan ? kinds.length : 1;
+    const portable = portableMarkdown(fragment.text, fragment.captured);
+    for (const [text, captured] of [[fragment.text, fragment.captured], [portable, undefined]] as const) {
+      const bindings = bindDraftCitations(text, captured, undefined, catalog, true);
+      assert.deepEqual(bindings?.map((b) => b.docId), Array(count).fill(docs[0].id));
+      const preview = renderWritingPreview(text, catalog, captured, bindings).toString();
+      assert.ok(preview.includes(phrase));
+      assert.equal(preview.match(/data-rw-open=/g)?.length, count);
+      const writer = { ...createDefaultState([]).writer, title: '', authors: '', affiliation: '', abstractText: '',
+        bodyMarkdown: text + '\n\nAuthor {Authored}', captured, bindings, trackedChanges: [], marginComments: [] };
+      const model = { title: '', blocks: writerToWord(writer) };
+      pinWordReferences(model, articles);
+      const checked = wordCitationPlan(model, articles, true);
+      assert.deepEqual(checked.issues, []);
+      assert.deepEqual(checked.cited.map((paper) => paper.citekey), ['SourceA', 'Authored']);
+      assert.equal(checked.spans.length, count + 1);
+      const before = structuredClone(model.blocks.slice(0, -1));
+      assert.equal(reformatWordReferences(model, articles, 'ieee'), 1);
+      assert.deepEqual(model.blocks.slice(0, -1), before);
+      assert.equal(model.blocks.at(-1)?.text, 'Author [2] [@Authored]');
+      assert.equal(reformatWordReferences(model, articles, 'ieee'), 0);
+    }
+  }
+  const writer = { ...createDefaultState([]).writer, title: '', abstractText: '', bodyMarkdown: plan.text,
+    captured: plan.captured, citationStyle: 'ieee' as const, trackedChanges: [], marginComments: [] };
+  const zip = await readZip(buildWriterDocx(writer, articles).bytes);
+  const xml = new TextDecoder().decode(zip.get('word/document.xml')).replace(/<[^>]+>/g, '');
+  assert.ok(xml.includes(phrase));
+  assert.ok(xml.includes('First article'));
+  assert.ok(!xml.includes('Second article'));
+});
+
+test('a missing source title, hostile kind, and repeated at signs cannot create or suppress a link', () => {
+  const catalog = writingCatalog(docs);
+  const item = { id: 'item', docId: docs[0].id, stance: 'context' as const, claim: '', interpretation: '',
+    title: 'Cited {SourceB}', kind: 'Note {SourceB}', text: 'Contact team@example.com. Literal x@@SourceB' };
+  const detached = { ...item, docId: 'missing' };
+  for (const text of [evidenceMarkdown(item, catalog), argumentPlan('', [item, detached], catalog)]) {
+    assert.ok(text.includes('team@example.com'));
+    const model = { title: '', blocks: writerToWord({ ...createDefaultState([]).writer, title: '',
+      abstractText: '', bodyMarkdown: text, bindings: undefined, captured: undefined }) };
+    pinWordReferences(model, docs);
+    assert.deepEqual(wordCitationPlan(model, docs, true).cited.map((doc) => doc.id), [docs[0].id]);
+    assert.equal(reformatWordReferences(model, docs, 'ieee'), 0);
+  }
 });
 
 test('captured and typed prices preserve both citations, bibliography entries and literal currency in Word', async () => {

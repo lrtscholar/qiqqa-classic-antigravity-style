@@ -28,8 +28,8 @@ export const BRIEF_PROMPTS: Record<ProjectBrief['mode'], Record<BriefField, [str
   },
 };
 
-export function reviewProject(project: ResearchProject, docs: DocRecord[]) {
-  const catalog = writingCatalog(docs);
+export function reviewProject(project: ResearchProject, docs: DocRecord[], libraryId: string) {
+  const catalog = writingCatalog(docs, libraryId);
   const { rows, unassigned } = evidenceMap(project.evidence, project.paperIds);
   const sources = new Set(project.evidence.map((e) => e.docId));
   const selected = new Set(project.paperIds);

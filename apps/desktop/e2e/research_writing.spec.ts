@@ -1,4 +1,4 @@
-import { audit, boot, expect, expectAccessible, runPaletteAction, test } from './fixtures';
+import { audit, boot, clickToolbarButton, expect, expectAccessible, runPaletteAction, test } from './fixtures';
 
 test('Writing labels sample references and can undo insertion, repair and a plan after switching projects', async ({ page, pageErrors }) => {
   const initial = 'Before [@missing] (p. 2), then [@missing].';
@@ -88,6 +88,55 @@ test('Writing labels sample references and can undo insertion, repair and a plan
   await switchProject('other');
   await switchProject('writing');
   await expect(editor).toHaveValue('Later edits  ');
+  expect(pageErrors).toEqual([]);
+});
+
+test('generated evidence keeps literal examples through Writer and InCite Reformat', async ({ page, pageErrors }) => {
+  const phrase = 'Literal {ahrens2022smart} [@ahrens2022smart] {unknown} x@@example';
+  const author = 'Author {ahrens2022smart}';
+  await page.addInitScript(({ phrase, author }) => {
+    const project = {
+      id: 'writing', title: 'Manuscript', question: 'Compare {unknown}', archived: false, paperIds: ['doc-fsrs'],
+      draft: '', wordTarget: 1000, updatedAt: '', ideas: [], reviews: [],
+      evidence: [{ id: 'clip', docId: 'doc-fsrs', kind: 'Clipboard clip', text: phrase, claim: 'Heading {unknown}',
+        title: '', interpretation: 'Check {unknown}', page: 2, stance: 'context', checked: false, createdAt: '' }],
+    };
+    localStorage.setItem('folio_research_projects_v1', JSON.stringify({ version: 1, libraries: [{
+      libraryId: 'default', activeId: project.id, projects: [project],
+    }] }));
+    localStorage.setItem('folio_office_stats_lab_v1:default', JSON.stringify({
+      version: 1, libraryId: 'default', sampleContent: false, activeSubSuite: 'writer',
+      writer: { title: 'Paper', authors: '', affiliation: '', abstractText: '', mode: 'manuscript',
+        bodyMarkdown: author, citationStyle: 'ieee', trackedChanges: [], marginComments: [] },
+    }));
+    localStorage.setItem('folio_word_doc_v8:default', JSON.stringify({ libraryId: 'default', title: 'Notes', blocks: [] }));
+  }, { phrase, author });
+  await boot(page);
+  await runPaletteAction(page, 'Research Studio · Project draft');
+  await page.locator('[data-rw-insert="clip"]').click();
+  await page.locator('[data-rw-plan]').click();
+  await expect(page.locator('.rs-writing-plan-preview [data-rw-open]')).toHaveCount(1);
+  await page.locator('[data-rw-append]').click();
+  await page.locator('[data-rw-preview]').click();
+  await expect(page.locator('.rs-writing-preview [data-rw-open="doc-fsrs"]')).toHaveCount(2);
+  await expect(page.locator('.rs-writing-preview [data-rw-open]')).toHaveCount(2);
+  await page.locator('[data-rw-writer]').click();
+  await page.locator('#rs-send-to-writer [data-append]').click();
+  await expect(page.locator('#aos-w-body-ta')).toHaveValue(/x@@example \[@ye2022stochastic\]/);
+  await page.locator('#aos-w-push-word').click();
+  const prose = () => page.evaluate(() => {
+    const data = JSON.parse(localStorage.getItem('folio_word_doc_v8:default') ?? '{}');
+    return (data.blocks ?? []).map((b: { text?: string }) => b.text ?? '').join('\n') as string;
+  });
+  await expect.poll(prose).toContain(author);
+  const expected = phrase + ' [@ye2022stochastic] (p. 2)';
+  expect((await prose()).split(expected)).toHaveLength(3);
+  await runPaletteAction(page, 'Open Qiqqa InCite Citation Manager');
+  await clickToolbarButton(page, '#inc-reformat');
+  await expect.poll(prose).not.toContain(author);
+  const after = await prose();
+  expect(after).toMatch(/Author [^\n]+\[@ahrens2022smart\]/);
+  expect(after.split(expected)).toHaveLength(3);
   expect(pageErrors).toEqual([]);
 });
 

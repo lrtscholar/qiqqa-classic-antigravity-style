@@ -336,7 +336,7 @@ test('Evidence, Writing and brief exports retain a checked printed page as text 
   };
   project.evidence = [note];
   const byId = new Map([[doc.id, doc]]);
-  const exportBrief = () => projectMarkdown(reviewProject(project, [doc]),
+  const exportBrief = () => projectMarkdown(reviewProject(project, [doc], library),
     { ...DEFAULT_BRIEF_EXPORT, evidence: 'checked', links: true }, library).markdown;
   const noteText = () => evidenceNote(project, project.evidence, byId, library);
   const draft = () => evidenceMarkdown(note, writingCatalog([doc]));
@@ -362,7 +362,7 @@ test('EPUB locators use the loaded spine and retain unresolved chapter numbers w
   };
   project.evidence = [note];
   const byId = new Map([[doc.id, doc]]);
-  const exportBrief = () => projectMarkdown(reviewProject(project, [doc]),
+  const exportBrief = () => projectMarkdown(reviewProject(project, [doc], library),
     { ...DEFAULT_BRIEF_EXPORT, evidence: 'checked', links: true }, library).markdown;
   const noteText = () => evidenceNote(project, project.evidence, byId, library);
   const draft = () => evidenceMarkdown(note, writingCatalog([doc]));

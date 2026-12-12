@@ -11,10 +11,10 @@ import { bindingIndex, bindCitations, bindDraftCitations, matchesBinding } from 
 import { editBindings, type CitationBinding, editCaptures, portableMarkdown, sliceCaptures, transferAt, verifiedCaptures, type TextRange } from './writing_ranges';
 import { insertWritingText, watchWritingHistory } from './writing_history';
 import {
-  STANCE_LABELS, analyzeDraft, argumentPlan, citationProblem, evidenceMarkdown, insertionText,
+  STANCE_LABELS, analyzeDraft, argumentFragment, citationProblem, evidenceFragment, insertionText,
   isSourceExcerpt, keyCorrection, draftForNotes, sourceInsertionPoint, writingBlocks, writingCatalog, writingCitation,
   writingLocation, writingLocator,
-  type DraftCitation, type WritingCatalog, type WritingEvidence,
+  type DraftCitation, type WritingCatalog, type WritingEvidence, type WritingFragment,
 } from './research_writing_core';
 
 export interface ResearchWritingOptions {
@@ -324,7 +324,7 @@ export function mountResearchWriting(host: HTMLElement, opts: ResearchWritingOpt
   let limit = PAGE_SIZE;
   let wordTarget = opts.wordTarget;
   let timer: number | undefined;
-  let plan = '';
+  let plan: WritingFragment = { text: '', captured: [] };
   let repair: DraftCitation | undefined;
   let label: WritingEdit['label'] = 'insertion';
   editor.value = opts.draft;
@@ -511,21 +511,27 @@ export function mountResearchWriting(host: HTMLElement, opts: ResearchWritingOpt
     }
   }
 
-  function editRange(start: number, end: number, value: string, action: WritingEdit['label'], docId?: string) {
+  function editRange(start: number, end: number, value: string, action: WritingEdit['label'],
+    docId?: string, spans: TextRange[] = []) {
     setPreview(false);
     const prior = bindings?.find((b) => b.start === start && b.docId === docId && b.libraryId === opts.libraryId);
     label = action;
     insertWritingText(editor, {
-      edit: { start, end, replacement: value }, captured: [],
+      edit: { start, end, replacement: value }, captured: spans,
       bindings: docId ? [{ ...prior, start: 0, text: value, docId, libraryId: opts.libraryId }] : undefined,
     });
     label = 'insertion';
   }
 
-  function insert(text: string, append = false) {
-    if (!text) return;
+  function insert(fragment: WritingFragment, append = false) {
+    if (!fragment.text) return;
     const at = append ? editor.value.length : sourceInsertionPoint(editor.value, editor.selectionEnd);
-    editRange(at, at, insertionText(editor.value, at, text, append), append ? 'plan' : 'insertion');
+    const value = insertionText(editor.value, at, fragment.text, append);
+    // Only the new fragment has padding. Repeated passages in the existing
+    // draft must not affect where these spans land.
+    const padding = value.indexOf(fragment.text);
+    const spans = fragment.captured.map((span) => ({ ...span, start: span.start + padding }));
+    editRange(at, at, value, append ? 'plan' : 'insertion', undefined, spans);
   }
 
   function chooseCorrection(index: number) {
@@ -559,7 +565,7 @@ export function mountResearchWriting(host: HTMLElement, opts: ResearchWritingOpt
   }
 
   function showPlan() {
-    plan = argumentPlan(opts.question, opts.evidence, catalog);
+    plan = argumentFragment(opts.question, opts.evidence, catalog);
     const unchecked = opts.evidence.filter((item) => item.checked === false).length;
     search.hidden = true;
     setHtml(results, html`<div class="rs-writing-plan">
@@ -570,7 +576,8 @@ export function mountResearchWriting(host: HTMLElement, opts: ResearchWritingOpt
         <button type="button" class="rs-button is-primary" data-rw-append>Append to draft</button>
         <button type="button" class="rs-button" data-rw-back>Back</button>
       </div>
-      <div class="rs-writing-plan-preview">${renderWritingPreview(plan, catalog, undefined, bindCitations(plan, undefined, undefined, catalog, true))}</div>
+      <div class="rs-writing-plan-preview">${renderWritingPreview(plan.text, catalog, plan.captured,
+        bindCitations(plan.text, plan.captured, undefined, catalog, true))}</div>
     </div>`);
     results.scrollTop = 0;
     get('append').focus();
@@ -653,10 +660,10 @@ export function mountResearchWriting(host: HTMLElement, opts: ResearchWritingOpt
     if ('rwFix' in data) chooseCorrection(Number(data.rwFix));
     if ('rwCancel' in data) reviewKeys();
     if (data.rwReplace) replaceKey(data.rwReplace);
-    if (data.rwCite) insert(writingCitation(catalog.byId.get(data.rwCite), catalog));
+    if (data.rwCite) insert({ text: writingCitation(catalog.byId.get(data.rwCite), catalog), captured: [] });
     if (data.rwInsert) {
       const item = evidenceById.get(data.rwInsert);
-      if (item) insert(evidenceMarkdown(item, catalog));
+      if (item) insert(evidenceFragment(item, catalog));
     }
     if ('rwMore' in data) {
       const previous = limit;

@@ -18,7 +18,7 @@ function entry(docId: string, stance: Evidence['stance'], checked = false, claim
 test('a new library has useful steps without creating data or sending a user to unavailable actions', () => {
   const { p } = project();
   const snapshot = structuredClone(p);
-  const view = reviewProject(p, []);
+  const view = reviewProject(p, [], 'lib');
   for (const [goal] of GOALS) {
     const steps = projectSteps(view, goal);
     assert.ok(steps.length >= 2);
@@ -34,7 +34,7 @@ test('suggestions distinguish sources, entries, contested claims and recall rati
   p.paperIds = ['a', 'b', 'missing'];
   p.evidence = [entry('a', 'supports', true), entry('b', 'challenges')];
   p.brief = { ...emptyBrief(), context: 'Context', limits: '   ' };
-  const view = reviewProject(p, docs);
+  const view = reviewProject(p, docs, 'lib');
   const metric = (goal: GuideGoal, to: string) => projectSteps(view, goal).find((step) => step.to === to)?.metric;
   assert.equal(metric('read', 'papers'), '2 papers in project');
   assert.equal(metric('read', 'read'), '2 of 2 with evidence');
@@ -50,7 +50,7 @@ test('suggestions distinguish sources, entries, contested claims and recall rati
 test('with no named claims the guide offers assignment before a claim map and adapts after a check', () => {
   const { p, docs } = project();
   p.evidence = [entry('a', 'context', false, '')];
-  const steps = () => projectSteps(reviewProject(p, docs), 'compare').map((s) => s.to);
+  const steps = () => projectSteps(reviewProject(p, docs, 'lib'), 'compare').map((s) => s.to);
   assert.deepEqual(steps(), ['papers', 'unchecked', 'unassigned']);
   p.evidence[0].claim = 'Use case';
   p.evidence[0].checked = true;
@@ -63,7 +63,7 @@ test('completed checks leave one brief review per goal', () => {
   const { p, docs } = project();
   p.evidence = [entry('a', 'context', true), entry('b', 'supports', true)];
   for (const [goal] of GOALS) {
-    const steps = projectSteps(reviewProject(p, docs), goal);
+    const steps = projectSteps(reviewProject(p, docs, 'lib'), goal);
     assert.equal(new Set(steps.map((step) => step.to)).size, steps.length, goal);
     if (['write', 'decide', 'recall'].includes(goal)) {
       assert.equal(steps.filter((step) => step.to === 'review').length, 1);

@@ -40,7 +40,7 @@ export function openProjectGuide(studio: Studio) {
   if (document.getElementById('rs-guide')) return;
   const { project, options } = studio;
   if (!canFollowStep(studio, project, '[data-guide]')) return;
-  const view = reviewProject(project, options.docs);
+  const view = reviewProject(project, options.docs, options.libraryId);
   const goal = previous?.library === options.libraryId && previous.project === project.id ? previous.goal : 'read';
   const guide = openStudioModal({
     id: 'rs-guide', title: 'Project guide', width: '748px',
