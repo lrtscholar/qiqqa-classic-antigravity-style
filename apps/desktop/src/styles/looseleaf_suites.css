@@ -85,6 +85,7 @@
 
   :root[data-ll-style="1"] :is(.aos-btn-primary, .fks-btn-primary, :where(.office-toolbar) .btn-primary):enabled:hover {
     background: var(--ll-action);
+    color: var(--ll-action-ink);
     box-shadow: var(--ll-shadow-slip);
     text-decoration: underline;
     text-underline-offset: 3px;
@@ -98,7 +99,9 @@
     box-shadow: none;
   }
 
-  :root[data-ll-style="1"] :is([data-obs-mode], [data-ank-view], [data-ank-creator], [data-not-view], [data-wmode], [data-ptab], [data-sgen]):is(.fks-btn-primary, .aos-btn-primary) {
+  :root[data-ll-style="1"] :is([data-obs-mode], [data-ank-view], [data-ank-creator], [data-not-view], [data-wmode], [data-ptab], [data-sgen]):is(.fks-btn-primary, .aos-btn-primary),
+  :root[data-ll-style="1"] :is([data-obs-mode], [data-ank-view], [data-ank-creator], [data-not-view], [data-wmode], [data-ptab], [data-sgen]):is(.fks-btn-primary, .aos-btn-primary):enabled:hover {
+    box-shadow: none;
     background: var(--ll-swipe);
     color: var(--ll-highlight-ink);
     border-block-end-color: var(--ll-link);

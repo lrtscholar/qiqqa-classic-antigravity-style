@@ -53,7 +53,7 @@ export function applyBatchEdit(d: DocRecord, spec: BatchEditSpec): { added: stri
 
 export function openBatchEditDialog(opts: {
   docs: DocRecord[];
-  onApply: (changes: { doc: DocRecord; added: string[]; removed: string[] }[]) => void;
+  onApply: (spec: BatchEditSpec) => void;
 }) {
   const spec: BatchEditSpec = { stage: '', rating: '', favourite: '', addTags: [], removeTags: [], venue: '', year: '', findField: '', find: '', replace: '' };
   const allTags = Array.from(new Set(opts.docs.flatMap((d) => d.tags))).sort();
@@ -107,10 +107,8 @@ export function openBatchEditDialog(opts: {
         spec.findField = val('be-ff') as BatchEditSpec['findField'];
         spec.find = val('be-find');
         spec.replace = val('be-repl');
-        const changes = opts.docs
-          .map((doc) => ({ doc, ...applyBatchEdit(doc, spec) }))
-          .filter((c) => c.changed);
-        opts.onApply(changes);
+        // The owning pane validates the selection before editing any live records.
+        opts.onApply(spec);
         handle.close();
       });
     },

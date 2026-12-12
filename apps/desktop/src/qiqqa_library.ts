@@ -256,7 +256,7 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
   ];
   // The optional Zotero-familiar layout draws its own panes; the wiring below is shared.
   const zoteroOpts: ZoteroFrameOpts = {
-    ctx, f, rows, currentDoc, checkedSet, checked, setScope, lm, filteredDocs,
+    ctx, f, rows, currentDoc, checkedSet, checked, setScope, lm, filteredDocs, selectRow: selectAndReveal,
     duplicateCount,
     mountTrash: (host) => mountTrashView(host, lm, setScope),
   };
@@ -836,6 +836,11 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
     center?.prepend(banner);
   }
 
+  function selectAndReveal(id: string) {
+    selectRowInPlace(id);
+    revealRow(id);
+  }
+
   /** Scrolls a row into view; in a windowed table an off-window row is rendered first. */
   function revealRow(id: string) {
     const el = container.querySelector<HTMLElement>(`[data-cat-id="${CSS.escape(id)}"]`);
@@ -904,10 +909,7 @@ export function renderQiqqaLibraryScreen(container: HTMLElement, ctx: QiqqaLibra
     filteredDocs,
     checkedDocs: checked,
     currentSel: single,
-    selectRow: (id) => {
-      selectRowInPlace(id);
-      revealRow(id);
-    },
+    selectRow: selectAndReveal,
     moveSelection,
   });
 
