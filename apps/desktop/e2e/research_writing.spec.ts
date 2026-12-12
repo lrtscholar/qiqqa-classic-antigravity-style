@@ -200,3 +200,21 @@ test('Save to Notes transfers a linked draft with its originating library and le
   })).toEqual(['default', 'draft', expect.stringMatching(/folio:\/\/doc\/[^)]+\?page=7\).*Contact x@Old\. `\[@Old\]` remains literal\./)]);
   expect(pageErrors).toEqual([]);
 });
+
+test('a manual matrix citation records the active library without assigning imported cells', async ({ page, pageErrors }) => {
+  await boot(page);
+  await runPaletteAction(page, 'Synthesis Matrix');
+  const cell = page.locator('.q-matrix-cell-ta').first();
+  const text = 'Check the evidence [@ye2022stochastic].';
+  await cell.fill(text);
+  const saved = await cell.evaluate((element) => {
+    const doc = element.getAttribute('data-sm-doc')!;
+    const col = element.getAttribute('data-sm-col')!;
+    const matrix = JSON.parse(localStorage.getItem('folio_synthesis_matrix_v7') ?? '{}');
+    const row = matrix.cells[doc];
+    return { manual: row[col], others: Object.keys(row).filter((key) => key !== col && row[key].citationLibraryId) };
+  });
+  expect(saved.manual).toMatchObject({ value: text, citationLibraryId: 'default', autoExtracted: false });
+  expect(saved.others).toEqual([]);
+  expect(pageErrors).toEqual([]);
+});

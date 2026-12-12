@@ -435,6 +435,7 @@ function renderPaneByDockTab(container: HTMLElement, tab: DockTab) {
       break;
     case 'matrix':
       renderSynthesisMatrixTab(container, {
+        libraryId: state.activeLibraryId,
         docs: state.docs,
         getExtra: getDocExtra,
         onOpenDoc: (docId) => openDocInReader(docId),
