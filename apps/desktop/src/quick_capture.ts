@@ -20,7 +20,7 @@ export function openGlobalQuickCaptureModal(opts: {
     existing.remove();
     return;
   }
-  const st = loadFocusProductivityState();
+  const { quickScratchpad } = loadFocusProductivityState();
   const wrap = document.createElement('div');
   wrap.id = 'folio-quick-capture-modal';
   wrap.className = 'qiqqa-modal-backdrop';
@@ -45,7 +45,7 @@ export function openGlobalQuickCaptureModal(opts: {
               .join('')}
           </select>
         </div>
-        <textarea id="qcm-editor" aria-label="Quick research scratchpad" placeholder="Jot a fleeting thought, a question or a @citekey to follow up…" style="width:100%;min-height:210px;padding:10px;font-family:inherit;font-size:12.5px;line-height:1.5;">${escapeHtml(st.quickScratchpad)}</textarea>
+        <textarea id="qcm-editor" aria-label="Quick research scratchpad" placeholder="Jot a fleeting thought, a question or a @citekey to follow up…" style="width:100%;min-height:210px;padding:10px;font-family:inherit;font-size:12.5px;line-height:1.5;">${escapeHtml(quickScratchpad)}</textarea>
         <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
           <span id="qcm-wc" style="font-size:max(11px, calc(11px * var(--q-fs, 1)));color:var(--q-muted);"></span>
           <div style="display:flex;gap:6px;flex-wrap:wrap;">
@@ -61,14 +61,16 @@ export function openGlobalQuickCaptureModal(opts: {
 
   const ed = wrap.querySelector<HTMLTextAreaElement>('#qcm-editor')!;
   const wc = wrap.querySelector<HTMLElement>('#qcm-wc')!;
-  const updateWc = () => {
+  const updateWc = (edited: boolean) => {
     const words = ed.value.trim() ? ed.value.trim().split(/\s+/).length : 0;
-    wc.textContent = `${words} words · Persisted locally`;
-    st.quickScratchpad = ed.value;
-    saveFocusProductivityState(st);
+    // Timers can finish and another window can edit the goal while the scratchpad is open.
+    wc.textContent = `${words} word${words === 1 ? '' : 's'}`;
+    if (!edited) return;
+    const saved = saveFocusProductivityState({ ...loadFocusProductivityState(), quickScratchpad: ed.value });
+    wc.textContent += saved ? ' · Saved locally' : ' · Not saved. Edit to retry.';
   };
-  updateWc();
-  ed.addEventListener('input', updateWc);
+  updateWc(false);
+  ed.addEventListener('input', () => updateWc(true));
 
   wrap.querySelector<HTMLSelectElement>('#qcm-insert-cite')?.addEventListener('change', (e) => {
     const sel = e.target as HTMLSelectElement;
@@ -76,7 +78,7 @@ export function openGlobalQuickCaptureModal(opts: {
     const pos = ed.selectionStart ?? ed.value.length;
     ed.value = `${ed.value.slice(0, pos)} ${sel.value} ${ed.value.slice(pos)}`;
     sel.value = '';
-    updateWc();
+    updateWc(true);
     ed.focus();
   });
 

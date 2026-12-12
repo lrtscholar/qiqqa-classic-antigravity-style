@@ -4,13 +4,8 @@ import { openExternal } from './open_external';
 import { localYmd } from './date_local';
 import { newId } from './new_id';
 import {
-  getFocusSoundscapeState,
   loadFocusProductivityState,
   recordResearchActivityPulse,
-  saveFocusProductivityState,
-  setFocusSoundscape,
-  setFocusSoundscapeVolume,
-  type FocusSoundscapeId,
 } from './home_library_reader_pro';
 import {
   loadJournalAlertsState,
@@ -33,7 +28,8 @@ import {
   saveHomeHubState,
 } from './qiqqa_start_hub_state';
 import { renderHomeHubCardHtml, type HubCardRenderCtx } from './qiqqa_start_hub_cards';
-import { formatPomoClock } from './qiqqa_start_format';
+import { mountHomeFocus } from './focus_panel';
+import { loadFocusRun } from './focus_clock';
 import { HOME_CARD_NAMES } from './home_hub_panels';
 import { HOME_CARD_SPANS, moveCard, nextSpan, spanName } from './home_card_layout';
 import { wireCardDragAndResize } from './home_card_drag';
@@ -57,10 +53,6 @@ import { defaultCardSpans, DEFAULT_CARD_ORDER } from './qiqqa_start_hub_state';
 import type { TodoSyncFields } from './home_todo_sync';
 import { doiUrl } from './doi_url';
 
-// Module-level Focus Sprint / Pomodoro Timer (ticks #sp-pomo-clock in-place with zero DOM flicker!)
-let pomoSecondsRemaining = 25 * 60;
-let pomoRunning = false;
-let pomoIntervalId: number | null = null;
 // The parked thought cleared last, offered for undo until the next park or clear.
 let parkUndo: { item: ParkedDistraction; index: number } | null = null;
 
@@ -78,7 +70,7 @@ export function renderHomeHubGrid(
 ) {
   const visibleCards = hub.cardOrder.filter((id) => !hub.hiddenCards.includes(id));
   const focusProd = loadFocusProductivityState();
-  const soundState = getFocusSoundscapeState();
+  const timer = loadFocusRun();
 
   const hc: HubCardRenderCtx = {
     ctx,
@@ -88,9 +80,7 @@ export function renderHomeHubGrid(
     smartQueue,
     visibleCards,
     focusProd,
-    soundState,
-    pomoSecondsRemaining,
-    pomoRunning,
+    pomoRunning: timer.phase === 'focus' && timer.session?.endsAt != null,
     parkUndo: parkUndo?.item ?? null,
   };
 
@@ -101,6 +91,9 @@ export function renderHomeHubGrid(
       </div>
     </div>
   `;
+
+  const focusCard = host.querySelector<HTMLElement>('[data-hub-card="quotes"]');
+  if (focusCard) mountHomeFocus(focusCard, ctx.onToast);
 
   // Mount live 3D Paper Cover-Flow Shelf inside Home Hub if visible
   const home3dHost = host.querySelector<HTMLElement>('#sp-home-3d-coverflow-host');
@@ -203,7 +196,7 @@ export function renderHomeHubGrid(
     })
   );
 
-  // Quotes, Sprint Intention & WebAudio Focus Soundscapes bindings
+  // Research quotes
   host.querySelector('#sp-q-shuffle')?.addEventListener('click', () => {
     hub.quoteIdx = (hub.quoteIdx + 1) % RESEARCH_WISDOM_QUOTES.length;
     saveHomeHubState(hub);
@@ -237,22 +230,6 @@ export function renderHomeHubGrid(
       void copyTextReporting(`"${q.text}" — ${q.author}`, 'Copied quote to clipboard', ctx.onToast);
     }
   });
-  host.querySelector<HTMLInputElement>('#sp-sprint-intention')?.addEventListener('change', (e) => {
-    const st = loadFocusProductivityState();
-    st.sprintIntention = (e.target as HTMLInputElement).value;
-    saveFocusProductivityState(st);
-  });
-  host.querySelectorAll<HTMLButtonElement>('[data-sp-sound]').forEach((b) =>
-    b.addEventListener('click', () => {
-      const mode = b.dataset.spSound as FocusSoundscapeId;
-      setFocusSoundscape(mode);
-      ctx.onRerender();
-    })
-  );
-  host.querySelector<HTMLInputElement>('#sp-sound-vol')?.addEventListener('input', (e) => {
-    setFocusSoundscapeVolume((Number((e.target as HTMLInputElement).value) || 28) / 100);
-  });
-
   // Workbenches & 3D Shelf Card bindings
   host.querySelector('#sp-toggle-home-3d')?.addEventListener('click', () => {
     hub.showHome3dShelf = !hub.showHome3dShelf;
@@ -290,55 +267,6 @@ export function renderHomeHubGrid(
           ctx.onOpenJournalsTab?.();
           break;
       }
-    })
-  );
-
-  host.querySelector('#sp-pomo-toggle')?.addEventListener('click', () => {
-    pomoRunning = !pomoRunning;
-    if (pomoIntervalId !== null) {
-      window.clearInterval(pomoIntervalId);
-      pomoIntervalId = null;
-    }
-    if (pomoRunning) {
-      pomoIntervalId = window.setInterval(() => {
-        if (pomoSecondsRemaining > 0) {
-          pomoSecondsRemaining -= 1;
-          const clk = document.getElementById('sp-pomo-clock');
-          if (clk) clk.textContent = formatPomoClock(pomoSecondsRemaining);
-        } else {
-          pomoRunning = false;
-          if (pomoIntervalId !== null) window.clearInterval(pomoIntervalId);
-          pomoIntervalId = null;
-          const curHub = loadHomeHubState();
-          curHub.focusMinutesLoggedToday += curHub.focusPresetMinutes;
-          curHub.focusSessionsCompleted += 1;
-          saveHomeHubState(curHub);
-          recordResearchActivityPulse(3);
-          pomoSecondsRemaining = curHub.focusPresetMinutes * 60;
-          ctx.onToast(`Completed ${curHub.focusPresetMinutes}m Research Focus Sprint.`);
-          ctx.onRerender();
-        }
-      }, 1000);
-    }
-    ctx.onRerender();
-  });
-  host.querySelector('#sp-pomo-reset')?.addEventListener('click', () => {
-    pomoRunning = false;
-    if (pomoIntervalId !== null) window.clearInterval(pomoIntervalId);
-    pomoIntervalId = null;
-    pomoSecondsRemaining = hub.focusPresetMinutes * 60;
-    ctx.onRerender();
-  });
-  host.querySelectorAll<HTMLButtonElement>('[data-pomo-min]').forEach((b) =>
-    b.addEventListener('click', () => {
-      const m = Number(b.dataset.pomoMin) as 25 | 50 | 10;
-      hub.focusPresetMinutes = m;
-      pomoRunning = false;
-      if (pomoIntervalId !== null) window.clearInterval(pomoIntervalId);
-      pomoIntervalId = null;
-      pomoSecondsRemaining = m * 60;
-      saveHomeHubState(hub);
-      ctx.onRerender();
     })
   );
 
