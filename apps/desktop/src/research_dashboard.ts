@@ -138,7 +138,9 @@ function mountTasks(host: HTMLElement, studio: Studio, updateQueue: (todos: Rese
       if (result === 'failed') studio.options.onToast('Could not save the task status.');
       if (result === 'changed' || result === 'activity-failed') scheduleTodoSync();
       if (result === 'activity-failed') studio.options.onToast(TASK_ACTIVITY_RETRY);
-      if (!input.isConnected) return;
+      // The user may have changed filters or reopened Overview while the
+      // writer was waiting. Reconcile the live view without moving focus.
+      if (!input.isConnected) return reconcileTasks();
       const moved = document.activeElement !== document.body && document.activeElement !== input;
       refresh();
       if (moved) return;
@@ -170,16 +172,19 @@ function mountTasks(host: HTMLElement, studio: Studio, updateQueue: (todos: Rese
 const taskChecks = new WeakMap<Element, () => void>();
 let watchingTasks = false;
 
+function reconcileTasks() {
+  document.querySelectorAll('[data-home-tasks]').forEach((el) => taskChecks.get(el)?.());
+}
+
 function watchTasks(host: Element, check: () => void) {
   taskChecks.set(host, check);
   if (watchingTasks) return;
   watchingTasks = true;
-  const reconcile = () => document.querySelectorAll('[data-home-tasks]').forEach((el) => taskChecks.get(el)?.());
   window.addEventListener('storage', ({ key }) => {
-    if (key === HOME_HUB_STORAGE_KEY || key === null) reconcile();
+    if (key === HOME_HUB_STORAGE_KEY || key === null) reconcileTasks();
   });
-  window.addEventListener('focus', reconcile);
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) reconcile(); });
+  window.addEventListener('focus', reconcileTasks);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) reconcileTasks(); });
 }
 
 function sameTasks(before: ResearchTodoItem[], after: ResearchTodoItem[]) {

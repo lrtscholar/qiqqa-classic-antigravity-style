@@ -125,6 +125,20 @@ test('Read next follows task completion and reopening without leaving Overview',
   expect(pageErrors).toEqual([]);
 });
 
+async function holdWriter(page: Page, name: string) {
+  await page.evaluate((name) => new Promise<void>((ready) => {
+    void navigator.locks.request(name, () => new Promise<void>((release) => {
+      window.addEventListener('release-studio-writer', () => release(), { once: true });
+      ready();
+    }));
+  }), name);
+  return {
+    release: () => page.evaluate(() => window.dispatchEvent(new Event('release-studio-writer'))),
+    queued: () => expect.poll(() => page.evaluate(async (name) =>
+      (await navigator.locks.query()).pending?.some((lock) => lock.name === name), name)).toBe(true),
+  };
+}
+
 test('Overview follows peer task changes and checks delayed goals against the open list', async ({ page, pageErrors }) => {
   await start(page);
   const taskName = 'Recheck retention @ahrens2022smart';
@@ -161,21 +175,16 @@ test('Overview follows peer task changes and checks delayed goals against the op
 
     // Keep a write waiting while its source changes. Even a timely refresh
     // cannot revoke a click that was already queued by the previous row.
-    await page.evaluate(async () => {
-      await new Promise<void>((resolve) => {
-        void navigator.locks.request('folio-focus-sprintIntention', () => new Promise<void>((unlock) => {
-          window.addEventListener('release-test-goal', () => unlock(), { once: true });
-          resolve();
-        }));
-      });
-    });
-    await clock.click();
-    await expect.poll(() => page.evaluate(async () => (await navigator.locks.query()).pending?.some(
-      (lock) => lock.name === 'folio-focus-sprintIntention'))).toBe(true);
-    await peer.locator('[data-home-tasks] [data-flip]').click();
-    await check.click();
-    await expect(tasks).toContainText('1 of 1 complete');
-    await page.evaluate(() => window.dispatchEvent(new Event('release-test-goal')));
+    const writer = await holdWriter(page, 'folio-focus-sprintIntention');
+    try {
+      await clock.click();
+      await writer.queued();
+      await peer.locator('[data-home-tasks] [data-flip]').click();
+      await check.click();
+      await expect(tasks).toContainText('1 of 1 complete');
+    } finally {
+      await writer.release();
+    }
     await expect(page.getByText('Home tasks changed. Choose an open task again.').first()).toBeVisible();
     await expect(goal).toHaveValue(saved);
     await expect(queue).not.toContainText(reason);
@@ -186,9 +195,35 @@ test('Overview follows peer task changes and checks delayed goals against the op
     await expect(goal).toHaveValue(taskName);
     expect(pageErrors).toEqual([]);
   } finally {
-    await page.evaluate(() => window.dispatchEvent(new Event('release-test-goal')));
     await peer.close();
   }
+});
+
+test('Overview follows delayed task completion when the user switches filters during the save', async ({ page, pageErrors }) => {
+  await start(page);
+  const task = 'Recheck retention @ahrens2022smart';
+  const list = page.locator('[data-home-tasks]');
+  const toggle = list.locator('[data-flip]');
+  const queue = page.locator('[data-queue]');
+  await list.locator('[data-add-task]').click();
+  await dialog(page).locator('[name=task]').fill(task);
+  await submit(page);
+  await expect(queue).toContainText('Linked to active To-Do');
+  const writer = await holdWriter(page, 'folio-home-knowledge-writes');
+  try {
+    await list.locator('[data-task]').click();
+    await writer.queued();
+    await toggle.click();
+    await expect(list).toContainText('No completed tasks yet.');
+  } finally {
+    await writer.release();
+  }
+  await expect(list).toContainText('1 of 1 complete');
+  await expect(list).toContainText(task);
+  await expect(list.locator('[data-task]')).toBeChecked();
+  await expect(toggle).toBeFocused();
+  await expect(queue).not.toContainText('Linked to active To-Do');
+  expect(pageErrors).toEqual([]);
 });
 
 test('Library first follows keyboard order and previews cards without saving hidden choices', async ({ page, pageErrors }) => {
