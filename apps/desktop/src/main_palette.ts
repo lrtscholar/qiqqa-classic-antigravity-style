@@ -65,6 +65,12 @@ export function buildPaletteActions(): PaletteActionItem[] {
       onExecute: () => openResearchStudio('atlas'),
     },
     {
+      id: 'research:across', category: 'Research Suites',
+      title: 'Research Studio · Across disciplines', subtitle: 'Explore unfamiliar concepts, practices and assumptions across fields',
+      keywords: 'cross-disciplinary discovery serendipity intellectual transfer analogy field guide dictionary', iconName: 'expedition',
+      onExecute: () => openResearchStudio('across'),
+    },
+    {
       id: 'research:brief', category: 'Research Suites',
       title: 'Research Studio · Project brief', subtitle: 'Check evidence, assess alternatives and export a research or decision brief',
       keywords: 'research assessment synthesis gaps evidence memo report summary', iconName: 'review',

@@ -22,6 +22,7 @@ import { mountResearchWriting } from './research_writing';
 
 const SECTIONS: [ResearchSection, IconName, string][] = [
   ['overview', 'home', 'Overview'], ['papers', 'book', 'Papers'], ['atlas', 'chart', 'Atlas'],
+  ['across', 'expedition', 'Across disciplines'],
   ['evidence', 'quote', 'Evidence'], ['ideas', 'sparkles', 'Ideas'], ['writing', 'ink', 'Writing'], ['practice', 'cards', 'Practice'],
   ['brief', 'review', 'Brief'],
 ];
@@ -474,6 +475,14 @@ export function mountResearchStudio(container: HTMLElement, options: ResearchStu
         mountEvidence(body, studio, docId, start === 'unchecked' || start === 'unassigned' || start === 'timeline' ? start : undefined);
         break;
       case 'ideas': mountIdeas(body, studio); break;
+      case 'across':
+        setHtml(body, html`<p role="status">Opening the field guide…</p>`);
+        void import('./research_discovery').then(({ mountDiscovery }) => {
+          if (body.isConnected) mountDiscovery(body, studio);
+        }).catch(() => {
+          if (body.isConnected) setHtml(body, html`<p role="alert">The field guide could not load. Reopen Across disciplines to try again.</p>`);
+        });
+        break;
       case 'writing': mountWriter(body, studio, key); break;
       case 'practice': mountPractice(body, studio); break;
       case 'brief':

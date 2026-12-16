@@ -1,10 +1,11 @@
 // A research project belongs to one library. A source reference is always a document id,
 // never a mutable citekey. Save a small title snapshot so removed sources stay legible.
 import { asRecord, isLocalStoreLocked, loadLocalJson, preserveUnreadable, readLocal, reportLocalStoreProblem, saveLocalJson } from './local_store';
+import { isFieldbook, type Fieldbook } from './discovery_records';
 import { newId } from './new_id';
 import { moveBindings, moveCaptures } from './writing_ranges';
 
-export type ResearchSection = 'overview' | 'papers' | 'atlas' | 'evidence' | 'ideas' | 'writing' | 'practice' | 'brief';
+export type ResearchSection = 'overview' | 'papers' | 'across' | 'atlas' | 'evidence' | 'ideas' | 'writing' | 'practice' | 'brief';
 export type Stance = 'supports' | 'challenges' | 'context' | 'method';
 export const STANCES: Record<Stance, string> = {
   supports: 'Supports', challenges: 'Challenges', context: 'Context', method: 'Method',
@@ -68,6 +69,7 @@ export interface ResearchProject {
   ideas: Idea[];
   reviews: RecallReview[];
   brief?: ProjectBrief;
+  fieldbook?: Fieldbook;
   draft: string;
   /** Literal passages travel with the text in the same project revision. */
   draftBindings?: import('./writing_ranges').CitationBinding[];
@@ -174,6 +176,7 @@ function isReview(input: unknown): input is RecallReview {
 
 function isProject(input: unknown): input is ResearchProject {
   const p = asRecord(input);
+  if (p && p.fieldbook !== undefined && !isFieldbook(p.fieldbook)) return false;
   if (p && p.brief !== undefined) {
     const b = asRecord(p.brief);
     if (!b || (b.mode !== 'research' && b.mode !== 'decision') || !BRIEF_FIELDS.every((k) => isText(b[k]))) return false;

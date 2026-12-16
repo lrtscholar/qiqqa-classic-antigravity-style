@@ -57,7 +57,7 @@ export default defineConfig({
               'matrix_store', 'matrix_authorship', 'matrix_highlights',
               'synthesis_matrix', 'matrix_column_fill', 'citation_refs_core', 'citation_refs', 'cpu_lab_model', 'cpu_lab_state', 'cpu_lab_prompts', 'discourse_ledger', 'bib_linter', 'reading_queue',
               'focus_soundscape', 'focus_playlist', 'focus_productivity', 'focus_draft_guard', 'quick_capture', 'library_pro', 'reader_pro_inspector',
-              'focus_clock', 'focus_revision', 'focus_music', 'research_project', 'bundle_archive', 'research_store_lock', 'research_renames', 'submission_desk_core',
+              'focus_clock', 'focus_revision', 'focus_music', 'research_project', 'discovery_records', 'bundle_archive', 'research_store_lock', 'research_renames', 'submission_desk_core',
               'clip_stack_core', 'clip_stack_capture', 'clip_stack_merge', 'clip_stack_store', 'clip_stack_output', 'clip_stack_receipt',
               'clip_stack_list', 'clip_stack_view', 'clip_stack_picker', 'clip_stack_settings',
               'csl_style_store', 'csl_render', 'cite_output', 'bibliography_dialog', 'cite_settings_ui', 'auto_export', 'cayw_picker', 'cayw_answer', 'manuscript_scan_ui',
@@ -99,6 +99,7 @@ export default defineConfig({
               'research_papers_core', 'research_papers_detail', 'research_papers', 'research_writing_core', 'research_writing']],
             // Loaded with the Knowledge suite. Keep undo and snapshot validation
             // in the same dependency layer as the store that owns them.
+            ['shell-discovery', ['research_discovery', 'discovery_core', 'discovery_sources', 'discovery_notebook', 'discovery_sheets']],
             ['shell-knowledge', ['fsrs6_core', 'knowledge_util', 'knowledge_sample_purge', 'knowledge_db_templates',
               'knowledge_seed', 'knowledge_snapshot', 'knowledge_changes', 'knowledge_insert_drafts', 'knowledge_state',
               'knowledge_anki_ui_state', 'knowledge_anki_rating', 'knowledge_backup', 'knowledge_graph_view']],

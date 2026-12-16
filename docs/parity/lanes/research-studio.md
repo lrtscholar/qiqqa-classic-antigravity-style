@@ -4,6 +4,8 @@ This lane is in development on `codex/research-studio` against `release/v2.0`. I
 
 ## What to try
 
+For vocabulary, procedures, cross-field comparisons and a project notebook, open [Across disciplines](research-discovery.md).
+
 Open Home with F1, choose **Research Studio**, and create a project with the plus button. Classic Home stays the default. Ctrl+K can open the studio, atlas, draft or focus session directly. Customize controls the start page, dashboard arrangement, accent and visible cards.
 
 | Workflow | Where the implementation lives | Status |
