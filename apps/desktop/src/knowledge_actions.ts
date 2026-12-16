@@ -1,47 +1,77 @@
 // Programmatic knowledge-suite actions used by the rest of the app: literature notes, Anki decks from highlights, quick capture, summary metrics.
 import type { DocRecord, SrsCardItem } from './bridge';
+import { noteSourceUrl } from './reader_clip_events';
+import { activePdfId } from './pdf_file_details';
+import { literaturePrefix, literatureText, refreshLiteratureSource } from './literature_source';
+import { isChapterSource } from './source_metadata';
+import { sourceLocator } from './research_project';
 import {
   getActiveMountCtx,
   loadSuiteState,
   refreshActiveMountIfConnected,
   refreshActiveMountUnlessEditing,
   saveSuiteState,
+  withKnowledgeWrite,
 } from './knowledge_state';
-import type { AnkiCardExtraMeta, DbCellValue, ResearchDatabase, VaultNote } from './knowledge_types';
+import type { AnkiCardExtraMeta, DbCellValue, DbRowRecord, ResearchDatabase, VaultNote } from './knowledge_types';
+import { blockedInsert } from './knowledge_db_wip';
 import { offsetIsoDate, todayIsoDate, uid, DEFAULT_ANKI_DECK } from './knowledge_util';
 import { mergeDatabaseInPlace } from './notion_db_merge';
-import { conflictReason, mergeImported, noteImportHash, type ConflictReason } from './import_merge_core';
+import { RESEARCH_TODOS_DB_ID, rowFromTodo } from './home_todo_sync';
+import { inspectBoardTask, pendingBoardTasks, rememberBoardTask } from './focus_board';
+import type { ResearchTodoItem } from './qiqqa_start_hub_state';
+import { reportLocalStoreProblem } from './local_store';
+import { conflictReason, mergeImported, noteImportHash, stableHash, type ConflictReason } from './import_merge_core';
 
 // ============================================================================
 // REQUIRED PROGRAMMATIC EXPORTS (#4, #5, #6, #7)
 // ============================================================================
 
-/** v1.1.0: true when a literature note already exists for this paper (by docId or citekey). */
-export function hasLiteratureNoteForDoc(doc: DocRecord): boolean {
-  const citekey = (doc.citekey || '').trim().toLowerCase();
-  return loadSuiteState().obsidian.notes.some(
-    (n) => n.frontmatter.docId === doc.id || (citekey.length > 0 && (n.frontmatter.citekey || '').toLowerCase() === citekey)
-  );
+// A library can have the same document IDs and keys as another library. Older
+// notes with no recorded origin remain available for explicit editing in Notes.
+function matchesLiteratureNote(note: VaultNote, doc: DocRecord, libraryId?: string): boolean {
+  if (libraryId !== note.citationLibraryId) return false;
+  if (libraryId) return note.citationSource === 'literature' && note.frontmatter.docId === doc.id;
+  if (note.frontmatter.docId) return note.frontmatter.docId === doc.id;
+  return !!doc.citekey && note.frontmatter.citekey?.toLowerCase() === doc.citekey.toLowerCase();
 }
 
-export function createOrUpdateLiteratureNoteForDoc(
-  doc: DocRecord,
-  highlights?: { page: number; text: string; semanticLabel?: string; comment?: string; provUrl?: string }[],
-  opts: { silent?: boolean } = {}
-): { noteId: string; title: string } {
+export function hasLiteratureNoteForDoc(doc: DocRecord, libraryId?: string): boolean {
+  return loadSuiteState().obsidian.notes.some((note) => matchesLiteratureNote(note, doc, libraryId));
+}
+
+interface LiteratureHighlight { page: number; text: string; semanticLabel?: string; comment?: string; provUrl?: string }
+interface LiteratureOptions { silent?: boolean; libraryId?: string; isCurrent?: () => boolean; existingOnly?: boolean }
+
+export async function createOrUpdateLiteratureNoteForDoc(
+  doc: DocRecord, highlights?: LiteratureHighlight[], opts: LiteratureOptions = {},
+): Promise<{ noteId: string; title: string; needsReview?: boolean } | null> {
+  const saved = await withKnowledgeWrite(() => {
+    if (opts.isCurrent && !opts.isCurrent()) return null;
+    return updateLiteratureNote(doc, highlights, opts);
+  }, null);
+  if (saved && (!opts.isCurrent || opts.isCurrent())) {
+    if (opts.silent) refreshActiveMountUnlessEditing();
+    else refreshActiveMountIfConnected();
+  }
+  return saved;
+}
+
+function updateLiteratureNote(doc: DocRecord, highlights: LiteratureHighlight[] | undefined, opts: LiteratureOptions) {
   const state = loadSuiteState();
   const citekey = (doc.citekey || doc.id.slice(0, 10)).trim();
   const shortTitle = doc.title.length > 58 ? `${doc.title.slice(0, 55)}...` : doc.title;
   const targetTitle = `LitNote — @${citekey}: ${shortTitle}`;
   const nowIso = new Date().toISOString();
 
-  const existing = state.obsidian.notes.find(
-    (n) =>
-      n.frontmatter.docId === doc.id ||
-      (citekey.length > 0 && n.frontmatter.citekey.toLowerCase() === citekey.toLowerCase())
-  );
+  const matches = state.obsidian.notes.filter((note) => matchesLiteratureNote(note, doc, opts.libraryId));
+  if (matches.length > 1) return null;
+  const existing = matches[0];
+  if (!existing && opts.existingOnly) return null;
+  if (!opts.silent && !state.obsidian.notes.length) state.obsidian.workspaceMode = 'split';
 
   const hlLines: string[] = [];
+  const locator = (page: number) => sourceLocator(page, isChapterSource(doc));
   if (highlights && highlights.length > 0) {
     for (const h of highlights) {
       const label = (h.semanticLabel || 'evidence').toLowerCase();
@@ -53,83 +83,68 @@ export function createOrUpdateLiteratureNoteForDoc(
             : label.includes('quest')
               ? 'question'
               : 'evidence';
+      const url = h.provUrl || (opts.libraryId ? noteSourceUrl(doc.id, h.page, opts.libraryId, activePdfId(doc)) : undefined);
       hlLines.push(
-        `> [!${calloutType}] Highlight (${h.provUrl ? `[p. ${h.page} ↗](${h.provUrl})` : `p. ${h.page}`})${h.semanticLabel ? ` — ${h.semanticLabel}` : ''}\n> "${h.text.trim()}"${h.comment ? `\n> *Reader Commentary*: ${h.comment.trim()}` : ''}`
+        `> [!${calloutType}] Highlight (${url ? `[${locator(h.page)} ↗](${url})` : locator(h.page)})${h.semanticLabel ? ` — ${literatureText(h.semanticLabel)}` : ''}\n> "${literatureText(h.text.trim())}"${h.comment ? `\n> *Reader Commentary*: ${literatureText(h.comment.trim())}` : ''}`
       );
     }
   } else {
     hlLines.push(
-      `> [!note] Abstract Excerpt\n> ${(doc.abstract_text || 'Open paper in Reader to extract anchored highlights.').trim()}`
+      `> [!note] Abstract Excerpt\n> ${literatureText((doc.abstract_text || 'Open paper in Reader to extract anchored highlights.').trim())}`
     );
   }
 
   const portalFormulas = (doc.portals || [])
     .filter((p) => p.formula && p.formula.trim().length > 0)
-    .map((p) => `- **${p.label}** (p. ${p.page ?? 1}):\n$$${p.formula!.trim()}$$`)
+    .map((p) => `- **${literatureText(p.label)}** (${locator(p.page ?? 1)}):\n$$${p.formula!.trim()}$$`)
     .join('\n');
 
-  const personalMarker = '## Personal Synthesis & Connections';
-  let preservedPersonal = `${personalMarker}\n- Connects to [[MOC — Scholarly Synthesis & Causal Inference]]\n- [ ] Extract core atomic claim into \`20 Permanent Zettels\``;
-
-  if (existing) {
-    const idx = existing.body.indexOf(personalMarker);
-    if (idx >= 0) {
-      preservedPersonal = existing.body.slice(idx);
-    }
-  }
-
-  const syncedBody = `# ${doc.title}
+  const source = {
+    title: targetTitle,
+    beforeKey: `# ${literatureText(doc.title)}
 
 > [!note] Bibliographic Provenance
-> - **Authors**: ${doc.authors_display || 'Unknown'} (${doc.year ?? 'n.d.'})
-> - **Venue**: ${doc.venue || 'Working Paper'} | **Citekey**: [[@${citekey}]]${doc.doi ? ` | **DOI**: \`${doc.doi}\`` : ''}
+> - **Authors**: ${literatureText(doc.authors_display || 'Unknown')} (${doc.year ?? 'n.d.'})
+> - **Venue**: ${literatureText(doc.venue || 'Working Paper')} | **Citekey**: [[@${opts.libraryId ? noteSourceUrl(doc.id, undefined, opts.libraryId) + '|@' : ''}`,
+    citekey,
+    afterKey: `]]${doc.doi ? ` | **DOI**: \`${doc.doi}\`` : ''}
 > - **Reading Stage**: ${doc.reading_stage} | **Rating**: ${'★'.repeat(Math.max(0, Math.min(5, doc.rating || 0)))}
 
 ## Abstract
-${doc.abstract_text || 'No abstract recorded.'}
+${literatureText(doc.abstract_text || 'No abstract recorded.')}
 ${portalFormulas ? `\n## Key Equations & Portals\n${portalFormulas}\n` : ''}
 ## Synced Highlights & Claims (${highlights?.length ?? 0})
 ${hlLines.join('\n\n')}
 
-${preservedPersonal}
-`;
-
-  const mergedTags = Array.from(
-    new Set(['literature-note', ...(doc.tags || []), ...(doc.auto_tags || [])].filter(Boolean))
-  );
+`,
+    tags: Array.from(new Set(['literature-note', ...(doc.tags || []), ...(doc.auto_tags || [])].filter(Boolean))),
+    aliases: Array.from(new Set([citekey, `@${citekey}`, doc.title])),
+  };
 
   if (existing) {
-    existing.title = targetTitle;
-    existing.folder = '10 Literature Notes';
-    existing.frontmatter = {
-      ...existing.frontmatter,
-      tags: mergedTags,
-      aliases: Array.from(new Set([citekey, `@${citekey}`, doc.title])),
-      status: 'literature',
-      citekey,
-      docId: doc.id,
-    };
-    existing.body = syncedBody;
+    const refreshed = refreshLiteratureSource(existing, source);
     existing.updatedAt = nowIso;
     if (!opts.silent) state.obsidian.activeNoteId = existing.id;
-    saveSuiteState(state);
-    refreshActiveMountIfConnected();
-    return { noteId: existing.id, title: existing.title };
+    if (!saveSuiteState(state)) return null;
+    return { noteId: existing.id, title: existing.title, needsReview: !refreshed };
   }
 
   const created: VaultNote = {
     id: uid('litnote'),
+    citationLibraryId: opts.libraryId,
+    citationSource: 'literature',
+    literatureSource: source,
     title: targetTitle,
     folder: '10 Literature Notes',
     pinned: false,
     frontmatter: {
-      tags: mergedTags,
-      aliases: [citekey, `@${citekey}`, doc.title],
+      tags: [...source.tags],
+      aliases: [...source.aliases],
       status: 'literature',
       citekey,
       docId: doc.id,
     },
-    body: syncedBody,
+    body: literaturePrefix(source) + '## Personal Synthesis & Connections\n\n',
     createdAt: nowIso,
     updatedAt: nowIso,
   };
@@ -139,8 +154,7 @@ ${preservedPersonal}
   }
   state.obsidian.notes.unshift(created);
   if (!opts.silent) state.obsidian.activeNoteId = created.id;
-  saveSuiteState(state);
-  refreshActiveMountIfConnected();
+  if (!saveSuiteState(state)) return null;
   return { noteId: created.id, title: created.title };
 }
 
@@ -173,7 +187,14 @@ export function clozeifySentence(sentence: string): string {
 export function autoGenerateAnkiDeckFromDocHighlights(
   doc: DocRecord,
   highlights: { page: number; text: string; semanticLabel?: string; comment?: string }[]
-): SrsCardItem[] {
+): Promise<SrsCardItem[] | null> {
+  return withKnowledgeWrite(() => generateCards(doc, highlights), null);
+}
+
+function generateCards(
+  doc: DocRecord,
+  highlights: { page: number; text: string; semanticLabel?: string; comment?: string }[]
+): SrsCardItem[] | null {
   const state = loadSuiteState();
   const citekey = doc.citekey || doc.id.slice(0, 10);
   const now = Date.now();
@@ -313,7 +334,7 @@ export function autoGenerateAnkiDeckFromDocHighlights(
     }
   }
 
-  saveSuiteState(state);
+  if (!saveSuiteState(state)) return null;
   const mountedCtx = getActiveMountCtx();
   if (mountedCtx) {
     mountedCtx.onMutateSrsCards?.([...state.anki.cards]);
@@ -322,14 +343,25 @@ export function autoGenerateAnkiDeckFromDocHighlights(
   return createdCards;
 }
 
+/** UI entry point. Acquire the shared writer before loading a snapshot or assigning an id. */
+export function captureKnowledgeItem(...args: Parameters<typeof appendQuickCaptureToVault>): Promise<boolean> {
+  return withKnowledgeWrite(() => appendQuickCaptureToVault(...args), false);
+}
+
+/** Synchronous mutation used only inside the serialized writer and isolated store tests. */
 export function appendQuickCaptureToVault(
   text: string,
-  kind: 'fleeting_note' | 'kanban_task' | 'anki_card'
-): void {
+  kind: 'fleeting_note' | 'kanban_task' | 'anki_card',
+  homeTask?: ResearchTodoItem,
+  displayedBoardId?: string,
+  onBlocked?: (message: string) => void,
+): boolean {
   const trimmed = text.trim();
-  if (!trimmed) return;
+  if (!trimmed) return false;
   const state = loadSuiteState();
   const nowIso = new Date().toISOString();
+  // Keep live editors attached to the same objects. Undo just the staged insert on failure.
+  let undo: () => void;
 
   if (kind === 'fleeting_note') {
     const headline = trimmed.split('\n')[0].slice(0, 48).trim();
@@ -348,12 +380,35 @@ export function appendQuickCaptureToVault(
       createdAt: nowIso,
       updatedAt: nowIso,
     };
+    const previousNote = state.obsidian.activeNoteId;
     state.obsidian.notes.unshift(newNote);
     state.obsidian.activeNoteId = newNote.id;
+    undo = () => {
+      state.obsidian.notes.shift();
+      state.obsidian.activeNoteId = previousNote;
+    };
   } else if (kind === 'kanban_task') {
-    const targetDb =
-      state.notion.databases.find((d) => d.id === state.notion.activeDbId) ?? state.notion.databases[0];
-    if (targetDb) {
+    // Home may have changed while the Knowledge module was loading. A receipt
+    // also distinguishes a failed insert from a deleted or edited saved row.
+    const pending = homeTask && pendingBoardTasks();
+    if (homeTask) {
+      if (!pending || homeTask.text !== trimmed || stableHash(pending.get(homeTask.id)) !== stableHash(homeTask)) return false;
+      const status = inspectBoardTask(state.notion, homeTask);
+      if (status !== 'copy') return status === 'saved';
+    }
+    // A toolbar draft belongs to the board the user saw while typing. Its
+    // deletion or a switch in another window must never redirect the insert.
+    const requested = homeTask?.quickCaptureBoardId;
+    const targetDb = displayedBoardId !== undefined
+      ? state.notion.databases.find((d) => d.id === displayedBoardId)
+      : requested === '' ? state.notion.databases[0]
+      : state.notion.databases.find((d) => d.id === (requested ?? state.notion.activeDbId))
+        ?? (requested ? undefined : state.notion.databases[0]);
+    if (!targetDb) return false;
+    let row: DbRowRecord;
+    if (homeTask && targetDb.id === RESEARCH_TODOS_DB_ID) {
+      row = rowFromTodo(homeTask, nowIso);
+    } else {
       const statusProp = targetDb.properties.find((p) => p.type === 'status');
       const prioProp = targetDb.properties.find((p) => p.type === 'priority');
       const dateProp = targetDb.properties.find((p) => p.type === 'date');
@@ -361,14 +416,27 @@ export function appendQuickCaptureToVault(
       if (statusProp) cells[statusProp.id] = statusProp.options?.[0] ?? 'Todo';
       if (prioProp) cells[prioProp.id] = 'High';
       if (dateProp) cells[dateProp.id] = offsetIsoDate(7);
-      targetDb.rows.unshift({
-        id: uid('dbrow'),
+      row = {
+        id: homeTask?.id ?? uid('dbrow'),
         cells,
         notesMd: `Quick-captured task on ${todayIsoDate()}.`,
         checklist: [],
         createdAt: nowIso,
-      });
+      };
     }
+    const blocked = blockedInsert(targetDb, row);
+    if (blocked) {
+      (onBlocked ?? reportLocalStoreProblem)(`${targetDb.name} · ${blocked}`);
+      return false;
+    }
+    targetDb.rows.unshift(row);
+    const previous = state.notion.pendingHomeRows;
+    if (homeTask && pending) rememberBoardTask(state.notion, pending, homeTask, targetDb.id, targetDb.rows[0]);
+    undo = () => {
+      targetDb.rows.shift();
+      if (previous) state.notion.pendingHomeRows = previous;
+      else delete state.notion.pendingHomeRows;
+    };
   } else {
     const now = Date.now();
     let front = trimmed;
@@ -406,14 +474,24 @@ export function appendQuickCaptureToVault(
       buriedUntilDay: null,
       createdAtMs: now,
     };
-    const mountedCtx = getActiveMountCtx();
-    if (mountedCtx) {
-      mountedCtx.onMutateSrsCards?.([...state.anki.cards]);
-    }
+    undo = () => {
+      state.anki.cards.shift();
+      delete state.anki.cardMeta[cid];
+    };
   }
 
-  saveSuiteState(state);
-  refreshActiveMountIfConnected();
+  if (!saveSuiteState(state, { publishAfterSave: true })) {
+    undo();
+    return false;
+  }
+  try {
+    if (kind === 'anki_card') getActiveMountCtx()?.onMutateSrsCards?.([...state.anki.cards]);
+    refreshActiveMountUnlessEditing();
+  } catch (error) {
+    // The insert is durable. Never invite a duplicate retry for a display failure.
+    reportLocalStoreProblem(`Quick Capture saved, but the view could not refresh. ${String(error)}`);
+  }
+  return true;
 }
 
 export function computeAnkiStreakDays(historyByDay: Record<string, number>): number {
@@ -522,7 +600,7 @@ export function writeNotionDatabase(db: ResearchDatabase): boolean {
   const before = target ? (JSON.parse(JSON.stringify(target)) as ResearchDatabase) : null;
   if (target) mergeDatabaseInPlace(target, JSON.parse(JSON.stringify(db)) as ResearchDatabase);
   else dbs.push(JSON.parse(JSON.stringify(db)) as ResearchDatabase);
-  if (!saveSuiteState(state)) {
+  if (!saveSuiteState(state, { publishAfterSave: true })) {
     if (target && before) mergeDatabaseInPlace(target, before);
     else dbs.pop();
     return false;
@@ -539,7 +617,7 @@ export function deleteNotionDatabase(id: string): boolean {
   const [removed] = state.notion.databases.splice(idx, 1);
   const prevActive = state.notion.activeDbId;
   if (prevActive === id) state.notion.activeDbId = state.notion.databases[0]?.id ?? '';
-  if (!saveSuiteState(state)) {
+  if (!saveSuiteState(state, { publishAfterSave: true })) {
     state.notion.databases.splice(idx, 0, removed);
     state.notion.activeDbId = prevActive;
     return false;
@@ -553,7 +631,7 @@ export function showNotionDatabase(id: string): void {
   const state = loadSuiteState();
   if (!state.notion.databases.some((d) => d.id === id) || state.notion.activeDbId === id) return;
   state.notion.activeDbId = id;
-  saveSuiteState(state);
+  if (!saveSuiteState(state)) return;
   refreshActiveMountIfConnected();
 }
 

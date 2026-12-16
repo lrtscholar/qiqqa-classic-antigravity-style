@@ -191,7 +191,6 @@ export function wireCpuLabQaFactAndGapTools({
     ].join('\n');
     if (ctx.onSendToNotes) {
       ctx.onSendToNotes(md, `Grounded Q&A: ${q.slice(0, 44)}`);
-      ctx.onToast('Exported Grounded Q&A to Obsidian Note.');
     } else {
       copyTextToClipboard(md, ctx.onToast, 'Obsidian Q&A Note');
     }
@@ -464,7 +463,6 @@ export function wireCpuLabReviewerAndRelatedWork({
     const md = getCurrentRwDraft();
     if (ctx.onSendToNotes) {
       ctx.onSendToNotes(md, 'Thematic Related-Work Draft');
-      ctx.onToast('Sent Thematic Related-Work Draft to Notes.');
     } else {
       copyTextToClipboard(md, ctx.onToast, 'Related-Work Draft');
     }

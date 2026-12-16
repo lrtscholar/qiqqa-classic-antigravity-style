@@ -1,0 +1,101 @@
+import type { Page } from '@playwright/test';
+import { audit, boot, clickToolbarButton, expect, expectAccessible, test } from './fixtures';
+
+async function openMap(page: Page) {
+  await boot(page);
+  await clickToolbarButton(page, '#sp-btn-research');
+  await page.locator('[data-rs-topics]').click();
+  await expect(page.locator('[data-atlas-view=topics]')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('[data-node]').first()).toBeVisible();
+}
+async function find(page: Page, value: string) {
+  const search = page.locator('[data-find-label]');
+  await search.fill(value);
+  await search.press('Enter');
+  await expect(page.locator('.rs-topic-title h3')).toHaveText(value);
+}
+
+test('topic map, keyboard table and project idea follow the same paper', async ({ page, pageErrors, externalRequests }) => {
+  await openMap(page);
+  const result = page.locator('[data-result]');
+  await page.locator('[data-label-step="1"]').click();
+  await expect(page.locator('[data-pivot="0"]')).toBeFocused();
+  await page.locator('[data-find-label]').fill('no such tag on any paper');
+  await expect(page.locator('[data-options]')).toContainText('No matching label');
+  await find(page, 'active-recall');
+  await expect(result).toHaveCount(1);
+  await expect(result.locator('[data-rs-open]')).toHaveAttribute('data-rs-open', 'doc-fsrs');
+  const neighbour = page.locator('[data-node][title=fsrs]');
+  await neighbour.click();
+  await expect(neighbour).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('.rs-topic-selection')).toContainText('1 shared paper · 100% overlap');
+  await page.locator('[data-links-table] summary').click();
+  const row = page.locator('[data-link-row]').filter({ hasText: /^fsrs$/ });
+  await expect(row).toHaveAttribute('aria-pressed', 'true');
+  await page.locator('[data-centre]').click();
+  await expect(row).toHaveAttribute('aria-pressed', 'false');
+  await row.focus();
+  await row.press('Enter');
+  await expect(neighbour).toHaveAttribute('aria-pressed', 'true');
+  await expect(result.locator('[data-rs-open]')).toHaveAttribute('data-rs-open', 'doc-fsrs');
+  expectAccessible(await audit(page), 'Shared paper connections and table');
+  await page.locator('[data-recentre]').click();
+  await expect(page.locator('.rs-topic-title h3')).toHaveText('fsrs');
+  await page.locator('[data-back]').click();
+  await expect(page.locator('.rs-topic-title h3')).toHaveText('active-recall');
+  await page.locator('[data-minimum]').selectOption('2');
+  await expect(page.locator('[data-node]')).toHaveCount(0);
+  await page.locator('[data-lower]').click();
+  await neighbour.click();
+  await page.locator('[data-matches-jump]').click();
+  await expect(page.locator('[data-matches] [data-text]')).toBeFocused();
+  await expect(page.locator('[data-idea-start]')).toBeDisabled();
+  await result.locator('[data-idea-select]').check();
+  await result.locator('[data-add-paper]').click();
+  await expect(result.locator('.rs-state')).toHaveText('In project');
+  await expect(result.locator('[data-idea-select]')).toBeChecked();
+  await page.locator('[data-idea-start]').click();
+  const form = page.locator('#rs-editor form');
+  await expect(form.locator('.rs-prompt-copy')).toContainText('active-recall');
+  await expect(form.locator('.rs-prompt-copy')).toContainText('fsrs');
+  await form.locator('[name=idea]').fill('Test how recall changes across intervals.');
+  await form.getByRole('button', { name: 'Save idea' }).click();
+  await expect(form).toHaveCount(0);
+  await page.locator('[data-scope=project]').click();
+  await expect(result).toHaveCount(1);
+  await page.locator('[data-section-nav=ideas]').click();
+  const idea = page.locator('[data-idea]');
+  await expect(idea).toContainText('Test how recall changes across intervals.');
+  await expect(idea.locator('[data-rs-open]')).toHaveAttribute('data-rs-open', 'doc-fsrs');
+  expect(pageErrors).toEqual([]);
+  expect(externalRequests).toEqual([]);
+});
+
+test('topic fields reset stale matches and remain navigable on a narrow screen', async ({ page, pageErrors }) => {
+  await openMap(page);
+  await page.locator('[data-expand-studio]').click();
+  const field = page.locator('[data-link-field]');
+  await field.selectOption('authors');
+  await find(page, 'Ye, Jarrett');
+  await expect(page.locator('[data-node]')).toHaveCount(2);
+  await page.locator('[data-node]').first().click();
+  await expect(page.locator('[data-result]')).toHaveCount(1);
+  await field.selectOption('titles');
+  await find(page, 'Learning');
+  await expect(page.locator('[data-result]')).toHaveCount(2);
+  await expect(page.locator('[data-node]')).toHaveCount(8);
+  await page.locator('[data-move="1"]').click();
+  await expect(page.locator('[data-node="0"]')).toBeFocused();
+  await page.locator('[data-move="-1"]').click();
+  await page.setViewportSize({ width: 380, height: 780 });
+  await page.locator('[data-node]').first().click();
+  await expect(page.locator('[data-result]')).toHaveCount(1);
+  expect(await page.locator('.rs-root').evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+  await field.selectOption('claims');
+  await expect(page.locator('[data-visual]')).toContainText('No project claims to map');
+  await expect(page.locator('[data-result]')).toHaveCount(0);
+  await expect(page.locator('[data-find-label]')).toBeDisabled();
+  await page.locator('[data-choose-field]').click();
+  await expect(page.locator('[data-section-nav=evidence]')).toHaveAttribute('aria-current', 'page');
+  expect(pageErrors).toEqual([]);
+});

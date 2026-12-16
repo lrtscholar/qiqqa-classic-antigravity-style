@@ -10,6 +10,7 @@
 // reported through the reporter set with configureLibraryModel().
 
 import { desktopStep, invokeDesktop } from './bridge';
+import { catalogKey } from './browser_catalog';
 import { adoptNativeMarks } from './library_marks';
 import { asRecord, editSavedLocalRecord, loadLocalJson } from './local_store';
 import { newId } from './new_id';
@@ -52,7 +53,7 @@ interface LocalModel {
   relations: [string, string][];
 }
 
-const LOCAL_KEY = 'folio_library_collections_v1';
+const LOCAL_KEY = catalogKey('folio_library_collections_v1');
 
 let backend: LibraryModelBackend = { kind: 'local' };
 let localReady = false;

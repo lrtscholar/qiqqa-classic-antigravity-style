@@ -12,6 +12,7 @@ import {
 } from './bridge';
 import type { DocRecord, WatchFolderItem } from './bridge';
 import { shell } from './app_shell';
+import { activePdfId, pdfPageWarning } from './pdf_file_details';
 import { syncWaitNote } from './sync_status_text';
 import type { DockTab } from './qiqqa_dock_layout';
 
@@ -51,22 +52,29 @@ export async function popOutDockTabFloating(tab: DockTab) {
 }
 
 export async function popOutDocFloating(doc: DocRecord, page: number) {
-  const opened = await invokeDesktopReporting<boolean>('open_workspace_pane_window', {
-    paneId: `float-${doc.id}`,
-    kind: 'doc',
-    libraryId: state.activeLibraryId,
-    docId: doc.id,
-    page,
-    noteId: null,
-    notebookId: null,
-    title: `${doc.title.slice(0, 42)} (p.${page})`,
-  }, setToast);
+  const libraryId = state.activeLibraryId;
+  const fileId = activePdfId(doc);
+  if (!state.docs.includes(doc) || !Number.isSafeInteger(page) || page < 1) {
+    return setToast('Reopen the document in the Reader before opening a new window.');
+  }
+  const warning = pdfPageWarning(doc, { page, pdfId: fileId });
+  if (warning) return setToast(warning);
   if (isTauriRuntime()) {
-    if (opened) setToast(`Opened "${doc.title.slice(0, 34)}" in its own window.`);
+    const opened = await desktopStep<boolean>('open_workspace_pane_window', {
+      paneId: `float-${libraryId}-${doc.id}-${fileId ?? 'doc'}-${page}`,
+      kind: 'doc', libraryId, docId: doc.id, fileId: fileId ?? null, page,
+      noteId: null, notebookId: null,
+      title: `${doc.title.slice(0, 42)} (p.${page})`,
+    }, 'open the Reader window', setToast);
+    if (opened.ok) setToast(opened.value ? `Opened "${doc.title.slice(0, 34)}" in its own window.` : 'The Reader window could not be opened.');
     return;
   }
+  const query = new URLSearchParams({
+    view: 'pane', kind: 'doc', lib: libraryId, folioLibrary: libraryId, doc: doc.id, page: String(page),
+  });
+  if (fileId) query.set('file', fileId);
   const win = window.open(
-    `/?view=pane&kind=doc&lib=${encodeURIComponent(state.activeLibraryId)}&doc=${encodeURIComponent(doc.id)}&page=${page}`,
+    `/?${query}`,
     '_blank',
     'width=960,height=760'
   );
@@ -74,18 +82,28 @@ export async function popOutDocFloating(doc: DocRecord, page: number) {
 }
 
 export async function popOutPortalWindow(doc: DocRecord, page: number) {
-  const res = await invokeDesktopReporting<boolean>('open_portal_window', {
-    portalId: `portal-${doc.id}-${page}`,
-    title: `${doc.title.slice(0, 38)} (p.${page})`,
-    targetDocId: doc.id,
-    page,
-  }, setToast);
-  if (isTauriRuntime()) {
-    if (res) setToast(`Opened a portal window on page ${page}.`);
+  const libraryId = state.activeLibraryId;
+  const fileId = activePdfId(doc);
+  if (!fileId || !state.docs.includes(doc) || doc.doc_kind !== 'pdf' || !Number.isSafeInteger(page) || page < 1) {
+    setToast('Open a saved PDF in the Reader before opening a portal window.');
     return;
   }
+  const warning = pdfPageWarning(doc, { page, pdfId: fileId });
+  if (warning) return setToast(warning);
+  if (isTauriRuntime()) {
+    const opened = await desktopStep<boolean>('open_portal_window', {
+      portalId: `portal-${libraryId}-${doc.id}-${fileId}-${page}`,
+      title: `${doc.title.slice(0, 38)} (p.${page})`,
+      targetDocId: doc.id, libraryId, fileId, page,
+    }, 'open the portal window', setToast);
+    if (opened.ok) setToast(opened.value ? `Opened a portal window on page ${page}.` : 'The portal window could not be opened.');
+    return;
+  }
+  const query = new URLSearchParams({
+    view: 'portal', doc: doc.id, lib: libraryId, folioLibrary: libraryId, file: fileId, page: String(page),
+  });
   const win = window.open(
-    `/?view=portal&doc=${encodeURIComponent(doc.id)}&page=${page}`,
+    `/?${query}`,
     '_blank',
     'width=860,height=720'
   );

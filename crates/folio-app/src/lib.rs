@@ -20,13 +20,17 @@ mod engine_ingest_search;
 mod engine_io_sync;
 mod engine_research;
 mod engine_suites;
+mod engine_word_citations;
 pub mod local_api;
 pub use engine_attachments::{
     AttachmentIndex, AttachmentView, DocFileStats, IntegrityItem, IntegrityReport, OrphanBlob,
+    PrimarySelection,
 };
 pub use engine_desktop_collections::{LibraryModelState, TrashedDocument};
 pub use engine_desktop_docs::CitationExportSnapshot;
+pub use engine_research::ReaderHighlightRef;
 pub use engine_suites::{SuiteBackupInfo, SuiteSnapshotSaveReport};
+pub use engine_word_citations::WordCitationSpan;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -41,9 +45,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use folio_canvas::JsonCanvas;
-use folio_citations::{
-    CLEAN_SHEET_AUTHOR_YEAR_CSL, CLEAN_SHEET_NUMERIC_CSL, export_bibtex, render_csl_bibliography,
-};
+use folio_citations::{CLEAN_SHEET_AUTHOR_YEAR_CSL, CLEAN_SHEET_NUMERIC_CSL, export_bibtex};
 use folio_epub::parse_epub_bytes;
 use folio_graph::{CitationNetworkAnalysis, analyze_citation_network};
 use folio_import_qiqqa::{
@@ -72,7 +74,7 @@ use folio_notes::{build_graph_edges_for_note, extract_note_semantics};
 use folio_office::{
     SpreadsheetCell, SpreadsheetSheet, SpreadsheetWorkbook, WordBlock, WordDocumentModel,
     evaluate_workbook, export_docx_bytes, export_sheet_csv, export_xlsx_bytes, import_csv_text,
-    import_docx_bytes, import_xlsx_bytes,
+    import_docx_file, import_xlsx_bytes,
 };
 use folio_pdf::{
     FallbackTileRenderer, PdfVectorStroke, detect_smart_jump_links, export_ink_notebook_pdf,
@@ -460,6 +462,9 @@ pub struct DocumentDetailPayload {
     pub tags: Vec<(String, TagKind, f32)>,
     pub annotations: Vec<(Annotation, Anchor)>,
     pub portals: Vec<Portal>,
+    /// Verified targets of the visible portals, keyed by the anchor's own ID.
+    #[serde(default)]
+    pub portal_targets: Vec<Anchor>,
     pub epub_chapters: Vec<EpubChapterView>,
     pub smart_jumps: Vec<folio_pdf::SmartJumpLink>,
 }

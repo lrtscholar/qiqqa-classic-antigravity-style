@@ -17,7 +17,7 @@ import {
 import {
   abbreviateVenue,
   type CitationClusterItem,
-  formatClusterPreview,
+  formatClusterPreview, keepClusterLabel,
   formatSingleAuthorShort,
   type QiqqaInCiteState,
 } from './qiqqa_incite_state';
@@ -29,6 +29,7 @@ export interface QiqqaInCiteCtx {
   docs: DocRecord[];
   cslStyle: 'apa' | 'ieee' | 'chicago' | 'nature';
   manuscriptContextText: string;
+  preceding?: string[];
   rustBibLines: string[];
   marginNotes: Record<string, string[]>;
   getExtra: (d: DocRecord) => DocExtraUserMeta;
@@ -36,7 +37,7 @@ export interface QiqqaInCiteCtx {
   onRerender: () => void;
   onChangeCslStyle: (style: 'apa' | 'ieee' | 'chicago' | 'nature') => void;
   onSwitchLibrary: (libraryId: string) => void;
-  onInsertCitationIntoWord: (formattedCitation: string, citekeys: string[]) => void;
+  onInsertCitationIntoWord: (formattedCitation: string, citekeys: string[], options?: ReturnType<typeof keepClusterLabel>) => void;
   onAppendBibliographyToWord: () => void;
   onReformatManuscript: () => void;
   onFormatExternalDocx: () => void;
@@ -161,7 +162,7 @@ export function renderQiqqaInCiteView(container: HTMLElement, ctx: QiqqaInCiteCt
             id: 'inc-reformat',
             iconName: 'sync',
             caption: 'Reformat\nDocument',
-            tooltip: 'Refresh all citations and CSL bibliography in the active manuscript.',
+            tooltip: 'Refresh InCite references and format {CiteKey} placeholders in Quick Word. Quotations and data are preserved.',
           })}
           <span class="aug-spacer"></span>
 
@@ -480,13 +481,13 @@ export function renderQiqqaInCiteView(container: HTMLElement, ctx: QiqqaInCiteCt
       ctx.onToast('Select at least one reference to cite');
       return;
     }
-    const formatted = formatClusterPreview(items, ctx.docs, ctx.cslStyle, narrative);
+    const formatted = formatClusterPreview(items, ctx.docs, ctx.cslStyle, narrative, ctx.preceding);
     const keys = items.map((i) => i.citekey);
     if (copyOnly) {
       void copyTextReporting(formatted, `Copied citation snippet "${formatted}" to clipboard`, ctx.onToast);
     } else {
       // Inserting also copies, and says whether the clipboard accepted it.
-      ctx.onInsertCitationIntoWord(formatted, keys);
+      ctx.onInsertCitationIntoWord(formatted, keys, keepClusterLabel(items, narrative));
     }
   };
 
@@ -541,7 +542,7 @@ export function renderQiqqaInCiteView(container: HTMLElement, ctx: QiqqaInCiteCt
         ],
         ctx.docs,
         ctx.cslStyle,
-        false
+        false, ctx.preceding
       );
       ctx.onInsertCitationIntoWord(formatted, [d.citekey]);
     });
@@ -566,7 +567,7 @@ export function renderQiqqaInCiteView(container: HTMLElement, ctx: QiqqaInCiteCt
         ],
         ctx.docs,
         ctx.cslStyle,
-        false
+        false, ctx.preceding
       );
       ctx.onInsertCitationIntoWord(formatted, [d.citekey]);
     })

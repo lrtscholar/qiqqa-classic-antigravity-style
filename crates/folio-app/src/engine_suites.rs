@@ -17,7 +17,7 @@ pub struct SuiteSnapshotSaveReport {
 pub struct SuiteBackupInfo {
     pub file_name: String,
     pub path: String,
-    /// "removed" or "overwritten".
+    /// "removed", "overwritten" or "before-restore".
     pub kind: String,
     pub saved_at_ms: i64,
     pub keys: Vec<String>,
@@ -29,6 +29,7 @@ pub struct SuiteBackupInfo {
 enum SuiteBackupKind {
     Removed,
     Overwritten,
+    BeforeRestore,
 }
 
 impl SuiteBackupKind {
@@ -36,19 +37,21 @@ impl SuiteBackupKind {
         match self {
             Self::Removed => "removed-",
             Self::Overwritten => "overwritten-",
+            Self::BeforeRestore => "before-restore-",
         }
     }
     fn label(self) -> &'static str {
         match self {
             Self::Removed => "removed",
             Self::Overwritten => "overwritten",
+            Self::BeforeRestore => "before-restore",
         }
     }
     fn from_file_name(name: &str) -> Option<Self> {
         if !name.ends_with(".json") {
             return None;
         }
-        [Self::Removed, Self::Overwritten]
+        [Self::Removed, Self::Overwritten, Self::BeforeRestore]
             .into_iter()
             .find(|k| name.starts_with(k.prefix()))
     }
@@ -163,6 +166,21 @@ impl StudioEngine {
         })
     }
 
+    /// The WebView may be ahead of SQLite during the autosave interval.
+    /// Preserve the exact local values separately before replacing them.
+    /// This does not publish a provisional snapshot or change the live vault.
+    pub fn back_up_before_restore(
+        &mut self,
+        entries: std::collections::BTreeMap<String, String>,
+    ) -> Result<()> {
+        if entries.is_empty() {
+            return Ok(());
+        }
+        let hlc = self.clock.tick().to_sortable_string();
+        self.write_suite_backup(SuiteBackupKind::BeforeRestore, entries, &hlc)?;
+        Ok(())
+    }
+
     /// Writes `entries` as a backup bundle of `kind`. Returns the path, or `None` when empty.
     fn write_suite_backup(
         &self,
@@ -198,7 +216,7 @@ impl StudioEngine {
         Ok(Some(path))
     }
 
-    /// Lists suite backups (removed and overwritten), newest first.
+    /// Lists suite backups, including local pre-restore copies, newest first.
     pub fn list_suite_backups(&self) -> Result<Vec<SuiteBackupInfo>> {
         let dir = self.suite_prune_backup_dir();
         let Ok(read) = fs::read_dir(&dir) else {

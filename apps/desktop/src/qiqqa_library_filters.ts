@@ -3,6 +3,7 @@
 import type { DocRecord, ExpeditionThemeDto } from './bridge';
 import type { DocExtraUserMeta, DocumentMetadataPanelState } from './qiqqa_widgets';
 import type { LibraryScope } from './library_collections';
+import type { TreeSelection } from './zotero_layout_core';
 import type { AdvGroup } from './adv_search_core';
 import { evaluateQiqqaAdvancedQuery } from './synthetic_pdf';
 import { ITEM_COLUMN_IDS, itemColumnSortKey, type ItemColumnId } from './library_columns';
@@ -56,10 +57,16 @@ export interface LibraryFilterState {
   hideMissingBibBanner: boolean;
   expandedLookInsideIds: string[];
   checkedDocIds: string[];
+  /** Prevent prior Classic checks following reused IDs into another library. */
+  checkedLibraryId?: string;
+  /** Transient, distinct from Classic's independent checkboxes. */
+  treeSelection?: TreeSelection;
+  /** The visible Classic row can differ from the last paper opened elsewhere. */
+  classicCurrent?: { libraryId: string; id: string };
   /** Nested tag paths ("Method::Survey") expanded in the Tags tree. */
   expandedTagPaths: string[];
-  /** Table view over large libraries: first rendered row and scroll offset (null = follow the selection). */
-  tableWindow: { start: number; scrollTop: number; total: number } | null;
+  /** Table view over large libraries: first rendered row and fractional scroll offset in rows (null = follow the selection). */
+  tableWindow: { start: number; scrollRows: number; total: number } | null;
   facets: Record<Exclude<FilterExplorerTab, 'sort'>, ExplorerFacetSelection>;
   metaPanel: DocumentMetadataPanelState;
   /** My library, a collection, or a special view (collections pane). */

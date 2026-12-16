@@ -22,6 +22,7 @@ import {
   commitClipStack,
   getClipStack,
   reloadClipStack,
+  renameClipSources,
   undoClipStack,
 } from '../../src/clip_stack_store';
 
@@ -56,6 +57,36 @@ beforeEach(() => {
     /* drain */
   }
   commitClipStack(createClipStackState());
+});
+
+test('a rename changes only the key on clips bound to this exact library and document', async () => {
+  const clip = { text: 'Verbatim @old', note: 'Comment @old', page: 8, citekey: 'old', sourceLibraryId: 'A', sourceDocId: 'd' };
+  const added = (data: typeof clip) => captureClip(data).clip!;
+  const same = added(clip);
+  const other = added({ ...clip, sourceLibraryId: 'B' });
+  const different = added({ ...clip, sourceDocId: 'second' });
+  const mismatch = added({ ...clip, citekey: 'earlier' });
+  const change = [{ docId: 'd', from: 'old', to: 'new' }];
+  assert.equal(await renameClipSources('A', change, () => false), 0);
+  assert.equal(await renameClipSources('A', change, () => true), 1);
+  reloadClipStack();
+  const items = getClipStack().clips;
+  assert.equal(items.length, 4);
+  assert.deepEqual(items.find((c) => c.id === same.id), { ...same, citekey: 'new' });
+  for (const item of [other, different, mismatch]) assert.deepEqual(items.find((c) => c.id === item.id), item);
+});
+
+test('conflicting source keys stay separate when captured again after delete and undo', () => {
+  const clip = { text: 'One passage', sourceDocId: 'x', sourceLibraryId: 'lib', page: 2 };
+  const first = captureClip({ ...clip, citekey: 'one' }).clip!;
+  const before = getClipStack();
+  const after = removeClips(before, [first.id]);
+  const second = addClip(after, { ...clip, citekey: 'two' }, 45, 'second').state;
+  const restored = revertClipChange(second, diffClipChange(before, after));
+  assert.equal(restored.folded, 0);
+  assert.deepEqual(restored.state.clips.map((x) => x.citekey).sort(), ['one', 'two']);
+  const both = addClip(before, { ...clip, citekey: 'two' }, 45, 'other').state;
+  assert.deepEqual(both.clips.map((x) => x.citekey).sort(), ['one', 'two']);
 });
 
 function seed(n: number): string[] {

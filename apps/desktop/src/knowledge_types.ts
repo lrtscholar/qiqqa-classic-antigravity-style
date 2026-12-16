@@ -18,6 +18,8 @@ export interface DocHighlightSnippet {
 
 export interface KnowledgeSuiteCtx {
   docs: DocRecord[];
+  libraryId?: string;
+  isCurrent?: () => boolean;
   getDocHighlights?: (
     docId: string
   ) => { page: number; text: string; color: string; semanticLabel?: string; comment?: string }[];
@@ -52,6 +54,15 @@ export interface VaultNoteFrontmatter {
 
 export interface VaultNote {
   id: string;
+  /** Present only when the source library is known. Never infer it from a citekey. */
+  citationLibraryId?: string;
+  citationSource?: 'draft' | 'snapshot' | 'literature';
+  literatureSource?: import('./literature_source').LiteratureSource;
+  proposedSource?: string;
+  capturedPapers?: import('./bridge').CapturedPaper[];
+  /** Source passages in a project draft. Offsets belong to this revision of body. */
+  captured?: import('./writing_ranges').TextRange[];
+  bindings?: import('./writing_ranges').CitationBinding[];
   title: string;
   folder: string;
   pinned: boolean;
@@ -66,6 +77,13 @@ export interface VaultNote {
 }
 
 export interface JsonCanvasNode {
+  citationLibraryId?: string;
+  /** A captured source survives independently of any current local link. */
+  sourceLibraryId?: string;
+  sourceDocId?: string;
+  sourceCitekey?: string;
+  sourcePdfId?: string;
+  sourcePage?: number;
   id: string;
   type: 'text' | 'file' | 'link' | 'group';
   x: number;
@@ -186,6 +204,8 @@ export interface DbRowRecord {
   id: string;
   cells: Record<string, DbCellValue>;
   notesMd: string;
+  /** Empty for mixed or unverified clips. Undefined on ordinary rows. */
+  memoPapers?: VaultNote['capturedPapers'];
   checklist: DbChecklistItem[];
   createdAt: string;
 }
@@ -241,6 +261,8 @@ export interface NotionSuiteState {
   databases: ResearchDatabase[];
   activeDbId: string;
   peekRowId: string | null;
+  /** Pending Home confirmations. Kept separately from rows so deletion stays detectable. */
+  pendingHomeRows?: Record<string, { databaseId: string; rowHash: string; taskHash: string }>;
 }
 
 export interface OcclusionMaskRect {
@@ -295,11 +317,13 @@ export interface AnkiCardExtraMeta {
 }
 
 export interface AnkiUndoSnapshot {
+  /** The exact rated values, including the Knowledge restore they belong to. */
+  after: string;
   cramQueueIds?: string[];
   cardSnapshot: SrsCardItem;
-  metaSnapshot: AnkiCardExtraMeta;
+  metaSnapshot?: AnkiCardExtraMeta;
   dayIso: string;
-  prevDayCount: number;
+  prevDayCount?: number;
 }
 
 export type AnkiSubView = 'study' | 'create' | 'browse' | 'stats' | 'sync';
@@ -327,6 +351,13 @@ export interface AnkiSuiteState {
 
 export interface PersistedKnowledgeSuitesState {
   version: 1;
+  /** Changes on every successful suite mutation, including synchronous UI controls. */
+  knowledgeRevision?: string;
+  /** A replacement starts a new review history even if the restored cards match. */
+  knowledgeRestoreId?: string;
+  /** Last revision known to the shared writer if the latest change was synchronous.
+   * Empty means no serialized save yet. Older profiles inherit knowledgeRevision. */
+  knowledgeReceipt?: string;
   activeSubSuite: KnowledgeSubSuite;
   obsidian: ObsidianVaultState;
   notion: NotionSuiteState;

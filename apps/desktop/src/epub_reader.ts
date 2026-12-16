@@ -1,4 +1,4 @@
-import { escapeHtml } from './html_util';
+import { escapeHtml, html } from './html_util';
 // Clean-sheet EPUB 2/3 Reflowable Reader & Canonical EPUB CFI 1.1 Selection Anchoring
 
 export interface EpubChapterPayload {
@@ -24,6 +24,19 @@ export interface ComputedEpubAnchor {
 }
 
 
+// Keep each historical CFI text node's contents and index intact. Real book
+// paragraphs live inside that anchor with one literal space between them.
+// A DOM Range and old highlights therefore count exactly the same offsets.
+function renderAnchor(text: string, index: number) {
+  const fragments = text.split(/\u2029/);
+  if (fragments.length === 1) {
+    return html`<p data-para-idx="${index}" class="is-c2aae43">${text}</p>`;
+  }
+  const blocks = fragments.map((part, i) =>
+    html`${i ? ' ' : ''}<p class="is-c2aae43">${part}</p>`);
+  return html`<div data-para-idx="${index}">${blocks}</div>`;
+}
+
 /// Renders an EPUB spine chapter as clean, reflowable, typographically styled HTML paragraphs
 /// tagged with deterministic paragraph indices (`data-para-idx`) for durable EPUB CFI generation.
 export function renderEpubChapterHtml(
@@ -47,12 +60,7 @@ export function renderEpubChapterHtml(
       data-cfi-prefix="${escapeHtml(chapter.cfi_prefix)}"
       style="font-family:${family};font-size:${typo.fontSizePx}px;line-height:${typo.lineHeight};">
       <h2 class="is-d462248">${escapeHtml(chapter.title)}</h2>
-      ${paras
-        .map(
-          (p, idx) =>
-            `<p data-para-idx="${idx}" class="is-c2aae43">${escapeHtml(p)}</p>`
-        )
-        .join('\n')}
+      ${paras.map(renderAnchor).join('\n')}
     </div>
   `;
 }
@@ -71,29 +79,88 @@ export function computeEpubCfiFromSelection(
   const flow = container.querySelector<HTMLElement>('.epub-flow-content');
   if (!flow) return null;
 
-  const spineIndex = Number(flow.dataset.spineIndex ?? '0');
+  const spineIndex = Number(flow.dataset.spineIndex);
+  if (!Number.isSafeInteger(spineIndex) || spineIndex < 0 || spineIndex >= 0xffffffff) return null;
   const cfiPrefix = flow.dataset.cfiPrefix || `/6/${(spineIndex + 1) * 2}!`;
 
   const range = sel.getRangeAt(0);
-  let node: Node | null = range.startContainer;
-  let paraEl: HTMLElement | null = null;
-  while (node && node !== flow) {
-    if (node instanceof HTMLElement && node.dataset.paraIdx !== undefined) {
-      paraEl = node;
-      break;
-    }
-    node = node.parentNode;
-  }
-  const paraIdx = paraEl ? Number(paraEl.dataset.paraIdx) : 0;
-  const paraText = paraEl?.textContent ?? flow.textContent ?? '';
-  const matchPos = Math.max(0, paraText.indexOf(exact));
-  const endPos = matchPos + exact.length;
-  const prefix = paraText.slice(Math.max(0, matchPos - 28), matchPos);
-  const suffix = paraText.slice(endPos, Math.min(paraText.length, endPos + 28));
-
-  // Even step numbers represent element children per EPUB CFI 1.1 specification
-  const elemStep = (paraIdx + 1) * 2;
-  const cfi = `epubcfi(${cfiPrefix}/4/${elemStep},/1:${matchPos},/1:${endPos})`;
+  if (!flow.contains(range.commonAncestorContainer)) return null;
+  // Count text before each endpoint, including any previously painted
+  // highlights. Searching by quote alone jumps to the first repeated phrase.
+  const endpoint = (node: Node, offset: number) => {
+    const para = (node instanceof Element ? node : node.parentElement)?.closest<HTMLElement>('[data-para-idx]');
+    if (!para || !flow.contains(para)) return;
+    const before = range.cloneRange();
+    before.selectNodeContents(para);
+    before.setEnd(node, offset);
+    return { step: (Number(para.dataset.paraIdx) + 1) * 2, pos: before.toString().length, text: para.textContent ?? '' };
+  };
+  const start = endpoint(range.startContainer, range.startOffset);
+  const end = endpoint(range.endContainer, range.endOffset);
+  if (!start || !end) return null;
+  const raw = sel.toString();
+  start.pos += raw.length - raw.trimStart().length;
+  end.pos -= raw.length - raw.trimEnd().length;
+  const prefix = start.text.slice(Math.max(0, start.pos - 28), start.pos);
+  const suffix = end.text.slice(end.pos, end.pos + 28);
+  const path = start.step === end.step
+    ? `/${start.step},/1:${start.pos},/1:${end.pos}`
+    : `,/${start.step}/1:${start.pos},/${end.step}/1:${end.pos}`;
+  const cfi = `epubcfi(${cfiPrefix}/4${path})`;
 
   return { cfi, exact, prefix, suffix, spineIndex };
+}
+
+export interface EpubTextRun {
+  paragraph: number;
+  start: number;
+  end: number;
+}
+
+/** Resolve the two CFI forms emitted above against the unmodified paragraph
+ * text. Positions are UTF-16 offsets, just like DOM Range endpoints. */
+export function epubHighlightRuns(
+  paragraphs: string[], spineIndex: number, prefix: string | undefined,
+  mark: { cfi?: string; epubSpineIndex?: number; text: string; page: number },
+): EpubTextRun[] {
+  if (!Number.isSafeInteger(spineIndex) || spineIndex < 0 ||
+      (mark.epubSpineIndex !== undefined && mark.epubSpineIndex !== spineIndex)) return [];
+  const quote = mark.text.trim();
+  if (!quote) return [];
+  const cfi = mark.cfi;
+  if (!cfi || cfi === `ch.${mark.page}`) {
+    // Older toolbar marks only carried a chapter and a quote. Ambiguous
+    // matches must remain unplaced rather than pointing to another passage.
+    let match: EpubTextRun | undefined;
+    for (const [paragraph, text] of paragraphs.entries()) {
+      const start = text.indexOf(quote);
+      if (start < 0) continue;
+      if (match || text.indexOf(quote, start + 1) >= 0) return [];
+      match = { paragraph, start, end: start + quote.length };
+    }
+    return match ? [match] : [];
+  }
+  const base = `epubcfi(${prefix || `/6/${(spineIndex + 1) * 2}!`}/4`;
+  if (!cfi.startsWith(base)) return [];
+  const tail = cfi.slice(base.length);
+  const single = /^\/(\d+),\/1:(\d+),\/1:(\d+)\)$/.exec(tail);
+  const multiple = /^,\/(\d+)\/1:(\d+),\/(\d+)\/1:(\d+)\)$/.exec(tail);
+  const found = single ?? multiple;
+  if (!found) return [];
+  const first = Number(found[1]) / 2 - 1;
+  const last = multiple ? Number(multiple[3]) / 2 - 1 : first;
+  const start = Number(found[2]), end = Number(found[multiple ? 4 : 3]);
+  if (![first, last, start, end].every(Number.isSafeInteger) || first < 0 || last < first || last >= paragraphs.length ||
+      start > paragraphs[first].length || end > paragraphs[last].length || (first === last && end <= start)) return [];
+  const runs: EpubTextRun[] = [];
+  const selected: string[] = [];
+  for (let paragraph = first; paragraph <= last; paragraph++) {
+    const from = paragraph === first ? start : 0;
+    const to = paragraph === last ? end : paragraphs[paragraph].length;
+    if (to <= from) continue;
+    runs.push({ paragraph, start: from, end: to });
+    selected.push(paragraphs[paragraph].slice(from, to));
+  }
+  const normalize = (s: string) => s.trim().replace(/\s+/g, ' ');
+  return normalize(selected.join(' ')) === normalize(quote) ? runs : [];
 }

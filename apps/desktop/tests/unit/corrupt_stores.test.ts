@@ -14,7 +14,7 @@ import { loadHomeHubState } from '../../src/qiqqa_start_hub_state';
 import { loadAppearanceSettings } from '../../src/theme_appearance';
 import { loadDeepOcrSettings } from '../../src/deep_ocr';
 import { loadOpenDiscoveryCache } from '../../src/open_discovery';
-import { loadState as loadOfficeState } from '../../src/office_state';
+import { previousOfficeFile } from '../../src/office_state';
 import { loadLabState } from '../../src/cpu_lab_state';
 import { loadState as loadShelfState } from '../../src/shelf3d_state';
 import { loadSuiteState } from '../../src/knowledge_state';
@@ -72,7 +72,7 @@ const STORES: [string, string, () => unknown][] = [
   ['appearance', 'folio_appearance_v7', () => loadAppearanceSettings()],
   ['deep ocr', 'folio_deep_ocr_v1', () => loadDeepOcrSettings()],
   ['open discovery', 'folio_open_discovery_v1', () => loadOpenDiscoveryCache()],
-  ['office suite', 'folio_office_stats_lab_v1', () => loadOfficeState([])],
+  ['legacy office suite', 'folio_office_stats_lab_v1', () => previousOfficeFile('default')],
   ['cpu lab', 'folio_cpu_ai_lab_v1', () => loadLabState()],
   ['3d shelf', 'folio_shelf3d_galaxy_v1', () => loadShelfState()],
   ['knowledge suites', 'folio_knowledge_suites_v1', () => loadSuiteState()],

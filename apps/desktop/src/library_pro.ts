@@ -1,6 +1,7 @@
 // Library Pro: smart collections, batch citekey formatter, CSL-JSON/RIS/BibTeX exchange and the static HTML portfolio.
 
 import type { DocRecord } from './bridge';
+import { catalogKey } from './browser_catalog';
 import type { DocExtraUserMeta } from './qiqqa_widgets';
 import { loadLocalJson, saveLocalJson } from './local_store';
 import { downloadBlobFile } from './home_pro_util';
@@ -29,7 +30,7 @@ export interface SmartLibraryCollection {
   advanced?: import('./adv_search_core').AdvGroup;
 }
 
-const SMART_COLLECTIONS_KEY = 'folio_smart_collections_v10';
+const SMART_COLLECTIONS_KEY = catalogKey('folio_smart_collections_v10');
 
 export function loadSmartCollections(): SmartLibraryCollection[] {
   const defaults: SmartLibraryCollection[] = [

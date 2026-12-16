@@ -1,6 +1,6 @@
 // Kanban work-in-progress limits (Kanban method / Jira column constraints): a column with a limit
 // refuses a card that would take it past the limit. Pure, so it is unit-tested.
-import type { ResearchDatabase } from './knowledge_types';
+import type { DbRowRecord, ResearchDatabase } from './knowledge_types';
 
 export function wipLimitFor(db: ResearchDatabase, groupPropId: string, column: string): number | undefined {
   const n = db.wipLimits?.[groupPropId]?.[column];
@@ -36,4 +36,30 @@ export function setWipLimit(db: ResearchDatabase, groupPropId: string, column: s
 
 export function wipBlockedMessage(column: string, limit: number): string {
   return `"${column}" is at its limit of ${limit} card${limit === 1 ? '' : 's'}. Finish or move a card out first, or raise the limit with ⚙.`;
+}
+
+/** All configured limits apply, even in a different view or group. */
+export function blockedInsert(db: ResearchDatabase, row: DbRowRecord): string | undefined {
+  for (const property of Object.keys(db.wipLimits ?? {})) {
+    const column = String(row.cells[property] ?? '');
+    const limit = wipBlocks(db, property, column);
+    if (limit.blocked && limit.limit !== undefined) return wipBlockedMessage(column, limit.limit);
+  }
+}
+
+/** Check the proposed final counts for a batch. Changing an unrelated field
+ * or reducing a limit below today's count must remain possible. */
+export function blockedMoves(before: ResearchDatabase, after: ResearchDatabase): string | undefined {
+  if (!after.wipLimits) return;
+  const prior = new Map(before.rows.map((row) => [row.id, row]));
+  for (const [property, columns] of Object.entries(after.wipLimits)) {
+    for (const [column, limit] of Object.entries(columns)) {
+      const inside = (row: DbRowRecord) => String(row.cells[property] ?? '') === column;
+      if (limit <= 0 || wipCount(after, property, column) <= limit) continue;
+      if (after.rows.some((row) => {
+        const original = prior.get(row.id);
+        return inside(row) && (!original || !inside(original));
+      })) return wipBlockedMessage(column, limit);
+    }
+  }
 }

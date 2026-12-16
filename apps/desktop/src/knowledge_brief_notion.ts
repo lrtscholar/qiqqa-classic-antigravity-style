@@ -108,7 +108,7 @@ export function upsertBriefRow(
 export function sendPaperBriefToNotion(brief: PaperBriefForNotion): { createdDb: boolean; createdRow: boolean } {
   const state = loadSuiteState();
   const res = upsertBriefRow(state.notion, brief, todayIsoDate(), new Date().toISOString(), uid);
-  saveSuiteState(state);
+  if (!saveSuiteState(state)) throw new Error('Could not save the paper brief.');
   refreshActiveMountIfConnected();
   return { createdDb: res.createdDb, createdRow: res.createdRow };
 }

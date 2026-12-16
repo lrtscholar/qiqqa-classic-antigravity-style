@@ -17,6 +17,8 @@ test('collections, unfiled view and trash work end to end in the browser build',
   await runPaletteAction(page, 'Open Active Research Library');
   const list = page.locator('#lc-listview');
   await expect(list).toContainText('Sensemaking');
+  await list.getByText('A Primer on Decision Making').first().click();
+  await expect(list.locator('.q-cat-item[aria-current="true"]')).toContainText('A Primer on Decision Making');
 
   // New collection from the tree.
   await page.locator('#lm-new-col').click();
@@ -27,6 +29,7 @@ test('collections, unfiled view and trash work end to end in the browser build',
 
   // File a paper by the context menu.
   await list.getByText('Organizing and the Process of Sensemaking').first().click({ button: 'right' });
+  await expect(list.locator('.q-cat-item[aria-current="true"]')).toContainText('Sensemaking');
   await page.getByText('Add to collection…').first().click();
   await page.locator('[data-pick]', { hasText: 'Theory' }).click();
   await expect(col.locator('.lm-count')).toHaveText('1');

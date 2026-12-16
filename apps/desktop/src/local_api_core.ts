@@ -3,6 +3,7 @@
 // Pure apart from the data source it is given, so every answer is unit-tested.
 
 import type { DocRecord, NoteRecord } from './bridge';
+import { linkedNotePapers, notePaperIndex } from './note_sources';
 import type { DocExtraUserMeta } from './qiqqa_doc_extra';
 import type { LibraryCollection } from './library_collections';
 import { docToCslItem } from './csl_items_core';
@@ -75,10 +76,9 @@ export function apiNoteFor(d: DocRecord, markdown: string, id: string, nowIso: s
 }
 
 /** Notes about a record: linked by docId, or citing its citekey (`@key`). */
-export function notesLinkedTo(notes: NoteRecord[], d: DocRecord): NoteRecord[] {
-  const key = d.citekey?.trim();
-  const re = key ? new RegExp(`@${key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![A-Za-z0-9_:.-]*[A-Za-z0-9_])`, 'i') : null;
-  return notes.filter((n) => n.doc_id === d.id || (re !== null && re.test(n.markdown_cache)));
+export function notesLinkedTo(notes: NoteRecord[], d: DocRecord, docs = [d], libraryId?: string): NoteRecord[] {
+  const index = notePaperIndex(docs, libraryId);
+  return notes.filter((n) => linkedNotePapers(n, index, libraryId).has(d.id));
 }
 
 const ok = (body: unknown): ApiAnswer => ({ status: 200, body });

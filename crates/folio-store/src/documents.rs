@@ -242,6 +242,18 @@ impl StudioStore {
         Ok(docs.len())
     }
 
+    /// Restrict ranked index candidates without loading every document's text and metadata.
+    pub fn live_search_document_ids(
+        &self,
+        library_id: &str,
+    ) -> Result<std::collections::HashSet<String>> {
+        let mut statement = self
+            .conn
+            .prepare("SELECT id FROM documents WHERE library_id = ?1 AND deleted_hlc IS NULL")?;
+        let ids = statement.query_map(params![library_id], |row| row.get(0))?;
+        Ok(ids.collect::<rusqlite::Result<_>>()?)
+    }
+
     pub fn get_document(&self, id: &str) -> Result<Option<Document>> {
         self.conn
             .query_row(
@@ -415,6 +427,17 @@ impl StudioStore {
         let rows = stmt.query_map(params![library_id, year], |r| {
             Ok((r.get(0)?, r.get(1)?, r.get(2)?))
         })?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
+    /// Small identity index for resolution of Word citations. Leave large
+    /// metadata, PDFs and annotations alone unless an entry is actually cited.
+    pub fn live_citation_identities(&self, library_id: &str) -> Result<Vec<(String, String)>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, COALESCE(NULLIF(TRIM(citekey), ''), id) FROM documents
+             WHERE library_id = ?1 AND deleted_hlc IS NULL",
+        )?;
+        let rows = stmt.query_map([library_id], |r| Ok((r.get(0)?, r.get(1)?)))?;
         Ok(rows.collect::<std::result::Result<_, _>>()?)
     }
 

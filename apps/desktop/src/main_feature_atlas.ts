@@ -1,16 +1,17 @@
 // Feature Atlas (every suite and tool in one searchable list) and global Quick Capture.
 
 import { setToast, state } from './app_state';
-import { localYmd } from './date_local';
+import { requirePaper } from './main_paper_selection';
+import { captureHomeTask, keepTaskOnHome } from './focus_tasks';
 import {
-  LEAD_CORE_FEATURE_CATALOG,
-  openFeatureAtlasModal,
   openGlobalQuickCaptureModal,
   recordResearchActivityPulse,
 } from './home_library_reader_pro';
-import type { AtlasFeatureItem } from './home_library_reader_pro';
+import { LEAD_CORE_FEATURE_CATALOG, openFeatureAtlasModal, type AtlasFeatureItem } from './feature_atlas';
 import { shell } from './app_shell';
-import { loadHomeHubState, saveHomeHubState } from './qiqqa_start';
+import { buildPaletteActions } from './main_palette';
+import type { PaletteActionItem } from './command_palette';
+import { HOME_HUB_STORAGE_KEY, pendingTaskActivity, retryTaskActivity, type ResearchTodoItem } from './qiqqa_start_hub_state';
 import { openResearchSyncPanel } from './research_bus';
 import {
   CPU_AI_LAB_FEATURE_CATALOG,
@@ -21,10 +22,25 @@ import {
 } from './suite_catalogs';
 import { withSuite } from './suite_loader';
 
-function buildCombinedFeatureAtlasItems(): AtlasFeatureItem[] {
-  const out: AtlasFeatureItem[] = [...LEAD_CORE_FEATURE_CATALOG];
+// Share the command palette's launch behavior and suite preferences. Only include
+// navigation actions here. Editing, import and sync commands stay in the palette.
+const tools = new Set([
+  'power:clip-stack', 'power:matrix', 'power:discourse', 'nav:incite', 'nav:brainstorm',
+  'nav:split-studio', 'nav:word', 'nav:sheet', 'nav:ink', 'nav:review', 'nav:settings',
+]);
+
+function buildCombinedFeatureAtlasItems(actions: PaletteActionItem[]): AtlasFeatureItem[] {
+  const out: AtlasFeatureItem[] = actions.map((action) => ({
+    id: action.id,
+    suite: action.id.startsWith('research:') ? 'Research Studio' : 'Workspace tools',
+    title: action.title.replace(/^Research Studio · /, '').replace(/^Open /, ''),
+    detail: action.subtitle,
+    keywords: action.keywords,
+    targetTab: action.id,
+  }));
+  out.push(...LEAD_CORE_FEATURE_CATALOG);
   for (const item of V11_STUDIO_FEATURE_CATALOG) {
-    out.push({ ...item, suite: 'v1.1.0 Studio & Submission' });
+    out.push({ ...item, suite: 'Submission and sync' });
   }
   for (const item of SHELF3D_GALAXY_FEATURE_CATALOG) {
     const targetTab = item.category.includes('Citation')
@@ -34,18 +50,18 @@ function buildCombinedFeatureAtlasItems(): AtlasFeatureItem[] {
         : 'shelf3d';
     out.push({
       id: item.id.toUpperCase(),
-      suite: `3D Shelf & Citation Galaxy · ${item.category}`,
+      suite: `3D Shelf and Galaxy · ${item.category}`,
       title: item.title,
-      detail: `${item.category} — runs locally`,
+      detail: 'Explore your papers locally.',
       targetTab,
     });
   }
   for (const item of CPU_AI_LAB_FEATURE_CATALOG) {
     out.push({
       id: item.id.toUpperCase(),
-      suite: `Local CPU Semantic AI & Copilot · ${item.category}`,
+      suite: `Local AI and Copilot · ${item.category}`,
       title: item.title,
-      detail: `${item.category} — runs on your CPU; optional local Ollama/llama.cpp`,
+      detail: 'Runs on your CPU with optional local model support.',
       targetTab: 'cpu_ai',
     });
   }
@@ -59,7 +75,7 @@ function buildCombinedFeatureAtlasItems(): AtlasFeatureItem[] {
       id: item.id.toUpperCase(),
       suite: `Knowledge Suites · ${item.category}`,
       title: item.title,
-      detail: `${item.category} — Integrated local-first Obsidian / Notion / Anki FSRS-6 workflow`,
+      detail: targetTab === 'notion' ? 'Open database and board tools.' : targetTab === 'anki' ? 'Open study decks.' : 'Open Markdown notes.',
       targetTab,
     });
   }
@@ -75,7 +91,7 @@ function buildCombinedFeatureAtlasItems(): AtlasFeatureItem[] {
       id: item.id.toUpperCase(),
       suite: `Academic Office & Stats · ${item.category}`,
       title: item.title,
-      detail: `${item.category} — writing, statistics, slides and meta-analysis`,
+      detail: `Open ${({ calc: 'Calc', writer: 'Writer Pro', slides: 'Slides', prisma_stats: 'PRISMA and statistics' })[targetTab]}.`,
       targetTab,
     });
   }
@@ -83,9 +99,12 @@ function buildCombinedFeatureAtlasItems(): AtlasFeatureItem[] {
 }
 
 export function openFeatureAtlasNow() {
+  const actions = buildPaletteActions().filter((a) => a.id.startsWith('research:') || tools.has(a.id));
   openFeatureAtlasModal({
-    allFeatures: buildCombinedFeatureAtlasItems(),
+    allFeatures: buildCombinedFeatureAtlasItems(actions),
     onLaunchTarget: (target) => {
+      const command = actions.find((a) => a.id === target);
+      if (command) return command.onExecute({ shiftKey: false, altKey: false });
       switch (target) {
         case 'appearance_drawer':
           shell.openQuickAppearanceDrawerNow();
@@ -99,9 +118,15 @@ export function openFeatureAtlasNow() {
         case 'library':
           shell.openToolMdiTab('library');
           break;
-        case 'reader':
-          shell.openDocInReader(state.selectedDocId || state.docs[0]?.id || '');
+        case 'reader': {
+          const paper = requirePaper();
+          if (paper) shell.openDocInReader(paper.id);
+          else if (!state.docs.length && state.tab !== 'library') {
+            shell.openToolMdiTab('library');
+            setToast('Add a paper to your library to start reading.');
+          }
           break;
+        }
         case 'journals':
           shell.openToolMdiTab('journals', 'ABDC & Nature/Science Pool', 'journal');
           break;
@@ -149,40 +174,42 @@ export function openFeatureAtlasNow() {
   });
 }
 
-export function appendQuickCaptureToVaultLazy(
+export async function appendQuickCaptureToVaultLazy(
   text: string,
-  kind: Parameters<typeof import('./knowledge_productivity_suites').appendQuickCaptureToVault>[1]
-) {
-  void withSuite('knowledge', (k) => k.appendQuickCaptureToVault(text, kind));
+  kind: Parameters<typeof import('./knowledge_productivity_suites').appendQuickCaptureToVault>[1],
+  homeTask?: ResearchTodoItem,
+  onBlocked?: (message: string) => void,
+): Promise<boolean> {
+  try {
+    const saved = await withSuite('knowledge', (k) => k.appendQuickCaptureToVault(text, kind, homeTask, undefined, onBlocked));
+    if (!saved) setToast('Quick Capture could not save to the knowledge suite.');
+    return saved;
+  } catch (error) {
+    setToast(`Quick Capture could not open the knowledge suite. ${String(error)}`);
+    return false;
+  }
 }
 
 export function openQuickCaptureNow() {
   openGlobalQuickCaptureModal({
     docs: state.docs,
-    onSendToObsidian: (md) => {
-      appendQuickCaptureToVaultLazy(md, 'fleeting_note');
-      recordResearchActivityPulse(2);
-      setToast('Sent Quick-Capture note into Obsidian Vault (00 Inbox / Fleeting).');
-    },
-    onAddTodo: (taskText) => {
-      const hh = loadHomeHubState();
-      const linkedCitekeys = Array.from(taskText.matchAll(/@([a-zA-Z0-9_-]+)/g)).map(
-        (m) => m[1]
-      );
-      hh.todos.unshift({
-        id: `td-${Date.now()}`,
-        text: taskText,
-        done: false,
-        priority: 'medium',
-        milestone: 'Quick Capture',
-        dueDate: '',
-        linkedCitekeys,
-        createdAt: localYmd(),
-      });
-      saveHomeHubState(hh);
-      appendQuickCaptureToVaultLazy(taskText, 'kanban_task');
-      recordResearchActivityPulse(1);
+    onSendToObsidian: (md) => appendQuickCaptureToVaultLazy(md, 'fleeting_note'),
+    onRecordActivity: recordResearchActivityPulse,
+    taskStorageKey: HOME_HUB_STORAGE_KEY,
+    pendingTaskActivity,
+    retryTaskActivity,
+    onKeepHomeOnly: async (id, text) => {
+      const result = await keepTaskOnHome(id, text);
       if (state.tab === 'start') shell.renderWorkspace();
+      return result;
+    },
+    onAddTodo: async (taskText, retryId, confirmationOnly, boardId) => {
+      let reason = '';
+      const result = await captureHomeTask(taskText, (task) =>
+        appendQuickCaptureToVaultLazy(task.text, 'kanban_task', task, (message) => { reason = message; }),
+        retryId, confirmationOnly, boardId);
+      if (result.status !== 'home-failed' && state.tab === 'start') shell.renderWorkspace();
+      return reason && result.status === 'board-failed' ? { ...result, reason } : result;
     },
     onToast: setToast,
   });

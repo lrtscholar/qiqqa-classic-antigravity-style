@@ -1,7 +1,7 @@
 // Reader page navigation: visited-page history, scroll-to-page, minimap and right metadata refresh,
 // reading ruler, bookmarks and the prev/next/page-number controls.
 import { ensureDocExtraNormalized, escapeHtml, openPopupBelowButton, renderDocumentMetadataControlsPanel } from './qiqqa_widgets';
-import { loadAppearanceSettings } from './theme_and_layout';
+import { loadAppearanceSettings, onAppearanceChange } from './theme_and_layout';
 import type { ReaderSession } from './qiqqa_reader_types';
 
 export function refreshAnnotationMinimapInPlace(rv: ReaderSession) {
@@ -119,6 +119,15 @@ export function wireRulerAndMinimap(rv: ReaderSession) {
   // Wire Sioyek Focus Reading Ruler pointer tracking & Chartero Minimap click-to-jump
   const rulerStageWrap = container.querySelector<HTMLElement>('#pr-dual-split-wrap');
   const rulerEl = container.querySelector<HTMLElement>('#pr-reading-ruler');
+  onAppearanceChange(container, (appearance) => {
+    const previous = rv.appAppearance;
+    rv.appAppearance = appearance;
+    if (rulerEl) rulerEl.style.display = appearance.readingRulerEnabled ? 'block' : 'none';
+    const toggle = container.querySelector('#pr-btn-ruler');
+    toggle?.classList.toggle('checked', appearance.readingRulerEnabled);
+    toggle?.setAttribute('aria-pressed', String(appearance.readingRulerEnabled));
+    if (previous.minimapEnabled !== appearance.minimapEnabled) refreshAnnotationMinimapInPlace(rv);
+  });
   rulerStageWrap?.addEventListener('pointermove', (ev) => {
     if (!rulerEl || rulerEl.style.display === 'none') return;
     const rect = rulerStageWrap.getBoundingClientRect();
@@ -203,7 +212,11 @@ export function wirePageNavigation(rv: ReaderSession) {
     if (e.key === 'Enter') {
       const target = Number(pageIn.value) || 1;
       if (isEpub) {
-        rs.epubChapterIdx = Math.max(0, Math.min(epubChapters.length - 1, target - 1));
+        if (!Number.isSafeInteger(Number(pageIn.value)) || Number(pageIn.value) < 1) {
+          pageIn.value = String(rs.epubChapterIdx + 1);
+          return ctx.onToast('Enter a whole chapter number starting at 1.');
+        }
+        rs.epubChapterIdx = target - 1;
         ctx.onRerender();
       } else {
         scrollReaderToPage(rv, target, 'primary');

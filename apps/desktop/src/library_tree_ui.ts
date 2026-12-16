@@ -11,6 +11,7 @@
 import type { DocRecord } from './bridge';
 import { DOC_IDS_MIME } from './drag_mime';
 import { html, setHtml, type SafeHtml } from './html_util';
+import { icon, type IconName } from './icons';
 import {
   buildCollectionTree,
   createCollection,
@@ -161,8 +162,9 @@ export function renderLibraryTreeHtml(opts: { scope: LibraryScope | undefined; d
       ${o.children ?? ''}
     </li>`;
   };
-  const view = (scope: LibraryScope, label: string, count: number, icon: string, attrs: Record<string, string> = {}) =>
-    node({ key: scope.kind, scope, label, count, level: 1, icon: html`<span class="lm-icon" aria-hidden="true">${icon}</span>`, attrs: { 'data-lm-scope': scope.kind, ...attrs } });
+  const treeIcon = (name: IconName) => html`<span class="lm-icon" aria-hidden="true">${icon(name, 14)}</span>`;
+  const view = (scope: LibraryScope, label: string, count: number, symbol: IconName, attrs: Record<string, string> = {}) =>
+    node({ key: scope.kind, scope, label, count, level: 1, icon: treeIcon(symbol), attrs: { 'data-lm-scope': scope.kind, ...attrs } });
   const unfiled = opts.docs.filter((d) => isUnfiled(d.id)).length;
   const retracted = opts.docs.filter((d) => {
     const s = retractionStatus(d.doi);
@@ -186,7 +188,7 @@ export function renderLibraryTreeHtml(opts: { scope: LibraryScope | undefined; d
         label: c.name,
         count: n,
         level: depth + 2,
-        icon: html`<span class="lm-icon" aria-hidden="true">🗀</span>`,
+        icon: treeIcon('folder'),
         attrs: {
           'data-lm-scope': 'collection',
           'data-lm-col': c.id,
@@ -220,7 +222,7 @@ export function renderLibraryTreeHtml(opts: { scope: LibraryScope | undefined; d
           label: 'My library',
           count: opts.docs.length,
           level: 1,
-          icon: html`<span class="lm-icon" aria-hidden="true">📚</span>`,
+          icon: treeIcon('library'),
           attrs: { 'data-lm-scope': 'library', 'data-lm-drop': 'root' },
           expanded: colNodes.length ? true : null,
           children: colNodes.length ? html`<ul role="group" class="lm-list lm-sub">${colNodes}</ul>` : null,
@@ -232,17 +234,17 @@ export function renderLibraryTreeHtml(opts: { scope: LibraryScope | undefined; d
               label: sv.name,
               count: null,
               level: 1,
-              icon: html`<span class="lm-icon" aria-hidden="true">🔎</span>`,
+              icon: treeIcon('search'),
               attrs: { 'data-lm-smart': sv.id, title: 'Saved search: show its results (right-click to edit)' },
             })))
           : ''}
         ${section('Views', [
-          view({ kind: 'unfiled' }, 'Unfiled items', unfiled, '▭'),
-          view({ kind: 'duplicates' }, 'Duplicate items', opts.duplicateCount, '⧉'),
-          view({ kind: 'retracted' }, 'Retracted items', retracted, '⚠'),
-          view({ kind: 'recent' }, 'Recently read', recent, '🕘', { title: `Papers you opened in the reader in the last ${RECENTLY_READ_DAYS} days` }),
-          view({ kind: 'mypubs' }, 'My publications', mypubs, '✎', { title: 'Papers you marked as your own work (item pane: "I am an author of this item")' }),
-          view({ kind: 'trash' }, 'Trash', opts.trashCount, '🗑', { 'data-lm-drop': 'trash' }),
+          view({ kind: 'unfiled' }, 'Unfiled items', unfiled, 'vanilla'),
+          view({ kind: 'duplicates' }, 'Duplicate items', opts.duplicateCount, 'duplicate'),
+          view({ kind: 'retracted' }, 'Retracted items', retracted, 'warning'),
+          view({ kind: 'recent' }, 'Recently read', recent, 'timer', { title: `Papers you opened in the reader in the last ${RECENTLY_READ_DAYS} days` }),
+          view({ kind: 'mypubs' }, 'My publications', mypubs, 'ink', { title: 'Papers you marked as your own work (item pane: "I am an author of this item")' }),
+          view({ kind: 'trash' }, 'Trash', opts.trashCount, 'trash', { 'data-lm-drop': 'trash' }),
         ])}
       </ul>
       ${rows.length === 0 ? html`<p class="lm-empty">No collections yet. Use + New, then drag papers onto it.</p>` : ''}

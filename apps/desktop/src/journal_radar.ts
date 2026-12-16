@@ -5,7 +5,7 @@ import { doiUrl } from './doi_url';
 import type { JournalAlertsPersistedState, JournalWorkItemDto } from './journal_catalog';
 import { lookupCatalogJournal } from './journal_catalog';
 import { parseOpenAlexItem } from './metadata_resolve_core';
-import { poolBibtex } from './journal_pool_state';
+import { poolBibtex, reservePoolKey } from './journal_pool_state';
 
 interface OpenAlexPoolRaw {
   id?: string;
@@ -25,13 +25,12 @@ export function parseOpenAlexPoolWorks(json: unknown, now = Date.now()): Journal
     if (!w || !w.doi) continue;
     if (r.type && !['article', 'review', 'letter'].includes(r.type)) continue;
     const src = r.primary_location?.source;
-    const issns = [...new Set([...(src?.issn ?? []), ...(src?.issn_l ? [src.issn_l] : [])])].map(String);
+    const ids = [...(Array.isArray(src?.issn) ? src.issn : []), src?.issn_l];
+    const issns = [...new Set(ids.filter((x): x is string => typeof x === 'string').map((x) => x.trim()).filter(Boolean))];
     const matched = lookupCatalogJournal(issns, w.venue);
     const fam = (w.authors[0] ?? '').split(',')[0].replace(/[^a-zA-Z0-9]/g, '').toLowerCase();
     const word = w.title.split(/[^a-zA-Z0-9]+/).find((x) => x.length > 3)?.toLowerCase() ?? 'paper';
-    let citekey = `${fam || 'ref'}${w.year ?? 'nd'}${word}`;
-    for (let n = 0; used.has(citekey); n++) citekey = `${fam || 'ref'}${w.year ?? 'nd'}${word}${String.fromCharCode(97 + (n % 26))}`;
-    used.add(citekey);
+    const citekey = reservePoolKey(`${fam || 'ref'}${w.year ?? 'nd'}${word}`, used);
     out.push({
       doi: w.doi,
       title: w.title,

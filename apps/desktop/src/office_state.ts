@@ -2,9 +2,24 @@
 import type { DocRecord } from './bridge';
 import type { OfficeStatsPersistedState, SlideDeckPresetId, SlideItem } from './office_types';
 import { uid } from './office_util';
-import { preserveUnreadable, readLocal, saveLocalJson } from './local_store';
+import { asRecord, preserveUnreadable, readLocal, reportLocalStoreProblem, saveLocalJson } from './local_store';
+import { LEGACY_OFFICE_KEY, officeLibraryKey } from './studio_vault_core';
+import { writingInProgress, writingWrite } from './writing_store_lock';
+import { releaseWritingDraft, retainWritingDraft, writingDraft } from './writing_recovery';
+import { changedParts } from './writing_versions';
+import { newId } from './new_id';
 
-export const STORAGE_KEY = 'folio_office_stats_lab_v1';
+export const STORAGE_KEY = LEGACY_OFFICE_KEY;
+// A visible pane must not undo an append, rename or edit saved by another window.
+interface OfficeVersion {
+  libraryId: string;
+  raw: string | null;
+  normalized?: string;
+  changed?: string[];
+  pending?: Promise<boolean>;
+}
+const savedVersions = new WeakMap<OfficeStatsPersistedState, OfficeVersion>();
+const pendingEditors = new Map<string, OfficeStatsPersistedState>();
 // ============================================================================
 // Default Scholarly Seed Factories
 // ============================================================================
@@ -611,10 +626,19 @@ export function createDefaultState(docs: DocRecord[]): OfficeStatsPersistedState
 }
 
 /** Current Writer Pro manuscript (saved state, or the built-in template when never opened). */
-export function getWriterProSnapshot(docs: DocRecord[]) {
-  const st = loadState(docs);
+export function getWriterProSnapshot(docs: DocRecord[], libraryId: string) {
+  if (previousOfficeFile(libraryId)) return null;
+  return writerSnapshot(loadState(docs, libraryId));
+}
+
+export function writerSnapshot(st: OfficeStatsPersistedState) {
   const w = st.writer;
-  return { isSample: st.sampleContent, title: w.title, authors: w.authors, affiliation: w.affiliation, abstractText: w.abstractText, keywords: w.keywords, bodyMarkdown: w.bodyMarkdown, targetWords: w.targetWords };
+  const raw = savedVersions.get(st)?.raw;
+  const revision = raw ? JSON.parse(raw).revision as string | undefined : undefined;
+  return { revision, isSample: st.sampleContent, title: w.title, authors: w.authors, affiliation: w.affiliation,
+    abstractText: w.abstractText, abstractCaptured: w.abstractCaptured, captured: w.captured,
+    bindings: w.bindings, abstractBindings: w.abstractBindings,
+    keywords: w.keywords, bodyMarkdown: w.bodyMarkdown, targetWords: w.targetWords };
 }
 
 /** v1.0 seeded rows 14-16 with mislabelled summaries (e.g. COUNT under "MEAN"); replace them if untouched. */
@@ -630,13 +654,51 @@ function migrateSummaryRows(cells: Record<string, string>): Record<string, strin
   return out;
 }
 
-export function loadState(docs: DocRecord[]): OfficeStatsPersistedState {
+export function editorState(docs: DocRecord[], libraryId: string): OfficeStatsPersistedState {
+  const pending = pendingEditors.get(libraryId);
+  if (pending) return pending;
+  const recovered = writingDraft('office', libraryId);
+  if (!recovered) return loadState(docs, libraryId);
+  const state = decodeOfficeState(docs, recovered.snapshot, libraryId);
+  state.libraryId = libraryId;
+  savedVersions.set(state, { libraryId, raw: recovered.base, normalized: recovered.snapshot, changed: recovered.changed });
+  pendingEditors.set(libraryId, state);
+  return state;
+}
+
+export function officeRecovery(state: OfficeStatsPersistedState, libraryId: string, reopen: () => void) {
+  return {
+    key: officeLibraryKey(libraryId),
+    retry: () => saveState(state),
+    busy: () => writingInProgress(officeLibraryKey(libraryId)),
+    discard: () => {
+      const old = pendingEditors.get(libraryId);
+      if (old) savedVersions.delete(old);
+      pendingEditors.delete(libraryId);
+      releaseWritingDraft('office', libraryId);
+      reopen();
+    },
+  };
+}
+
+export function loadState(docs: DocRecord[], libraryId: string): OfficeStatsPersistedState {
+  const key = officeLibraryKey(libraryId);
+  const raw = readLocal(key);
+  if (raw === null && previousOfficeFile(libraryId)) throw new Error('Choose an Office file for this library first.');
+  const state = decodeOfficeState(docs, raw, libraryId);
+  state.libraryId = libraryId;
+  savedVersions.set(state, { libraryId, raw, normalized: JSON.stringify(state) });
+  return state;
+}
+
+function decodeOfficeState(docs: DocRecord[], raw: string | null, libraryId?: string): OfficeStatsPersistedState {
   const fallback = createDefaultState(docs);
   try {
-    const raw = readLocal(STORAGE_KEY);
-    if (!raw) return fallback;
+    if (raw === null) return fallback;
     const parsed = JSON.parse(raw) as Partial<OfficeStatsPersistedState>;
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('not a saved Office state');
+    if (parsed.libraryId !== libraryId) throw new Error('Office ownership does not match this library');
+    if (!parsed.writer || typeof parsed.writer.bodyMarkdown !== 'string') throw new Error('not a manuscript');
     // Older saves have no flag: treat them as samples if any tool still holds sample text.
     const legacySample =
       parsed.writer?.title === fallback.writer.title ||
@@ -662,14 +724,111 @@ export function loadState(docs: DocRecord[]): OfficeStatsPersistedState {
       },
     };
   } catch {
-    preserveUnreadable(STORAGE_KEY, 'Writer, Calc, Slides and PRISMA data');
-    return fallback;
+    throw new Error('This Office file is unreadable or belongs to another library. It is left unchanged.');
   }
 }
 
-export function saveState(state: OfficeStatsPersistedState): void {
+/** Only call inside the lock for this Office file. */
+function commitOffice(state: OfficeStatsPersistedState): boolean {
+  const version = savedVersions.get(state);
+  if (!version || !state.libraryId || version.libraryId !== state.libraryId) {
+    reportLocalStoreProblem('Choose an Office file for this library before saving.');
+    return false;
+  }
+  const key = officeLibraryKey(state.libraryId);
+  if (version.raw !== readLocal(key)) {
+    reportLocalStoreProblem('The saved Office file changed. Copy your edits and reopen Office before continuing.');
+    return false;
+  }
   setCurrentSampleContent(state.sampleContent);
-  saveLocalJson(STORAGE_KEY, state, 'the Writer, Calc, Slides and PRISMA data');
+  const stamped = { ...state, revision: newId('office') };
+  const saved = saveLocalJson(key, stamped, 'the Writer, Calc, Slides and PRISMA data');
+  if (saved) {
+    version.raw = JSON.stringify(stamped);
+    version.normalized = version.raw;
+    version.changed = undefined;
+  }
+  return saved;
+}
+
+/** Coalesce input events until the writer receives its turn. A later event
+ * after the synchronous commit gets a new turn, even before IDB completes. */
+export async function saveState(state: OfficeStatsPersistedState): Promise<boolean> {
+  const version = savedVersions.get(state);
+  if (!version || version.libraryId !== state.libraryId) {
+    reportLocalStoreProblem('Choose an Office file for this library before saving.');
+    return false;
+  }
+  if (version.pending) return version.pending;
+  const { libraryId } = version;
+  pendingEditors.set(libraryId, state);
+  const save = writingWrite(officeLibraryKey(libraryId), 'your Office file', () => {
+    version.pending = undefined;
+    return commitOffice(state);
+  }, false);
+  version.pending = save;
+  const ok = await save;
+  if (version.pending === save) version.pending = undefined;
+  if (!version.pending && pendingEditors.get(libraryId) === state) {
+    if (ok) {
+      pendingEditors.delete(libraryId);
+      releaseWritingDraft('office', libraryId);
+    } else {
+      const snapshot = JSON.stringify(state);
+      retainWritingDraft('office', libraryId, version.raw, snapshot,
+        changedParts('office', version.normalized ?? snapshot, snapshot, version.changed));
+      // Headless callers have no active recovery panel.
+      if (!writingDraft('office', libraryId)) pendingEditors.delete(libraryId);
+    }
+  }
+  return ok;
+}
+
+/** Load and check the actual destination under the same lock as all editor
+ * changes and library citation renames. No optimistic success notification. */
+export function changeOfficeState<T>(
+  docs: DocRecord[], libraryId: string, edit: (state: OfficeStatsPersistedState) => T | undefined, failure: T,
+  verify?: (commit: () => boolean) => Promise<boolean>,
+): Promise<T> {
+  return writingWrite(officeLibraryKey(libraryId), 'your Office file', () => {
+    if (writingDraft('office', libraryId)) {
+      reportLocalStoreProblem('Open Office to resolve your unsaved edits before appending to Writer.');
+      return failure;
+    }
+    const state = loadState(docs, libraryId);
+    const result = edit(state);
+    return result !== undefined && commitOffice(state) ? result : failure;
+  }, failure, verify);
+}
+
+/** A legacy Office file has no reliable source library. Offer a read-only preview.
+ * No citations are resolved, no keys are rewritten, and the old file stays intact. */
+export function previousOfficeFile(libraryId: string) {
+  if (readLocal(officeLibraryKey(libraryId)) !== null) return null;
+  const raw = readLocal(STORAGE_KEY);
+  if (!raw) return null;
+  try {
+    const old = asRecord(JSON.parse(raw));
+    const writer = asRecord(old?.writer);
+    if (!old || old.libraryId !== undefined || !writer || typeof writer.bodyMarkdown !== 'string') throw new Error();
+    return { raw, title: typeof writer.title === 'string' ? writer.title : 'Untitled manuscript', excerpt: writer.bodyMarkdown.slice(0, 450) };
+  } catch {
+    preserveUnreadable(STORAGE_KEY, 'the previous Office file');
+    return null;
+  }
+}
+
+/** Only the explicit copy/start buttons call this. Recheck both files at the time of the click. */
+export function chooseOfficeFile(
+  docs: DocRecord[], libraryId: string, expectedRaw: string, copy: boolean, isCurrent = () => true,
+): Promise<boolean> {
+  return writingWrite(officeLibraryKey(libraryId), 'your Office file', () => {
+    if (!isCurrent() || previousOfficeFile(libraryId)?.raw !== expectedRaw) return false;
+    const state = copy ? decodeOfficeState(docs, expectedRaw) : createDefaultState(docs);
+    state.libraryId = libraryId;
+    savedVersions.set(state, { libraryId, raw: null });
+    return commitOffice(state);
+  }, false);
 }
 
 export function isSampleContent(): boolean {

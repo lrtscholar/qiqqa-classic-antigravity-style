@@ -49,7 +49,7 @@ export function ensureShelf3dGalaxyStyles(): void {
       display: inline-flex;
       align-items: center;
       gap: 5px;
-      transition: background 0.12s ease, transform 0.08s ease;
+      transition: transform 0.08s ease;
     }
     .s3g-btn:hover {
       background: var(--q-base);
@@ -333,7 +333,7 @@ export function ensureShelf3dGalaxyStyles(): void {
       display: flex;
       flex-direction: column;
       gap: 8px;
-      transition: border-color 0.15s ease, background 0.15s ease;
+      transition: border-color 0.15s ease;
     }
     .s3g-pile-mat.drag-over {
       border-color: var(--q-link);

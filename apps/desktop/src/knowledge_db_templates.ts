@@ -3,6 +3,7 @@
 import type { DbPropertyDef, NotionSuiteState, ResearchDatabase } from './knowledge_types';
 import { currentMonthIso } from './knowledge_util';
 import { newId } from './new_id';
+import { STARTER_BOARD } from './focus_board';
 
 const PRIORITY: DbPropertyDef = {
   id: 'priority',
@@ -29,7 +30,7 @@ interface DbTemplate {
 const TEMPLATES: DbTemplate[] = [
   {
     key: 'publications',
-    name: 'Publication & R&R Pipeline',
+    name: STARTER_BOARD.name,
     icon: '📝',
     description: 'Manuscripts from drafting through submission, review, revise-and-resubmit and acceptance.',
     properties: [
@@ -281,6 +282,39 @@ export const DB_TEMPLATE_CHOICES: { key: string; name: string; icon: string; des
   ({ key, name, icon, description }) => ({ key, name, icon, description })
 );
 
+export function buildCustomDatabase(name: string): ResearchDatabase {
+  return {
+    id: newId('customdb'),
+    name: name.trim(),
+    icon: '🗂️',
+    description: 'Custom relational research database with typed schema, formulas, and 6 synchronized views.',
+    properties: [
+      { id: 'title', name: 'Title', type: 'title', aggregation: 'count' },
+      { id: 'status', name: 'Status', type: 'status', options: ['Backlog', 'In Progress', 'Review', 'Done'], aggregation: 'none' },
+      { id: 'priority', name: 'Priority', type: 'priority', options: ['Critical', 'High', 'Medium', 'Low'], aggregation: 'none' },
+      { id: 'start_date', name: 'Start Date', type: 'date', aggregation: 'min' },
+      { id: 'deadline', name: 'Deadline', type: 'date', aggregation: 'min' },
+      { id: 'score', name: 'Score', type: 'number', aggregation: 'avg' },
+      { id: 'verified', name: 'Verified', type: 'checkbox', aggregation: 'percent_done' },
+      { id: 'rating', name: 'Rating', type: 'rating', aggregation: 'avg' },
+      { id: 'paper_rel', name: 'Linked @Paper', type: 'paper_relation', aggregation: 'none' },
+      { id: 'days_left', name: 'Days Left', type: 'formula', formulaExpr: 'daysUntil(Deadline)', aggregation: 'min' },
+    ],
+    rows: [],
+    activeView: 'table',
+    groupByPropId: 'status',
+    calendarDatePropId: 'deadline',
+    ganttStartPropId: 'start_date',
+    ganttEndPropId: 'deadline',
+    ganttScale: 'months',
+    calendarMonthIso: currentMonthIso(),
+    filterCombine: 'and',
+    filters: [],
+    sorts: [],
+    searchQuery: '',
+  };
+}
+
 /** Builds an empty database from a template; `id` defaults to a fresh id. */
 export function buildDatabaseFromTemplate(key: string, id?: string): ResearchDatabase | null {
   const t = TEMPLATES.find((x) => x.key === key);
@@ -328,7 +362,7 @@ export function addTwoWayRelation(
 
 /** The databases a fresh profile starts with: every template, empty, with the useful relations wired. */
 export function buildStarterNotionState(): NotionSuiteState {
-  const byKey = (k: string) => buildDatabaseFromTemplate(k, `db-${k === 'publications' ? 'publications' : k}`)!;
+  const byKey = (k: string) => buildDatabaseFromTemplate(k, k === 'publications' ? STARTER_BOARD.id : `db-${k}`)!;
   const pubs = byKey('publications');
   const exps = byKey('experiments');
   const qual = byKey('qualitative');

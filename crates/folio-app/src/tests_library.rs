@@ -266,6 +266,29 @@ fn highlight(engine: &mut StudioEngine, doc_id: &str, quote: &str) {
 }
 
 #[test]
+fn annotation_detail_retains_the_entire_quote_and_current_file_locator() {
+    let (_dir, mut engine, lib) = engine();
+    let id = engine
+        .ingest_document_bytes(&lib, "paper.pdf", &sample_pdf("Report"), &[])
+        .unwrap()
+        .doc_id;
+    let quote = format!("{}no significant difference.", "Long passage. ".repeat(12));
+    highlight(&mut engine, &id, &quote);
+    let detail = engine.get_document_annotation_detail(&id).unwrap().unwrap();
+    assert_eq!(detail.document.library_id, lib);
+    assert_eq!(detail.annotations.len(), 1);
+    let (mark, anchor) = &detail.annotations[0];
+    assert_eq!(mark.anchor_id, anchor.id);
+    assert_eq!(mark.body_md, "check this");
+    assert_eq!(anchor.quote.as_ref().unwrap().exact, quote);
+    assert_eq!(anchor.locator.page_or_index(), Some(2));
+    assert!(anchor.locator.matches_document_file(&detail.document));
+    assert!(detail.epub_chapters.is_empty() && detail.smart_jumps.is_empty());
+    let full = engine.get_document_detail(&id).unwrap().unwrap();
+    assert_eq!(full.annotations[0].0.id, mark.id);
+}
+
+#[test]
 fn merge_into_a_record_without_a_file_moves_the_file_and_annotations() {
     let (_dir, mut engine, lib) = engine();
     let keep = engine

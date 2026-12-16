@@ -30,6 +30,15 @@ pub struct AttachmentView {
     pub exists: bool,
 }
 
+/// Both ends of a primary-file swap, captured when the user saw the attachment list.
+#[derive(Debug, Clone, Deserialize)]
+pub struct PrimarySelection {
+    pub library_id: String,
+    pub doc_id: String,
+    pub previous_blake3: Option<String>,
+    pub next_blake3: String,
+}
+
 /// What the integrity scan found.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct IntegrityReport {
@@ -579,6 +588,17 @@ impl StudioEngine {
         id: &str,
         previous_name: Option<&str>,
     ) -> Result<Document> {
+        self.set_attachment_primary_if_current(id, previous_name, None)
+    }
+
+    /// A peer can promote another attachment while this window has the menu open.
+    /// Validate before moving either file or renaming the previous primary.
+    pub fn set_attachment_primary_if_current(
+        &mut self,
+        id: &str,
+        previous_name: Option<&str>,
+        expected: Option<&PrimarySelection>,
+    ) -> Result<Document> {
         let a = self.attachment(id)?;
         if a.deleted_hlc.is_some() {
             return Err(AppError::InvalidInput(
@@ -596,6 +616,16 @@ impl StudioEngine {
             .clone()
             .ok_or_else(|| AppError::InvalidInput("the attachment has no stored file".into()))?;
         let doc = self.live_doc(&a.doc_id)?;
+        if let Some(shown) = expected
+            && (doc.id != shown.doc_id
+                || doc.library_id != shown.library_id
+                || doc.content_blake3 != shown.previous_blake3
+                || hash != shown.next_blake3)
+        {
+            return Err(AppError::InvalidInput(
+                "The files changed. Refresh the library before choosing a primary file.".into(),
+            ));
+        }
         if let Some(other) = self.store.find_by_blake3(&doc.library_id, &hash)?
             && other != doc.id
         {
@@ -684,7 +714,7 @@ impl StudioEngine {
                 "the attachment is not an EPUB".into(),
             ));
         }
-        let parsed = parse_epub_bytes(&bytes)?;
+        let parsed = folio_epub::parse_epub_for_reader(&bytes)?;
         Ok(parsed
             .chapters
             .into_iter()

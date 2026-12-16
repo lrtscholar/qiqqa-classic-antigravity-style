@@ -123,7 +123,7 @@ export function renderQiqqaBrainstormView(container: HTMLElement, ctx: QiqqaBrai
       <div style="flex:1;min-height:0;display:flex;flex-direction:row;overflow:hidden;">
         <div
           id="bs-canvas-viewport"
-          style="flex:1;position:relative;overflow:hidden;background:var(--bg-canvas, var(--q-verylight));cursor:${bs.clickMode === 'add_text' ? 'crosshair' : 'grab'};"
+          style="flex:1;position:relative;overflow:hidden;background-color:var(--bs-board, var(--bg-canvas, var(--q-verylight)));cursor:${bs.clickMode === 'add_text' ? 'crosshair' : 'grab'};"
         >
           <div
             id="bs-world"
@@ -158,7 +158,7 @@ export function renderQiqqaBrainstormView(container: HTMLElement, ctx: QiqqaBrai
                 return `
                   <div
                     data-bs-node="${escapeHtml(n.id)}"
-                    style="position:absolute;left:${n.x}px;top:${n.y}px;width:${n.width}px;min-height:${n.height}px;padding:8px 10px;background:${matched ? '#fef08a' : 'var(--q-surface)'};border:${isSel ? '3px solid #eab308' : '1px solid var(--q-veryverydark)'};border-radius:4px;box-shadow:0 2px 6px rgba(0,0,0,0.16);color:${matched ? '#0f172a' : 'var(--q-text)'};font-size:12px;cursor:move;"
+                    style="position:absolute;left:${n.x}px;top:${n.y}px;width:${n.width}px;min-height:${n.height}px;padding:8px 10px;background-color:${matched ? 'var(--bs-match, #fef08a)' : 'var(--bs-note, var(--q-surface))'};border:${isSel ? '3px solid var(--bs-selection, #eab308)' : '1px solid var(--bs-rule, var(--q-veryverydark))'};border-radius:var(--bs-corner, 4px);box-shadow:var(--bs-shadow, 0 2px 6px rgba(0,0,0,0.16));color:${matched ? 'var(--bs-match-ink, #0f172a)' : 'var(--q-text)'};font-size:12px;cursor:move;"
                   >
                     <div style="white-space:pre-wrap;word-break:break-word;">${escapeHtml(n.text || n.file || 'Node')}</div>
                     ${
@@ -298,7 +298,7 @@ export function renderQiqqaBrainstormView(container: HTMLElement, ctx: QiqqaBrai
       }
       if (!ctx.edges.some((e) => e.fromNode === parent.id && e.toNode === child.id)) {
         ctx.edges.push({
-          id: `e-${Date.now()}-${idx}`,
+          id: newId('e'),
           fromNode: parent.id,
           toNode: child.id,
         });
@@ -464,7 +464,7 @@ export function renderQiqqaBrainstormView(container: HTMLElement, ctx: QiqqaBrai
   container.querySelector('#bs-drop-paper')?.addEventListener('click', () => {
     const d = ctx.docs[0];
     if (!d) return;
-    const id = `n-doc-${Date.now()}`;
+    const id = newId('n-doc');
     ctx.nodes.push({
       id,
       type: 'text',
@@ -483,7 +483,7 @@ export function renderQiqqaBrainstormView(container: HTMLElement, ctx: QiqqaBrai
   });
   container.querySelector('#bs-sample-lib')?.addEventListener('click', () => {
     const center: CanvasBoardNode = {
-      id: `n-lib-${Date.now()}`,
+      id: newId('n-lib'),
       type: 'text',
       x: 340,
       y: 220,
@@ -577,7 +577,7 @@ export function renderQiqqaBrainstormView(container: HTMLElement, ctx: QiqqaBrai
       const targetId = nodeEl.dataset.bsNode!;
       if (ev.altKey && ctx.selectedNodeId && ctx.selectedNodeId !== targetId) {
         ctx.edges.push({
-          id: `e-${Date.now()}`,
+          id: newId('e'),
           fromNode: ctx.selectedNodeId,
           toNode: targetId,
         });
@@ -616,7 +616,7 @@ export function renderQiqqaBrainstormView(container: HTMLElement, ctx: QiqqaBrai
       const r = vp.getBoundingClientRect();
       const wx = Math.round((ev.clientX - r.left - ctx.panX) / ctx.zoom);
       const wy = Math.round((ev.clientY - r.top - ctx.panY) / ctx.zoom);
-      const id = `n-${Date.now()}`;
+      const id = newId('n');
       ctx.nodes.push({
         id,
         type: 'text',

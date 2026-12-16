@@ -69,6 +69,13 @@ export function onLocalStoreProblem(cb: (message: string) => void): () => void {
   return () => listeners.delete(cb);
 }
 
+// Some storage implementations acknowledge a write without retaining the value.
+// Check the exact bytes before notifying listeners or releasing recovery data.
+function writeAndVerify(storage: StorageLike, key: string, text: string): void {
+  storage.setItem(key, text);
+  if (storage.getItem(key) !== text) throw new Error('could not verify the saved value');
+}
+
 /**
  * Writes `text` under `key`. Returns false, and tells the listeners in plain words, when the
  * write failed or the key is locked because its stored data could not be read.
@@ -84,7 +91,7 @@ export function saveLocal(key: string, text: string, what: string, storage: Stor
     return false;
   }
   try {
-    storage.setItem(key, text);
+    writeAndVerify(storage, key, text);
     changed(key);
     return true;
   } catch (err) {
@@ -100,7 +107,7 @@ export function saveLocal(key: string, text: string, what: string, storage: Stor
 export function tryWriteLocal(key: string, text: string, storage: StorageLike | null = defaultStorage()): boolean {
   if (lockedKeys.has(key) || !storage) return false;
   try {
-    storage.setItem(key, text);
+    writeAndVerify(storage, key, text);
     changed(key);
     return true;
   } catch {
@@ -144,7 +151,7 @@ export function preserveUnreadable(
   if (seen && seen.raw === raw) return seen.result;
   const recoveryKey = `${key}__unreadable_${now}`;
   try {
-    storage!.setItem(recoveryKey, raw);
+    writeAndVerify(storage!, recoveryKey, raw);
     changed(recoveryKey);
     notify(
       `Could not read the saved ${what}, so the starting content is shown. A copy of the unreadable data is kept under "${recoveryKey}"; restore a Vault backup to get it back.`
@@ -163,11 +170,41 @@ export function preserveUnreadable(
   }
 }
 
-/** Reads the raw text under `key`, or null when nothing is stored or storage cannot be read. */
-export function readLocal(key: string, storage: StorageLike | null = defaultStorage()): string | null {
+/** Enumerate keys for a local recovery queue without reading unrelated values. */
+export function localKeysWithPrefix(prefix: string, onFailure?: () => void): string[] {
+  if (!prefix) return [];
   try {
+    if (typeof localStorage === 'undefined' && typeof window === 'undefined') return [];
+    const storage = localStorage;
+    const keys: string[] = [];
+    for (let i = 0; i < storage.length; i++) {
+      const key = storage.key(i);
+      if (key?.startsWith(prefix)) keys.push(key);
+    }
+    return keys;
+  } catch (error) {
+    onFailure?.();
+    notify(`Could not check for pending local changes. ${describe(error)}`);
+    return [];
+  }
+}
+
+/** A failed read must never let defaults overwrite bytes that we could not inspect. */
+export function isLocalStoreLocked(key: string): boolean {
+  return lockedKeys.has(key);
+}
+
+/** On an unavailable read, return null like a missing entry but lock the key and tell the user. */
+export function readLocal(key: string, storage: StorageLike | null = defaultStorage(), what = key): string | null {
+  try {
+    if (!storage && typeof window !== 'undefined') throw new Error('this window has no local storage');
     return storage?.getItem(key) ?? null;
-  } catch {
+  } catch (error) {
+    if (!lockedKeys.has(key)) {
+      const reason = `the saved ${what} could not be read (${describe(error)})`;
+      lockedKeys.set(key, `${reason}, so it is left untouched`);
+      notify(`Could not read the saved ${what} (${describe(error)}). It is left untouched. Reopen the app to try again.`);
+    }
     return null;
   }
 }
@@ -181,6 +218,7 @@ export function removeLocal(key: string, what: string, storage: StorageLike | nu
   }
   try {
     storage?.removeItem?.(key);
+    if (storage?.getItem(key) !== null) throw new Error('the removal could not be verified');
     changed(key);
     return true;
   } catch (err) {
@@ -202,13 +240,8 @@ export function loadLocalJson<T>(
   fallback: () => T,
   storage: StorageLike | null = defaultStorage()
 ): T {
-  let raw: string | null;
-  try {
-    raw = storage?.getItem(key) ?? null;
-  } catch {
-    preserveUnreadable(key, what, storage);
-    return fallback();
-  }
+  // Never re-read after getItem throws. A transient error must still block a save of defaults.
+  const raw = readLocal(key, storage, what);
   if (raw === null || raw === '') return fallback();
   let parsed: unknown;
   try {

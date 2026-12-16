@@ -99,24 +99,55 @@ export function poolScanText(pool: JournalWorkItemDto[]): string[] {
   return hay;
 }
 
-/** Scan results per pool array and term, so the next letter typed only re-checks the last matches. */
-const scanTerms = new WeakMap<JournalWorkItemDto[], Map<string, Uint8Array>>();
+// Keep the location of the first match as well as the matching articles.
+// A longer word cannot start before that location, even if the remaining
+// letters force a later occurrence. Limit the temporary cache per pool.
+interface ScanResult { bits: Uint8Array; starts?: Int32Array }
+const scanTerms = new WeakMap<JournalWorkItemDto[], Map<string, ScanResult>>();
 
-/** 1 at every position whose text contains the (lower-case) term, by substring scan. */
+const isWord = (term: string) => /^[a-z0-9]+$/.test(term);
+
+/** Use exactly the same word boundaries as WORD. In particular, a query
+ * for "risk" never switches its answer for "brisk" when the build finishes. */
+function firstPrefix(text: string, term: string, start: number): number {
+  if (text.startsWith(term, start)) return start;
+  let at = text.indexOf(term, start + 1);
+  while (at > 0) {
+    const c = text.charCodeAt(at - 1);
+    if ((c < 97 || c > 122) && (c < 48 || c > 57)) break;
+    at = text.indexOf(term, at + 1);
+  }
+  return at;
+}
+
+/** Match word prefixes or literal punctuation-bearing terms during the build. */
 export function scanMatches(pool: JournalWorkItemDto[], term: string): Uint8Array {
   const hay = poolScanText(pool);
   let cache = scanTerms.get(pool);
   if (!cache) scanTerms.set(pool, (cache = new Map()));
   const hit = cache.get(term);
-  if (hit) return hit;
-  // Text containing "plat" also contains "pla": start from the longest cached prefix's matches.
-  let from: Uint8Array | null = null;
-  for (let k = term.length - 1; k > 0 && !from; k--) from = cache.get(term.slice(0, k)) ?? null;
-  const out = new Uint8Array(pool.length);
-  for (let i = 0; i < pool.length; i++) if ((!from || from[i] === 1) && hay[i].includes(term)) out[i] = 1;
-  if (cache.size > 256) cache.clear();
-  cache.set(term, out);
-  return out;
+  if (hit) return hit.bits;
+  const prefix = isWord(term);
+  // Don't narrow a substring search such as "10." by the word prefix "10".
+  // "ab10.1" must appear even if the preceding keystrokes ruled it out.
+  let from: ScanResult | undefined;
+  if (prefix) {
+    for (let k = term.length - 1; k > 0 && !from; k--) from = cache.get(term.slice(0, k));
+  }
+  const bits = new Uint8Array(pool.length);
+  const starts = prefix ? new Int32Array(pool.length) : undefined;
+  for (let i = 0; i < pool.length; i++) {
+    if (from && !from.bits[i]) continue;
+    if (starts) {
+      const first = firstPrefix(hay[i], term, from?.starts?.[i] ?? 0);
+      if (first < 0) continue;
+      starts[i] = first;
+    } else if (!hay[i].includes(term)) continue;
+    bits[i] = 1;
+  }
+  if (cache.size >= 256) cache.clear();
+  cache.set(term, { bits, starts });
+  return bits;
 }
 
 let current: PoolIndex | null = null;
@@ -126,6 +157,30 @@ let current: PoolIndex | null = null;
  * array checked once stays valid while `current` is the same index.
  */
 const checked = new WeakMap<JournalWorkItemDto[], PoolIndex>();
+
+// Text is immutable for an article object. A sync that adds a few articles
+// should not split and sort every unchanged abstract again. The weak cache
+// retains only the word list already used in the index and compact counts.
+const itemTerms = new WeakMap<JournalWorkItemDto, { words: string[]; weights: Uint16Array }>();
+
+function termsOf(it: JournalWorkItemDto) {
+  const cached = itemTerms.get(it);
+  if (cached) return cached;
+  const counts = new Map<string, number>();
+  for (const w of `${it.title} ${it.abstract_text}`.toLowerCase().match(WORD) ?? []) {
+    counts.set(w, (counts.get(w) ?? 0) + 1);
+  }
+  // Author, venue and identifiers are searchable but don't carry relevance weight.
+  for (const w of `${it.authors_display} ${it.venue} ${it.citekey} ${it.doi}`.toLowerCase().match(WORD) ?? []) {
+    if (!counts.has(w)) counts.set(w, 0);
+  }
+  const words = [...counts.keys()].sort();
+  const weights = new Uint16Array(words.length);
+  for (let i = 0; i < words.length; i++) weights[i] = Math.min(65535, counts.get(words[i])!);
+  const terms = { words, weights };
+  itemTerms.set(it, terms);
+  return terms;
+}
 
 /** Builds an index item by item, so idle-time builds can stop and resume between slices. */
 class IndexBuilder {
@@ -155,22 +210,20 @@ class IndexBuilder {
   addNext(): void {
     const idx = this.next++;
     const it = this.pool[idx];
-    const h = textOf(it);
-    this.hay.push(h);
-    const counts = new Map<string, number>();
-    for (const w of `${it.title} ${it.abstract_text}`.toLowerCase().match(WORD) ?? []) counts.set(w, (counts.get(w) ?? 0) + 1);
-    for (const [w, n] of counts) {
-      const l = this.countLists.get(w);
-      if (l) {
-        l.idx.push(idx);
-        l.n.push(n);
-      } else this.countLists.set(w, { idx: [idx], n: [n] });
-    }
-    const distinct = [...new Set(h.match(WORD) ?? [])].sort();
-    this.itemWords.push(distinct);
+    this.hay.push(textOf(it));
+    const { words, weights } = termsOf(it);
+    this.itemWords.push(words);
     let last1 = '';
     let last2 = '';
-    for (const w of distinct) {
+    for (let i = 0; i < words.length; i++) {
+      const w = words[i];
+      if (weights[i]) {
+        const l = this.countLists.get(w);
+        if (l) {
+          l.idx.push(idx);
+          l.n.push(weights[i]);
+        } else this.countLists.set(w, { idx: [idx], n: [weights[i]] });
+      }
       const list = this.lists.get(w);
       if (list) list.push(idx);
       else this.lists.set(w, [idx]);
@@ -191,7 +244,7 @@ class IndexBuilder {
     }
     const counts = new Map<string, { idx: Uint32Array; n: Uint16Array }>();
     for (const [w, l] of this.countLists) {
-      counts.set(w, { idx: Uint32Array.from(l.idx), n: Uint16Array.from(l.n, (x) => Math.min(x, 65535)) });
+      counts.set(w, { idx: Uint32Array.from(l.idx), n: Uint16Array.from(l.n) });
       if (++n % 64 === 0) yield;
     }
     const vocab = yield* sortedInSteps([...postings.keys()]);
@@ -209,7 +262,7 @@ class IndexBuilder {
   }
 }
 
-/** Sorts strings in runs of 1,024 and merges the runs, yielding between pieces of work. */
+/** Sorts strings in runs of 512 and merges the runs, yielding between pieces of work. */
 function* sortedInSteps(words: string[]): Generator<void, string[]> {
   const RUN = 512;
   let runs: string[][] = [];
@@ -296,7 +349,7 @@ function readyPoolIndexNoWarm(pool: JournalWorkItemDto[]): PoolIndex | null {
 type IdleDeadline = { timeRemaining: () => number };
 type IdleFn = (cb: (d?: IdleDeadline) => void, o?: { timeout: number }) => number;
 
-const rankWeight = (r?: JournalRankTier): number => (r === 'Nature/Science' ? 3 : r === 'ABDC A*' ? 2 : 1);
+const rankWeight = (r?: JournalRankTier): number => (r === 'Nature/Science' ? 3 : r === 'ABDC A*' ? 2 : r === 'ABDC A' ? 1 : 0);
 
 /** Packs a relevance score with the position as tie-breaker (ascending key = best first). */
 export function relevanceKey(score: number, i: number): number {
@@ -349,7 +402,7 @@ export function poolOrders(pool: JournalWorkItemDto[]): PoolOrders {
     o = {
       date: orderBy(n, (i) => dates[i]),
       cites: orderBy(n, (i) => cites[i]),
-      rank: orderBy(n, (i) => rw[i] * 1e7 + cites[i]),
+      rank: orderBy(n, (i) => rw[i] * (1e7 + 1) + cites[i]),
       base: Float64Array.from(rw, (w, i) => w * 4 + Math.min(15, Math.log1p(cites[i]) * 3)),
       relevance: new Uint32Array(0),
       relevanceKey: new Float64Array(0),
@@ -409,7 +462,7 @@ function* warmSteps(pool: JournalWorkItemDto[]): Generator<void, void> {
 }
 
 /**
- * Builds the index in idle-time slices of 2–8 ms (at start-up, when the journal view opens, after
+ * Builds the index in idle-time slices of 2–5 ms (at start-up, when the journal view opens, after
  * a sync, or when a search starts early), so neither typing nor scrolling waits for it.
  */
 export function warmPoolIndex(pool: JournalWorkItemDto[]): void {
@@ -423,7 +476,8 @@ export function warmPoolIndex(pool: JournalWorkItemDto[]): void {
   const slice = (d?: IdleDeadline) => {
     if (building !== job) return; // a newer pool took over
     const start = performance.now();
-    const until = start + Math.min(8, Math.max(2, d?.timeRemaining() ?? 4));
+    // Reserve a little headroom for rendering and the last complete item.
+    const until = start + (d ? Math.min(5, Math.max(2, d.timeRemaining() - 1)) : 3);
     let finished = false;
     while (performance.now() < until) {
       if (job.steps.next().done) {
@@ -478,7 +532,7 @@ export function itemsMatching(index: PoolIndex, term: string): Uint8Array {
   const hit = index.termCache.get(term);
   if (hit) return hit;
   let out: Uint8Array;
-  if (/^[a-z0-9]+$/.test(term)) {
+  if (isWord(term)) {
     if (term.length <= 2) return index.shortPrefixes.get(term) ?? new Uint8Array(index.size);
     const lo = lowerBound(index.vocab, term);
     let hi = lo;

@@ -2,6 +2,7 @@
 // is the open-access PDF (if the card has one) downloaded and attached, so a slow or failed
 // download never loses the record, and a second click while it runs never adds it twice.
 
+import { keepJournalFocus } from './journal_triage';
 import { saveBrowserLibraryNow } from './browser_library';
 import { newId } from './new_id';
 import { escapeHtml, setToast, state } from './app_state';
@@ -57,6 +58,7 @@ async function addNew(work: JournalWorkItemDto, doi: string | null, opts: { quie
 
   // 1. Create and save the record.
   let id: string;
+  let savedKey: string | null = work.citekey;
   let browserNote = '';
   if (desktop) {
     const made = await desktopStep<NativeDocumentDto>(
@@ -75,10 +77,11 @@ async function addNew(work: JournalWorkItemDto, doi: string | null, opts: { quie
       report
     );
     if (!made.ok) {
-      shell.renderApp();
+      keepJournalFocus(() => shell.renderApp());
       return { ...out, reason: made.error };
     }
     id = made.value.id;
+    savedKey = made.value.citekey;
     await shell.hydrateFromNativeDesktop(true);
   } else {
     id = newId('doc-jwatch');
@@ -116,7 +119,7 @@ async function addNew(work: JournalWorkItemDto, doi: string | null, opts: { quie
     if (!custom.some((c) => c.key === 'url')) custom.push({ key: 'url', value: oaUrl });
     shell.saveDocExtrasToStorage();
   }
-  if (!opts.quiet) shell.renderApp();
+  if (!opts.quiet) keepJournalFocus(() => shell.renderApp());
 
   // 2. The open-access PDF, attached to the saved record.
   let pdfNote = '';
@@ -142,10 +145,10 @@ async function addNew(work: JournalWorkItemDto, doi: string | null, opts: { quie
   if (!opts.quiet) {
     const missing = [!doi ? 'DOI' : '', yearNum == null ? 'year' : '', !venue ? 'venue' : ''].filter(Boolean).join(', ');
     setToast(
-      `Added "${short(work.title)}" (@${work.citekey}) to the library${browserNote}${pdfNote}` +
+      `Added "${short(work.title)}" ${savedKey ? `(@${savedKey}) ` : ''}to the library${browserNote}${pdfNote}` +
         (missing ? `. Missing: ${missing}; add them in the reference details.` : '.')
     );
-    shell.renderApp();
+    keepJournalFocus(() => shell.renderApp());
   }
   return out;
 }
@@ -189,6 +192,6 @@ export async function importJournalWorksInTurn(works: JournalWorkItemDto[]): Pro
     (i, w) => setToast(`Adding ${i + 1} of ${works.length}: "${short(w.title)}"…`)
   );
   setToast(describeBatch(results));
-  shell.renderApp();
+  keepJournalFocus(() => shell.renderApp());
   return results;
 }

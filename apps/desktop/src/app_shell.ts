@@ -68,6 +68,7 @@ export type AppShellApi = Pick<
   | 'popOutDocFloating'
   | 'popOutPortalWindow'
   | 'refreshExpeditionFromRust'
+  | 'refreshShellAppearance'
   | 'renderApp'
   | 'renderWordTabView'
   | 'renderWorkspace'

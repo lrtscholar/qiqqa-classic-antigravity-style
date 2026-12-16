@@ -102,6 +102,17 @@
   border-radius: 6px;
   background: var(--q-light);
 }
+.cs-recovery {
+  max-inline-size: 100%;
+  max-block-size: 9rem;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.cs-queue button,
+.cs-queue summary {
+  min-block-size: 24px;
+  cursor: pointer;
+}
 .cs-body {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(260px, 340px);
@@ -307,7 +318,18 @@
   gap: 6px 12px;
   align-items: center;
 }
+.cs-edit-note {
+  min-width: 0;
+  max-width: 100%;
+  resize: vertical;
+  font: inherit;
+  color: var(--q-text);
+  background: var(--q-surface);
+}
+.cs-card .cs-note { white-space: pre-wrap; overflow-wrap: anywhere; }
 .cs-edit-row label {
+  min-width: 0;
+  max-width: 100%;
   display: inline-flex;
   gap: 4px;
   align-items: center;
@@ -411,30 +433,6 @@
   display: flex;
   flex-direction: column;
   gap: 3px;
-}
-
-/* Looseleaf: hand-inked borders and paper slips. */
-[data-ll-style='1'] .cs-card,
-[data-ll-style='1'] .cs-paste,
-[data-ll-style='1'] .cs-queue {
-  background: var(--ll-card, var(--q-light));
-  border: var(--ll-pen-w, 1.5px) solid var(--ll-ink, var(--q-veryverydark));
-  border-radius: var(--ll-radius-card, 8px);
-  box-shadow: var(--ll-shadow-card, none);
-}
-[data-ll-style='1'] .cs-card.is-selected {
-  background: var(--ll-slip, var(--q-light));
-  box-shadow: inset 5px 0 0 var(--q-link), var(--ll-shadow-card, none);
-}
-[data-ll-style='1'] .cs-badge,
-[data-ll-style='1'] .cs-tag {
-  background: var(--ll-slip, transparent);
-  border: var(--ll-pen-w, 1.5px) solid var(--ll-ink, currentColor);
-  border-radius: var(--ll-radius-hand, 6px);
-}
-[data-ll-style='1'] .cs-preview-text {
-  background: var(--ll-paper, var(--q-surface));
-  border: var(--ll-pen-w, 1.5px) solid var(--ll-ink, var(--q-veryverydark));
 }
 
 @media (prefers-reduced-motion: no-preference) {

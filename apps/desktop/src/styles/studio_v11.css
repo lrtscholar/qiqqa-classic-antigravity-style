@@ -173,7 +173,7 @@
   gap: 8px;
   margin: 10px 0;
 }
-.aug-small-btn.primary {
+:where(:root:not([data-ll-style='1'])) .aug-small-btn.primary {
   background: var(--q-link) !important;
   color: var(--q-on-link, #fff) !important;
   border-color: var(--q-link) !important;
@@ -194,6 +194,11 @@
   background: color-mix(in srgb, var(--q-accent, #f59e0b) 22%, transparent);
   border-radius: 3px;
   animation: folio-prov-pulse 1.1s ease-in-out 3;
+}
+@media (prefers-reduced-motion: reduce) {
+  .folio-prov-flash {
+    animation: none;
+  }
 }
 @keyframes folio-prov-pulse {
   0%,
@@ -378,22 +383,6 @@
   background: var(--q-surface);
   border: 1px dashed var(--q-veryverydark);
   font-size: 12.5px;
-}
-
-/* --- Looseleaf skin for the v1.1 surfaces -------------------------------- */
-[data-ll-style='1'] .sd-card,
-[data-ll-style='1'] .tb-more-panel {
-  background: var(--ll-card, var(--q-light)) !important;
-  border: var(--ll-pen-w, 1.5px) solid var(--ll-ink, var(--q-veryverydark)) !important;
-  border-radius: var(--ll-radius-card, 8px) !important;
-  box-shadow: var(--ll-shadow-card, none);
-}
-[data-ll-style='1'] .od-src-chip,
-[data-ll-style='1'] .sd-score,
-[data-ll-style='1'] .sd-kind {
-  background: var(--ll-slip, var(--q-light)) !important;
-  border: var(--ll-pen-w, 1.5px) solid var(--ll-ink, var(--q-veryverydark)) !important;
-  border-radius: var(--ll-radius-hand, 6px) !important;
 }
 
 /* --- Narrow panes (< 550px): never clip, stack instead ------------------- */

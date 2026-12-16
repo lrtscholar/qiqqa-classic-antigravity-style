@@ -10,6 +10,7 @@ import {
   allTags,
   clearUnpinned,
   clipPaperKey,
+  clipCaptures,
   collectionClips,
   filterClips,
   formatClips,
@@ -19,7 +20,6 @@ import {
   paperGroups,
   queueCurrent,
   removeClips,
-  setCollectionMode,
   startQueue,
   stepQueue,
   isNoopClipEdit,
@@ -30,10 +30,17 @@ import {
   type ClipStackState,
   type PasteFormatId,
 } from './clip_stack_core';
+import { captureChoices, changeClipCapture } from './clip_stack_settings';
 import { TYPE_BADGE, renderClipList, type ClipStackCtx } from './clip_stack_list';
-import { canUndoClipStack, commitClipStack, getClipStack, subscribeClipStack, undoClipStack } from './clip_stack_store';
+import { sameQueueSource, selectedOutput, stackOutput, type StackOutput } from './clip_stack_output';
+import { deviceQueueMatches, withOutputWriter } from './clip_stack_receipt';
+import { canUndoClipStack, commitClipStack, discardUnsavedClip, getClipStack, latestClipStack,
+  retryUnsavedClip, saveReviewedQueue, subscribeClipStack, undoClipStack, unsavedClips } from './clip_stack_store';
 import { html, setHtml } from './html_util';
+import { openStudioModal } from './ui_modal';
 import { newId } from './new_id';
+import { keepClipOriginals } from './clip_stack_capture';
+import { nativeSaveWarning } from './native_close';
 
 const SEPARATORS: { id: string; label: string; value: string }[] = [
   { id: 'blank', label: 'Blank line', value: '\n\n' },
@@ -47,12 +54,42 @@ interface PaneUi {
   filter: ClipFilter;
   selected: Set<string>;
   anchor: string | null;
-  editingId: string | null;
+  edit?: { base: ClipStackState; clip: Clip; text: string; note: string; tags: string; busy?: boolean; error?: string };
   showPreview: boolean;
   tagDraft: string;
 }
 
-const ui: PaneUi = { filter: {}, selected: new Set(), anchor: null, editingId: null, showPreview: true, tagDraft: '' };
+const ui: PaneUi = { filter: {}, selected: new Set(), anchor: null, showPreview: true, tagDraft: '' };
+
+// Associate each rendered preview with its source snapshot. A stale pane
+// must never borrow the latest selection, format or queue from another pane.
+const previews = new WeakMap<Element, () => StackOutput>();
+export const STACK_UI = '.cs-pane, #cs-picker, .cs-notion-form';
+
+export function stackTextSelection(selection: Selection | null): StackOutput | undefined {
+  if (!selection?.rangeCount || selection.isCollapsed) return;
+  const range = selection.getRangeAt(0);
+  const anchor = range.startContainer;
+  const element = anchor instanceof Element ? anchor : anchor.parentElement;
+  const preview = element?.closest('.cs-preview-text');
+  if (preview && previews.has(preview) && selection.rangeCount === 1 && preview.contains(range.endContainer)) {
+    return selectedOutput(selection.toString(), previews.get(preview)!());
+  }
+  // Card text, pending excerpts and selections spanning multiple previews
+  // have no single verified formatting. Keep only their literal selection.
+  for (const panel of document.querySelectorAll(STACK_UI)) {
+    for (let i = 0; i < selection.rangeCount; i++) {
+      if (selection.getRangeAt(i).intersectsNode(panel)) return selectedOutput(selection.toString());
+    }
+  }
+}
+
+const protectEdit = nativeSaveWarning('Save the open clip or cancel the edit in Clipboard Stack before closing.', () => !!ui.edit);
+function guardEdit(event: BeforeUnloadEvent) {
+  if (!ui.edit) return;
+  event.preventDefault();
+  event.returnValue = true;
+}
 
 /** Clips the paste actions use: the selection in collection order, else the collection, else none. */
 export function pasteSet(state: ClipStackState, selected: Set<string>): { clips: Clip[]; source: 'selection' | 'collection' | 'none' } {
@@ -62,11 +99,17 @@ export function pasteSet(state: ClipStackState, selected: Set<string>): { clips:
   return { clips: [], source: 'none' };
 }
 
+// Serialize the user gesture through confirmation, including a slow permission
+// prompt. Do not hold the Stack writer while waiting on the clipboard.
+export function queueAction(ctx: ClipStackCtx, run: () => Promise<void>) {
+  void withOutputWriter(run).catch(() => ctx.onToast('Could not verify this queue action. Check Clipboard Stack and try again.'));
+}
+
 export async function copyQueueHead(ctx: ClipStackCtx, state: ClipStackState): Promise<void> {
   const head = queueCurrent(state);
   if (!head || !state.queue) return;
   await ctx.copy(
-    formatClips([head], state.format, state.separator),
+    stackOutput([head], { ...state, format: state.queue.receipt?.format ?? state.format }, true),
     `Paste queue: clip ${state.queue.index + 1} of ${state.queue.ids.length} is on the clipboard`
   );
 }
@@ -86,6 +129,7 @@ function sepId(value: string): string {
 }
 
 export function renderClipStackPane(container: HTMLElement, ctx: ClipStackCtx): void {
+  latestClipStack();
   container.classList.add('cs-pane-host');
   const root = document.createElement('section');
   root.className = 'cs-pane';
@@ -104,14 +148,21 @@ export function renderClipStackPane(container: HTMLElement, ctx: ClipStackCtx): 
     const known = new Set(s.clips.map((c) => c.id));
     for (const id of [...ui.selected]) if (!known.has(id)) ui.selected.delete(id);
     const visible = filterClips(s.clips, ui.filter);
+    const keep = ui.selected.size > 1 && keepClipOriginals(s.clips.filter((c) => ui.selected.has(c.id)));
+    // Keep a competing deletion from closing the form or replacing its draft.
+    const edit = ui.edit;
+    if (edit && !visible.some((c) => c.id === edit.clip.id)) visible.push(edit.clip);
     const groups = paperGroups(s.clips);
     const tags = allTags(s.clips);
+    const choices = captureChoices(s);
     const coll = collectionClips(s);
     const { clips: toPaste, source } = pasteSet(s, ui.selected);
     const formatted = formatClips(toPaste, s.format, s.separator);
     const undoLabel = canUndoClipStack();
     const cursor = ctx.cursorLabel();
     const head = queueCurrent(s);
+    const ready = s.queue?.receipt?.confirmed && sameQueueSource(s) && deviceQueueMatches(s);
+    const retryFormat = s.queue?.receipt?.format ?? s.format;
     const prevFocus = (document.activeElement as HTMLElement | null)?.closest?.('.cs-pane') === root ? (document.activeElement as HTMLElement) : null;
     const focusKey = prevFocus?.id || (prevFocus?.closest('.cs-card') as HTMLElement | null)?.dataset.clipId || '';
     const sourceLabel =
@@ -123,10 +174,10 @@ export function renderClipStackPane(container: HTMLElement, ctx: ClipStackCtx): 
           <h2 class="cs-title">Clipboard Stack <span class="cs-count">${s.clips.length} clip${s.clips.length === 1 ? '' : 's'}</span></h2>
           <div class="cs-switches" role="group" aria-label="Capture settings">
             <label class="cs-switch" title="Every copy adds to one collection; Ctrl+V anywhere pastes the whole collection in the chosen format">
-              <input type="checkbox" id="cs-collection" ${s.collectionMode ? 'checked' : ''} /> Collection Mode${s.collectionMode ? html` <b>(${coll.length})</b>` : ''}
+              <input type="checkbox" id="cs-collection" ${choices.collectionMode ? 'checked' : ''} aria-busy="${String(choices.busy)}" /> Collection Mode${choices.collectionMode ? html` <b>(${coll.length})</b>` : ''}
             </label>
             <label class="cs-switch" title="Record ordinary Ctrl+C copies made inside Folio">
-              <input type="checkbox" id="cs-capture" ${s.captureAll ? 'checked' : ''} /> Capture in-app copies
+              <input type="checkbox" id="cs-capture" ${choices.captureAll ? 'checked' : ''} aria-busy="${String(choices.busy)}" /> Capture in-app copies
             </label>
             <label class="cs-switch" title="Copying the same passage again moves the existing clip instead of adding a duplicate">
               <input type="checkbox" id="cs-dedupe" ${s.dedupe ? 'checked' : ''} /> Skip duplicates
@@ -137,9 +188,25 @@ export function renderClipStackPane(container: HTMLElement, ctx: ClipStackCtx): 
             <button class="aug-small-btn" id="cs-clear" ${s.clips.some((c) => !c.pinned) ? '' : 'disabled'} title="Remove every clip except pinned ones (undoable)">Clear unpinned</button>
           </div>
         </header>
+        ${choices.busy && html`<div class="cs-queue" role="status">Saving capture settings…</div>`}
+        ${choices.retry.map((key) => html`<div class="cs-queue" role="alert">
+          <span>${key === 'captureAll' ? 'In-app capture' : 'Collection mode'} paused here. Check other windows until this is saved.</span>
+          <button class="aug-small-btn" data-cs-retry-setting="${key}">Retry saving</button>
+        </div>`)}
+        ${unsavedClips().map((clip) => html`<div class="cs-queue" role="alert">
+          <div class="cs-recovery"><b>Pending clip</b> <span class="cs-text">${clip.text}</span>${clip.note ? html`<div>${clip.note}</div>` : ''}</div>
+          <button class="aug-small-btn" data-cs-retry="${clip.id}">Retry save</button>
+          <button class="aug-small-btn" data-cs-discard="${clip.id}">Discard unsaved clip</button>
+        </div>`)}
         ${s.queue && head
           ? html`<div class="cs-queue" role="status">
-              <span><b>Paste queue</b> · clip ${s.queue.index + 1} of ${s.queue.ids.length} is on the clipboard. Pasting inside Folio moves to the next one; for other apps press Next after each paste.</span>
+              <span><b>Paste queue</b> · clip ${s.queue.index + 1} of ${s.queue.ids.length}. ${ready
+                ? 'Pasting the queued copy in Folio advances it. For other apps press Next after each paste.'
+                : 'Copy not confirmed. Review this clip before retrying.'}</span>
+              ${!ready && html`<details class="cs-recovery">
+                <summary>Review clip in ${PASTE_FORMATS.find((f) => f.id === retryFormat)?.label}</summary>
+                <pre class="cs-preview-text" tabindex="0" aria-label="Queued clip">${formatClips([head], retryFormat, s.separator)}</pre>
+              </details><button class="aug-small-btn" id="cs-q-retry">Retry copy</button>`}
               <button class="aug-small-btn" id="cs-q-prev" ${s.queue.index === 0 ? 'disabled' : ''}>◀ Previous</button>
               <button class="aug-small-btn primary" id="cs-q-next">${s.queue.index + 1 >= s.queue.ids.length ? 'Finish' : 'Next ▶'}</button>
               <button class="aug-small-btn" id="cs-q-stop">Stop</button>
@@ -149,7 +216,7 @@ export function renderClipStackPane(container: HTMLElement, ctx: ClipStackCtx): 
           <label class="cs-sr" for="cs-search">Search clips</label>
           <input id="cs-search" type="search" placeholder="Search text, notes, citekeys, tags…" value="${ui.filter.query ?? ''}" />
           <label>Paper
-            <select id="cs-f-paper"><option value="">All papers</option>${groups.filter((g) => g.docId).map((g) => html`<option value="${g.docId ?? ''}" ${ui.filter.docId === g.docId ? 'selected' : ''}>${g.label} (${g.count})</option>`)}</select>
+            <select id="cs-f-paper"><option value="">All papers</option>${groups.filter((g) => g.docId).map((g) => html`<option value="${g.key}" ${ui.filter.paperKey === g.key ? 'selected' : ''}>${g.label} (${g.count})</option>`)}</select>
           </label>
           <label>Type
             <select id="cs-f-type"><option value="">All types</option>${CLIP_CONTENT_TYPES.map((t) => html`<option value="${t}" ${ui.filter.type === t ? 'selected' : ''}>${TYPE_BADGE[t]}</option>`)}</select>
@@ -167,7 +234,7 @@ export function renderClipStackPane(container: HTMLElement, ctx: ClipStackCtx): 
           <label>By paper <select id="cs-sel-paper"><option value="">Choose…</option>${groups.map((g) => html`<option value="${g.key}">${g.label} (${g.count})</option>`)}</select></label>
           <label>By tag <select id="cs-sel-tag"><option value="">Choose…</option>${tags.map((t) => html`<option value="${t}">#${t}</option>`)}</select></label>
           <span class="cs-sep" aria-hidden="true"></span>
-          <button class="aug-small-btn" id="cs-merge" ${ui.selected.size >= 2 ? '' : 'disabled'} title="Join the selected clips into one (undoable)">Merge</button>
+          <button class="aug-small-btn" id="cs-merge" ${ui.selected.size >= 2 ? '' : 'disabled'} title="${keep ? 'Create a text clip and keep each original' : 'Join the selected clips into one (undoable)'}">${keep ? 'Join text' : 'Merge'}</button>
           <button class="aug-small-btn" id="cs-pin-sel" ${ui.selected.size ? '' : 'disabled'}>Pin</button>
           <label class="cs-sr" for="cs-tag-input">Tag to add to the selection</label>
           <input id="cs-tag-input" class="cs-tag-input" placeholder="tag" value="${ui.tagDraft}" ${ui.selected.size ? '' : 'disabled'} />
@@ -200,6 +267,10 @@ export function renderClipStackPane(container: HTMLElement, ctx: ClipStackCtx): 
         </div>`
     );
 
+    const preview = root.querySelector('.cs-preview .cs-preview-text');
+    if (preview && toPaste.length) previews.set(preview, () => stackOutput(toPaste, s));
+    const review = root.querySelector('.cs-queue .cs-preview-text');
+    if (review && head) previews.set(review, () => stackOutput([head], { ...s, format: retryFormat }));
     const list = root.querySelector<HTMLElement>('#cs-list')!;
     const focusClip = renderClipList({
       host: list,
@@ -208,7 +279,7 @@ export function renderClipStackPane(container: HTMLElement, ctx: ClipStackCtx): 
       visible,
       selected: ui.selected,
       collectionIds: new Set(coll.map((c) => c.id)),
-      editingId: ui.editingId,
+      editingId: edit?.clip.id ?? null,
       anchorId: ui.anchor,
       dragFormat: s.format,
       separator: s.separator,
@@ -217,24 +288,39 @@ export function renderClipStackPane(container: HTMLElement, ctx: ClipStackCtx): 
         ui.anchor = anchor;
         render();
       },
-      onCopyOne: (c) => void ctx.copy(formatClips([c], s.format, s.separator), 'Copied the clip'),
-      onTogglePin: (c) => commitClipStack(updateClip(getClipStack(), c.id, { pinned: !c.pinned })),
+      onCopyOne: (c) => void ctx.copy(stackOutput([c], s), 'Copied the clip'),
+      onTogglePin: (c) => commitClipStack(updateClip(s, c.id, { pinned: !c.pinned }), undefined, s),
       onEdit: (id) => {
-        ui.editingId = id;
+        if (ui.edit?.busy) return;
+        if (id && ui.edit) return ctx.onToast('Save or cancel the open clip first.');
+        const clip = s.clips.find((c) => c.id === id);
+        if (!clip) return endEdit();
+        ui.edit = { base: s, clip, text: clip.text, note: clip.note, tags: clip.tags.join(', ') };
+        window.addEventListener('beforeunload', guardEdit);
+        protectEdit();
         render();
-        if (id) root.querySelector<HTMLTextAreaElement>('.cs-edit-text')?.focus();
+        root.querySelector<HTMLTextAreaElement>('.cs-edit-text')?.focus();
       },
-      onSaveEdit: (id, patch) => {
-        ui.editingId = null;
-        const cur = getClipStack();
-        const was = cur.clips.find((c) => c.id === id);
-        // Saving without changes only closes the form; it adds no undo step.
-        if (!was || isNoopClipEdit(was, patch)) render();
-        else commitClipStack(updateClip(cur, id, patch), 'edit clip');
+      onSaveEdit: async (id, patch) => {
+        if (!edit || edit.busy || ui.edit !== edit) return;
+        // Textareas expose LF even for a stored CRLF annotation. Editing tags
+        // alone must leave the original passage and note byte for byte intact.
+        if (patch.note === edit.clip.note.replace(/\r\n?/g, '\n')) patch.note = edit.clip.note;
+        if (isNoopClipEdit(edit.clip, patch)) return endEdit();
+        edit.busy = true;
+        const form = root.querySelector<HTMLElement>('.cs-edit');
+        form?.querySelectorAll<HTMLInputElement>('input,textarea,button').forEach((el) => el.disabled = true);
+        const ok = await commitClipStack(updateClip(edit.base, id, patch), 'edit clip', edit.base);
+        edit.busy = false;
+        if (ok) return endEdit();
+        edit.error = 'Could not save this clip. Copy your draft before canceling. Check for changes in another window or retry the save.';
+        render();
+        root.querySelector<HTMLTextAreaElement>('.cs-edit-text')?.focus();
       },
-      onDelete: (ids) => {
+      onDelete: async (ids) => {
+        if (edit && ids.includes(edit.clip.id)) return ctx.onToast('Save or cancel the open clip first.');
         for (const id of ids) ui.selected.delete(id);
-        commitClipStack(removeClips(getClipStack(), ids), ids.length === 1 ? 'delete clip' : `delete ${ids.length} clips`);
+        if (!await commitClipStack(removeClips(s, ids), ids.length === 1 ? 'delete clip' : `delete ${ids.length} clips`, s)) return;
         ctx.onToast(`Deleted ${ids.length} clip${ids.length === 1 ? '' : 's'}. Undo is in the Clipboard Stack.`);
       },
       onMove: (ids, to) => commitClipStack(moveClipsTo(getClipStack(), ids, to)),
@@ -245,15 +331,69 @@ export function renderClipStackPane(container: HTMLElement, ctx: ClipStackCtx): 
         root.querySelector<HTMLElement>(`.cs-card[data-clip-id="${CSS.escape(id)}"]`)?.focus();
       },
     });
+    if (edit) {
+      const form = root.querySelector<HTMLElement>('.cs-edit')!;
+      const text = form.querySelector<HTMLTextAreaElement>('.cs-edit-text')!;
+      const note = form.querySelector<HTMLTextAreaElement>('.cs-edit-note')!;
+      const tags = form.querySelector<HTMLInputElement>('.cs-edit-tags')!;
+      text.value = edit.text;
+      note.value = edit.note;
+      tags.value = edit.tags;
+      form.addEventListener('input', () => Object.assign(edit, { text: text.value, note: note.value, tags: tags.value }));
+      if (edit.busy) form.querySelectorAll<HTMLInputElement>('input,textarea,button').forEach((el) => el.disabled = true);
+      if (edit.error) {
+        const warning = document.createElement('div');
+        warning.setAttribute('role', 'alert');
+        warning.textContent = edit.error;
+        form.prepend(warning);
+      }
+    }
+    for (const button of root.querySelectorAll<HTMLButtonElement>('[data-cs-retry]')) {
+      button.onclick = async () => {
+        button.disabled = true;
+        if (await retryUnsavedClip(button.dataset.csRetry!)) ctx.onToast('Clip saved.');
+        else button.disabled = false;
+      };
+    }
+    for (const button of root.querySelectorAll<HTMLButtonElement>('[data-cs-discard]')) {
+      button.onclick = () => {
+        const id = button.dataset.csDiscard!;
+        openStudioModal({
+          id: 'cs-forget-recovery', title: 'Discard this unsaved clip?', width: '420px',
+          render: (body, handle) => {
+            setHtml(body, html`
+              <p>This removes the recovery copy from this device, including other windows. You cannot undo this.</p>
+              <button type="button" class="aug-small-btn" data-cs-keep>Keep clip</button>
+              <button type="button" class="aug-small-btn" data-cs-forget>Discard clip</button>`);
+            body.querySelector('[data-cs-keep]')!.addEventListener('click', handle.close);
+            body.querySelector('[data-cs-forget]')!.addEventListener('click', () => {
+              handle.close();
+              discardUnsavedClip(id);
+              root.querySelector<HTMLElement>('[data-cs-retry], #cs-collection')?.focus();
+            });
+          },
+        });
+      };
+    }
     if (focusKey) {
       const byId = root.querySelector<HTMLElement>(`#${CSS.escape(focusKey)}`);
       if (byId) byId.focus();
+      else if (focusKey === 'cs-q-retry') root.querySelector<HTMLElement>('#cs-q-next')?.focus();
+      else if (focusKey.startsWith('cs-q-')) root.querySelector<HTMLElement>('#cs-sel-all')?.focus();
       else focusClip(focusKey);
     }
     wire(root, ctx, s, toPaste, formatted, visible, render);
   };
 
-  unsub = subscribeClipStack(() => render());
+  function endEdit() {
+    ui.edit = undefined;
+    window.removeEventListener('beforeunload', guardEdit);
+    protectEdit();
+    render();
+  }
+  unsub = subscribeClipStack(() => {
+    if (!ui.edit || !root.isConnected) render();
+  });
   // Keep "Insert at caret" honest when the caret field changes without a stack change.
   unsubCursor = ctx.onCursorChange?.(() => {
     if (!root.isConnected) {
@@ -284,14 +424,19 @@ function wire(
     $(id)?.addEventListener('change', (e) => fn(e.target as HTMLInputElement & HTMLSelectElement));
 
   onChange('cs-collection', (el) => {
-    commitClipStack(setCollectionMode(getClipStack(), el.checked, Date.now()));
-    ctx.onToast(el.checked ? 'Collection Mode on: every copy joins one collection, and Ctrl+V pastes all of it.' : 'Collection Mode off.');
+    const on = el.checked;
+    void changeClipCapture('collectionMode', on).then((saved) => {
+      if (saved) ctx.onToast(on ? 'Collection Mode on. Every copy joins one collection, and Ctrl+V pastes all of it.' : 'Collection Mode off.');
+    });
   });
-  onChange('cs-capture', (el) => commitClipStack({ ...getClipStack(), captureAll: el.checked }));
+  onChange('cs-capture', (el) => void changeClipCapture('captureAll', el.checked));
+  for (const retry of root.querySelectorAll<HTMLButtonElement>('[data-cs-retry-setting]')) {
+    retry.onclick = () => void changeClipCapture(retry.dataset.csRetrySetting === 'collectionMode' ? 'collectionMode' : 'captureAll', false);
+  }
   onChange('cs-dedupe', (el) => commitClipStack({ ...getClipStack(), dedupe: el.checked }));
-  $('cs-undo')?.addEventListener('click', () => {
+  $('cs-undo')?.addEventListener('click', async () => {
     const res = undoClipStack();
-    if (!res) return;
+    if (!res || !await res.saved) return;
     const parts = [`Undid: ${res.label}.`];
     if (res.restored) parts.push(`${res.restored === 1 ? '1 clip is' : `${res.restored} clips are`} back.`);
     if (res.keptMerged) parts.push('The merged clip was changed since, so it stays next to the originals.');
@@ -306,10 +451,11 @@ function wire(
     if (res.evicted) parts.push(`The stack is full, so the ${res.evicted === 1 ? 'oldest unpinned clip was' : `${res.evicted} oldest unpinned clips were`} removed.`);
     ctx.onToast(parts.join(' '));
   });
-  $('cs-clear')?.addEventListener('click', () => {
-    const n = getClipStack().clips.filter((c) => !c.pinned).length;
+  $('cs-clear')?.addEventListener('click', async () => {
+    if (ui.edit) return ctx.onToast('Save or cancel the open clip first.');
+    const n = s.clips.filter((c) => !c.pinned).length;
     ui.selected.clear();
-    commitClipStack(clearUnpinned(getClipStack()), `clear ${n} clips`);
+    if (!await commitClipStack(clearUnpinned(s), `clear ${n} clips`, s)) return;
     ctx.onToast(`Cleared ${n} clip${n === 1 ? '' : 's'}. Pinned clips stay. Press Undo to bring them back.`);
   });
 
@@ -322,7 +468,7 @@ function wire(
     again?.setSelectionRange(again.value.length, again.value.length);
   });
   onChange('cs-f-paper', (el) => {
-    ui.filter.docId = el.value || undefined;
+    ui.filter.paperKey = el.value || undefined;
     render();
   });
   onChange('cs-f-type', (el) => {
@@ -359,13 +505,17 @@ function wire(
     ui.selected = new Set(s.clips.filter((c) => c.tags.includes(el.value)).map((c) => c.id));
     render();
   });
-  $('cs-merge')?.addEventListener('click', () => {
+  $('cs-merge')?.addEventListener('click', async () => {
+    if (ui.edit) return ctx.onToast('Save or cancel the open clip first.');
     const ids = s.clips.filter((c) => ui.selected.has(c.id)).map((c) => c.id);
     const id = newId('clip');
+    const next = mergeClips(s, ids, Date.now(), id, s.separator === ' ' ? ' ' : '\n\n');
+    if (next === s) return ctx.onToast('No room for a joined text clip. Free a slot or copy the selection. All clips kept.');
+    if (!await commitClipStack(next, `merge ${ids.length} clips`, s)) return;
     ui.selected = new Set([id]);
     ui.anchor = id;
-    commitClipStack(mergeClips(getClipStack(), ids, Date.now(), id, s.separator === ' ' ? ' ' : '\n\n'), `merge ${ids.length} clips`);
-    ctx.onToast(`Merged ${ids.length} clips into one.`);
+    render();
+    ctx.onToast(next.clips.length > s.clips.length ? 'Created a joined text clip. All originals kept.' : `Merged ${ids.length} clips into one.`);
   });
   $('cs-pin-sel')?.addEventListener('click', () => {
     let next = getClipStack();
@@ -375,7 +525,7 @@ function wire(
   });
   const tagInput = $<HTMLInputElement>('cs-tag-input');
   tagInput?.addEventListener('input', () => (ui.tagDraft = tagInput.value));
-  const addTag = () => {
+  const addTag = async () => {
     const tag = (tagInput?.value ?? '').replace(/^#/, '').trim();
     if (!tag) {
       tagInput?.focus();
@@ -383,18 +533,22 @@ function wire(
     }
     let next = getClipStack();
     for (const c of next.clips) if (ui.selected.has(c.id)) next = updateClip(next, c.id, { tags: [...c.tags, tag] });
-    ui.tagDraft = '';
-    commitClipStack(next);
+    if (!await commitClipStack(next)) return;
+    if (ui.tagDraft === tagInput?.value) {
+      ui.tagDraft = '';
+      render();
+    }
     ctx.onToast(`Tagged ${ui.selected.size} clip${ui.selected.size === 1 ? '' : 's'} #${tag}.`);
   };
   $('cs-tag-sel')?.addEventListener('click', addTag);
   tagInput?.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') addTag();
   });
-  $('cs-del-sel')?.addEventListener('click', () => {
+  $('cs-del-sel')?.addEventListener('click', async () => {
+    if (ui.edit) return ctx.onToast('Save or cancel the open clip first.');
     const ids = [...ui.selected];
     ui.selected.clear();
-    commitClipStack(removeClips(getClipStack(), ids), `delete ${ids.length} clips`);
+    if (!await commitClipStack(removeClips(s, ids), `delete ${ids.length} clips`, s)) return;
     ctx.onToast(`Deleted ${ids.length} clip${ids.length === 1 ? '' : 's'}. Press Undo to restore.`);
   });
 
@@ -410,37 +564,41 @@ function wire(
   const n = toPaste.length;
   const plural = `${n} clip${n === 1 ? '' : 's'}`;
   $('cs-to-system')?.addEventListener('click', () => {
-    void ctx.copy(formatted, `Copied ${plural} to the system clipboard. Paste with Ctrl+V in Word, Notepad, email or a browser.`);
+    void ctx.copy(stackOutput(toPaste, s), `Copied ${plural} to the system clipboard. Paste with Ctrl+V in Word, Notepad, email or a browser.`);
   });
   $('cs-to-cursor')?.addEventListener('click', () => {
     const where = ctx.cursorLabel();
-    if (ctx.insertAtCursor(formatted)) ctx.onToast(`Inserted ${plural} at the caret in ${where ?? 'the text field'}.`);
+    const result = ctx.insertAtCursor(formatted, clipCaptures(toPaste, s.format, formatted, s.separator), toPaste);
+    if (result === 'blocked') return;
+    if (result) ctx.onToast(`Inserted ${plural} at the caret in ${where ?? 'the text field'}.`);
     else ctx.onToast('Could not insert: the text field is gone. Click into it again, then retry.');
   });
   for (const btn of root.querySelectorAll<HTMLButtonElement>('[data-target]')) {
-    btn.addEventListener('click', () => {
+    btn.addEventListener('click', async () => {
       const t = ctx.targets.find((x) => x.id === btn.dataset.target);
-      if (t) void t.run(toPaste, formatted, s.format);
+      if (!t || btn.disabled) return;
+      btn.disabled = true;
+      try {
+        await t.run(toPaste, formatted, s.format);
+      } catch (error) {
+        ctx.onToast(`Could not confirm the transfer. Check the destination before retrying. ${String(error)}`);
+      } finally {
+        btn.disabled = false;
+      }
     });
   }
-  $('cs-queue')?.addEventListener('click', () => {
-    const next = startQueue(getClipStack(), toPaste.map((c) => c.id));
-    commitClipStack(next);
-    void copyQueueHead(ctx, next);
+  const changeQueue = (draft: ClipStackState, action?: 'stop' | 'retry') => queueAction(ctx, async () => {
+    if (ui.edit) return ctx.onToast('Save or cancel the open clip first.');
+    const next = await saveReviewedQueue(s, draft, action === 'retry');
+    if (!next) {
+      return ctx.onToast('Could not save the queue. The clipboard is unchanged. Review the latest clips and check storage before retrying.');
+    }
+    if (next.queue) await copyQueueHead(ctx, next);
+    else ctx.onToast(action === 'stop' ? 'Paste queue stopped.' : 'Paste queue finished.');
   });
-  $('cs-q-next')?.addEventListener('click', () => {
-    const next = stepQueue(getClipStack(), 1);
-    commitClipStack(next);
-    if (next.queue) void copyQueueHead(ctx, next);
-    else ctx.onToast('Paste queue finished.');
-  });
-  $('cs-q-prev')?.addEventListener('click', () => {
-    const next = stepQueue(getClipStack(), -1);
-    commitClipStack(next);
-    void copyQueueHead(ctx, next);
-  });
-  $('cs-q-stop')?.addEventListener('click', () => {
-    commitClipStack({ ...getClipStack(), queue: null });
-    ctx.onToast('Paste queue stopped.');
-  });
+  $('cs-queue')?.addEventListener('click', () => changeQueue(startQueue(s, toPaste.map((c) => c.id))));
+  $('cs-q-next')?.addEventListener('click', () => changeQueue(stepQueue(s, 1)));
+  $('cs-q-prev')?.addEventListener('click', () => changeQueue(stepQueue(s, -1)));
+  $('cs-q-retry')?.addEventListener('click', () => changeQueue(s, 'retry'));
+  $('cs-q-stop')?.addEventListener('click', () => changeQueue({ ...s, queue: null }, 'stop'));
 }

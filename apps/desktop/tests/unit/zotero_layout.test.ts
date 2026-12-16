@@ -11,6 +11,8 @@ import {
   hasChildRows,
   linkedNotesIndex,
   normalizeZoteroLayoutPrefs,
+  reconcileTreeSelection,
+  selectTreeRows,
   tagSelectorModel,
   toggleExpanded,
   toggleSection,
@@ -36,6 +38,49 @@ test('layout prefs: off by default, unknown values dropped', () => {
   assert.equal(normalizeZoteroLayoutPrefs('x'), null);
 });
 
+test('toggle, range and plain selection have one ordered set, current row and stable anchor', () => {
+  const ids = ['a', 'b', 'c', 'd', 'e'];
+  let s = reconcileTreeSelection(ids, 'b', 'local', 'library');
+  assert.deepEqual(s.ids, ['b']);
+  s = selectTreeRows(ids, s, 'c', 'toggle');
+  assert.deepEqual(s.ids, ['b', 'c']);
+  assert.equal(s.current, 'c');
+  s = selectTreeRows(ids, s, 'c', 'toggle');
+  assert.deepEqual(s.ids, ['b']);
+  assert.equal(s.current, 'b');
+  s = selectTreeRows(ids, s, 'e', 'range');
+  assert.deepEqual(s.ids, ['b', 'c', 'd', 'e']);
+  assert.equal(s.current, 'e');
+  assert.equal(s.anchor, 'b');
+  s = selectTreeRows(ids, s, 'a', 'range');
+  assert.deepEqual(s.ids, ['a', 'b']);
+  assert.equal(s.anchor, 'b');
+  s = selectTreeRows(ids, s, 'd', 'addRange');
+  assert.deepEqual(s.ids, ['a', 'b', 'c', 'd']);
+  s = selectTreeRows(ids, s, 'e', 'only');
+  assert.deepEqual(s.ids, ['e']);
+  assert.equal(s.anchor, 'e');
+  s = selectTreeRows(ids, s, 'e', 'toggle');
+  assert.deepEqual(s.ids, []);
+  assert.equal(s.current, null);
+  assert.equal(s.anchor, null);
+  assert.deepEqual(reconcileTreeSelection(ids, 'e', 'local', 'library', s).ids, []);
+});
+
+test('the treegrid follows the current library and visible order through filters and scope changes', () => {
+  const ids = ['a', 'b', 'c'];
+  const start = reconcileTreeSelection(ids, 'a', 'local', 'library');
+  const all = selectTreeRows(ids, start, 'a', 'all');
+  const narrowed = reconcileTreeSelection(['c', 'b'], 'a', 'local', 'library', all);
+  assert.deepEqual(narrowed.ids, ['c', 'b']);
+  assert.equal(narrowed.current, 'c');
+  assert.equal(narrowed.anchor, 'c');
+  assert.deepEqual(reconcileTreeSelection([], 'b', 'local', 'trash', all).ids, []);
+  assert.deepEqual(reconcileTreeSelection(ids, 'b', 'local', 'unfiled', all).ids, ['b']);
+  assert.deepEqual(reconcileTreeSelection(ids, 'a', 'peer', 'library', all).ids, ['a']);
+  assert.equal(selectTreeRows(ids, start, 'unknown', 'range'), start);
+});
+
 test('expanding rows and collapsing sections', () => {
   let p = defaultZoteroLayoutPrefs();
   p = toggleExpanded(p, 'd1');
@@ -59,6 +104,20 @@ test('secondary sort orders ties of the primary field only', () => {
   const out = withSecondarySort(rows, 'author', 'title', () => extra());
   assert.deepEqual(out.map((r) => r.doc.id), ['b', 'a', 'c']);
   assert.equal(withSecondarySort(rows, 'author', '', () => extra()), rows);
+});
+
+test('secondary sort distinguishes whole years and attachment groups without reordering other groups', () => {
+  const rows = [
+    doc('a', { authors_display: 'Zulu', year: 2025, doc_kind: 'pdf' }),
+    doc('b', { authors_display: 'Beta', year: 2025, doc_kind: 'epub_reflow' }),
+    doc('c', { authors_display: 'Alpha', year: 2024, doc_kind: 'pdf' }),
+    doc('d', { authors_display: 'Able', year: 2023, doc_kind: 'vanilla' }),
+  ].map((d) => ({ doc: d }));
+  const by = (primary: 'year' | 'attachment') =>
+    withSecondarySort(rows, primary, 'author', () => extra()).map((r) => r.doc.id);
+  assert.deepEqual(by('year'), ['b', 'a', 'c', 'd']);
+  assert.deepEqual(by('attachment'), ['c', 'b', 'a', 'd']);
+  assert.deepEqual(rows.map((r) => r.doc.id), ['a', 'b', 'c', 'd']);
 });
 
 test('tag selector: coloured first, filter, automatic tags toggle', () => {
@@ -90,6 +149,24 @@ test('linked notes come from the vault by docId', () => {
   assert.deepEqual(idx.get('d1'), [{ id: 'n1', title: 'A' }]);
   assert.equal(linkedNotesIndex('{bad').size, 0);
   assert.equal(linkedNotesIndex(null).size, 0);
+});
+
+test('linked notes obey library ownership, captured paper IDs and legacy Notes visibility', () => {
+  const owner = { citationLibraryId: 'local', citationSource: 'literature' };
+  const frontmatter = { docId: 'd1' };
+  const raw = JSON.stringify({ obsidian: { notes: [
+    { id: 'mine', ...owner, frontmatter },
+    { id: 'peer', ...owner, citationLibraryId: 'peer', frontmatter },
+    { id: 'legacy', frontmatter },
+    { id: 'excerpts-old', frontmatter },
+    { id: 'wrong-paper', ...owner, frontmatter, capturedPapers: [{ docId: 'd2', libraryId: 'local' }] },
+    { id: 'wrong-library', ...owner, frontmatter, capturedPapers: [{ docId: 'd1', libraryId: 'peer' }] },
+    { id: 'another', ...owner, frontmatter: { docId: 'd2' } },
+  ] } });
+  const index = linkedNotesIndex(raw, 'local');
+  assert.deepEqual(index.get('d1')?.map((n) => n.id), ['mine', 'legacy']);
+  assert.deepEqual(index.get('d2')?.map((n) => n.id), ['another']);
+  assert.deepEqual(linkedNotesIndex(raw, 'peer').get('d1')?.map((n) => n.id), ['peer', 'legacy']);
 });
 
 test('creator and date columns', () => {

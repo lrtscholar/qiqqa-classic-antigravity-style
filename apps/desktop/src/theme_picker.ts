@@ -202,6 +202,7 @@ export function bindThemeGallery(
     if (target) target.tabIndex = 0;
   };
   const refresh = () => {
+    revert();
     applyThemeGalleryFilter(gallery, state.query, state.scheme);
     setRoving(undefined);
   };
@@ -238,11 +239,17 @@ export function bindThemeGallery(
     });
     b.addEventListener('focus', () => {
       setRoving(b);
-      if (b.matches(':focus-visible')) preview(id);
+      if (b.matches(':focus-visible')) {
+        window.clearTimeout(hoverTimer);
+        preview(id);
+      }
     });
     b.addEventListener('pointerenter', () => {
       window.clearTimeout(hoverTimer);
-      hoverTimer = window.setTimeout(() => preview(id), 260);
+      hoverTimer = window.setTimeout(() => {
+        // An Escape or a settings change can unmount the card without pointerleave.
+        if (b.isConnected && b.matches(':hover') && b.getClientRects().length) preview(id);
+      }, 260);
     });
   });
   gallery.addEventListener('pointerleave', () => {
@@ -259,8 +266,8 @@ export function bindThemeGallery(
     const card = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-tg-card]');
     // Escape restores the saved theme. In the drawer, the drawer's own capture-phase Escape handler runs first
     // and closes it (which also restores); this branch serves hosts without one, such as Configuration.
-    if (e.key === 'Escape' && previewing) {
-      e.preventDefault();
+    if (e.key === 'Escape') {
+      if (previewing) e.preventDefault();
       revert();
       return;
     }

@@ -11,32 +11,81 @@ import {
   triggerBrowserDownload,
 } from './bridge';
 import { renderQiqqaBrainstormView } from './qiqqa_discovery_modules';
-import { openAnnotationReportOptionsModal } from './qiqqa_incite_sniffer_config';
 import { withSuite } from './suite_loader';
 import { html, setHtml } from './html_util';
+import { protectDraft } from './focus_draft_guard';
 
 let brainstormLoaded = false;
+let opening: Promise<void> | undefined;
+type Board = { nodes: typeof state.canvasNodes; edges: typeof state.canvasEdges };
+let displayed: Board = { nodes: [], edges: [] };
+let lastWrite = Promise.resolve(true);
+let staged: Board | undefined;
+let failed = false;
 
-/** Saves the Brainstorm board into the vault. */
-export async function persistCanvasToVault() {
+function guardBoard(edit: Board, saving: boolean) {
+  protectDraft('brainstorm', {
+    text: JSON.stringify(edit), saving,
+    discard: () => {
+      failed = false;
+      staged = undefined;
+      brainstormLoaded = false;
+      state.canvasNodes = [];
+      state.canvasEdges = [];
+      shell.renderWorkspace();
+    },
+  });
+}
+
+/** Capture each change before the route can be replaced. The next drag uses
+ * the acknowledged projection as its base. It cannot delete unseen nodes. */
+export async function persistCanvasToVault(retry = false): Promise<boolean> {
   if (!brainstormLoaded) {
-    // Merges the cards added so far into the stored board, then saves.
     await loadBrainstormFromVault();
-    return;
+    return !failed;
   }
-  const nodes = state.canvasNodes;
-  const edges = state.canvasEdges;
-  try {
-    await withSuite('knowledge', (k) => k.saveBrainstormBoard(nodes, edges));
-  } catch (err) {
-    setToast(`Could not save the Brainstorm board: ${err instanceof Error ? err.message : String(err)}`);
-  }
+  const edit = structuredClone({ nodes: state.canvasNodes, edges: state.canvasEdges });
+  staged = edit;
+  guardBoard(edit, true);
+  lastWrite = lastWrite.then(async () => {
+    if (!failed || retry) {
+      try {
+        await withSuite('knowledge', (k) => k.saveBrainstormBoard(edit.nodes, edit.edges, displayed));
+        displayed = edit;
+        failed = false;
+      } catch (err) {
+        failed = true;
+        setToast(`Could not save the Brainstorm board: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+    if (staged === edit) {
+      if (failed) guardBoard(edit, false);
+      else {
+        staged = undefined;
+        protectDraft('brainstorm', undefined);
+      }
+      if ((failed || retry) && document.querySelector('#bs-canvas-viewport')) shell.renderWorkspace();
+    }
+    return !failed;
+  });
+  return lastWrite;
 }
 
 /** Loads the Brainstorm board from the vault once, before the tab first draws it. */
 export async function loadBrainstormFromVault(): Promise<void> {
   if (brainstormLoaded) return;
+  if (opening) return opening;
+  opening = openBoard();
+  try {
+    await opening;
+  } finally {
+    opening = undefined;
+  }
+}
+
+async function openBoard(): Promise<void> {
   const board = await withSuite('knowledge', (k) => k.loadBrainstormBoard());
+  displayed = structuredClone(board);
   brainstormLoaded = true;
   // Cards added before the vault answered (for example "Show in Brainstorm") stay on the board.
   const ids = new Set(board.nodes.map((n) => n.id));
@@ -64,6 +113,7 @@ export function renderBrainstormTabView(container: HTMLElement) {
     );
     return;
   }
+  const libraryId = state.activeLibraryId;
   renderQiqqaBrainstormView(container, {
     bState: state.brainstormState,
     nodes: state.canvasNodes,
@@ -107,7 +157,8 @@ export function renderBrainstormTabView(container: HTMLElement) {
         const parsed = JSON.parse(raw);
         if (Array.isArray(parsed.nodes)) state.canvasNodes = parsed.nodes;
         if (Array.isArray(parsed.edges)) state.canvasEdges = parsed.edges;
-        void persistCanvasToVault();
+        const saved = await persistCanvasToVault();
+        if (!saved) return;
         setToast(
           `Imported ${state.canvasNodes.length} nodes & ${state.canvasEdges.length} edges from ${files[0]}`
         );
@@ -148,14 +199,20 @@ export function renderBrainstormTabView(container: HTMLElement) {
     },
     onOpenDocTab: (docId, page) => shell.openDocInReader(docId, page),
     onMutateDoc: (doc, addTags) => void shell.persistDocMutation(doc, addTags),
-    onOpenSniffer: (doc) => shell.openSnifferForDoc(doc),
+    onOpenSniffer: (doc) => shell.openSnifferForDoc({ doc, libraryId }),
     onAutoFindBibtex: (doc) => void shell.handleEnrichDoi(doc),
-    onOpenAnnotationReport: (doc) =>
-      openAnnotationReportOptionsModal([doc], (filtered, cfg) => {
-        state.annReportDocs = filtered;
-        state.annReportCfg = cfg;
-        shell.openToolMdiTab('annreport', 'Annotation Report', 'report');
-      }),
+    onOpenAnnotationReport: (doc) => void shell.handleGenerateAnnotationReport([doc]),
     onToast: setToast,
   });
+  if (failed) {
+    const notice = document.createElement('div');
+    notice.setAttribute('role', 'status');
+    setHtml(notice, html`Board changes are unsaved. Retry or export the board before reloading.
+      <button class="aug-small-btn" data-bs-retry>Retry board save</button>`);
+    notice.querySelector<HTMLButtonElement>('[data-bs-retry]')!.addEventListener('click', (event) => {
+      (event.currentTarget as HTMLButtonElement).disabled = true;
+      void persistCanvasToVault(true);
+    });
+    container.prepend(notice);
+  }
 }

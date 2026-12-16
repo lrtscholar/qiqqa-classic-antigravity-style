@@ -8,4 +8,3 @@ export * from './focus_productivity';
 export * from './quick_capture';
 export * from './library_pro';
 export * from './reader_pro_inspector';
-export * from './feature_atlas';

@@ -47,6 +47,17 @@ pub struct ParsedEpub {
 /// Parses an EPUB 2 or EPUB 3 archive from memory, detecting reflowable vs fixed-layout
 /// and extracting ordered spine chapter text for indexing, SpeedRead, TTS, and CFI anchoring.
 pub fn parse_epub_bytes(bytes: &[u8]) -> Result<ParsedEpub> {
+    parse_archive(bytes, false)
+}
+
+/// Keep original block boundaries when reading. A paragraph separator occupies
+/// the same one UTF-16 unit as the existing space, so older anchors stay valid.
+/// Search, indexing and text export continue to receive their original text.
+pub fn parse_epub_for_reader(bytes: &[u8]) -> Result<ParsedEpub> {
+    parse_archive(bytes, true)
+}
+
+fn parse_archive(bytes: &[u8], for_reader: bool) -> Result<ParsedEpub> {
     let mut archive = zip::ZipArchive::new(Cursor::new(bytes))?;
     let container_xml = read_zip_text(&mut archive, "META-INF/container.xml")?;
     let container_doc = roxmltree::Document::parse(&container_xml)?;
@@ -124,7 +135,7 @@ pub fn parse_epub_bytes(bytes: &[u8]) -> Result<ParsedEpub> {
         };
         let full_path = format!("{opf_dir}{href}");
         let raw_xhtml = read_zip_text(&mut archive, &full_path).unwrap_or_default();
-        let (chap_title, plain_text) = extract_xhtml_text(&raw_xhtml);
+        let (chap_title, plain_text) = chapter_text(&raw_xhtml, for_reader);
         let word_count = plain_text.split_whitespace().count();
         chapters.push(EpubChapter {
             spine_index: idx as u32,
@@ -162,10 +173,50 @@ fn read_zip_text(archive: &mut zip::ZipArchive<Cursor<&[u8]>>, path: &str) -> Re
 
 /// Strips XHTML markup cleanly via `roxmltree` (with fallback tag stripper for loose HTML5).
 pub fn extract_xhtml_text(xhtml: &str) -> (Option<String>, String) {
+    chapter_text(xhtml, false)
+}
+
+fn chapter_text(xhtml: &str, for_reader: bool) -> (Option<String>, String) {
     if let Ok(doc) = roxmltree::Document::parse(xhtml) {
         let mut title = None;
-        let mut chunks = Vec::new();
+        let mut text = String::new();
+        let mut paragraph = false;
+        let mut blocks = Vec::new();
         for node in doc.descendants() {
+            // Descendants are in source order. End a block before any later
+            // sibling text, even when the sibling is just an inline element.
+            while blocks.last().is_some_and(|end| node.range().start >= *end) {
+                blocks.pop();
+                paragraph = true;
+            }
+            if for_reader
+                && matches!(
+                    node.tag_name().name(),
+                    "p" | "br"
+                        | "hr"
+                        | "div"
+                        | "li"
+                        | "dt"
+                        | "dd"
+                        | "blockquote"
+                        | "h1"
+                        | "h2"
+                        | "h3"
+                        | "h4"
+                        | "h5"
+                        | "h6"
+                        | "pre"
+                        | "tr"
+                        | "section"
+                        | "article"
+                        | "aside"
+                        | "figcaption"
+                        | "figure"
+                )
+            {
+                blocks.push(node.range().end);
+                paragraph = true;
+            }
             if title.is_none() && matches!(node.tag_name().name(), "title" | "h1" | "h2") {
                 let t: String = node
                     .descendants()
@@ -186,12 +237,16 @@ pub fn extract_xhtml_text(xhtml: &str) -> (Option<String>, String) {
                 if let Some(t) = node.text() {
                     let trimmed = t.trim();
                     if !trimmed.is_empty() {
-                        chunks.push(trimmed.to_string());
+                        if !text.is_empty() {
+                            text.push(if paragraph { '\u{2029}' } else { ' ' });
+                        }
+                        text.push_str(trimmed);
+                        paragraph = false;
                     }
                 }
             }
         }
-        return (title, chunks.join(" "));
+        return (title, text);
     }
 
     // Fallback loose HTML stripper
@@ -495,6 +550,33 @@ mod tests {
         )
         .unwrap();
         assert!(hit.2 >= 0.99);
+    }
+
+    #[test]
+    fn reader_respects_blocks_without_moving_legacy_offsets() {
+        let xhtml = "<html><head><title>Part three</title></head><body>\
+            <p>Early: same phrase.</p><p>Later: <em>same</em> phrase.</p>\
+            <p>Next<br/>line.</p><div>One</div>Two</body></html>";
+        let (title, plain) = extract_xhtml_text(xhtml);
+        let (reader_title, flow) = chapter_text(xhtml, true);
+        assert_eq!(title, reader_title);
+        assert_eq!(
+            flow.split('\u{2029}').collect::<Vec<_>>(),
+            [
+                "Early: same phrase.",
+                "Later: same phrase.",
+                "Next",
+                "line.",
+                "One",
+                "Two",
+            ]
+        );
+        assert_eq!(flow.replace('\u{2029}', " "), plain);
+        assert_eq!(flow.encode_utf16().count(), plain.encode_utf16().count());
+        assert_eq!(
+            chapter_text("<p>Unclosed", true),
+            extract_xhtml_text("<p>Unclosed")
+        );
     }
 
     #[test]

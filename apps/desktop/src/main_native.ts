@@ -1,6 +1,10 @@
+import { createDefaultQiqqaExpeditionState } from './qiqqa_expedition_core';
 // Desktop (Tauri) hydration and daemon events, status-bar fitting, drag-and-drop ingestion and the reading ruler.
 import { newId } from './new_id';
-import { escapeHtml, setToast, state } from './app_state';
+import { docExtraStore, escapeHtml, setSyncNotice, setToast, state } from './app_state';
+import { refreshLibrarySearch } from './qiqqa_dock_layout';
+import { catalogMatches } from './quick_search_core';
+import { NO_PDF, activePdfId, pdfRevision } from './pdf_file_details';
 import {
   argbToHex,
   bytesToBase64,
@@ -117,6 +121,9 @@ function reconcileCatalog(
       fresh.localPdfBytes = live.localPdfBytes;
       fresh.epubChapters = live.epubChapters;
       if (live.portals.length) fresh.portals = live.portals;
+    } else if (live) {
+      delete state.marginNotes[live.id];
+      delete state.pdfPageByDoc[live.id];
     }
     // A legacy prefix is safe to expose only after the full library can check for collisions.
     Object.assign(fresh, { legacyNativeCitekey: undefined }, nativeCitationKeys(fresh.id, fresh.citekey, !options.partial));
@@ -137,6 +144,25 @@ function reconcileCatalog(
 
 function adoptCatalog(docs: DocRecord[], complete: boolean): void {
   state.docs = docs;
+  const sheet = state.searchSheet;
+  if (complete && sheet?.source === 'catalog' && sheet.libraryId === state.activeLibraryId) {
+    Object.assign(sheet, catalogMatches(sheet.query, docs));
+  }
+  // Ask can have a different submitted query from the search tab. Keep
+  // indexed excerpts and their page numbers, even after a catalog refresh.
+  const answer = state.askAnswer;
+  if (complete && answer?.source === 'catalog' && answer.libraryId === state.activeLibraryId &&
+      answer.query === state.searchQuery.trim()) {
+    answer.excerpts = sheet?.source === 'catalog' && sheet.libraryId === answer.libraryId && sheet.query === answer.query
+      ? sheet.excerpts : catalogMatches(answer.query, docs).excerpts;
+  }
+  // A document ID survives primary attachment replacement. Project the
+  // matching archive before rendering or establishing the Research Bus baseline.
+  for (const doc of docs) {
+    const file = activePdfId(doc);
+    if (file) docExtraStore.selectFile(doc.id, file);
+    else if (state.docExtras[doc.id]?.browserPdfId) docExtraStore.selectFile(doc.id, NO_PDF);
+  }
   if (!complete) return;
   const live = new Set(docs.map((doc) => doc.id));
   if (!live.has(state.selectedDocId)) state.selectedDocId = docs[0]?.id ?? '';
@@ -144,7 +170,7 @@ function adoptCatalog(docs: DocRecord[], complete: boolean): void {
   if (!state.openTabDocIds.length && state.selectedDocId) state.openTabDocIds = [state.selectedDocId];
 }
 
-const CATALOG_INPUTS = new Set(['lc-quick-search', 'zl-tag-filter', 'zl-add-tag', 'dm-tag-input']);
+const CATALOG_INPUTS = new Set(['lc-quick-search', 'cls-input', 'sp-global-search', 'zl-tag-filter', 'zl-add-tag', 'dm-tag-input']);
 
 function renderKeepingCatalogInput(render: () => void): void {
   const input = document.activeElement;
@@ -167,9 +193,23 @@ function renderKeepingCatalogInput(render: () => void): void {
 function refreshCatalogView(refreshMissingReader = false): void {
   const { tabs, activeTabByGroup } = state.dockLayout;
   const visible = tabs.filter((tab) => activeTabByGroup[tab.location] === tab.id);
-  const missingReader = refreshMissingReader && visible.some((tab) =>
-    tab.kind === 'reader' && !state.docs.some((doc) => doc.id === tab.docId));
-  if (!missingReader && !visible.some((tab) => tab.kind === 'library' || tab.kind === 'start')) return;
+  const staleReader = refreshMissingReader && visible.some((tab) => {
+    if (tab.kind !== 'reader') return false;
+    const doc = state.docs.find((row) => row.id === tab.docId);
+    return !doc || state.readerStateByTab[tab.id]?.browserPdfRevision !== pdfRevision(state.activeLibraryId, doc);
+  });
+  if (!staleReader && !visible.some((tab) => tab.kind === 'library' || tab.kind === 'start' || tab.kind === 'expedition')) {
+    // The background read replaces the catalog array. Tell just the
+    // mounted panes, keeping editors in adjacent panes intact.
+    if (refreshMissingReader) {
+      for (const pane of document.querySelectorAll<HTMLElement>('[data-dtl-content]')) {
+        pane.dispatchEvent(new Event('folio:catalog-ready'));
+      }
+    }
+    const root = document.querySelector<HTMLElement>('.cls-workspace');
+    if (root && state.searchSheet?.libraryId === state.activeLibraryId) refreshLibrarySearch(root, state.searchSheet, state.docs, state.nativeCatalogLoad);
+    return;
+  }
   renderKeepingCatalogInput(() => shell.renderWorkspace());
 }
 
@@ -233,7 +273,13 @@ async function applyNativeHydrationRead(silent: boolean, targetLibraryId: string
   if (boot.libraries && boot.libraries.length > 0) {
     state.libraries = boot.libraries;
   }
-  if (boot.active_library_id !== previousLibraryId) state.duplicateClusters = [];
+  if (boot.active_library_id !== previousLibraryId) {
+    state.searchSheet = undefined;
+    state.askAnswer = undefined;
+    state.duplicateClusters = [];
+    state.liveExpedition = null;
+    state.expeditionState = createDefaultQiqqaExpeditionState('');
+  }
   state.activeLibraryId = boot.active_library_id;
   pushConnectorHints(undefined, boot.active_library_id);
   state.notebooks =
@@ -256,6 +302,7 @@ async function applyNativeHydrationRead(silent: boolean, targetLibraryId: string
   if (boot.documents.length || targetLibraryId || state.usingNativeVaultDocs) {
     // An empty native library is distinct from the desktop's startup sample library.
     state.usingNativeVaultDocs = true;
+    if (!sameNativeLibrary) state.marginNotes = {};
     const docs = reconcileCatalog(boot.documents, bootBaseline, sameNativeLibrary ? state.docs : [], writes, {
       partial: needsCatalog,
       completeReadBaseline,
@@ -331,7 +378,7 @@ export async function setupNativeDaemonListeners() {
   });
   await listenDesktopEvent<string>('folio://lan-peer-synced', (peerId) => {
     state.lastSyncInfo = `Synced over the local network with ${peerId} at ${new Date().toLocaleTimeString()}`;
-    setToast(`Synced with ${peerId} over the local network.`);
+    setSyncNotice(`Synced with ${peerId} over the local network.`);
     void hydrateFromNativeDesktop(true);
   });
   await listenDesktopEvent<string>('folio://lan-listener-stopped', (reason) => {
@@ -511,12 +558,11 @@ export function setupGlobalDragAndDrop() {
     }
   });
   window.addEventListener('drop', (e) => {
-    e.preventDefault();
     dragDepth = 0;
     document.getElementById('global-drop-overlay')?.classList.remove('active');
-    if (e.dataTransfer?.files && e.dataTransfer.files.length > 0) {
-      void ingestBrowserFileObjects(e.dataTransfer.files);
-    }
+    if (e.defaultPrevented || !e.dataTransfer?.files.length) return;
+    e.preventDefault();
+    void ingestBrowserFileObjects(e.dataTransfer.files);
   });
 }
 

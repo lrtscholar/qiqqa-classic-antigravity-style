@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { test } from 'node:test';
 import {
   formatWeeklyDigestMarkdown,
@@ -12,6 +13,36 @@ import type { JournalAlertsPersistedState, JournalWorkItemDto } from '../../src/
 
 const NOW = Date.parse('2026-12-08T12:00:00Z');
 const DAY = 864e5;
+
+test('50 identical OpenAlex key stems terminate and stay unique across two full batches', () => {
+  // Isolate the parser: an accidental suffix cycle must fail this test, not hang the runner.
+  const script = `
+    import { parseOpenAlexPoolWorks } from './src/journal_radar.ts';
+    import { parseCrossrefWebviewPayload, mergeWorksIntoLocalPool } from './src/journal_pool_state.ts';
+    const indexes = Array.from({ length: 50 }, (_, i) => i);
+    const batch = (part) => parseOpenAlexPoolWorks({ results: indexes.map(i => ({
+      doi: 'https://doi.org/10.1000/fixture.' + part + '.' + i, title: 'Memory ' + i, publication_year: 2025,
+    })) });
+    const cross = parseCrossrefWebviewPayload({ message: { items: indexes.map(i => ({
+      DOI: '10.1000/fixture.cross.' + i, title: ['Memory ' + i], published: { 'date-parts': [[2025]] },
+    })) } });
+    const alex = batch('first');
+    const merged = mergeWorksIntoLocalPool(alex, batch('second'), 'openalex-live').merged;
+    process.stdout.write(JSON.stringify([alex, cross, merged].map(pool => pool.map(x => [x.citekey, x.bibtex.split(',')[0]]))));
+  `;
+  const rows: [string, string][][] = JSON.parse(execFileSync(process.execPath, [
+    '--import', './tests/unit/register.mjs', '--input-type=module', '--eval', script,
+  ], { cwd: new URL('../../', import.meta.url), encoding: 'utf8', timeout: 10000, windowsHide: true }));
+  assert.deepEqual(rows.map((batch) => batch.length), [50, 50, 100]);
+  for (const batch of rows) {
+    assert.equal(new Set(batch.map(([key]) => key)).size, batch.length);
+    for (const [key, header] of batch) {
+      assert.match(key, /^[a-z0-9]+$/);
+      assert.equal(header, '@article{' + key);
+    }
+  }
+  assert.deepEqual(rows[2].slice(0, 50), rows[0], 'earlier keys are stable');
+});
 
 function item(doi: string, published: string, downloadedAtMs: number, venue = 'Journal of Tests'): JournalWorkItemDto {
   return {

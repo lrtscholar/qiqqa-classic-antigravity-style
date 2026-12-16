@@ -10,6 +10,8 @@ import type { MainStudioSubTab } from './shelf3d_and_galaxy';
 import type { KnowledgeSubSuite } from './knowledge_productivity_suites';
 import type { OfficeStatsSubSuite } from './academic_office_and_stats_lab';
 import { openStudioVaultDialog } from './studio_vault';
+import { planUnifiedRestore, withUnifiedLibrary } from './main_bundles';
+import { userDocs } from './browser_library';
 import {
   loadNamedLayouts,
   loadUiCustomization,
@@ -108,26 +110,19 @@ export function openOfficeStatsLabNow(
 
 export function openUnifiedVaultNow() {
   openStudioVaultDialog({
-    buildLibraryPayload: () => {
-      const activeLib = state.libraries.find((l) => l.id === state.activeLibraryId);
-      return {
-        format: 'qiqqa-bundle-v6',
-        exportedAt: new Date().toISOString(),
-        library: activeLib ?? { id: state.activeLibraryId, title: 'Bundle Library', description: '' },
-        docs: state.docs.map((d) => ({ ...d, localPdfBytes: undefined })),
-        docExtras: state.docExtras,
-        brainstorm: { nodes: state.canvasNodes, edges: state.canvasEdges },
-      };
-    },
-    librarySummary: () => ({
-      papers: state.docs.length,
-      annotatedPapers: state.docs.filter((d) => {
-        const ex = state.docExtras[d.id] as { highlights?: unknown[]; boxAnnotations?: unknown[]; notes?: string } | undefined;
+    withLibrary: withUnifiedLibrary,
+    planRestore: planUnifiedRestore,
+    librarySummary: () => {
+      const docs = userDocs();
+      const annotated = docs.filter((d) => {
+        const ex = state.docExtras[d.id];
         // Highlights stored in the record's excerpt (as the sample papers have) count too.
         const excerptHighlights = /class="[^"]*\bhl-span\b/.test(d.excerpt_html ?? '');
-        return excerptHighlights || Boolean(ex && ((ex.highlights?.length ?? 0) > 0 || (ex.boxAnnotations?.length ?? 0) > 0 || (ex.notes ?? '').trim()));
-      }).length,
-    }),
+        return excerptHighlights || Boolean(ex && ((ex.highlights?.length ?? 0) > 0 || (ex.boxAnnotations?.length ?? 0) > 0
+          || ex.comments?.trim() || Object.keys(ex.inkStrokes ?? {}).length));
+      });
+      return { papers: docs.length, annotatedPapers: annotated.length };
+    },
     onToast: setToast,
   });
 }

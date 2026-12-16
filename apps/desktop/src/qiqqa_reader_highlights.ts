@@ -1,4 +1,5 @@
 // Persistent 12-colour page highlights, the click inspector and the eraser.
+import { activePdfId } from './pdf_file_details';
 import type { QiqqaReaderCtx } from './qiqqa_reader_types';
 import { QIQQA_HIGHLIGHT_COLOURS, escapeHtml } from './qiqqa_widgets';
 import type { DocExtraUserMeta, PdfHighlightItem } from './qiqqa_widgets';
@@ -19,6 +20,7 @@ export function paintPageHighlightsInPlace(
 ) {
   const layer = sheet.querySelector<HTMLElement>(`[data-pdf-hl-layer="${pageNum}"]`);
   if (!layer) return;
+  const pdfId = activePdfId(ctx.doc);
   const pageHighlights = (extra.highlights ?? []).filter((h) => h.page === pageNum);
 
   layer.innerHTML = pageHighlights
@@ -44,13 +46,17 @@ export function paintPageHighlightsInPlace(
       const hlId = rectEl.dataset.hlId!;
       const hl = (extra.highlights ?? []).find((x) => x.id === hlId);
       if (!hl) return;
-
+      const remove = async (message: string) => {
+        if (!await ctx.onChangeAnnotations(['hl:' + hlId])) return false;
+        if (sheet.isConnected) {
+          paintPageHighlightsInPlace(sheet, pageNum, ctx, extra, refreshRightMetadataInPlace);
+          refreshRightMetadataInPlace();
+        }
+        ctx.onToast(message);
+        return true;
+      };
       if (ctx.rState.toolMode === 'highlight' && ctx.rState.highlightEraseMode) {
-        extra.highlights = (extra.highlights ?? []).filter((x) => x.id !== hlId);
-        ctx.onMutateDoc(ctx.doc);
-        paintPageHighlightsInPlace(sheet, pageNum, ctx, extra, refreshRightMetadataInPlace);
-        refreshRightMetadataInPlace();
-        ctx.onToast('Erased highlight');
+        void remove('Erased highlight');
         return;
       }
 
@@ -76,8 +82,9 @@ export function paintPageHighlightsInPlace(
           paintPageHighlightsInPlace(sheet, pageNum, ctx, extra, refreshRightMetadataInPlace);
           refreshRightMetadataInPlace();
         },
-        onSendMatrixSlot: (colId, colName) => {
-          setSynthesisCellValue(ctx.doc.id, colId, `[p.${hl.page}] ${hl.text}`, true);
+        onSendMatrixSlot: async (colId, colName) => {
+          const passage = { page: hl.page, quote: hl.text, pdfId };
+          if (await setSynthesisCellValue(ctx.doc.id, colId, `[p.${hl.page}] ${hl.text}`, true, ctx.libraryId, passage) !== 'saved') return;
           ctx.onToast(`Saved passage to Synthesis Matrix → "${colName}" (✓ Verified)`);
         },
         onMakeCard: () =>
@@ -87,13 +94,7 @@ export function paintPageHighlightsInPlace(
             hl.text
           ),
         onClipNote: () => ctx.onClipToNote(ctx.doc, hl.text, `p.${hl.page}`),
-        onDelete: () => {
-          extra.highlights = (extra.highlights ?? []).filter((x) => x.id !== hlId);
-          ctx.onMutateDoc(ctx.doc);
-          paintPageHighlightsInPlace(sheet, pageNum, ctx, extra, refreshRightMetadataInPlace);
-          refreshRightMetadataInPlace();
-          ctx.onToast('Deleted highlight');
-        },
+        onDelete: () => remove('Deleted highlight'),
       });
     });
   });
@@ -110,7 +111,7 @@ export function openHighlightInspectorPopover(
     onSendMatrixSlot: (colId: string, colName: string) => void;
     onMakeCard: () => void;
     onClipNote: () => void;
-    onDelete: () => void;
+    onDelete: () => Promise<boolean>;
   }
 ) {
   document.getElementById('qiqqa-hl-popover')?.remove();
@@ -140,12 +141,12 @@ export function openHighlightInspectorPopover(
     <input id="hlp-tags" value="${hl.tags.join('; ')}" placeholder="Annotation tags (semicolon-separated)..." style="width:100%;padding:4px 6px;border:1px solid var(--q-veryverydark);border-radius:3px;font-size:max(11px, calc(11px * var(--q-fs, 1)));margin-bottom:6px;" />
     <div style="display:flex;align-items:center;gap:4px;margin-bottom:7px;">
       <select id="hlp-matrix-col" style="flex:1;font-size:max(11px, calc(11px * var(--q-fs, 1)));padding:3px 5px;border:1px solid var(--q-veryverydark);border-radius:3px;">
-        <option value="col_objective">Matrix: Research Objective</option>
-        <option value="col_method">Matrix: Methodology / Design</option>
-        <option value="col_dataset">Matrix: Dataset / Sample</option>
-        <option value="col_findings">Matrix: Key Quantitative Metric</option>
-        <option value="col_limits">Matrix: Limitations &amp; Risks</option>
-        <option value="col_code">Matrix: Code / Open Artifacts</option>
+        <option value="objective">Matrix: Research Objective</option>
+        <option value="methodology">Matrix: Methodology / Design</option>
+        <option value="dataset">Matrix: Dataset / Sample</option>
+        <option value="metric">Matrix: Key Quantitative Metric</option>
+        <option value="limitations">Matrix: Limitations &amp; Risks</option>
+        <option value="artifacts">Matrix: Code / Open Artifacts</option>
       </select>
       <button class="aug-small-btn" id="hlp-send-matrix" title="Send highlighted quote directly into this Synthesis Matrix column">→ Matrix</button>
     </div>
@@ -226,9 +227,15 @@ export function openHighlightInspectorPopover(
     cb.onClipNote();
     cleanupPop();
   });
-  pop.querySelector('#hlp-del')?.addEventListener('click', () => {
-    cb.onDelete();
-    cleanupPop();
+  const erase = pop.querySelector<HTMLButtonElement>('#hlp-del')!;
+  erase.addEventListener('click', async () => {
+    erase.disabled = true;
+    if (await cb.onDelete()) cleanupPop();
+    else {
+      // A refused erase must not discard unsaved comments or tags.
+      erase.disabled = false;
+      erase.focus();
+    }
   });
   pop.querySelector('#hlp-save')?.addEventListener('click', () => {
     saveMeta();

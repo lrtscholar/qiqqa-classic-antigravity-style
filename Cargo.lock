@@ -1668,6 +1668,7 @@ version = "2.1.0"
 dependencies = [
  "chrono",
  "folio-model",
+ "roxmltree 0.21.2",
  "serde",
  "serde_json",
  "typst",

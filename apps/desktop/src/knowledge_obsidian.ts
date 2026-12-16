@@ -1,7 +1,6 @@
 // Obsidian-style vault: editor, preview, graph and JSON Canvas views.
 import {
   computeUnlinkedMentions,
-  findDocByCitekeyOrId,
   findNoteByTarget,
 } from './knowledge_markdown';
 import type { KnowledgeSuiteCtx, PersistedKnowledgeSuitesState } from './knowledge_types';
@@ -12,12 +11,15 @@ import {
   wireObsidianLiveEditor,
   wireObsidianExportImport,
   wireObsidianGraphControls,
+  selectVaultView,
 } from './knowledge_obsidian_wiring';
 import { wireObsidianCanvasControls } from './knowledge_obsidian_canvas';
 import { renderObsidianEmptyVault } from './knowledge_obsidian_empty';
-import { saveSuiteState } from './knowledge_state';
 import { html, rawHtml, setHtml } from './html_util';
+import { icon } from './icons';
 import { notesReferencingBlocksOf } from './knowledge_block_refs';
+import { inNoteLibrary, linkedNotePapers, noteBody, notePaperIndex, vaultRecord, wikiTargets } from './note_sources';
+import { noteSourceUrl } from './reader_clip_events';
 
 /** Canvas or graph with no notes in the vault yet. */
 function renderNoteFreeBoard(
@@ -29,20 +31,18 @@ function renderNoteFreeBoard(
   const obs = state.obsidian;
   const centerHtml = renderObsidianCenterHtml({ activeNote: undefined, ctx, obs });
   setHtml(host, html`<section class="fks-main">
-      <div class="fks-subbar" style="background:var(--q-surface);">
-        <div style="display:flex;gap:5px;align-items:center;">
-          <button class="fks-btn fks-btn-xs" data-obs-mode="split">✎ Notes</button>
-          <button class="fks-btn fks-btn-xs ${obs.workspaceMode === 'graph' ? 'fks-btn-primary' : ''}" data-obs-mode="graph">🕸️ Force Graph</button>
-          <button class="fks-btn fks-btn-xs ${obs.workspaceMode === 'canvas' ? 'fks-btn-primary' : ''}" data-obs-mode="canvas">🎨 JSONCanvas</button>
+      <div class="fks-subbar">
+        <div class="fks-view-options">
+          <button class="fks-btn fks-btn-xs" data-obs-mode="split">${icon('notes', 14)} Notes</button>
+          <button class="fks-btn fks-btn-xs ${obs.workspaceMode === 'graph' ? 'fks-btn-primary' : ''}" data-obs-mode="graph" aria-pressed="${String(obs.workspaceMode === 'graph')}">${icon('brainstorm', 14)} Graph</button>
+          <button class="fks-btn fks-btn-xs ${obs.workspaceMode === 'canvas' ? 'fks-btn-primary' : ''}" data-obs-mode="canvas" aria-pressed="${String(obs.workspaceMode === 'canvas')}">${icon('palette', 14)} Canvas</button>
         </div>
       </div>
       ${rawHtml(centerHtml)}
     </section>`);
   host.querySelectorAll<HTMLElement>('[data-obs-mode]').forEach((btn) =>
     btn.addEventListener('click', () => {
-      obs.workspaceMode = btn.dataset.obsMode as typeof obs.workspaceMode;
-      saveSuiteState(state);
-      rerender();
+      void selectVaultView(ctx, rerender, { mode: btn.dataset.obsMode as typeof obs.workspaceMode });
     })
   );
   host.querySelectorAll<HTMLElement>('[data-fks-open-doc]').forEach((el) =>
@@ -67,7 +67,7 @@ export function renderObsidianSubSuite(
     if (obs.workspaceMode === 'canvas' || obs.workspaceMode === 'graph') {
       renderNoteFreeBoard(host, state, ctx, rerender);
     } else {
-      renderObsidianEmptyVault(host, state, ctx, rerender);
+      renderObsidianEmptyVault(host, ctx, rerender);
     }
     return;
   }
@@ -128,11 +128,14 @@ export function renderObsidianSubSuite(
   }
 
   // Backlinks & Outgoing links & Unlinked mentions for activeNote
+  const papers = notePaperIndex(ctx.docs, ctx.libraryId);
+  const primary = papers.resolve(activeNote);
   const backlinks = obs.notes.filter((other) => {
     if (other.id === activeNote.id) return false;
-    const matches = other.body.matchAll(/!?\[\[([^\]]+)\]\]/g);
-    for (const m of matches) {
-      const target = findNoteByTarget(obs.notes, m[1]);
+    if (primary && linkedNotePapers(vaultRecord(other), papers, ctx.libraryId).has(primary.id)) return true;
+    for (const token of wikiTargets(noteBody(other))) {
+      if (token.startsWith('@')) continue;
+      const target = findNoteByTarget(obs.notes, token);
       if (target && target.id === activeNote.id) return true;
     }
     return false;
@@ -142,11 +145,16 @@ export function renderObsidianSubSuite(
     if (!backlinks.includes(n)) backlinks.push(n);
   }
 
-  const outgoingMatches = Array.from(activeNote.body.matchAll(/!?\[\[([^\]]+)\]\]/g)).map(
-    (m) => m[1].split('|')[0].split('#')[0].trim()
-  );
-  const uniqueOutgoing = Array.from(new Set(outgoingMatches));
-  const unlinkedHits = computeUnlinkedMentions(activeNote, obs.notes, ctx.docs);
+  const uniqueOutgoing = Array.from(new Set(wikiTargets(noteBody(activeNote))));
+  if (activeNote.citationLibraryId && activeNote.citationLibraryId === ctx.libraryId) {
+    const sources = linkedNotePapers(vaultRecord(activeNote), papers, ctx.libraryId);
+    for (const target of uniqueOutgoing) {
+      const linked = target.startsWith('@') && papers.resolve(activeNote, target);
+      if (linked) sources.delete(linked.id);
+    }
+    for (const id of sources) uniqueOutgoing.push('@' + noteSourceUrl(id, undefined, ctx.libraryId));
+  }
+  const unlinkedHits = computeUnlinkedMentions(activeNote, obs.notes, ctx.docs, ctx.libraryId);
 
   const pinnedNotes = filteredNotes.filter((n) => n.pinned);
 
@@ -155,15 +163,16 @@ export function renderObsidianSubSuite(
       const notesInFolder = filteredNotes.filter((n) => n.folder === folder);
       return `<div class="fks-tree-folder">
         <div class="fks-tree-folder-hdr">
-          <span>📁 ${escapeHtml(folder)}</span>
+          <span>${icon('folder', 14)} ${escapeHtml(folder)}</span>
           <span class="fks-badge">${notesInFolder.length}</span>
         </div>
         ${notesInFolder
           .map(
-            (n) => `<div class="fks-note-item ${n.id === activeNote.id ? 'is-active' : ''}" data-obs-select-note="${escapeHtml(n.id)}">
-              <span class="is-fb7680b" title="${escapeHtml(n.title)}">${n.pinned ? '📌 ' : ''}${escapeHtml(n.title)}</span>
-              <span class="is-868f9b2">${n.frontmatter.status === 'evergreen' ? '🌲' : n.frontmatter.status === 'budding' ? '🌿' : n.frontmatter.status === 'literature' ? '📖' : n.frontmatter.status === 'log' ? '🗓️' : '🌱'}</span>
-            </div>`
+            (n) => html`<button type="button" class="fks-note-item ${n.id === activeNote.id ? 'is-active' : ''}"
+                data-obs-select-note="${n.id}" aria-pressed="${String(n.id === activeNote.id)}">
+              <span class="is-fb7680b" title="${n.title}">${n.pinned && icon('bookmark', 14)} ${n.title || 'Untitled'}</span>
+              <span class="is-868f9b2" title="${n.frontmatter.status}">${n.frontmatter.status === 'evergreen' ? '🌲' : n.frontmatter.status === 'budding' ? '🌿' : n.frontmatter.status === 'literature' ? '📖' : n.frontmatter.status === 'log' ? '🗓️' : '🌱'}</span>
+            </button>`
           )
           .join('')}
       </div>`;
@@ -188,7 +197,7 @@ export function renderObsidianSubSuite(
           <option value="protocol">🧪 Empirical Protocol</option>
           <option value="daily">🗓️ Today's Lab Log</option>
         </select>
-        <button class="fks-btn fks-btn-xs" id="obs-today-log-btn" title="Open Today's Daily Research Note">🗓️ Today</button>
+        <button class="fks-btn fks-btn-xs" id="obs-today-log-btn" title="Open Today's Daily Research Note">${icon('calendar', 14)} Today</button>
       </div>
 
       ${
@@ -206,7 +215,7 @@ export function renderObsidianSubSuite(
       <div class="fks-minical">
         <div class="is-1732748">
           <button class="fks-btn fks-btn-xs" id="obs-cal-prev" aria-label="Previous month" title="Previous month">‹</button>
-          <span>🗓️ Lab Logs · ${calYear}-${String(calMonth + 1).padStart(2, '0')}</span>
+          <span>Lab logs · ${calYear}-${String(calMonth + 1).padStart(2, '0')}</span>
           <button class="fks-btn fks-btn-xs" id="obs-cal-next" aria-label="Next month" title="Next month">›</button>
         </div>
         <div class="is-d4dc73e fks-minical-grid">
@@ -245,11 +254,14 @@ export function renderObsidianSubSuite(
       ${
         pinnedNotes.length > 0
           ? `<div>
-              <div class="fks-section-title"><span>📌 Pinned</span><span>${pinnedNotes.length}</span></div>
+              <div class="fks-section-title"><span>${icon('bookmark', 14)} Pinned</span><span>${pinnedNotes.length}</span></div>
               ${pinnedNotes
                 .map(
                   (n) =>
-                    `<div class="fks-note-item ${n.id === activeNote.id ? 'is-active' : ''}" data-obs-select-note="${escapeHtml(n.id)}"><span title="${escapeHtml(n.title)}">📌 ${escapeHtml(n.title)}</span></div>`
+                    html`<button type="button" class="fks-note-item ${n.id === activeNote.id ? 'is-active' : ''}"
+                        data-obs-select-note="${n.id}" aria-pressed="${String(n.id === activeNote.id)}">
+                      <span class="is-fb7680b" title="${n.title}">${icon('bookmark', 14)} ${n.title || 'Untitled'}</span>
+                    </button>`
                 )
                 .join('')}
             </div>`
@@ -264,13 +276,16 @@ export function renderObsidianSubSuite(
 
     <!-- Main Workspace Column -->
     <section class="fks-main">
-      <div class="is-ea55d76 fks-subbar">
-        <div class="is-ea596aa">
-          <button class="fks-btn fks-btn-xs ${obs.workspaceMode === 'split' ? 'fks-btn-primary' : ''}" data-obs-mode="split">◫ Split Live</button>
-          <button class="fks-btn fks-btn-xs ${obs.workspaceMode === 'editor' ? 'fks-btn-primary' : ''}" data-obs-mode="editor">✎ Editor</button>
-          <button class="fks-btn fks-btn-xs ${obs.workspaceMode === 'preview' ? 'fks-btn-primary' : ''}" data-obs-mode="preview">📖 Reader View</button>
-          <button class="fks-btn fks-btn-xs ${obs.workspaceMode === 'graph' ? 'fks-btn-primary' : ''}" data-obs-mode="graph">🕸️ Force Graph</button>
-          <button class="fks-btn fks-btn-xs ${obs.workspaceMode === 'canvas' ? 'fks-btn-primary' : ''}" data-obs-mode="canvas">🎨 JSONCanvas</button>
+      <div class="fks-subbar">
+        <div class="fks-view-options" role="group" aria-label="Note view">
+          ${([
+            ['split', 'split', 'Split'],
+            ['editor', 'ink', 'Editor'],
+            ['preview', 'book', 'Reader'],
+            ['graph', 'brainstorm', 'Graph'],
+            ['canvas', 'palette', 'Canvas'],
+          ] as const).map(([mode, glyph, label]) => html`<button class="fks-btn fks-btn-xs ${obs.workspaceMode === mode ? 'fks-btn-primary' : ''}"
+            data-obs-mode="${mode}" aria-pressed="${String(obs.workspaceMode === mode)}">${icon(glyph, 14)} ${label}</button>`).join('')}
         </div>
         <div class="is-775ec20">
           ${activeNote.body.trim().split(/\s+/).filter(Boolean).length} words · Updated ${escapeHtml(activeNote.updatedAt.slice(0, 16).replace('T', ' '))}
@@ -302,28 +317,31 @@ export function renderObsidianSubSuite(
         ${
           uniqueOutgoing.length === 0
             ? `<div class="is-771ba55">Use <code>[[Note]]</code> or <code>[[@citekey]]</code> to weave slip-box links.</div>`
-            : `<div class="is-e31cba8">
+            : html`<div class="is-e31cba8">
                 ${uniqueOutgoing
                   .map((target) => {
                     if (target.startsWith('@')) {
-                      const doc = findDocByCitekeyOrId(ctx.docs, target);
+                      const doc = papers.resolve(activeNote, target);
+                      const page = /#p=?(\d+)/i.exec(target)?.[1];
+                      const reason = inNoteLibrary(activeNote, ctx.libraryId) ? 'Unresolved source' : 'Another library';
                       return doc
-                        ? `<div class="is-9bb10f9"><span>📄 ${escapeHtml(target)}</span><button class="fks-btn fks-btn-xs" data-fks-open-doc="${escapeHtml(doc.id)}">↗ PDF</button></div>`
-                        : `<div class="is-d85a8c0">📄 ${escapeHtml(target)}</div>`;
+                        ? html`<div class="is-9bb10f9"><span>📄 ${target.startsWith('@folio://doc/') ? '@' + doc.citekey : target}</span><button class="fks-btn fks-btn-xs"
+                            data-fks-open-doc="${doc.id}" data-fks-owner="${activeNote.citationLibraryId ?? ''}"
+                            data-fks-doc-page="${page ?? ''}">↗ PDF</button></div>`
+                        : html`<div class="is-d85a8c0">📄 ${target.startsWith('@folio://doc/') ? 'Clipped paper' : target} · ${reason}</div>`;
                     }
                     const dst = findNoteByTarget(obs.notes, target);
                     return dst
-                      ? `<a class="is-c9adc42 fks-wikilink" data-fks-open-note="${escapeHtml(dst.id)}">${escapeHtml(dst.title)}</a>`
-                      : `<div class="is-9bb10f9"><span class="is-51faa61">${escapeHtml(target)}</span><button class="fks-btn fks-btn-xs" data-fks-create-note="${escapeHtml(target)}">+ Create</button></div>`;
-                  })
-                  .join('')}
+                      ? html`<a class="is-c9adc42 fks-wikilink" data-fks-open-note="${dst.id}">${dst.title}</a>`
+                      : html`<div class="is-9bb10f9"><span class="is-51faa61">${target}</span><button class="fks-btn fks-btn-xs" data-fks-create-note="${target}">+ Create</button></div>`;
+                  })}
               </div>`
         }
       </div>
 
       <div>
         <div class="fks-section-title">
-          <span>🔍 Unlinked Mentions</span>
+          <span>${icon('search', 14)} Unlinked mentions</span>
           <span class="fks-badge fks-badge-warn">${unlinkedHits.length}</span>
         </div>
         <div class="is-e2d7b45">
@@ -332,25 +350,22 @@ export function renderObsidianSubSuite(
         ${
           unlinkedHits.length === 0
             ? `<div class="is-d85a8c0">All detected mentions are already linked!</div>`
-            : unlinkedHits
-                .map(
-                  (hit, idx) => `<div class="is-240bed8">
-                    <div class="is-f480a3d">
-                      <strong class="is-29743f6">${escapeHtml(hit.sourceNoteTitle)}</strong>
-                      <button class="fks-btn fks-btn-xs fks-btn-primary" data-obs-link-hit="${idx}">[Link]</button>
-                    </div>
-                    <div class="is-fd64bad">Match: <code>${escapeHtml(hit.matchedTerm)}</code> → <code>${escapeHtml(hit.replacementLink)}</code></div>
-                    <div class="is-dbe7c7a">${escapeHtml(hit.snippet)}</div>
-                  </div>`
-                )
-                .join('')
+            : unlinkedHits.map((hit, idx) => html`<div class="is-240bed8">
+                <div class="fks-mention-heading">
+                  <strong>${hit.sourceNoteTitle}</strong>
+                  <button type="button" class="fks-btn fks-btn-xs fks-btn-primary" data-obs-link-hit="${idx}"
+                    aria-label="Link ${hit.matchedTerm} in ${hit.sourceNoteTitle}">Link</button>
+                </div>
+                <div class="is-fd64bad">Match: <code>${hit.matchedTerm}</code> → <code>${hit.replacementLink}</code></div>
+                <div class="is-dbe7c7a">${hit.snippet}</div>
+              </div>`).join('')
         }
       </div>
     </aside>
   `;
   wireObsidianVaultControls({ activeNote, calMonth, calYear, ctx, host, obs, rerender, state, unlinkedHits });
   wireObsidianLiveEditor({ activeNote, ctx, host, obs, rerender, state });
-  wireObsidianExportImport({ activeNote, ctx, host, obs, rerender, state });
+  wireObsidianExportImport({ activeNote, ctx, host, obs, rerender });
   wireObsidianGraphControls({ ctx, host, obs, rerender, state });
   wireObsidianCanvasControls({ activeNote, ctx, host, obs, rerender, state });
 }

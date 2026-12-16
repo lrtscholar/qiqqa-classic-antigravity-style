@@ -6,6 +6,8 @@
 
 import type { DocRecord, GroundedExcerptDto, SearchHitDto } from './bridge';
 import { icon, type IconName } from './icons';
+import { html, setHtml } from './html_util';
+import { snippetParts, snippetText } from './quick_search_core';
 let tabOverflowObserver: ResizeObserver | null = null;
 import { escapeHtml, openPopupBelowButton, openPopupMenuAt, type PopupMenuEntry } from './qiqqa_widgets';
 
@@ -120,7 +122,7 @@ export function normalizeDockActiveTabs(d: DockLayoutState) {
 export interface DualTabbedLayoutCallbacks {
   isTauri: boolean;
   onActivateTab: (tab: DockTab) => void;
-  onFocusTab?: (tab: DockTab) => void;
+  onFocusTab?: (tab: DockTab, cause: 'layout' | 'interaction') => void;
   onMoveTab: (tabId: string, dest: DockLocation) => void;
   onUnsplitAll?: () => void;
   onFloatTab: (tab: DockTab) => void;
@@ -143,6 +145,9 @@ export function renderDualTabbedLayout(
   cb: DualTabbedLayoutCallbacks
 ) {
   normalizeDockActiveTabs(d);
+  // A close, move or layout restore can reveal another tab without a click.
+  const focused = d.tabs.find((tab) => tab.id === d.activeTabByGroup[d.focusedGroup]);
+  if (focused) cb.onFocusTab?.(focused, 'layout');
   const tl = d.tabs.filter((t) => t.location === 'top-left');
   const tr = d.tabs.filter((t) => t.location === 'top-right');
   const bl = d.tabs.filter((t) => t.location === 'bottom-left');
@@ -168,11 +173,11 @@ export function renderDualTabbedLayout(
                 return `
                   <div class="dtl-tab ${isActive ? 'active' : ''}" data-dtl-tab="${escapeHtml(t.id)}" style="${tintStyle}" title="${escapeHtml(t.title)} — Right-click to split Left/Right/Bottom or Float">
                     ${icon(t.iconName, 14)}
-                    <span class="dtl-tab-title">${escapeHtml(t.title)}</span>
+                    ${html`<button type="button" class="dtl-tab-title" title="${t.title}" aria-current="${isActive ? 'page' : 'false'}">${t.title}</button>`}
                     ${t.badge ? `<span class="is-13ea1c4 qiqqa-logo-sub">${escapeHtml(t.badge)}</span>` : ''}
                     ${
                       t.canClose
-                        ? `<button aria-label="Close pane" class="dtl-tab-close" data-dtl-close="${escapeHtml(t.id)}" title="Close pane (Ctrl+W)">✕</button>`
+                        ? `<button aria-label="Close ${escapeHtml(t.title)}" class="dtl-tab-close" data-dtl-close="${escapeHtml(t.id)}" title="Close pane (Ctrl+W)">✕</button>`
                         : ''
                     }
                   </div>`;
@@ -253,7 +258,16 @@ export function renderDualTabbedLayout(
 
     tabEl.addEventListener('click', (e) => {
       if ((e.target as HTMLElement).closest('[data-dtl-close]')) return;
+      const byKey = e.detail === 0 && (e.target as Element).matches('.dtl-tab-title');
       cb.onActivateTab(tab);
+      // Most activations rebuild the strip. Respect any explicit editor focus.
+      if (byKey) requestAnimationFrame(() => {
+        if (document.activeElement === document.body) {
+          document.querySelector<HTMLButtonElement>(
+            `[data-dtl-tab="${CSS.escape(tabId)}"].active .dtl-tab-title`
+          )?.focus({ preventScroll: true });
+        }
+      });
     });
 
     tabEl.addEventListener('auxclick', (e) => {
@@ -594,97 +608,114 @@ export function renderDualTabbedLayout(
     const activeId = d.activeTabByGroup[loc];
     const activeTab = d.tabs.find((t) => t.id === activeId);
     if (paneEl && activeTab) {
-      paneEl.addEventListener('pointerdown', () => {
+      const focusPane = () => {
         d.focusedGroup = loc;
-        cb.onFocusTab?.(activeTab);
-      });
+        cb.onFocusTab?.(activeTab, 'interaction');
+      };
+      paneEl.addEventListener('pointerdown', focusPane);
+      paneEl.addEventListener('focusin', focusPane);
       cb.onRenderPaneContent(paneEl, activeTab);
     }
   }
 }
 
+export interface LibrarySearchSheet {
+  libraryId: string;
+  query: string;
+  source: 'index' | 'catalog' | 'pending';
+  hits: SearchHitDto[];
+  excerpts: GroundedExcerptDto[];
+}
+
+type CatalogLoad = 'loading' | 'error' | 'ready' | null;
+
 export function renderCrossLibrarySearchView(
   container: HTMLElement,
-  query: string,
-  hits: SearchHitDto[],
-  excerpts: GroundedExcerptDto[],
+  sheet: LibrarySearchSheet | undefined,
   docs: DocRecord[],
+  load: CatalogLoad,
   onRunSearch: (q: string) => void,
-  onOpenDoc: (docId: string) => void
+  onOpenDoc: (docId: string, page?: number) => void
 ) {
-  container.innerHTML = `
-    <div class="is-e259c91">
-      <div class="aug-toolbar-tray">
-        <div class="is-2feacfa aug-toolbar-left">
-          <strong>Cross-Library Full-Text &amp; Grounded Search:</strong>
-          <input id="cls-input" type="text" value="${escapeHtml(query)}" class="is-4e3bc65" placeholder="Search across all libraries..." />
-          <button class="aug-small-btn primary" id="cls-go">Search All Libraries</button>
+  setHtml(container, html`
+    <section class="cls-workspace" aria-label="Library search">
+      <div class="cls-desktop">
+        <div class="cls-sheet">
+          <form class="cls-query" role="search">
+            <label for="cls-input">Search this library</label>
+            <input id="cls-input" type="search" value="${sheet?.query}" placeholder="Title, author or topic" />
+            <button class="aug-small-btn primary" id="cls-go" type="submit">Search</button>
+          </form>
+          <p class="cls-status" role="status"></p>
+          <div class="cls-matches"></div>
         </div>
+        <aside class="cls-notepad"></aside>
       </div>
-
-      <div class="is-423c1b5">
-        ${
-          excerpts.length > 0
-            ? `
-          <div class="is-07ee9f1">
-            <div class="is-d3e5189">Grounded Extractive Passages (${excerpts.length}):</div>
-            ${excerpts
-              .map(
-                (ex) => `
-              <div class="is-7dcbafd">
-                <div>"${escapeHtml(ex.sentence)}"</div>
-                <div class="is-f18f218">
-                  <button class="q-hyperlink" data-cls-open="${escapeHtml(ex.doc_id)}"><strong>${escapeHtml(ex.title ?? ex.location)}</strong></button>
-                  · Score ${Math.round(ex.score * 100)}%
-                </div>
-              </div>`
-              )
-              .join('')}
-          </div>`
-            : ''
-        }
-
-        <div class="is-05dcabb">Matching Documents (${hits.length}):</div>
-        ${
-          hits.length === 0
-            ? `<div class="is-010cbaa">Enter a query above to search across all indexed PDFs, EPUBs, BibTeX fields, and annotations.</div>`
-            : hits
-                .map((h) => {
-                  const d = docs.find((x) => x.id === h.doc_id);
-                  return `
-                    <div class="is-3b6a3a6 q-cat-item" data-cls-open="${escapeHtml(h.doc_id)}">
-                      <span class="q-cat-score-btn">${Math.min(99, Math.max(12, Math.round(h.score * 100)))}%</span>
-                      <div class="q-cat-center">
-                        <div class="q-cat-line1">
-                          <span class="q-cat-title">${escapeHtml(d?.title ?? h.title)}</span>
-                          <span class="q-cat-year">${d?.year ?? ''}</span>
-                        </div>
-                        <div class="q-cat-line2">
-                          <span class="q-cat-authors">${escapeHtml(d?.authors_display ?? h.location)}</span>
-                          <span class="q-cat-pub" title="${escapeHtml(d?.venue ?? '')}">${escapeHtml(d?.venue ?? '')}</span>
-                        </div>
-                        <div class="q-cat-line3">
-                          <span>${escapeHtml(h.snippet_html.replace(/<[^>]+>/g, ''))}</span>
-                        </div>
-                      </div>
-                    </div>`;
-                })
-                .join('')
-        }
-      </div>
-    </div>
-  `;
-
-  const inp = container.querySelector<HTMLInputElement>('#cls-input');
-  const go = () => {
-    if (inp) onRunSearch(inp.value);
-  };
-  inp?.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') go();
+    </section>`);
+  const root = container.querySelector<HTMLElement>('.cls-workspace')!;
+  const input = root.querySelector<HTMLInputElement>('#cls-input')!;
+  root.querySelector('form')!.addEventListener('submit', (event) => {
+    event.preventDefault();
+    onRunSearch(input.value.trim());
   });
-  container.querySelector('#cls-go')?.addEventListener('click', go);
-  container.querySelectorAll<HTMLElement>('[data-cls-open]').forEach((el) =>
-    el.addEventListener('click', () => onOpenDoc(el.dataset.clsOpen!))
-  );
+  root.addEventListener('click', (event) => {
+    const button = (event.target as Element).closest<HTMLButtonElement>('[data-cls-open]');
+    if (button?.dataset.clsOpen) onOpenDoc(button.dataset.clsOpen, Number(button.dataset.clsPage) || undefined);
+  });
+  refreshLibrarySearch(root, sheet, docs, load);
+}
+
+// Leave the input, selection and neighboring docked tools alone when a slow
+// search finishes. The submitted query remains in the status beside its results.
+export function refreshLibrarySearch(
+  root: HTMLElement, sheet: LibrarySearchSheet | undefined, docs: DocRecord[], load: CatalogLoad,
+) {
+  const query = sheet?.query ?? '';
+  const pending = sheet?.source === 'pending';
+  const catalog = sheet?.source === 'catalog';
+  const byId = new Map((query && !pending ? docs : []).map((doc) => [doc.id, doc]));
+  const papers = new Map<string, SearchHitDto>();
+  for (const hit of sheet?.hits ?? []) {
+    if (byId.has(hit.doc_id) && !papers.has(hit.doc_id)) papers.set(hit.doc_id, hit);
+  }
+  const passages = sheet?.excerpts.filter((ex) => byId.has(ex.doc_id)) ?? [];
+  const source = catalog ? 'Titles, abstracts, authors and tags' : 'Library index';
+  const verifying = !!query && !pending && (load === 'loading' || load === 'error');
+  const hint = !verifying ? '' : load === 'error'
+    ? ' Some records could not be checked. Reopen this library and search again.'
+    : ' Checking the rest of the library…';
+  const status = !query ? 'Enter a title, author or topic.' : pending ? 'Searching…'
+    : `${papers.size} ${papers.size === 1 ? 'paper' : 'papers'} for “${query}” · ${source}`;
+  const page = (location: string) => /^page:([1-9]\d*)$/.exec(location)?.[1];
+  const label = (location: string) => page(location) ? `Page ${page(location)}` : location;
+  const open = (id: string, location: string) =>
+    html`data-cls-open="${id}" data-cls-page="${page(location)}"`;
+  root.querySelector<HTMLElement>('.cls-status')!.textContent = status + hint;
+  const matches = root.querySelector<HTMLElement>('.cls-matches')!;
+  matches.setAttribute('aria-busy', String(pending || (verifying && load === 'loading')));
+  setHtml(matches, html`
+    ${!pending && !verifying && query && !papers.size && html`<p>No papers found. Try a shorter phrase or a different spelling.</p>`}
+    ${[...papers.values()].map((h, i) => {
+      const d = byId.get(h.doc_id);
+      const where = catalog ? '' : h.location === 'semantic' ? 'Related paper' : label(h.location);
+      const detail = [d?.authors_display, d?.year, d?.venue, where].filter(Boolean).join(' · ');
+      const text = catalog || h.location === 'semantic' ? h.snippet_html : snippetText(snippetParts(h.snippet_html));
+      return html`<button type="button" class="cls-paper" ${open(h.doc_id, h.location)}>
+        <span class="cls-rank">${i + 1}</span>
+        <span><strong>${d?.title || h.title}</strong>
+          ${detail && html`<span class="cls-byline">${detail}</span>`}
+          ${text && html`<span>${text}</span>`}
+        </span>
+      </button>`;
+    })}`);
+  setHtml(root.querySelector('.cls-notepad')!, html`
+    <h2>${catalog ? 'Abstracts' : 'Passages'}</h2>
+    ${passages.length ? passages.map((ex) => html`
+      <button type="button" class="cls-passage" ${open(ex.doc_id, ex.location)}>
+        <span>${ex.sentence}</span>
+        <strong>${byId.get(ex.doc_id)?.title || ex.title || ex.location}</strong>
+        ${!catalog && ex.location && html`<span>${label(ex.location)}</span>`}
+      </button>`) : html`<p>${!query || pending || verifying ? 'Excerpts from your papers will appear here.'
+        : catalog ? 'No abstracts to display.' : 'No matching passages.'}</p>`}`);
 }
 

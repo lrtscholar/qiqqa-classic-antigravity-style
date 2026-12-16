@@ -1,463 +1,336 @@
-// Journal Alerts event wiring: filters, read/star state, watched authors and topics, directory search, batch import and Crossref sync.
-
+// Journal Radar delegates from the mounted pane. Actions capture intent (IDs and values),
+// never the window's editable snapshot. Retrying storage never repeats a network request.
 import { openExternal } from './open_external';
 import { copyTextReporting } from './copy_text';
+import { doiUrl } from './doi_url';
+import { newId } from './new_id';
 import {
-  FLAGSHIP_JOURNALS,
-  type JournalWorkItemDto,
-  type PoolRankFilter,
-  type PoolSortMode,
-  type PoolStatusFilter,
-  type ResearchFieldId,
-  type SavedJournalAlert,
+  RESEARCH_FIELDS, type JournalWorkItemDto, type PoolRankFilter,
+  type PoolSortMode, type PoolStatusFilter, type ResearchFieldId, type SavedJournalAlert,
+  type JournalAlertsPersistedState,
 } from './journal_catalog';
-import {
-  downloadTextFile,
-  formatPoolAsBibtex,
-  formatPoolAsCsv,
-  formatPoolAsRis,
-} from './journal_pool_export';
-import { saveJournalAlertsState, saveJournalQuerySoon } from './journal_pool_state';
+import { downloadTextFile, formatPoolAsBibtex, formatPoolAsCsv, formatPoolAsRis } from './journal_pool_export';
+import { editJournal, journalSaveFailure, retryJournalSave, saveJournalQuerySoon, type JournalEdit } from './journal_pool_state';
 import { formatWeeklyDigestMarkdown, weeklyDigest } from './journal_radar';
 import {
-  describePoolSyncFailure,
-  describePoolSyncSuccess,
-  searchCrossrefJournalByTitle,
-  syncAbdcAndNaturePoolInBackground,
+  describePoolSyncFailure, describePoolSyncSuccess, syncAbdcAndNaturePoolInBackground,
 } from './journal_pool_sync';
-import { doiUrl } from './doi_url';
-import type { JournalAlertsUiState, JournalWatchCallbacks } from './journal_alerts';
-import { RESEARCH_FIELDS, type JournalAlertsPersistedState } from './journal_catalog';
-import { applyView, describeView, newViewPreset, openFilterPreset, removePreset } from './journal_saved_views';
+import type { JournalPanel } from './journal_alerts';
+import {
+  applyView, clearPresetScope, describeView, newViewPreset, openFilterPreset, removePreset,
+} from './journal_saved_views';
+import { updateDirectory } from './journal_alerts_view';
+import { updateSelection } from './journal_results';
 
-/** Wires the Journal Alerts tab rendered by renderJournalAlertsView. */
-export function wireJournalAlerts({
-  cb,
-  container,
-  filtered,
-  renderInstant,
-  selectedBatchDois,
-  st,
-  ui,
-}: {
-  cb: JournalWatchCallbacks;
-  container: HTMLElement;
-  filtered: JournalWorkItemDto[];
-  renderInstant: () => void;
-  selectedBatchDois: Set<string>;
-  st: JournalAlertsPersistedState;
-  ui: JournalAlertsUiState;
-}) {
-  // Subviews
-  container.querySelectorAll<HTMLButtonElement>('[data-jw-subview]').forEach((b) =>
-    b.addEventListener('click', () => {
-      st.subView = b.dataset.jwSubview as 'stream' | 'directory' | 'digest' | 'feeds';
-      saveJournalAlertsState(st);
-      renderInstant();
-    })
-  );
+const fieldIds = RESEARCH_FIELDS.map((f) => f.id);
 
-  // Tier Rank pills (0ms local pool selection!)
-  container.querySelectorAll<HTMLButtonElement>('[data-jw-rank]').forEach((b) =>
-    b.addEventListener('click', () => {
-      st.rankFilter = b.dataset.jwRank as PoolRankFilter;
-      st.subView = 'stream';
-      saveJournalAlertsState(st);
-      renderInstant();
-    })
-  );
+function markRead(works: JournalWorkItemDto[]) {
+  const ids = works.map((work) => work.doi.toLowerCase());
+  return editJournal('the read status', (fresh) => {
+    const read = new Set(fresh.readDois.map((d) => d.toLowerCase()));
+    for (const doi of ids) read.add(doi);
+    fresh.readDois = [...read];
+  });
+}
 
-  // Search box (live instant in-memory filtering while preserving cursor focus!)
-  const searchEl = container.querySelector<HTMLInputElement>('#jw-instant-search');
-  searchEl?.addEventListener('input', () => {
-    const pos = searchEl.selectionStart ?? searchEl.value.length;
-    st.searchQuery = searchEl.value;
-    saveJournalQuerySoon(st);
-    renderInstant();
-    const nextEl = container.querySelector<HTMLInputElement>('#jw-instant-search');
-    if (nextEl) {
-      nextEl.focus();
-      nextEl.setSelectionRange(pos, pos);
-    }
-  });
-
-  container.querySelector<HTMLSelectElement>('#jw-status-filter')?.addEventListener('change', (e) => {
-    st.statusFilter = (e.target as HTMLSelectElement).value as PoolStatusFilter;
-    saveJournalAlertsState(st);
-    renderInstant();
-  });
-  container.querySelector<HTMLSelectElement>('#jw-year-filter')?.addEventListener('change', (e) => {
-    st.yearMinFilter = Number((e.target as HTMLSelectElement).value) || 0;
-    saveJournalAlertsState(st);
-    renderInstant();
-  });
-  container.querySelector<HTMLSelectElement>('#jw-cite-filter')?.addEventListener('change', (e) => {
-    st.minCitationsFilter = Number((e.target as HTMLSelectElement).value) || 0;
-    saveJournalAlertsState(st);
-    renderInstant();
-  });
-  container.querySelector<HTMLSelectElement>('#jw-sort')?.addEventListener('change', (e) => {
-    st.sortBy = (e.target as HTMLSelectElement).value as PoolSortMode;
-    saveJournalAlertsState(st);
-    renderInstant();
-  });
-  container.querySelector('#jw-reset-filters')?.addEventListener('click', () => {
-    st.rankFilter = 'ALL';
-    st.activeFieldId = 'ALL_FIELDS';
-    st.selectedJournalIssn = '';
-    st.searchQuery = '';
-    st.statusFilter = 'all';
-    st.yearMinFilter = 0;
-    st.minCitationsFilter = 0;
-    saveJournalAlertsState(st);
-    renderInstant();
-  });
-
-  // Field & Venue filters (0ms local pool selection!)
-  container.querySelectorAll<HTMLButtonElement>('[data-jw-field]').forEach((b) =>
-    b.addEventListener('click', () => {
-      st.activeFieldId = b.dataset.jwField as ResearchFieldId | 'ALL_FIELDS';
-      st.selectedJournalIssn = '';
-      st.subView = 'stream';
-      saveJournalAlertsState(st);
-      renderInstant();
-    })
-  );
-  container.querySelectorAll<HTMLButtonElement>('[data-jw-issn]').forEach((b) =>
-    b.addEventListener('click', () => {
-      st.selectedJournalIssn = b.dataset.jwIssn ?? '';
-      saveJournalAlertsState(st);
-      renderInstant();
-    })
-  );
-  container.querySelectorAll<HTMLButtonElement>('[data-jw-jump-venue]').forEach((b) =>
-    b.addEventListener('click', () => {
-      st.activeFieldId = b.dataset.jwJumpField as ResearchFieldId;
-      st.selectedJournalIssn = b.dataset.jwJumpVenue ?? '';
-      st.subView = 'stream';
-      saveJournalAlertsState(st);
-      renderInstant();
-    })
-  );
-
-  const dirSearchEl = container.querySelector<HTMLInputElement>('#jw-dir-search');
-  dirSearchEl?.addEventListener('input', () => {
-    const pos = dirSearchEl.selectionStart ?? dirSearchEl.value.length;
-    ui.dirSearch = dirSearchEl.value;
-    renderInstant();
-    const nextDir = container.querySelector<HTMLInputElement>('#jw-dir-search');
-    if (nextDir) {
-      nextDir.focus();
-      nextDir.setSelectionRange(pos, pos);
-    }
-  });
-
-  // Subscribe stars
-  container.querySelectorAll<HTMLButtonElement>('[data-jw-sub]').forEach((b) =>
-    b.addEventListener('click', (e) => {
-      e.stopPropagation();
-      const fid = b.dataset.jwSub as ResearchFieldId;
-      if (st.subscribedFieldIds.includes(fid)) {
-        if (st.subscribedFieldIds.length > 1) {
-          st.subscribedFieldIds = st.subscribedFieldIds.filter((x) => x !== fid);
-        }
-      } else {
-        st.subscribedFieldIds.push(fid);
-      }
-      saveJournalAlertsState(st);
-      cb.onBadgeChanged?.();
-      renderInstant();
-    })
-  );
-
-  // Author Watchlist
-  const authIn = container.querySelector<HTMLInputElement>('#jw-author-input');
-  authIn?.addEventListener('input', () => {
-    ui.draftAuthorWatch = authIn.value;
-  });
-  const addWatchedAuthor = () => {
-    const v = (authIn?.value ?? ui.draftAuthorWatch).trim();
-    if (!v) return;
-    if (!st.watchedAuthors.some((x) => x.toLowerCase() === v.toLowerCase())) {
-      st.watchedAuthors.push(v);
-    }
-    ui.draftAuthorWatch = '';
-    saveJournalAlertsState(st);
-    renderInstant();
-  };
-  container.querySelector('#jw-add-author')?.addEventListener('click', addWatchedAuthor);
-  authIn?.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') addWatchedAuthor();
-  });
-  container.querySelectorAll<HTMLButtonElement>('[data-jw-filter-author]').forEach((b) =>
-    b.addEventListener('click', () => {
-      st.searchQuery = b.dataset.jwFilterAuthor ?? '';
-      st.subView = 'stream';
-      saveJournalAlertsState(st);
-      renderInstant();
-    })
-  );
-  container.querySelectorAll<HTMLButtonElement>('[data-jw-del-author]').forEach((b) =>
-    b.addEventListener('click', () => {
-      const target = b.dataset.jwDelAuthor!;
-      st.watchedAuthors = st.watchedAuthors.filter((x) => x !== target);
-      saveJournalAlertsState(st);
-      renderInstant();
-    })
-  );
-
-  // Saved Filter Presets
-  container.querySelectorAll<HTMLButtonElement>('[data-jw-alert]').forEach((b) =>
-    b.addEventListener('click', () => {
-      const al = st.savedAlerts.find((a) => a.id === b.dataset.jwAlert);
-      if (al?.kind === 'view' && al.view) {
-        // A saved view restores every filter instead of narrowing the pool by itself.
-        applyView(st, al.view, RESEARCH_FIELDS.map((f) => f.id));
-        saveJournalAlertsState(st);
-        renderInstant();
-        return;
-      }
-      openFilterPreset(st, b.dataset.jwAlert!);
-      saveJournalAlertsState(st);
-      renderInstant();
-    })
-  );
-  container.querySelectorAll<HTMLButtonElement>('[data-jw-del-alert]').forEach((b) =>
-    b.addEventListener('click', (e) => {
-      e.stopPropagation();
-      const id = b.dataset.jwDelAlert!;
-      removePreset(st, id);
-      saveJournalAlertsState(st);
-      renderInstant();
-    })
-  );
-  const newInputEl = container.querySelector<HTMLInputElement>('#jw-new-input');
-  newInputEl?.addEventListener('input', () => {
-    ui.draftAlertInput = newInputEl.value;
-  });
-  const saveNewPreset = async () => {
-    const raw = (newInputEl?.value ?? ui.draftAlertInput).trim();
-    if (!raw) return;
-    ui.draftAlertInput = '';
-    const isIssn = /^\d{4}-\d{3}[\dXx]$/.test(raw);
-    let newAlert: SavedJournalAlert;
-    if (isIssn) {
-      newAlert = {
-        id: `al-${Date.now()}`,
-        label: `ISSN ${raw.toUpperCase()}`,
-        kind: 'journal',
-        issns: [raw.toUpperCase()],
-        createdAtMs: Date.now(),
-      };
-    } else {
-      const hit = await searchCrossrefJournalByTitle(raw);
-      newAlert = hit
-        ? {
-            id: `al-${Date.now()}`,
-            label: `${hit.title} (${hit.issn})`,
-            kind: 'journal',
-            issns: [hit.issn],
-            createdAtMs: Date.now(),
-          }
-        : {
-            id: `al-${Date.now()}`,
-            label: `Filter: ${raw}`,
-            kind: 'keyword',
-            issns: [],
-            query: raw,
-            createdAtMs: Date.now(),
-          };
-    }
-    st.savedAlerts.unshift(newAlert);
-    openFilterPreset(st, newAlert.id);
-    saveJournalAlertsState(st);
-    cb.onToast(`Saved pool filter preset "${newAlert.label}"`);
-    renderInstant();
-  };
-  container.querySelector('#jw-add-alert')?.addEventListener('click', () => void saveNewPreset());
-  newInputEl?.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') void saveNewPreset();
-  });
-
-  container.querySelector('#jw-save-view')?.addEventListener('click', () => {
-    const fieldLabel = (id: string) => RESEARCH_FIELDS.find((f) => f.id === id)?.label ?? id;
-    const preset = newViewPreset(st, '', Date.now());
-    preset.label = describeView(preset.view!, fieldLabel);
-    st.savedAlerts.unshift(preset);
-    saveJournalAlertsState(st);
-    cb.onToast(`Saved "${preset.label}". Click it to restore these filters.`);
-    renderInstant();
-  });
-
-  container.querySelector('#jw-restore-dismissed')?.addEventListener('click', () => {
-    st.dismissedDois = [];
-    saveJournalAlertsState(st);
-    renderInstant();
-  });
-
-  // Explicit Crossref Batch Sync button (the ONLY place network calls run when user requests fresh sync!)
-  container.querySelector('#jw-empty-sync')?.addEventListener('click', () => {
-    container.querySelector<HTMLButtonElement>('#jw-sync-pool')?.click();
-  });
-  container.querySelector('#jw-sync-pool')?.addEventListener('click', async () => {
-    if (ui.syncingNow) return;
-    ui.syncingNow = true;
-    renderInstant();
-    const targetIssns =
-      st.selectedJournalIssn
-        ? [st.selectedJournalIssn]
-        : st.activeFieldId !== 'ALL_FIELDS' && st.activeFieldId !== 'saved_alerts'
-          ? FLAGSHIP_JOURNALS.filter((j) => j.fieldId === st.activeFieldId).map((j) => j.issn)
-          : undefined;
-    const res = await syncAbdcAndNaturePoolInBackground(st, { force: true, targetIssns });
-    ui.syncingNow = false;
-    cb.onBadgeChanged?.();
-    cb.onToast(
-      res.failed ? describePoolSyncFailure(res) : describePoolSyncSuccess(res)
-    );
-    if (container.isConnected) renderInstant();
-  });
-
-  // Batch selection & import
-  container.querySelector<HTMLInputElement>('#jw-select-all-vis')?.addEventListener('change', (e) => {
-    const checked = (e.target as HTMLInputElement).checked;
-    for (const it of filtered) {
-      if (checked) selectedBatchDois.add(it.doi);
-      else selectedBatchDois.delete(it.doi);
-    }
-    renderInstant();
-  });
-  container.querySelectorAll<HTMLInputElement>('[data-jw-chk]').forEach((chk) =>
-    chk.addEventListener('change', () => {
-      const doi = chk.dataset.jwChk!;
-      if (chk.checked) selectedBatchDois.add(doi);
-      else selectedBatchDois.delete(doi);
-      renderInstant();
-    })
-  );
-  container.querySelector('#jw-batch-import')?.addEventListener('click', () => {
-    const works = Array.from(selectedBatchDois)
-      .map((doi) => st.localPool.find((x) => x.doi === doi))
-      .filter((w): w is JournalWorkItemDto => !!w);
-    selectedBatchDois.clear();
-    renderInstant();
-    if (!works.length) return;
-    const markRead = (done: JournalWorkItemDto[]) => {
-      for (const w of done) {
-        const d = w.doi.toLowerCase();
-        if (!st.readDois.includes(d)) st.readDois.push(d);
-      }
-      saveJournalAlertsState(st);
-      cb.onBadgeChanged?.();
-      if (container.isConnected) renderInstant();
-    };
+async function importBatch(panel: JournalPanel) {
+  const { cb, st, selected } = panel;
+  const works = st.localPool.filter((work) => selected.has(work.doi));
+  if (!works.length) return;
+  selected.clear();
+  updateSelection(panel);
+  panel.root.querySelector<HTMLElement>('#jw-select-all-vis')?.focus();
+  try {
+    const added: JournalWorkItemDto[] = [];
     if (cb.onAddWorksToLibrary) {
-      // Added one at a time; the callback reports progress and one summary. Only articles that
-      // made it into the library are marked read.
-      cb.onAddWorksToLibrary(works)
-        .then((results) => markRead(works.filter((_, i) => results[i]?.added)))
-        .catch((err) => cb.onToast(`Batch import stopped: ${err instanceof Error ? err.message : String(err)}`));
+      const results = await cb.onAddWorksToLibrary(works);
+      added.push(...works.filter((_, i) => results[i]?.added));
+    } else {
+      for (const work of works) if (await cb.onAddWorkToLibrary(work)) added.push(work);
+    }
+    if (added.length && await markRead(added)) cb.onBadgeChanged?.();
+  } catch (error) {
+    cb.onToast(`Batch import stopped. ${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+
+async function sync(panel: JournalPanel) {
+  if (panel.syncingNow || journalSaveFailure()) return;
+  const { root, st, cb } = panel;
+  panel.syncingNow = true;
+  panel.refresh();
+  try {
+    const result = await syncAbdcAndNaturePoolInBackground(st, { force: true });
+    cb.onToast(result.failed ? describePoolSyncFailure(result) : describePoolSyncSuccess(result));
+    if (!result.failed) cb.onBadgeChanged?.();
+  } finally {
+    panel.syncingNow = false;
+    if (root.isConnected) panel.refresh();
+  }
+}
+
+function presetFromText(raw: string): SavedJournalAlert {
+  const id = newId('al');
+  const createdAtMs = Date.now();
+  if (/^\d{4}-\d{3}[\dXx]$/.test(raw)) {
+    return { id, createdAtMs, label: `ISSN ${raw.toUpperCase()}`, kind: 'journal', issns: [raw.toUpperCase()] };
+  }
+  // Even an exact title such as “Science” is a topic unless an ISSN was supplied.
+  return { id, createdAtMs, label: `Filter: ${raw}`, kind: 'keyword', issns: [], query: raw };
+}
+
+export function wireJournalAlerts(panel: JournalPanel) {
+  const { root, cb, selected } = panel;
+  let afterRetry: (() => void) | null = null;
+  const save = async (label: string, edit: JournalEdit, replaceQuery = false, onSaved?: () => void) => {
+    const ok = await editJournal(label, edit, replaceQuery);
+    if (ok) onSaved?.();
+    else afterRetry = onSaved ?? null;
+  };
+  const addAuthor = () => {
+    const name = panel.draftAuthorWatch.trim();
+    if (!name || journalSaveFailure()) return;
+    void save(`the watch for ${name}`, (fresh) => {
+      if (!fresh.watchedAuthors.some((author) => author.toLowerCase() === name.toLowerCase())) fresh.watchedAuthors.push(name);
+    }, false, () => {
+      if (panel.draftAuthorWatch.trim() !== name) return;
+      panel.draftAuthorWatch = '';
+      const input = root.querySelector<HTMLInputElement>('#jw-author-input');
+      if (input) input.value = '';
+    });
+  };
+  const addPreset = async () => {
+    const raw = panel.draftAlertInput.trim();
+    if (!raw || journalSaveFailure()) return;
+    const preset = presetFromText(raw);
+    await save(`“${preset.label}”`, (fresh) => {
+      fresh.savedAlerts.unshift(preset);
+      openFilterPreset(fresh, preset.id);
+    }, true, () => {
+      cb.onToast(`Saved “${preset.label}”.`);
+      if (panel.draftAlertInput.trim() !== raw) return;
+      panel.draftAlertInput = '';
+      const input = root.querySelector<HTMLInputElement>('#jw-new-input');
+      if (input) input.value = '';
+    });
+  };
+
+  root.addEventListener('input', (e) => {
+    const el = e.target as HTMLInputElement;
+    switch (el.id) {
+      case 'jw-instant-search':
+        panel.st.searchQuery = el.value;
+        saveJournalQuerySoon(panel.st);
+        panel.search();
+        break;
+      case 'jw-dir-search':
+        panel.dirSearch = el.value;
+        updateDirectory(panel);
+        break;
+      case 'jw-author-input': panel.draftAuthorWatch = el.value; break;
+      case 'jw-new-input': panel.draftAlertInput = el.value; break;
+    }
+  });
+  root.addEventListener('keydown', (e) => {
+    if (e.isComposing || e.key !== 'Enter' || e.repeat) return;
+    const id = (e.target as HTMLElement).id;
+    if (id === 'jw-new-input') void addPreset();
+    if (id === 'jw-author-input') addAuthor();
+    if (id === 'jw-instant-search' && panel.filtered.length) panel.showPage(0, 0);
+  });
+
+  root.addEventListener('change', (e) => {
+    const el = e.target as HTMLInputElement;
+    const value = el.value;
+    if (el.id === 'jw-page') return panel.showPage(Number(value));
+    if (el.id === 'jw-select-all-vis' || el.dataset.jwChk) {
+      const ids = el.dataset.jwChk ? [el.dataset.jwChk] : panel.filtered.map((it) => it.doi);
+      for (const doi of ids) {
+        if (el.checked) selected.add(doi);
+        else selected.delete(doi);
+      }
+      return updateSelection(panel);
+    }
+
+    const setFilter = (edit: JournalEdit) => {
+      if (journalSaveFailure()) return panel.refresh();
+      // The selects and results agree even if another tab is holding the write lock.
+      edit(panel.st);
+      panel.search();
+      void save('the journal filters', edit);
+    };
+    switch (el.id) {
+      case 'jw-status-filter': return setFilter((fresh) => { fresh.statusFilter = value as PoolStatusFilter; });
+      case 'jw-year-filter': return setFilter((fresh) => { fresh.yearMinFilter = Number(value) || 0; });
+      case 'jw-cite-filter': return setFilter((fresh) => { fresh.minCitationsFilter = Number(value) || 0; });
+      case 'jw-sort': return setFilter((fresh) => { fresh.sortBy = value as PoolSortMode; });
+      case 'jw-venue': return setFilter((fresh) => { fresh.selectedJournalIssn = value; });
+    }
+  });
+
+  root.addEventListener('click', (e) => {
+    const b = (e.target as Element).closest<HTMLButtonElement>('button');
+    if (!b || !root.contains(b) || b.getAttribute('aria-disabled') === 'true') return;
+    const { st, filtered } = panel;
+    const d = b.dataset;
+    const id = b.id;
+    if (id === 'jw-show-rail') {
+      b.setAttribute('aria-expanded', String(root.classList.toggle('jw-rail-open')));
       return;
     }
-    for (const work of works) cb.onAddWorkToLibrary(work);
-    markRead(works);
-    cb.onToast(`Adding ${works.length} selected papers to the Library`);
-  });
-
-  // Exports & Digest
-  container.querySelector('#jw-export-bib')?.addEventListener('click', () => {
-    downloadTextFile('abdc_nature_science_pool.bib', formatPoolAsBibtex(filtered), 'application/x-bibtex');
-    cb.onToast(`Exported ${filtered.length} filtered references to BibTeX (.bib)`);
-  });
-  container.querySelector('#jw-export-ris')?.addEventListener('click', () => {
-    downloadTextFile('abdc_nature_science_pool.ris', formatPoolAsRis(filtered), 'application/x-research-info-systems');
-    cb.onToast(`Exported ${filtered.length} filtered references to RIS (.ris)`);
-  });
-  container.querySelector('#jw-export-csv')?.addEventListener('click', () => {
-    downloadTextFile('abdc_nature_science_pool.csv', formatPoolAsCsv(filtered), 'text/csv;charset=utf-8');
-    cb.onToast(`Exported ${filtered.length} filtered references to CSV (.csv)`);
-  });
-  container.querySelector('#jw-copy-digest')?.addEventListener('click', () => {
-    const md = formatWeeklyDigestMarkdown(weeklyDigest(st.localPool));
-    void copyTextReporting(md, 'Copied the weekly digest to the clipboard', cb.onToast);
-  });
-  container.querySelector('#jw-dl-digest')?.addEventListener('click', () => {
-    const d = weeklyDigest(st.localPool);
-    downloadTextFile(`journal_digest_${d.toYmd}.md`, formatWeeklyDigestMarkdown(d), 'text/markdown;charset=utf-8');
-  });
-  container.querySelector('#jw-dl-digest-bib')?.addEventListener('click', () => {
-    const d = weeklyDigest(st.localPool);
-    const items = [...d.published, ...d.added];
-    downloadTextFile(`journal_digest_${d.toYmd}.bib`, formatPoolAsBibtex(items), 'application/x-bibtex');
-    cb.onToast(`Downloaded ${items.length} BibTeX entries from this week's digest`);
-  });
-
-  container.querySelector('#jw-mark-all-read')?.addEventListener('click', () => {
-    for (const it of filtered) {
-      const dl = it.doi.toLowerCase();
-      if (!st.readDois.includes(dl)) st.readDois.push(dl);
+    if (id === 'jw-retry') {
+      b.setAttribute('aria-disabled', 'true');
+      void retryJournalSave().then((ok) => {
+        if (!ok) return;
+        if (afterRetry) afterRetry();
+        else cb.onToast('Journal changes saved.');
+        afterRetry = null;
+        cb.onBadgeChanged?.();
+      });
+      return;
     }
-    saveJournalAlertsState(st);
-    cb.onBadgeChanged?.();
-    renderInstant();
-  });
-
-  // Per-card actions
-  container.querySelectorAll<HTMLButtonElement>('[data-jw-star]').forEach((b) =>
-    b.addEventListener('click', () => {
-      const dl = b.dataset.jwStar!.toLowerCase();
-      if (st.starredDois.includes(dl)) {
-        st.starredDois = st.starredDois.filter((x) => x !== dl);
-      } else {
-        st.starredDois.push(dl);
+    if (id === 'jw-prev') return panel.showPage(panel.page - 1);
+    if (id === 'jw-next') return panel.showPage(panel.page + 1);
+    if (id.startsWith('jw-export-') || id.endsWith('-digest') || id === 'jw-dl-digest-bib') return exportResults(id, panel);
+    if (d.jwCopyBib) {
+      const it = st.localPool.find((work) => work.doi === d.jwCopyBib);
+      if (it) void copyTextReporting(it.bibtex, `Copied BibTeX for @${it.citekey}`, cb.onToast);
+      return;
+    }
+    if (d.jwOpenDoc) return cb.onOpenExistingDoc(d.jwOpenDoc);
+    if (journalSaveFailure()) {
+      if (id.startsWith('jw-') || Object.keys(d).some((key) => key.startsWith('jw'))) {
+        root.querySelector<HTMLElement>('#jw-retry')?.focus();
       }
-      saveJournalAlertsState(st);
-      renderInstant();
-    })
-  );
-  container.querySelectorAll<HTMLButtonElement>('[data-jw-dismiss]').forEach((b) =>
-    b.addEventListener('click', () => {
-      const dl = b.dataset.jwDismiss!.toLowerCase();
-      if (!st.dismissedDois.includes(dl)) st.dismissedDois.push(dl);
-      saveJournalAlertsState(st);
-      cb.onBadgeChanged?.();
-      renderInstant();
-    })
-  );
-  container.querySelectorAll<HTMLButtonElement>('[data-jw-copy-bib]').forEach((b) =>
-    b.addEventListener('click', () => {
-      const work = st.localPool.find((x) => x.doi === b.dataset.jwCopyBib);
-      if (work) {
-        void copyTextReporting(work.bibtex, `Copied BibTeX for @${work.citekey}`, cb.onToast);
-      }
-    })
-  );
-  container.querySelectorAll<HTMLButtonElement>('[data-jw-grab]').forEach((b) =>
-    b.addEventListener('click', () => {
-      const doi = b.dataset.jwGrab!;
-      const work = st.localPool.find((x) => x.doi === doi);
+      return;
+    }
+    if (id === 'jw-sync-pool' || id === 'jw-empty-sync') return void sync(panel);
+    if (id === 'jw-batch-import') return void importBatch(panel);
+    if (id === 'jw-add-author') return addAuthor();
+    if (id === 'jw-add-alert') return void addPreset();
+    if (id === 'jw-save-view') {
+      const preset = newViewPreset(st, '', Date.now());
+      preset.label = describeView(preset.view!, (fid) => RESEARCH_FIELDS.find((f) => f.id === fid)?.label ?? fid);
+      return void save(`“${preset.label}”`, (fresh) => {
+        fresh.savedAlerts.unshift(preset);
+        if (fresh.activeFieldId !== 'saved_alerts') fresh.activeAlertId = preset.id;
+      }, false, () => cb.onToast(`Saved “${preset.label}”.`));
+    }
+    if (id === 'jw-mark-all-read') return void markRead(filtered).then((ok) => { if (ok) cb.onBadgeChanged?.(); });
+    if (id === 'jw-restore-dismissed') {
+      const restore = new Set(st.dismissedDois);
+      return void save('restored articles', (fresh) => {
+        fresh.dismissedDois = fresh.dismissedDois.filter((doi) => !restore.has(doi));
+      }, false, cb.onBadgeChanged);
+    }
+    if (id === 'jw-reset-filters') {
+      return void save('the cleared filters', (fresh) => {
+        clearPresetScope(fresh);
+        Object.assign(fresh, {
+          rankFilter: 'ALL', activeFieldId: 'ALL_FIELDS', selectedJournalIssn: '', searchQuery: '',
+          statusFilter: 'all', yearMinFilter: 0, minCitationsFilter: 0,
+        });
+      }, true);
+    }
+    if (d.jwSubview) {
+      const sub = d.jwSubview as JournalAlertsPersistedState['subView'];
+      return void save('the journal section', (fresh) => { fresh.subView = sub; });
+    }
+    if (d.jwRank) {
+      const rank = d.jwRank as PoolRankFilter;
+      return void save('the journal tier', (fresh) => { fresh.rankFilter = rank; });
+    }
+    if (d.jwField || d.jwJumpField) {
+      const field = (d.jwField || d.jwJumpField) as JournalAlertsPersistedState['activeFieldId'];
+      const issn = d.jwJumpVenue ?? '';
+      return void save('the journal field', (fresh) => {
+        clearPresetScope(fresh);
+        fresh.activeFieldId = field;
+        fresh.selectedJournalIssn = issn;
+        fresh.subView = 'stream';
+      });
+    }
+    if (d.jwSub) {
+      const field = d.jwSub as ResearchFieldId;
+      const pinned = b.getAttribute('aria-pressed') === 'true';
+      return void save('the pinned fields', (fresh) => {
+        const ids = new Set(fresh.subscribedFieldIds);
+        if (pinned && ids.size > 1) ids.delete(field);
+        if (!pinned) ids.add(field);
+        fresh.subscribedFieldIds = [...ids];
+      }, false, cb.onBadgeChanged);
+    }
+    if (d.jwFilterAuthor) {
+      const name = d.jwFilterAuthor;
+      return void save('the author search', (fresh) => { fresh.searchQuery = name; }, true);
+    }
+    if (d.jwDelAuthor) {
+      const name = d.jwDelAuthor;
+      return void save('the author watchlist', (fresh) => {
+        fresh.watchedAuthors = fresh.watchedAuthors.filter((x) => x !== name);
+      });
+    }
+    if (d.jwAlert) {
+      const alertId = d.jwAlert;
+      return void save('the selected preset', (fresh) => {
+        const preset = fresh.savedAlerts.find((a) => a.id === alertId);
+        if (!preset) return;
+        if (preset.kind === 'view' && preset.view) {
+          applyView(fresh, preset.view, fieldIds);
+          fresh.activeAlertId = alertId;
+        } else openFilterPreset(fresh, alertId);
+      }, true);
+    }
+    if (d.jwDelAlert) {
+      const alertId = d.jwDelAlert;
+      return void save('the saved filters', (fresh) => removePreset(fresh, alertId));
+    }
+    if (d.jwStar) {
+      const doi = d.jwStar.toLowerCase();
+      const wasStarred = b.getAttribute('aria-pressed') === 'true';
+      return void save('the star', (fresh) => {
+        const starred = new Set(fresh.starredDois.map((x) => x.toLowerCase()));
+        if (wasStarred) starred.delete(doi);
+        else starred.add(doi);
+        fresh.starredDois = [...starred];
+      });
+    }
+    if (d.jwDismiss) {
+      const doi = d.jwDismiss.toLowerCase();
+      return void save('the hidden article', (fresh) => {
+        if (!fresh.dismissedDois.includes(doi)) fresh.dismissedDois.push(doi);
+      }, false, cb.onBadgeChanged);
+    }
+    if (d.jwGrab || d.jwDoi) {
+      const work = st.localPool.find((it) => it.doi === (d.jwGrab || d.jwDoi));
       if (!work) return;
-      if (!st.readDois.includes(doi.toLowerCase())) st.readDois.push(doi.toLowerCase());
-      saveJournalAlertsState(st);
-      cb.onAddWorkToLibrary(work);
-      cb.onBadgeChanged?.();
-      renderInstant();
-    })
-  );
-  container.querySelectorAll<HTMLButtonElement>('[data-jw-open-doc]').forEach((b) =>
-    b.addEventListener('click', () => {
-      cb.onOpenExistingDoc(b.dataset.jwOpenDoc!);
-    })
-  );
-  container.querySelectorAll<HTMLButtonElement>('[data-jw-doi]').forEach((b) =>
-    b.addEventListener('click', () => {
-      const doi = b.dataset.jwDoi!;
-      if (!st.readDois.includes(doi.toLowerCase())) st.readDois.push(doi.toLowerCase());
-      saveJournalAlertsState(st);
-      cb.onBadgeChanged?.();
-      const url = `${cb.ezProxyPrefix || ''}${doiUrl(doi)}`;
-      void openExternal(url);
-      renderInstant();
-    })
-  );
+      const read = async () => { if (await markRead([work])) cb.onBadgeChanged?.(); };
+      if (d.jwGrab) {
+        void cb.onAddWorkToLibrary(work).then(async (added) => { if (added) await read(); }).catch((err) => cb.onToast(String(err)));
+      } else {
+        void openExternal(`${cb.ezProxyPrefix || ''}${doiUrl(work.doi)}`, cb.onToast);
+        void read();
+      }
+    }
+  });
+}
+
+function exportResults(id: string, { st, filtered, cb }: JournalPanel) {
+  const name = 'abdc_nature_science_pool';
+  if (id.startsWith('jw-export-')) {
+    const format = id.slice('jw-export-'.length);
+    if (format === 'bib') downloadTextFile(`${name}.bib`, formatPoolAsBibtex(filtered), 'application/x-bibtex');
+    if (format === 'ris') downloadTextFile(`${name}.ris`, formatPoolAsRis(filtered), 'application/x-research-info-systems');
+    if (format === 'csv') downloadTextFile(`${name}.csv`, formatPoolAsCsv(filtered), 'text/csv;charset=utf-8');
+    return cb.onToast(`Exported ${filtered.length} matching references (.${format}).`);
+  }
+  const digest = weeklyDigest(st.localPool);
+  const markdown = formatWeeklyDigestMarkdown(digest);
+  if (id === 'jw-copy-digest') void copyTextReporting(markdown, 'Copied the weekly digest', cb.onToast);
+  if (id === 'jw-dl-digest') downloadTextFile(`journal_digest_${digest.toYmd}.md`, markdown, 'text/markdown;charset=utf-8');
+  if (id === 'jw-dl-digest-bib') {
+    const items = [...digest.published, ...digest.added];
+    downloadTextFile(`journal_digest_${digest.toYmd}.bib`, formatPoolAsBibtex(items), 'application/x-bibtex');
+    cb.onToast(`Downloaded ${items.length} BibTeX entries from this week's digest.`);
+  }
 }

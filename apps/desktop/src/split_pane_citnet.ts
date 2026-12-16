@@ -1,8 +1,11 @@
 // Split workspace citation map pane.
 
+import { onAppearanceChange } from './theme_appearance';
 import { checkCitationLink } from './citation_link';
 import { invokeDesktopOrThrow, isTauriRuntime, type CitationNetworkDto } from './bridge';
 import { drawLiveCitationNetwork, type RenderedGraphNode } from './discovery';
+import { wordSourceIndex } from './word_citation_plan';
+import { WRITER_KEY } from './writing_citations';
 import { copyText } from './copy_text';
 import { type SplitPaneConfig, type SplitWorkspaceHostCtx } from './split_workspace_state';
 import { escapeHtml } from './html_util';
@@ -34,7 +37,7 @@ export function mountCitationMapSplitPane(
           ${
             selNode
               ? `<span><strong>${escapeHtml(selNode.label)}</strong> · PR ${(selNode.pagerank * 100).toFixed(1)}% · In ${selNode.in_degree} / Out ${selNode.out_degree}</span>
-                 <button class="btn btn-primary" data-ccite style="padding:2px 8px;font-size:max(11px, calc(11px * var(--q-fs, 1)));margin-left:auto;">Cite in Word/Notes</button>
+                 <button class="btn btn-primary" data-ccite style="padding:2px 8px;font-size:max(11px, calc(11px * var(--q-fs, 1)));margin-left:auto;">Cite in Word and copy</button>
                  <button class="btn" data-copen style="padding:2px 8px;font-size:max(11px, calc(11px * var(--q-fs, 1)));">Open in P1</button>`
               : `<span style="color:var(--ink-muted);">Click any node to inspect citation links, open in Pane 1, or insert a citation into your Word doc.</span>`
           }
@@ -81,24 +84,29 @@ export function mountCitationMapSplitPane(
 
     bodyEl.querySelector('[data-ccite]')?.addEventListener('click', async () => {
       if (!selNode) return;
-      const matchDoc = ctx.docs.find(
-        (d) =>
-          d.citekey.toLowerCase() === selNode.work_key.toLowerCase() ||
-          (d.doi && d.doi.toLowerCase() === selNode.work_key.toLowerCase()) ||
-          d.id === selNode.work_key
-      );
-      const citekey = matchDoc?.citekey || selNode.work_key.replace(/[^a-zA-Z0-9_:-]/g, '_');
-      ctx.wordDoc.blocks.push({
-        kind: 'paragraph',
-        text: `Citation added from Citation Map: [@${citekey}] (${selNode.label}).`,
+      const matches = ctx.docs.filter((d) => d.id === selNode.work_key
+        || d.citekey.toLowerCase() === selNode.work_key.toLowerCase()
+        || d.doi && d.doi.toLowerCase() === selNode.work_key.toLowerCase());
+      const source = matches[0];
+      const citekey = source?.citekey;
+      if (matches.length !== 1 || !citekey || !WRITER_KEY.test(citekey)
+          || wordSourceIndex(ctx.docs).get(citekey.toLowerCase())?.id !== source.id) {
+        ctx.onToast('Select a paper with a unique citation key in this library before citing it.');
+        return;
+      }
+      if (!bodyEl.isConnected || !ctx.onWordReplace || ctx.isWordCurrent?.(ctx.wordDoc) === false) {
+        ctx.onToast('The draft changed. Reopen Quick Word to continue.');
+        return;
+      }
+      const draft = structuredClone(ctx.wordDoc);
+      const token = `[@${citekey}]`;
+      const at = draft.blocks.findIndex((b) => b.generatedList);
+      draft.blocks.splice(at < 0 ? draft.blocks.length : at, 0, {
+        kind: 'paragraph', text: token, formatted: [{ start: 0, text: token, keys: [citekey], docIds: [source.id] }],
       });
-      ctx.onWordChange(ctx.wordDoc);
-      const copied = await copyText(`[@${citekey}]`);
-      ctx.onToast(
-        copied.ok
-          ? `Inserted [@${citekey}] into Word document & copied to clipboard.`
-          : `Inserted [@${citekey}] into Word document. It was not copied to the clipboard: ${copied.error}`
-      );
+      const [next, copied] = await Promise.all([ctx.onWordReplace(draft), copyText(token)]);
+      ctx.onToast(`${next ? 'Inserted ' + token + ' in Word.' : 'The draft changed. No citation was inserted.'} ${
+        copied.ok ? 'Copied the citation.' : 'Could not copy the citation.'}`);
       rerenderWorkspace();
     });
 
@@ -135,9 +143,11 @@ export function mountCitationMapSplitPane(
       netView = { ...netView, edges: filteredEdges };
     }
 
-    requestAnimationFrame(() => {
+    const draw = () => {
       renderedNodes = drawLiveCitationNetwork(canvas, netView, selectedKey);
-    });
+    };
+    onAppearanceChange(canvas, draw);
+    requestAnimationFrame(draw);
 
     canvas.addEventListener('click', (e) => {
       const r = canvas.getBoundingClientRect();

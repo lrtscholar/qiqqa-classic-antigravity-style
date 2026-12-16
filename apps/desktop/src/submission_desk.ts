@@ -23,7 +23,7 @@ import {
 import { triggerBrowserDownload } from './bridge';
 import { escapeHtml } from './ui_modal';
 import { html, rawHtml, setHtml } from './html_util';
-import { asRecord, loadLocalJson, readLocal, saveLocalJson } from './local_store';
+import { asRecord, loadLocalJson, saveLocalJson } from './local_store';
 import { ABDC_2025_ANNOUNCEMENT_URL, FLAGSHIP_JOURNALS, RESEARCH_FIELDS } from './journal_alerts';
 import {
   assessJournalFit,
@@ -99,20 +99,9 @@ interface WriterProSnapshot {
   isSample?: boolean;
 }
 
-let writerProFallback: WriterProSnapshot | null = null;
-
-function loadWriterPro(): WriterProSnapshot | null {
-  // Read-only peek at the Office suite's data; that suite's own loader preserves unreadable data.
-  try {
-    const raw = JSON.parse(readLocal('folio_office_stats_lab_v1') || 'null') as {
-      writer?: WriterProSnapshot;
-      sampleContent?: boolean;
-    } | null;
-    if (raw?.writer) return { ...raw.writer, isSample: raw.sampleContent ?? writerProFallback?.isSample ?? false };
-    return writerProFallback;
-  } catch {
-    return writerProFallback;
-  }
+// The shell obtains this snapshot through the active library's Office loader.
+function loadWriterPro(ctx: Pick<SubmissionDeskCtx, 'writerProFallback'>): WriterProSnapshot | null {
+  return ctx.writerProFallback ?? null;
 }
 
 export interface SubmissionDeskCtx {
@@ -120,12 +109,12 @@ export interface SubmissionDeskCtx {
   quickWordText: () => string;
   manuscriptText: () => string;
   papersReadSince: (isoDate: string) => number;
-  onAddTodos: (items: { text: string; due: string }[]) => void;
+  onAddTodos: (items: { text: string; due: string }[]) => Promise<boolean>;
   onOpenWriterPro: () => void;
   /** Opens a library record (Reference health "Open" buttons). */
   onOpenDoc?: (docId: string) => void;
   onToast: (msg: string) => void;
-  /** Writer Pro's current manuscript when it has never been saved (the suite's built-in draft). */
+  /** Current library's Writer Pro draft, or null until a legacy document has been assigned. */
   writerProFallback?: WriterProSnapshot | null;
 }
 
@@ -134,7 +123,7 @@ function manuscriptFor(
   ctx: SubmissionDeskCtx
 ): { id: string; label: string; text: string; isSample?: boolean } {
   if (d.source === 'writer_pro') {
-    const w = loadWriterPro();
+    const w = loadWriterPro(ctx);
     if (w) {
       return {
         id: 'writer_pro',
@@ -152,9 +141,9 @@ function manuscriptFor(
 const today = () => localYmd();
 
 /** Records today's word count for every manuscript source (called by the shell on saves too). */
-export function logWritingSnapshot(ctx: Pick<SubmissionDeskCtx, 'quickWordText' | 'manuscriptText'>) {
+export function logWritingSnapshot(ctx: Pick<SubmissionDeskCtx, 'quickWordText' | 'manuscriptText' | 'writerProFallback'>) {
   const d = loadDesk();
-  const w = loadWriterPro();
+  const w = loadWriterPro(ctx);
   const entries: WritingLogEntry[] = [];
   if (w) entries.push({ date: today(), manuscriptId: 'writer_pro', words: countWords(`${w.abstractText}\n${w.bodyMarkdown}`) });
   entries.push({ date: today(), manuscriptId: 'quick_word', words: countWords(ctx.quickWordText()) });
@@ -181,7 +170,7 @@ function splitNames(s: string): string[] {
 
 function buildReport(d: DeskState, ctx: SubmissionDeskCtx): { ms: ReturnType<typeof manuscriptFor>; report: ComplianceReport } {
   const ms = manuscriptFor(d, ctx);
-  const w = loadWriterPro();
+  const w = loadWriterPro(ctx);
   const authorNames = splitNames(d.authorNames || (d.source === 'writer_pro' ? w?.authors ?? '' : ''));
   const affiliations = splitNames(d.affiliations || (d.source === 'writer_pro' ? w?.affiliation ?? '' : ''));
   const report = runComplianceCheck(ms.text, profileOf(d), { authorNames, affiliations }, new Set(ctx.docs.map((x) => x.citekey).filter(Boolean)));
@@ -275,7 +264,6 @@ function journalFitHtml(fit: JournalFit, profileName: string, msWords: number): 
 }
 
 export function renderSubmissionDeskTab(container: HTMLElement, ctx: SubmissionDeskCtx) {
-  if (ctx.writerProFallback !== undefined) writerProFallback = ctx.writerProFallback;
   logWritingSnapshot(ctx);
   const d = loadDesk();
   const { ms, report } = buildReport(d, ctx);
@@ -332,10 +320,10 @@ export function renderSubmissionDeskTab(container: HTMLElement, ctx: SubmissionD
           : html`<p class="sd-note">${profile.note}</p>`
       }
       <div class="sd-row">
-        <label>Author names to look for <input id="sd-authors" value="${d.authorNames}" placeholder="${d.source === 'writer_pro' && loadWriterPro()?.authors ? 'Empty: the Writer Pro authors below are used' : 'e.g. Jane Doe, Ali Khan'}"/></label>
-        <label>Affiliations to look for <input id="sd-affs" value="${d.affiliations}" placeholder="${d.source === 'writer_pro' && loadWriterPro()?.affiliation ? 'Empty: the Writer Pro affiliation below is used' : 'e.g. University of …'}"/></label>
+        <label>Author names to look for <input id="sd-authors" value="${d.authorNames}" placeholder="${d.source === 'writer_pro' && loadWriterPro(ctx)?.authors ? 'Empty: the Writer Pro authors below are used' : 'e.g. Jane Doe, Ali Khan'}"/></label>
+        <label>Affiliations to look for <input id="sd-affs" value="${d.affiliations}" placeholder="${d.source === 'writer_pro' && loadWriterPro(ctx)?.affiliation ? 'Empty: the Writer Pro affiliation below is used' : 'e.g. University of …'}"/></label>
       </div>
-      ${(() => { const w = d.source === 'writer_pro' ? loadWriterPro() : null; const used = [!d.authorNames.trim() ? w?.authors : '', !d.affiliations.trim() ? w?.affiliation : ''].filter(Boolean); return used.length ? html`<p class="sd-note">Checking the blinded text for these Writer Pro details: ${used.join(' · ')}</p>` : ''; })()}
+      ${(() => { const w = d.source === 'writer_pro' ? loadWriterPro(ctx) : null; const used = [!d.authorNames.trim() ? w?.authors : '', !d.affiliations.trim() ? w?.affiliation : ''].filter(Boolean); return used.length ? html`<p class="sd-note">Checking the blinded text for these Writer Pro details: ${used.join(' · ')}</p>` : ''; })()}
       <p class="sd-note">${ms.label} · ${msWords} words in total (${report.stats.bodyWords} in the main text) · ${report.stats.abstractWords}-word abstract · ${report.stats.keywordCount} keywords · ${report.stats.references > 0 ? html`${report.stats.references} references` : citekeyTotal > 0 ? html`reference list generated from ${citekeyTotal} @citekey(s)` : 'no reference list yet'}</p>
       ${rawHtml(checksHtml)}
       <div class="sd-row"><button class="aug-small-btn" id="sd-open-writer">Open in Writer Pro</button><button class="aug-small-btn primary" id="sd-packet">⬇ Co-author review packet (.html)</button></div>
@@ -436,10 +424,18 @@ export function renderSubmissionDeskTab(container: HTMLElement, ctx: SubmissionD
       patch({ milestones: cur.milestones });
     })
   );
-  container.querySelector('#sd-to-todos')?.addEventListener('click', () => {
+  container.querySelector('#sd-to-todos')?.addEventListener('click', async (event) => {
+    const button = event.currentTarget as HTMLButtonElement;
     const cur = loadDesk();
-    ctx.onAddTodos(cur.milestones.filter((m) => !m.done).map((m) => ({ text: `${cur.project ? `${cur.project}: ` : ''}${m.label}`, due: m.due })));
-    ctx.onToast('Milestones added to Home (F1) research to-dos');
+    const items = cur.milestones.filter((m) => !m.done).map((m) => ({ text: `${cur.project ? `${cur.project}: ` : ''}${m.label}`, due: m.due }));
+    if (!items.length) return ctx.onToast('There are no open milestones to add.');
+    button.disabled = true;
+    try {
+      const saved = await ctx.onAddTodos(items);
+      ctx.onToast(saved ? 'Milestones added to Home (F1) research to-dos' : 'Could not save the milestones to Home.');
+    } finally {
+      button.disabled = false;
+    }
   });
   container.querySelector<HTMLInputElement>('#sd-target')?.addEventListener('change', (e) => {
     const v = Number((e.target as HTMLInputElement).value);

@@ -4,6 +4,7 @@
 // user's own outline entries for PDFs that have none.
 
 import type { DocExtraUserMeta, NormalizedPageRect, PdfBoxAnnotationItem, PdfHighlightItem, PdfInkStrokeItem, UserOutlineEntry } from './qiqqa_doc_extra';
+import { activePdfId } from './pdf_file_details';
 
 export type ReaderAnnotKind = 'highlight' | 'underline' | 'strike' | 'squiggly' | 'box' | 'callout' | 'ink';
 
@@ -178,9 +179,11 @@ export function toggleFacet<T>(list: T[], v: T): T[] {
  * Deep link to an annotation, in the app's provenance format (research_bus_core parses it and
  * the app opens the paper at the page and flashes the area): folio://doc/<id>?page=N&rect=…&ann=…
  */
-export function annotationDeepLink(docId: string, a: Pick<ReaderAnnot, 'page' | 'bbox' | 'sourceId'>): string {
+export function annotationDeepLink(docId: string, a: Pick<ReaderAnnot, 'page' | 'bbox' | 'sourceId'>, libraryId?: string, pdfId?: string): string {
   const q = new URLSearchParams();
   q.set('page', String(Math.max(1, Math.round(a.page || 1))));
+  if (libraryId) q.set('library', libraryId);
+  if (pdfId) q.set('pdf', pdfId);
   if (a.bbox) {
     const r = (n: number) => String(Math.round(n * 10000) / 10000);
     q.set('rect', [a.bbox.left, a.bbox.top, a.bbox.width, a.bbox.height].map(r).join(','));
@@ -195,12 +198,13 @@ function oneLine(s: string): string {
 
 /** Markdown for "Add to note": each annotation as a quote with its page, comment, tags and link. */
 export function annotationsToNoteMarkdown(
-  doc: { id: string; citekey: string; title: string },
-  list: ReaderAnnot[]
+  doc: { id: string; citekey: string; title: string; browserStoredPdf?: boolean; browserPdfId?: string },
+  list: ReaderAnnot[],
+  libraryId?: string,
 ): string {
   const lines: string[] = [`## Annotations from [[@${doc.citekey}]]${doc.title ? ` — ${oneLine(doc.title)}` : ''}`, ''];
   for (const a of list) {
-    const link = annotationDeepLink(doc.id, a);
+    const link = annotationDeepLink(doc.id, a, libraryId, activePdfId(doc));
     const label = `${ANNOT_KIND_LABELS[a.kind]}, p. ${a.page}`;
     if (a.text.trim()) {
       lines.push(`> ${oneLine(a.text)}`);

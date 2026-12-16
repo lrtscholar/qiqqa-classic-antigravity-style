@@ -1,5 +1,6 @@
 // Global keyboard handling: configurable shortcut actions, scoped search focus and the window keydown handler.
 
+import { precedingCitations } from './office_word_pane';
 import { insertCitationIntoManuscriptAndWord, openSnifferForDoc } from './main_actions';
 import {
   applyWorkspacePresetNow,
@@ -8,7 +9,7 @@ import {
   openToolMdiTab,
   openUniversalCommandPaletteNow,
 } from './main_shell_actions';
-import { getSelectedDoc, saveWordDocToStorage, state } from './app_state';
+import { saveWordDocToStorage, state } from './app_state';
 import { shell } from './app_shell';
 import { openPopupInCiteModal } from './qiqqa_incite_sniffer_config';
 import { getActiveKeymap } from './ui_customization';
@@ -24,22 +25,17 @@ import {
 } from './main_suite_openers';
 import { quickCopyNow } from './main_cite';
 
-export function rewriteCitekeyInMemory(from: string, to: string): number {
-  const re = new RegExp(`@${from.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![A-Za-z0-9_:-])`, 'g');
-  let count = 0;
-  const swap = (t: string) =>
-    t.replace(re, () => {
-      count += 1;
-      return `@${to}`;
-    });
-  state.manuscriptBody = swap(state.manuscriptBody);
-  const before = count;
-  for (const b of state.wordDoc.blocks) {
-    if (b.kind === 'table') b.rows = b.rows.map((r) => r.map(swap));
-    else b.text = swap(b.text);
-  }
-  if (count > before) saveWordDocToStorage(state.wordDoc);
-  return count;
+import type { KeyChange } from './research_renames';
+import { renameWordBatch, rewriteCitationBatch } from './research_bus_core';
+
+export async function rewriteCitekeyInMemory(changes: KeyChange[], libraryId: string): Promise<number> {
+  if (libraryId !== state.activeLibraryId) return 0;
+  const manuscript = rewriteCitationBatch(state.manuscriptBody, changes);
+  if (manuscript.count) state.manuscriptBody = manuscript.text;
+  const copy = structuredClone(state.wordDoc);
+  const edits = renameWordBatch(copy, changes);
+  if (!edits || !await saveWordDocToStorage(copy)) return manuscript.count;
+  return manuscript.count + edits;
 }
 
 function runShortcutAction(action: ShortcutActionId, isTyping: boolean): boolean {
@@ -60,13 +56,13 @@ function runShortcutAction(action: ShortcutActionId, isTyping: boolean): boolean
       openQuickCaptureNow();
       return true;
     case 'popupInCite':
-      openPopupInCiteModal(state.docs, state.cslStyle, (formatted, keys) => {
-        insertCitationIntoManuscriptAndWord(formatted, keys);
-      }, shell.getDocExtra, getActiveKeymap().popupInCite?.[0] ?? '');
+      openPopupInCiteModal(state.docs, state.cslStyle, (formatted, keys, keep) => {
+        insertCitationIntoManuscriptAndWord(formatted, keys, keep);
+      }, shell.getDocExtra, getActiveKeymap().popupInCite?.[0] ?? '', precedingCitations(state.wordDoc, state.docs));
       return true;
     case 'sniffer':
       if (isTyping) return false;
-      openSnifferForDoc(getSelectedDoc());
+      openSnifferForDoc();
       return true;
     case 'closeTab': {
       const focusedTabId = state.dockLayout.activeTabByGroup[state.dockLayout.focusedGroup];
@@ -131,7 +127,7 @@ function focusScopedSearchBox(): boolean {
   const focusedHost = document.querySelector(
     `[data-dtl-content="${state.dockLayout.focusedGroup}"]`
   ) as HTMLElement | null;
-  const sel = '#pr-pdf-search, #lc-quick-search, #sm-filter, #inc-search-input, #web-q-input, #sp-global-search, #od-filter';
+  const sel = '#pr-pdf-search, #lc-quick-search, #sm-filter, #inc-search-input, #web-q-input, #cls-input, #sp-global-search, #od-filter';
   const searchTarget =
     (focusedHost?.querySelector(sel) as HTMLInputElement | null) ||
     (document.querySelector(sel) as HTMLInputElement | null);
@@ -142,6 +138,8 @@ function focusScopedSearchBox(): boolean {
 }
 
 export function handleGlobalKeydown(e: KeyboardEvent) {
+  // Escape and arrow keys belong to the native modal and its controls.
+  if (document.querySelector('dialog.ff-room[open]')) return;
   const activeEl = document.activeElement;
   const isTyping =
     activeEl instanceof HTMLInputElement ||
@@ -180,6 +178,13 @@ export function handleGlobalKeydown(e: KeyboardEvent) {
     if (drawerBackdrop) {
       e.preventDefault();
       drawerBackdrop.remove();
+      return;
+    }
+    const restore = document.querySelector<HTMLButtonElement>('.rs-root[data-expanded=true] [data-expand-studio]');
+    if (restore && !e.defaultPrevented && !isTyping && !e.isComposing) {
+      e.preventDefault();
+      restore.click();
+      restore.focus({ preventScroll: true });
       return;
     }
   }

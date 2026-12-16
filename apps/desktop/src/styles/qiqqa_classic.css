@@ -277,7 +277,8 @@ select option {
   flex: 0 1 auto;
   min-width: 92px;
   white-space: nowrap;
-  transition: background 110ms ease, color 110ms ease;
+  /* Shell controls change ink and paper in the same frame. A transition
+     through intermediate colors can lose contrast between light and dark. */
 }
 .dtl-tab.active,
 .dtl-tab[data-dtl-tab='start'] {
@@ -304,6 +305,16 @@ select option {
 }
 
 .dtl-tab-title {
+  display: inline-block;
+  cursor: pointer;
+  color: inherit;
+  background: transparent;
+  font: inherit;
+  white-space: nowrap;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  min-height: 24px;
   overflow: hidden;
   text-overflow: ellipsis;
   min-width: 0;
@@ -330,7 +341,6 @@ select option {
   color: var(--q-muted);
   cursor: pointer;
   padding: 0;
-  transition: background 100ms ease, color 100ms ease;
 }
 
 .dtl-tab-close:hover {
@@ -460,7 +470,7 @@ select option {
   line-height: 1.14;
   text-align: center;
   cursor: pointer;
-  transition: background 110ms ease, border-color 110ms ease, box-shadow 110ms ease;
+  transition: border-color 110ms ease, box-shadow 110ms ease;
 }
 
 .aug-tb-btn.icon-only {
@@ -533,7 +543,6 @@ select option {
   text-align: left;
   cursor: pointer;
   border-radius: 4px;
-  transition: background 90ms ease;
 }
 
 .aug-menu-item:hover {
@@ -603,7 +612,7 @@ select option {
   font-size: max(11px, calc(11.5px * var(--q-fs, 1)));
   font-weight: 500;
   cursor: pointer;
-  transition: background 100ms ease, border-color 100ms ease;
+  transition: border-color 100ms ease;
 }
 
 .aug-small-btn:hover {
@@ -826,6 +835,7 @@ select option {
 }
 
 .weblib-banner {
+  container: home-library / inline-size;
   border: 1px solid var(--q-veryverydark);
   background: linear-gradient(180deg, var(--q-light) 0%, var(--q-base) 100%);
   border-radius: 2px;
@@ -840,6 +850,28 @@ select option {
   background: linear-gradient(180deg, var(--q-verydark) 0%, var(--q-base) 100%);
   cursor: pointer;
   border-bottom: 1px solid var(--q-veryverydark);
+}
+
+/* Keep the title, description, tools and reading queue usable in a
+   narrow Home card, even on a large split desktop. */
+@container home-library (max-width: 520px) {
+  .weblib-title-panel {
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 10px;
+  }
+  .weblib-title-panel > .weblib-meta {
+    flex: 1 1 min(185px, 100%) !important;
+    overflow-wrap: anywhere;
+  }
+  .weblib-title-panel > [data-stop-open] {
+    flex-wrap: wrap;
+    margin-inline-start: auto;
+  }
+  .weblib-rec-area .weblib-rec-cards {
+    grid-template-columns: repeat(auto-fill, minmax(min(210px, 100%), 1fr));
+    overflow-wrap: anywhere;
+  }
 }
 
 .weblib-title-panel:hover {
@@ -1783,7 +1815,6 @@ button.q-hyperlink {
   color: var(--q-text);
   font-family: inherit;
   cursor: pointer;
-  transition: background 100ms ease;
 }
 
 .q-manual-nav-btn:hover {
@@ -1938,7 +1969,7 @@ button.q-hyperlink {
   font-weight: 600;
   cursor: pointer;
   white-space: nowrap;
-  transition: background 110ms ease, border-color 110ms ease, transform 90ms ease;
+  transition: border-color 110ms ease, transform 90ms ease;
 }
 
 .dtl-top-pill:hover {
@@ -1977,6 +2008,21 @@ button.q-hyperlink {
   min-height: 0;
   min-width: 0;
   overflow: hidden;
+}
+
+/* On short first-run windows let the welcome choice and toolbar scroll
+   away together. Keep enough of Home for the cards and their own scroller. */
+.dtl-content:has(> .q-home-page) { overflow-y: auto; }
+.q-home-page { display: flex; flex-direction: column; flex: 1 0 auto; min-width: 0; }
+#sp-adaptive-stage { flex: 1 0 240px; height: 240px; }
+
+#sp-adaptive-stage :is(.q-resizable-sidebar-box, .q-sidebar-splitter-v, .q-collapsed-sidebar-rail)[hidden] {
+  display: none;
+}
+
+#sp-adaptive-stage .q-collapsed-sidebar-rail {
+  min-width: 24px;
+  overflow-wrap: anywhere;
 }
 
 .q-adaptive-top-row {
@@ -2068,7 +2114,7 @@ button.q-hyperlink {
   font-size: max(11px, calc(10.5px * var(--q-fs, 1)));
   font-weight: 700;
   cursor: pointer;
-  transition: background 100ms ease, color 100ms ease, border-color 100ms ease;
+  transition: border-color 100ms ease;
 }
 
 .q-sb-icon-btn:hover:not(:disabled) {
@@ -2133,7 +2179,6 @@ button.q-hyperlink {
   font-weight: 700;
   letter-spacing: 0.03em;
   cursor: pointer;
-  transition: background 100ms ease, color 100ms ease;
 }
 
 .q-collapsed-sidebar-rail:hover {
@@ -3134,276 +3179,11 @@ button.q-hyperlink {
   --ll-marker: #df6b3c;
   --ll-hi: #f8dc4c;
   --ll-hover-wash: #fdf2ba;
-  --ll-primary-grad: linear-gradient(104deg, #f8be9f 0%, #f4a57e 52%, #f9cb97 100%);
   --ll-sticky-yellow: #f7e38a;
   --ll-pen-w: 1.55px;
   --ll-radius-hand: 3px 8px 4px 7px / 7px 4px 8px 3px;
-  --ll-radius-card: 4px 9px 5px 8px / 8px 5px 9px 4px;
-  --ll-shadow-ink: 1.5px 2px 0 rgba(15, 23, 42, 0.22);
-  --ll-shadow-card: 2px 2.5px 0 rgba(15, 23, 42, 0.18), 0 8px 18px -6px rgba(15, 23, 42, 0.2);
-  --ll-shadow-paper: 0 1px 1.5px rgba(15, 23, 42, 0.24), 0 12px 24px -8px rgba(15, 23, 42, 0.28);
+  --ll-radius-card: 2px 3px 2px 3px / 3px 2px 3px 2px;
 }
-
-/* Desk Mat backdrop on top tab bar, reading stage & bottom status strip across all 24 Looseleaf palettes */
-[data-ll-style="1"] .qiqqa-main-window {
-  background-color: var(--ll-desk);
-  background-image: radial-gradient(ellipse 120% 100% at 50% 40%, transparent 58%, rgba(15, 23, 42, 0.08));
-  color: var(--ll-ink);
-}
-
-[data-ll-style="1"] .dtl-tabstrip,
-[data-ll-style="1"] .dtl-tabbar {
-  background: linear-gradient(180deg, var(--ll-desk-deep) 0%, var(--ll-desk) 100%) !important;
-  border-bottom: var(--ll-pen-w) solid var(--ll-ink) !important;
-  padding-top: 4px;
-}
-
-[data-ll-style="1"] .dtl-tab {
-  background: var(--ll-slip) !important;
-  color: var(--ll-ink-soft) !important;
-  border: var(--ll-pen-w) solid var(--ll-pencil-mark) !important;
-  border-bottom: none !important;
-  border-radius: 5px 9px 0 0 / 8px 4px 0 0 !important;
-  margin-right: 3px;
-}
-
-[data-ll-style="1"] .dtl-tab:hover {
-  background: var(--ll-hover-wash) !important;
-  color: var(--ll-ink) !important;
-  border-color: var(--ll-ink) !important;
-}
-
-[data-ll-style="1"] .dtl-tab.active {
-  background: var(--ll-hi) !important;
-  color: var(--ll-ink) !important;
-  border: calc(var(--ll-pen-w) + 0.25px) solid var(--ll-ink) !important;
-  border-bottom-color: var(--ll-paper) !important;
-  font-weight: 700;
-  box-shadow: 2px -1px 0 rgba(15, 23, 42, 0.16);
-}
-
-/* Toolbars & Ribbons as Crisp Paper Strips with Fountain-Pen Borders */
-[data-ll-style="1"] .aug-toolbar-tray,
-[data-ll-style="1"] .augmented-toolbar,
-[data-ll-style="1"] .q-ribbon,
-[data-ll-style="1"] .pdf-subtoolbar-strip,
-[data-ll-style="1"] .q-sub-tabs {
-  background: var(--ll-paper) !important;
-  border-bottom: var(--ll-pen-w) solid var(--ll-ink) !important;
-}
-
-/* Hand-Drawn Ink Buttons + Misregistered Marker & Highlighter States */
-[data-ll-style="1"] .aug-small-btn,
-[data-ll-style="1"] .dtl-top-pill,
-[data-ll-style="1"] .dtl-quick-btn,
-[data-ll-style="1"] .q-sb-icon-btn,
-[data-ll-style="1"] .q-sb-hdr-btn {
-  background: var(--ll-slip);
-  color: var(--ll-ink);
-  border: var(--ll-pen-w) solid var(--ll-ink);
-  border-radius: var(--ll-radius-hand);
-  box-shadow: var(--ll-shadow-ink);
-  transition: transform 0.09s ease, background-color 0.12s ease, box-shadow 0.09s ease;
-}
-
-[data-ll-style="1"] .aug-small-btn:hover,
-[data-ll-style="1"] .dtl-top-pill:hover,
-[data-ll-style="1"] .dtl-quick-btn:hover,
-[data-ll-style="1"] .q-sb-icon-btn:hover {
-  background: var(--ll-hover-wash);
-  color: var(--ll-ink);
-  transform: translate(-0.5px, -0.5px);
-}
-
-[data-ll-style="1"] .aug-small-btn:active,
-[data-ll-style="1"] .dtl-top-pill:active,
-[data-ll-style="1"] .dtl-quick-btn:active,
-[data-ll-style="1"] .q-sb-icon-btn:active {
-  transform: translateY(1px);
-  box-shadow: 0.5px 0.5px 0 rgba(15, 23, 42, 0.24);
-}
-
-/* Marker Primary Button (WCAG AAA contrast on both light & dark Looseleaf palettes) */
-[data-ll-style="1"] .aug-small-btn.primary,
-[data-ll-style="1"] .q-home-hero-btn.primary,
-[data-ll-style="1"] .dtl-unsplit-pill {
-  background: var(--ll-primary-grad) !important;
-  color: var(--ll-ink) !important;
-  border: calc(var(--ll-pen-w) + 0.15px) solid var(--ll-ink) !important;
-  border-radius: var(--ll-radius-hand) !important;
-  box-shadow: 2px 2px 0 rgba(15, 23, 42, 0.26) !important;
-  font-weight: 700 !important;
-}
-
-[data-ll-style="1"] .aug-small-btn.primary:hover,
-[data-ll-style="1"] .q-home-hero-btn.primary:hover,
-[data-ll-style="1"] .dtl-unsplit-pill:hover {
-  filter: brightness(1.06) !important;
-}
-
-/* Highlighter-Pressed Checked Toolbar Buttons & Sub-Tabs */
-[data-ll-style="1"] .aug-tb-btn,
-[data-ll-style="1"] .aug-toolbar-btn,
-[data-ll-style="1"] .q-ribbon-btn {
-  border-radius: var(--ll-radius-hand);
-  color: var(--ll-ink);
-}
-
-[data-ll-style="1"] .aug-tb-btn:hover,
-[data-ll-style="1"] .aug-toolbar-btn:hover,
-[data-ll-style="1"] .q-ribbon-btn:hover {
-  background: var(--ll-hover-wash) !important;
-  border: var(--ll-pen-w) solid var(--ll-ink) !important;
-}
-
-[data-ll-style="1"] .aug-tb-btn.checked,
-[data-ll-style="1"] .aug-toolbar-btn.checked,
-[data-ll-style="1"] .q-sub-tab.active,
-[data-ll-style="1"] .q-preset-card.active,
-[data-ll-style="1"] .q-theme-card-btn.active {
-  background: var(--ll-hi) !important;
-  color: var(--ll-ink) !important;
-  border: calc(var(--ll-pen-w) + 0.15px) solid var(--ll-ink) !important;
-  border-radius: var(--ll-radius-hand) !important;
-  box-shadow: 1.5px 2px 0 rgba(15, 23, 42, 0.22) !important;
-  font-weight: 700;
-}
-
-/* Stationer Paper Sidebars: College-Ruled / Dot-Grid / Engineering Graph / Plain Unruled */
-[data-ll-style="1"] .q-resizable-sidebar-box,
-[data-ll-style="1"] .q-resizable-sidebar-body,
-[data-ll-style="1"] .q-bottom-sidebar-pane,
-[data-ll-style="1"] .q-adaptive-sidebar-pane,
-[data-ll-style="1"] .doc-meta-panel {
-  background-color: var(--ll-pad);
-}
-
-[data-ll-style="1"][data-ll-rule="ruled"] .q-resizable-sidebar-body,
-[data-ll-style="1"][data-ll-rule="ruled"] .q-bottom-sidebar-pane,
-[data-ll-style="1"][data-ll-rule="ruled"] .q-adaptive-sidebar-pane,
-[data-ll-style="1"][data-ll-rule="ruled"] .doc-meta-panel {
-  background-image: repeating-linear-gradient(
-    to bottom,
-    transparent 0px,
-    transparent 23px,
-    color-mix(in srgb, var(--ll-rule-blue) 28%, transparent) 23px,
-    color-mix(in srgb, var(--ll-rule-blue) 28%, transparent) 24px
-  );
-  box-shadow: inset 3px 0 0 color-mix(in srgb, var(--ll-rule-red) 45%, transparent);
-}
-
-[data-ll-style="1"][data-ll-rule="dots"] .q-resizable-sidebar-body,
-[data-ll-style="1"][data-ll-rule="dots"] .q-bottom-sidebar-pane,
-[data-ll-style="1"][data-ll-rule="dots"] .q-adaptive-sidebar-pane,
-[data-ll-style="1"][data-ll-rule="dots"] .doc-meta-panel {
-  background-image: radial-gradient(
-    color-mix(in srgb, var(--ll-rule-blue) 48%, transparent) 1.15px,
-    transparent 1.15px
-  );
-  background-size: 16px 16px;
-}
-
-[data-ll-style="1"][data-ll-rule="graph"] .q-resizable-sidebar-body,
-[data-ll-style="1"][data-ll-rule="graph"] .q-bottom-sidebar-pane,
-[data-ll-style="1"][data-ll-rule="graph"] .q-adaptive-sidebar-pane,
-[data-ll-style="1"][data-ll-rule="graph"] .doc-meta-panel {
-  background-image:
-    linear-gradient(to right, color-mix(in srgb, var(--ll-rule-blue) 22%, transparent) 1px, transparent 1px),
-    linear-gradient(to bottom, color-mix(in srgb, var(--ll-rule-blue) 22%, transparent) 1px, transparent 1px);
-  background-size: 18px 18px;
-}
-
-/* Index Cards, Home Hub Widgets, Modals & Drawers */
-[data-ll-style="1"] .q-home-card,
-[data-ll-style="1"] .q-hub-card,
-[data-ll-style="1"] .infobar-item,
-[data-ll-style="1"] .qiqqa-modal-card,
-[data-ll-style="1"] .q-appearance-drawer,
-[data-ll-style="1"] .q-floating-sidebar-win {
-  background: var(--ll-slip);
-  border: var(--ll-pen-w) solid var(--ll-ink) !important;
-  border-radius: var(--ll-radius-card) !important;
-  box-shadow: var(--ll-shadow-card) !important;
-}
-
-[data-ll-style="1"] .infobar-header,
-[data-ll-style="1"] .q-sidebar-header-bar,
-[data-ll-style="1"] .q-sb-custom-hdr {
-  background: var(--ll-paper-shade) !important;
-  color: var(--ll-ink) !important;
-  border-bottom: var(--ll-pen-w) solid var(--ll-ink) !important;
-}
-
-/* Sticky Note Wisdom Quote Banner on Home Hub */
-[data-ll-style="1"] .q-home-quote-banner {
-  background: var(--ll-sticky-yellow) !important;
-  color: var(--ll-ink) !important;
-  border: var(--ll-pen-w) solid var(--ll-ink) !important;
-  border-radius: var(--ll-radius-card) !important;
-  box-shadow: 2px 4px 0 rgba(15, 23, 42, 0.2), 0 10px 14px -8px rgba(15, 23, 42, 0.28) !important;
-}
-
-/* Library Catalog Rows & Highlighter Selection */
-[data-ll-style="1"] .q-cat-item {
-  background: var(--ll-paper);
-  border-bottom: 1px dashed color-mix(in srgb, var(--ll-pencil-mark) 48%, transparent);
-}
-
-[data-ll-style="1"] .q-cat-item:hover {
-  background: var(--ll-hover-wash);
-}
-
-[data-ll-style="1"] .q-cat-item.selected {
-  background: var(--ll-hi) !important;
-  border-left: 4px solid var(--ll-marker) !important;
-  color: var(--ll-ink) !important;
-}
-
-/* Fountain-Pen Inputs & Focus Rings (never touches .pdf-page-sheet or .pdf-text-layer!) */
-[data-ll-style="1"] input:not([type="checkbox"]):not([type="radio"]):not([type="color"]):not([type="range"]),
-[data-ll-style="1"] select,
-[data-ll-style="1"] textarea {
-  background-color: var(--ll-photo);
-  color: var(--ll-ink);
-  border: var(--ll-pen-w) solid var(--ll-pencil-mark);
-  border-radius: var(--ll-radius-hand);
-}
-
-[data-ll-style="1"] input:not([type="checkbox"]):not([type="radio"]):not([type="color"]):not([type="range"]):focus,
-[data-ll-style="1"] select:focus,
-[data-ll-style="1"] textarea:focus {
-  border-color: var(--ll-ink-you);
-  outline: 2px solid color-mix(in srgb, var(--ll-ink-you) 32%, transparent);
-  outline-offset: 1px;
-}
-
-/* PDF Stage as Looseleaf Desk Mat with Crisp Untouched Paper Sheets */
-[data-ll-style="1"] .pdf-reading-stage,
-[data-ll-style="1"] .dm-preview-scroll-grid {
-  background-color: var(--ll-desk);
-  background-image: radial-gradient(ellipse 115% 95% at 50% 42%, transparent 55%, rgba(15, 23, 42, 0.12));
-}
-
-[data-ll-style="1"] .pdf-page-sheet {
-  border: var(--ll-pen-w) solid var(--ll-ink);
-  box-shadow: var(--ll-shadow-paper);
-}
-
-[data-ll-style="1"] .qiqqa-statusbar {
-  background: var(--ll-desk-deep) !important;
-  color: var(--ll-ink) !important;
-  border-top: var(--ll-pen-w) solid var(--ll-ink) !important;
-}
-
-[data-ll-style="1"] .qiqqa-status-item,
-[data-ll-style="1"] .status-pill-btn {
-  background: var(--ll-slip) !important;
-  color: var(--ll-ink) !important;
-  border: var(--ll-pen-w) solid var(--ll-ink) !important;
-  border-radius: var(--ll-radius-hand) !important;
-}
-
-
 
 .dtl-tab-list-btn {
   flex: 0 0 auto;

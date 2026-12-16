@@ -2,10 +2,12 @@
 
 import { escapeHtml, safeUrl } from './html_util';
 import { hexToRgba, QIQQA_BIBTEX_TYPES, QIQQA_READING_STAGES } from './qiqqa_widgets_core';
+import { isChapterSource } from './source_metadata';
 import type { DmPanelCtx } from './qiqqa_doc_metadata_panel';
 
 export function renderDmPanelHtml(dc: DmPanelCtx): string {
   const { doc, pState, previewCols, extra, rawBib, hasBib, parseErr, totalAnnCount, annotatedPageSet, estTotalPages, allowedTabs, tabLabels, docHighlights, docNotes } = dc;
+  const locator = isChapterSource(doc) ? 'Chapter' : 'Page';
   return `
     <div class="doc-meta-panel">
       <div class="q-sub-tabs">
@@ -235,7 +237,7 @@ export function renderDmPanelHtml(dc: DmPanelCtx): string {
                         (ba) => `
                         <div class="q-ann-mini" data-jump-p="${ba.page}" style="padding:5px 7px;margin-bottom:5px;border:1px solid var(--q-verydark);border-left:4px solid ${escapeHtml(ba.color)};background:var(--q-verylight);cursor:pointer;font-size:max(11px, calc(11px * var(--q-fs, 1)));border-radius:2px;">
                           <div class="is-6b5c768">
-                            <span>■ Page ${ba.page} ■</span>
+                            <span>■ ${locator} ${ba.page} ■</span>
                             ${ba.rating ? `<span class="is-f826386">${'★'.repeat(ba.rating)}</span>` : ''}
                           </div>
                           ${ba.text ? `<div class="is-7a21c6a">${escapeHtml(ba.text)}</div>` : ''}
@@ -246,7 +248,7 @@ export function renderDmPanelHtml(dc: DmPanelCtx): string {
                       ...docHighlights.map(
                         (hl) => `
                         <div class="q-ann-mini" data-jump-p="${hl.page}" style="padding:4px 7px;margin-bottom:4px;border-left:4px solid ${escapeHtml(hl.color)};background:${hexToRgba(hl.color, 0.16)};cursor:pointer;font-size:max(11px, calc(11px * var(--q-fs, 1)));border-radius:2px;">
-                          <div class="is-9ad033f">Page ${hl.page} · ${escapeHtml(hl.semanticLabel || 'Highlight')}</div>
+                          <div class="is-9ad033f">${locator} ${hl.page} · ${escapeHtml(hl.semanticLabel || 'Highlight')}</div>
                           <div>"${escapeHtml(hl.text.slice(0, 125))}${hl.text.length > 125 ? '…' : ''}"</div>
                           ${hl.comment ? `<div class="is-03388c9">Note: ${escapeHtml(hl.comment)}</div>` : ''}
                         </div>`

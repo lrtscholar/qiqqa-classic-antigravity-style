@@ -1,14 +1,18 @@
 // Classic Qiqqa Library tab: wires the library screen to import, edit, tag, export and sync actions.
 
-import { getSelectedDoc, saveWordDocToStorage, saveWorkbookToStorage, setToast, state } from './app_state';
+import { setToast, state } from './app_state';
 import { openBibliographyForDocs, openManuscriptScanNow } from './main_cite';
 import { shell } from './app_shell';
-import { handleImportBibRis, openIdentifierLookupNow } from './main_actions';
+import { openResearchStudio } from './main_research';
+import { exportAnnotationsJson, handleImportBibRis, openIdentifierLookupNow } from './main_actions';
 import { applyMergeNow, deleteDocsNow, exportRenamedFilesNow, removeDocTags } from './main_library_actions';
 import { refreshReviewTabFromRust } from './main_study_views';
-import { createDefaultSpreadsheet, createDefaultWordDocument } from './office_panes';
-import { openAutoTagBlackWhiteListModal } from './qiqqa_discovery_modules';
-import { openAnnotationReportOptionsModal } from './qiqqa_incite_sniffer_config';
+import { triggerBrowserDownload } from './bridge';
+import { withSuite } from './suite_loader';
+import { isSampleDoc } from './sample_library';
+import { loadCitePrefs, loadCslLibrary } from './csl_style_store';
+import { renderCitations } from './csl_render';
+import { catalogThemes, openAutoTagBlackWhiteListModal } from './qiqqa_discovery_modules';
 import { renderQiqqaLibraryScreen } from './qiqqa_library';
 import { libraryModelActions, trashCount } from './main_library_model';
 import { copyTextReporting } from './copy_text';
@@ -17,6 +21,7 @@ import { itemOf } from './csl_item';
 import { proxiedUrl } from './connector_proxies';
 import { openExternal } from './open_external';
 import { fullTextResultFor } from './fulltext_search';
+import { runReaderCommand } from './main_paper_selection';
 
 /** Library lookup: opens the item at the library's OpenURL resolver (through the learned proxy if asked). */
 function libraryLookupNow(doc: Parameters<typeof itemOf>[0]): void {
@@ -38,28 +43,71 @@ function retainSearchDocument(docId: string): void {
   if (doc) state.docs.push(doc);
 }
 
+/** An export must never replace the user's working Word document or workbook. */
+async function exportLibraryOffice(format: 'docx' | 'xlsx') {
+  if (state.nativeCatalogLoad === 'loading' || state.nativeCatalogLoad === 'error') {
+    return setToast('Finish loading the library before exporting all references.');
+  }
+  const personal = state.docs.filter((doc) => !isSampleDoc(doc.id));
+  const docs = personal.length ? personal : state.docs;
+  if (!docs.length) return setToast('There are no library records to export.');
+  const sample = !personal.length;
+  const items = format === 'docx' ? docs.map((doc) => ({ doc, extra: shell.getDocExtra(doc, null) })) : [];
+  const file = (sample ? 'sample-' : '') + (format === 'docx' ? 'references.docx' : 'evidence-matrix.xlsx');
+  try {
+    const data = await withSuite('office', async (office) => {
+      if (format === 'xlsx') return office.buildEvidenceXlsx(docs, sample);
+      const prefs = loadCitePrefs();
+      const { styles, locales } = await loadCslLibrary();
+      const result = await renderCitations({
+        items, styleKey: prefs.defaultStyle, locale: prefs.locale, bibliography: true,
+      }, styles, locales, prefs);
+      if (!result.entries.length || result.missingIds.length) throw new Error('Check the citation style and missing references.');
+      return office.buildReferenceDocx(result.entries.map((entry) => entry.text), sample);
+    });
+    const kind = format === 'docx' ? 'wordprocessingml.document' : 'spreadsheetml.sheet';
+    triggerBrowserDownload(file, data, `application/vnd.openxmlformats-officedocument.${kind}`);
+    setToast(`Prepared ${file} for download.`);
+  } catch (error) {
+    setToast(`Could not export ${file}. ${error instanceof Error ? error.message : 'Check your library and retry.'}`);
+  }
+}
+
 export function renderQiqqaLibraryTab(container: HTMLElement) {
-  const activeLib = state.libraries.find((l) => l.id === state.activeLibraryId);
+  const libraryId = state.activeLibraryId;
+  const activeLib = state.libraries.find((l) => l.id === libraryId);
+  const expeditionOwner = state.expeditionState;
+  const answer = state.askAnswer?.libraryId === libraryId && state.askAnswer.query === state.searchQuery.trim()
+    && state.askAnswer.source !== 'pending' ? state.askAnswer : undefined;
   renderQiqqaLibraryScreen(container, {
     isNovice: state.qConfig.isNovice,
+    touchMode: state.touchMode,
     activeLibrary: activeLib,
+    libraryId,
     allDocs: state.docs,
     catalogLoad: state.nativeCatalogLoad,
     onRetryCatalog: () => void shell.hydrateFromNativeDesktop(true, state.activeLibraryId, true),
     selectedDocId: state.selectedDocId,
+    resolveDocument: (id) => state.activeLibraryId !== libraryId ? null :
+      state.docs.find((d) => d.id === id) ?? fullTextResultFor(state.searchQuery, libraryId)?.documents?.get(id) ?? null,
     searchQuery: state.searchQuery,
     filters: state.libFilters,
-    themes: state.liveExpedition?.themes,
-    groundedDrawerOpen: state.groundedDrawerOpen,
-    groundedExcerpts: state.groundedExcerpts,
+    themes: catalogThemes(state.liveExpedition, state.docs),
+    groundedDrawerOpen: !!answer,
+    groundedExcerpts: answer?.excerpts.filter((ex) => state.docs.some((doc) => doc.id === ex.doc_id)) ?? [],
     marginNotes: state.marginNotes,
     getExtra: shell.getDocExtra,
 
     onRerender: () => shell.renderWorkspace(),
     onLibraryLookup: (doc) => libraryLookupNow(doc),
+    onSearchInput: (q) => {
+      // The list waits for typing to stop. A pending answer cannot wait,
+      // since its redraw would replace the new text before the debounce.
+      if (state.askAnswer?.libraryId === libraryId && state.searchQuery !== q) state.askAnswer = undefined;
+    },
     onSearchChange: (q) => {
+      if (q !== state.searchQuery) state.askAnswer = undefined;
       state.searchQuery = q;
-      if (!q) state.groundedDrawerOpen = false;
       shell.renderWorkspace();
     },
     onRunGroundedQa: (q) => {
@@ -67,7 +115,7 @@ export function renderQiqqaLibraryTab(container: HTMLElement) {
       void shell.runGroundedSearchQa(false);
     },
     onCloseQa: () => {
-      state.groundedDrawerOpen = false;
+      state.askAnswer = undefined;
       shell.renderWorkspace();
     },
     onSelectDoc: (docId, silent) => {
@@ -100,20 +148,10 @@ export function renderQiqqaLibraryTab(container: HTMLElement) {
     },
     onDeleteLibrary: () =>
       setToast('Use Home (F1) -> Library Banner -> Delete to remove non-active libraries'),
-    onOpenSniffer: (doc) => shell.openSnifferForDoc(doc ?? getSelectedDoc()),
-    onOpenAnnotationReportModal: (docs) =>
-      openAnnotationReportOptionsModal(
-        docs,
-        (filtered, cfg) => {
-          state.annReportDocs = filtered;
-          state.annReportCfg = cfg;
-          shell.openToolMdiTab('annreport', 'Annotation Report', 'report');
-        },
-        shell.getDocExtra
-      ),
+    onOpenSniffer: (doc) => shell.openSnifferForDoc({ doc, libraryId, fromCatalog: true }),
+    onOpenAnnotationReportModal: (docs) => void shell.handleGenerateAnnotationReport(docs),
     onOpenExpedition: (doc) => {
       if (doc) state.expeditionState.selectedDocId = doc.id;
-      void shell.refreshExpeditionFromRust(state.expeditionState.numThemes);
       shell.openToolMdiTab('expedition', 'Expedition', 'expedition');
     },
     onOpenBrainstorm: (docs) => {
@@ -131,27 +169,25 @@ export function renderQiqqaLibraryTab(container: HTMLElement) {
       void refreshReviewTabFromRust();
       shell.openToolMdiTab('review', 'Systematic Review (ELAS)', 'review');
     },
-    onFindReferences: () => void shell.handleEnrichDoi(getSelectedDoc()),
+    onFindReferences: (doc) => {
+      retainSearchDocument(doc.id);
+      void shell.handleEnrichDoi(doc);
+    },
     onOpenDuplicateChecker: async () => {
       await shell.handleRunDuplicateAudit();
       shell.openToolMdiTab('duplicates', 'Find Duplicates', 'duplicate');
     },
     onExportBibtex: () => void shell.handleExportBibOrRis('bib'),
     onExportRis: () => void shell.handleExportBibOrRis('ris'),
-    onExportWordDocx: () => {
-      state.wordDoc = createDefaultWordDocument(state.docs);
-      saveWordDocToStorage(state.wordDoc);
-      shell.openToolMdiTab('word');
-    },
-    onExportCitationMatrixExcel: () => {
-      state.workbook = createDefaultSpreadsheet(state.docs);
-      saveWorkbookToStorage(state.workbook);
-      shell.openToolMdiTab('sheet');
-    },
-    onExportAnnotationsJson: () => void shell.handleGenerateAnnotationReport(),
+    onExportWordDocx: () => void exportLibraryOffice('docx'),
+    onExportCitationMatrixExcel: () => void exportLibraryOffice('xlsx'),
+    onExportAnnotationsJson: exportAnnotationsJson,
     onExportBundleLibrary: () => shell.exportBundleLibraryNow(),
     onOpenManualTab: () => shell.openToolMdiTab('manual', 'The Qiqqa Manual', 'book'),
     onOpenSynthesisMatrix: () => shell.openToolMdiTab('matrix', 'Synthesis Matrix', 'matrix'),
+    onOpenResearchStudio: (selected) => openResearchStudio('papers', {
+      incomingPapers: selected.map((doc) => doc.id), initialDocId: selected[0]?.id ?? state.selectedDocId ?? undefined,
+    }),
     onOpenDiscourseLedger: () => shell.openToolMdiTab('discourse', 'Discourse QCE Ledger', 'discourse'),
     onOpenBibLinter: () => shell.openBibtexLinterNow(),
     onCreateBibliography: (docs, label) => openBibliographyForDocs(docs, label),
@@ -167,13 +203,14 @@ export function renderQiqqaLibraryTab(container: HTMLElement) {
     onDeleteDocs: (docs) => void deleteDocsNow(docs),
     onApplyMerge: (plan, others) => void applyMergeNow(plan, others),
     onExportRenamedFiles: (items) => void exportRenamedFilesNow(items),
-    onRefreshAutoTags: () => void shell.refreshExpeditionFromRust(state.expeditionState.numThemes),
+    onRefreshAutoTags: () => void shell.refreshExpeditionFromRust(state.expeditionState.numThemes, 'update'),
     onOpenAutoTagListsModal: () =>
       openAutoTagBlackWhiteListModal(state.autoTagRules, (next) => {
+        if (state.expeditionState !== expeditionOwner) return setToast('Library changed. Reopen AutoTag rules to apply changes.');
         state.autoTagRules = next;
-        void shell.refreshExpeditionFromRust(state.expeditionState.numThemes);
+        void shell.refreshExpeditionFromRust(state.expeditionState.numThemes, 'update');
       }),
-    onAttachFileToVanilla: (doc) => void shell.attachPdfOrEpubToVanilla(doc),
+    onAttachFileToVanilla: (doc, stillCurrent) => void shell.attachPdfOrEpubToVanilla(doc, stillCurrent),
     onAutoFindBibtex: (doc) => void shell.handleEnrichDoi(doc),
     onToast: setToast,
     libraryModel: libraryModelActions,
@@ -184,23 +221,13 @@ export function renderQiqqaLibraryTab(container: HTMLElement) {
       onOpenInAnotherTab: (doc) => shell.cloneDocTab(doc.id, 'top-left'),
       onOpenSplitRight: (doc) => shell.openDocInReader(doc.id, undefined, 'top-right'),
       onOpenFloating: (doc) => void shell.popOutDocFloating(doc, 1),
-      onViewAnnotations: (doc) =>
-        openAnnotationReportOptionsModal(
-          [doc],
-          (filtered, cfg) => {
-            state.annReportDocs = filtered;
-            state.annReportCfg = cfg;
-            shell.openToolMdiTab('annreport', 'Annotation Report', 'report');
-          },
-          shell.getDocExtra
-        ),
+      onViewAnnotations: (doc) => void shell.handleGenerateAnnotationReport([doc]),
       onExploreBrainstorm: (doc) => {
         shell.dropDocsIntoBrainstorm([doc]);
         shell.openToolMdiTab('canvas', 'Brainstorm', 'brainstorm');
       },
       onExploreExpedition: (doc) => {
         state.expeditionState.selectedDocId = doc.id;
-        void shell.refreshExpeditionFromRust(state.expeditionState.numThemes);
         shell.openToolMdiTab('expedition', 'Expedition', 'expedition');
       },
       onExplorePivot: () => shell.openToolMdiTab('pivot', 'Pivot Table', 'pivot'),
@@ -223,15 +250,7 @@ export function renderQiqqaLibraryTab(container: HTMLElement) {
         const uri = `qiqqa://library/${state.activeLibraryId}/doc/${doc.id}`;
         void copyTextReporting(uri, `Copied ${uri}`, setToast);
       },
-      onReindexOcr: (doc) => {
-        shell.openDocInReader(doc.id);
-        setTimeout(() => {
-          const btn =
-            (document.getElementById('pr-banner-ocr-page') as HTMLButtonElement | null) ||
-            (document.getElementById('pr-btn-ocr') as HTMLButtonElement | null);
-          btn?.click();
-        }, 400);
-      },
+      onReindexOcr: (doc) => runReaderCommand('ocr', { doc, libraryId, fromCatalog: true }),
       onCreateFsrsCard: (doc) => {
         void shell.createFlashcardFromExcerpt(
           doc,

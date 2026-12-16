@@ -128,3 +128,24 @@ fn universal_anchor_serializes_cleanly() {
     assert_eq!(back.locator, anchor.locator);
     assert_eq!(back.quote, anchor.quote);
 }
+
+#[test]
+fn unversioned_pdf_anchors_round_trip_without_assuming_the_current_file() {
+    let mut doc = Document::new_minimal("library", DocKind::Pdf, "Current");
+    doc.content_blake3 = Some("a".repeat(64));
+    for mut json in [
+        serde_json::json!({"kind":"pdf_region","page":2,"quads":[],"rotation":0}),
+        serde_json::json!({"kind":"pdf_rect","page":1,"rect":{"x":0.1,"y":0.2,"w":0.4,"h":0.5},"region_type":"figure"}),
+    ] {
+        let old: AnchorLocator = serde_json::from_value(json.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&old).unwrap(), json);
+        assert!(!old.matches_document_file(&doc));
+        json["content_blake3"] = serde_json::json!(doc.content_blake3);
+        let current: AnchorLocator = serde_json::from_value(json.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&current).unwrap(), json);
+        assert!(current.matches_document_file(&doc));
+        let mut switched = doc.clone();
+        switched.content_blake3 = Some("b".repeat(64));
+        assert!(!current.matches_document_file(&switched));
+    }
+}

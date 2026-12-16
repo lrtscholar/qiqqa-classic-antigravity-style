@@ -1,0 +1,120 @@
+.rs-topics { container: topic-map / inline-size; }
+.rs-topic-controls, .rs-topic-controls label { display: grid; gap: 5px; min-width: 0; align-items: end; }
+.rs-topic-controls { grid-template-columns: minmax(124px,.85fr) minmax(118px,1.3fr) minmax(92px,.78fr); gap: 10px; }
+.rs-topic-controls :is(select,input) { width: 100%; }
+.rs-topic-controls label { color: var(--rs-muted); font-size: var(--rs-fine); }
+.rs-topic-controls label :is(select,input) { font-size: var(--rs-type); color: var(--rs-ink); }
+.rs-topic-options { margin-top: 14px; }
+.rs-topic-options .rs-filter-row { gap: 5px; }
+.rs-topic-options .rs-filter { padding: 5px 10px; gap: 5px; font-size: var(--rs-fine); }
+.rs-topic-options .rs-button, .rs-topic-title .rs-button { min-height: 29px; min-width: 29px; padding: 5px; }
+.rs-topics [data-coverage] { margin-top: 8px; }
+.rs-topic-title { margin: 14px 0 8px; }
+.rs-topic-title h3 { font: 600 clamp(18px, 3.5cqi, 25px)/1.24 var(--rs-display); }
+.rs-topic-absent, .rs-topic-selection, .rs-topic-idea {
+  display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center;
+  justify-content: space-between; background: var(--rs-tint); border: 1px solid var(--rs-line);
+  padding: 13px 15px; margin: 12px 0; border-radius: 11px;
+}
+.rs-topic-selection > div:first-child { flex: 1 1 165px; }
+.rs-topic-selection p { color: var(--rs-ink); margin-top: 2px; font-size: var(--rs-fine); }
+.rs-topic-idea { padding: 10px; }
+.rs-topic-idea > div { font-size: var(--rs-fine); flex: 1 1 115px; }
+.rs-topic-idea + [data-papers-list] .rs-check { font-size: var(--rs-fine); min-height: 32px; }
+.rs-topics .rs-table-scroll th { white-space: normal; word-break: normal; max-width: min(45cqi, 280px); }
+.rs-topics .rs-table-scroll th button[aria-pressed=true] { text-decoration-thickness: 2px; }
+.rs-topics .rs-topics-title { align-items: baseline; }
+.rs-topics .rs-table-scroll table { width: 100%; table-layout: auto; }
+
+/* Repeatable positions reflect display order only. Lines encode occurrence.
+   HTML controls have native keyboard behaviour and stay legible when scaled. */
+.rs-orbit {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-rows: repeat(3, minmax(min(20cqi, 175px), 1fr));
+  position: relative;
+  background: radial-gradient(circle, color-mix(in srgb, var(--rs-accent) 7%, transparent) 0, transparent 63%),
+    radial-gradient(circle at center, color-mix(in srgb, var(--rs-control) 25%, transparent) .7px, transparent .85px) 0 0 / 15px 15px,
+    var(--rs-paper);
+  align-items: center;
+  justify-items: center;
+  isolation: isolate;
+  border: 1px solid var(--rs-line);
+  border-radius: 13px;
+  min-height: 372px;
+  margin: 10px 0;
+}
+.rs-orbit > svg {
+  position: absolute; z-index: -1; width: 100%; height: 100%; inset: 0;
+  fill: none; stroke: var(--rs-control); stroke-linecap: round; pointer-events: none;
+}
+.rs-orbit > svg * { vector-effect: non-scaling-stroke; }
+.rs-orbit ellipse { stroke-width: 1.2; opacity: .34; stroke-dasharray: 2 5; }
+.rs-orbit path { stroke: var(--rs-accent); opacity: .34; transition: opacity .14s; }
+.rs-orbit path:is([data-lit=true],.is-hovered) { opacity: 1; }
+.rs-orbit .rs-orbit-centre, .rs-orbit .rs-satellite {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  max-width: calc(100% - 16px);
+  min-height: 60px;
+  text-align: center;
+  color: var(--rs-ink);
+  background: var(--rs-surface);
+  border: 1px solid var(--rs-line);
+  padding: 9px 13px;
+  border-radius: 15px;
+  box-shadow: 0 3px 12px #17263609, 0 1px 2px #17263618;
+  margin-block: 6px;
+  gap: 4px;
+  line-height: 1.28;
+}
+.rs-orbit .rs-orbit-centre {
+  grid-column: 2; grid-row: 2;
+  min-width: min(126px, 89%); min-height: 80px; gap: 5px;
+  border-radius: 18px;
+  background: var(--rs-accent); color: var(--rs-on-accent); border-color: var(--rs-accent);
+  box-shadow: 0 0 0 6px var(--rs-surface), 0 0 0 7px var(--rs-line), 0 5px 14px #0f1e2a24;
+}
+.rs-orbit-centre strong { font-size: var(--rs-lead); }
+.rs-orbit .rs-satellite { font-size: var(--rs-type); min-width: min(108px, 90%); padding-inline: 7px; }
+/* A tag can be a single hyphenated word. Keep it on one line as type
+   scales, with the full accessible name, tooltip and table label intact. */
+.rs-satellite > strong, .rs-orbit-centre > strong {
+  max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.rs-satellite > span {
+  display: grid; place-items: center; border-radius: 40px;
+  min-height: 28px; min-width: 28px; padding-inline: 6px;
+  background-color: color-mix(in srgb, var(--band, var(--rs-accent)) 18%, var(--rs-surface));
+  color: var(--rs-ink); font-size: var(--rs-md); font-weight: 700;
+}
+.rs-orbit .rs-satellite:hover, .rs-orbit .rs-satellite[aria-pressed=true] {
+  border-color: var(--rs-accent);
+  background: var(--rs-tint);
+  box-shadow: 0 0 0 2px var(--rs-accent);
+}
+.rs-orbit .rs-satellite[aria-pressed=true] > span { color: var(--rs-on-accent); background: var(--rs-accent); }
+.rs-satellite[data-place="0"] { grid-column: 2; grid-row: 1; }
+.rs-satellite[data-place="1"] { grid-column: 3; grid-row: 1; }
+.rs-satellite[data-place="2"] { grid-column: 3; grid-row: 2; }
+.rs-satellite[data-place="3"] { grid-column: 3; grid-row: 3; }
+.rs-satellite[data-place="4"] { grid-column: 2; grid-row: 3; }
+.rs-satellite[data-place="5"] { grid-column: 1; grid-row: 3; }
+.rs-satellite[data-place="6"] { grid-column: 1; grid-row: 2; }
+.rs-satellite[data-place="7"] { grid-column: 1; grid-row: 1; }
+@container topic-map (max-width: 465px) {
+  .rs-topic-controls { grid-template-columns: repeat(2, minmax(0,1fr)); }
+  .rs-topic-controls label:nth-child(2) { grid-column: 1 / -1; grid-row: 2; }
+  .rs-orbit { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: none; gap: 10px; padding: 12px; min-height: 0; }
+  .rs-orbit .rs-orbit-centre { grid-column: 1 / -1; grid-row: 1; }
+  .rs-orbit > svg { display: none; }
+  .rs-orbit .rs-satellite { grid-column: auto; grid-row: auto; margin: 0; min-width: 0; max-width: 100%; width: 100%; padding: 6px; }
+}
+@container topic-map (max-width: 285px) {
+  .rs-topic-controls, .rs-orbit { grid-template-columns: minmax(0,1fr); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .rs-orbit .rs-satellite:is(:hover, :focus-visible) { transform: translateY(-2px); }
+}

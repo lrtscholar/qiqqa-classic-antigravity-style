@@ -493,7 +493,7 @@ export function wireSingleSheetOverlayEvents(
         height: Math.max(0.04, Math.abs(endNorm.y - startNorm.y)),
       };
       const snap = capturePdfRegionSnapshotAndText(sheet, pNum, rect);
-      openCameraActionChooserDialog(ctx.doc, pNum, snap, ctx);
+      openCameraActionChooserDialog({ ...ctx.doc }, pNum, snap, ctx);
     }
   };
 

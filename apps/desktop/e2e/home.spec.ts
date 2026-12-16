@@ -14,6 +14,9 @@ test('Distraction Parking Lot parks, clears with undo and turns a thought into a
 
   await lot.locator('#sp-park-in').fill('Check the Hausman test later');
   await lot.locator('#sp-park-in').press('Enter');
+  // This flow exercises two sequential saves. A separate test types while
+  // the first save is still blocked on the activity lock.
+  await expect(lot.locator('.q-park-item')).toContainText('Check the Hausman test later');
   await page.locator('#sp-park-in').fill('Email the editor');
   await page.locator('#sp-park-add').click();
   await expect(card(page, 'parking').locator('.q-park-item')).toHaveCount(2);
@@ -33,6 +36,31 @@ test('Distraction Parking Lot parks, clears with undo and turns a thought into a
   expect(pageErrors).toEqual([]);
 });
 
+test('the next thought typed before a parking save finishes stays editable and saves once', async ({ page, pageErrors }) => {
+  await boot(page);
+  const input = page.locator('#sp-park-in'), add = page.locator('#sp-park-add');
+  await page.evaluate(() => new Promise<void>((ready) => {
+    void navigator.locks.request('folio-focus-activity', () => new Promise<void>((release) => {
+      window.addEventListener('release-park', () => release(), { once: true });
+      ready();
+    }));
+  }));
+  await input.fill('Review the selection criteria');
+  await input.press('Enter');
+  await expect(add).toBeDisabled();
+  await input.fill('Ask about nonresponse bias');
+  await page.evaluate(() => window.dispatchEvent(new Event('release-park')));
+  const items = card(page, 'parking').locator('.q-park-item');
+  await expect(items).toHaveCount(1);
+  await expect(input).toHaveValue('Ask about nonresponse bias');
+  await add.click();
+  await expect(items).toHaveCount(2);
+  await page.reload();
+  await expect(items).toHaveCount(2);
+  await expect(items).toContainText(['Ask about nonresponse bias', 'Review the selection criteria']);
+  expect(pageErrors).toEqual([]);
+});
+
 test('the heatmap shows 365 days in 53 weeks', async ({ page, pageErrors }) => {
   await boot(page);
   const heat = card(page, 'velocity').locator('.q-heat-grid');
@@ -43,7 +71,7 @@ test('the heatmap shows 365 days in 53 weeks', async ({ page, pageErrors }) => {
   // Keyboard and screen-reader access: the scroller takes focus, and the counts exist as a table.
   await expect(card(page, 'velocity').locator('.q-heat-scroll')).toHaveAttribute('tabindex', '0');
   await card(page, 'velocity').locator('.q-heat-days summary').click();
-  await expect(card(page, 'velocity').locator('.q-heat-days')).toContainText('No research actions recorded');
+  await expect(card(page, 'velocity').locator('.q-heat-days')).toContainText('No activity points recorded');
   expect(pageErrors).toEqual([]);
 });
 

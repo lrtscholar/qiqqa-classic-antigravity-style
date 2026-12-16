@@ -2,27 +2,33 @@
 
 import { saveWordDocToStorage, setToast, state } from './app_state';
 import { isTauriRuntime } from './bridge';
+import { reformatWordReferences } from './word_citations';
+import { pinWordReferences, wordCitationPlan, wordReviewWarning, wordWithList, wordWithoutList } from './word_citation_plan';
+import { precedingCitations, renderWordReferences } from './office_word_pane';
+import { literalMask } from './writing_ranges';
+import { openBrowserCatalog } from './browser_library';
 import { chordLabel } from './ui_customization';
 import { shell } from './app_shell';
 import { persistCanvasToVault } from './main_notes_views';
 import { refreshRustCslBibliography } from './main_publish_view';
 import { renderQiqqaExpeditionView } from './qiqqa_discovery_modules';
 import {
-  openAnnotationReportOptionsModal,
   openPopupInCiteModal,
   renderQiqqaInCiteView,
 } from './qiqqa_incite_sniffer_config';
 
 export function renderQiqqaInCiteTab(container: HTMLElement) {
   const wordPlainText = state.wordDoc.blocks
-    .map((b) => ('text' in b ? b.text : b.rows.flat().join(' ')))
+    .map((b) => (b.kind === 'table' || b.kind === 'quote' ? '' : literalMask(b.text, b.captured)))
     .join('\n');
+  const libraryId = state.activeLibraryId;
   renderQiqqaInCiteView(container, {
     iState: state.inCiteState,
     activeLibrary: state.libraries.find((l) => l.id === state.activeLibraryId),
     libraries: state.libraries,
     docs: state.docs,
     cslStyle: state.cslStyle,
+    preceding: precedingCitations(state.wordDoc, state.docs),
     manuscriptContextText: `${wordPlainText}\n${state.manuscriptBody}`,
     rustBibLines: state.rustCslBibLines,
     marginNotes: state.marginNotes,
@@ -38,72 +44,46 @@ export function renderQiqqaInCiteTab(container: HTMLElement) {
       if (isTauriRuntime()) {
         if (!await shell.hydrateFromNativeDesktop(false, libId)) shell.renderWorkspace();
       } else {
-        state.activeLibraryId = libId;
-        shell.renderApp();
+        await openBrowserCatalog(libId);
       }
     },
-    onInsertCitationIntoWord: (formatted, keys) =>
-      shell.insertCitationIntoManuscriptAndWord(formatted, keys),
-    onAppendBibliographyToWord: () => {
-      void refreshRustCslBibliography();
-      const bibLines =
-        state.rustCslBibLines.length > 0
-          ? state.rustCslBibLines
-          : state.docs.map(
-              (d) => `${d.authors_display} (${d.year ?? 'n.d.'}). ${d.title}. ${d.venue}.`
-            );
-      state.wordDoc.blocks.push({ kind: 'heading', level: 2, text: 'References' });
-      for (const line of bibLines) {
-        state.wordDoc.blocks.push({ kind: 'paragraph', text: line });
+    onInsertCitationIntoWord: (formatted, keys, keep) =>
+      shell.insertCitationIntoManuscriptAndWord(formatted, keys, keep),
+    onAppendBibliographyToWord: async () => {
+      const { activeLibraryId, docs, wordDoc, cslStyle } = state;
+      const before = JSON.stringify(wordDoc);
+      const model = structuredClone(wordDoc);
+      model.numeric = cslStyle === 'ieee' || cslStyle === 'nature';
+      if (!wordWithoutList(model)) {
+        setToast('The existing list has manual edits. Move your changes to a separate section before refreshing it.');
+        return;
       }
-      saveWordDocToStorage(state.wordDoc);
+      pinWordReferences(model, docs);
+      reformatWordReferences(model, docs, cslStyle, true);
+      const plan = wordCitationPlan(model, docs);
+      const lines = await renderWordReferences(activeLibraryId, plan, cslStyle === 'ieee' || cslStyle === 'nature', setToast);
+      if (!lines) return;
+      if (activeLibraryId !== state.activeLibraryId || cslStyle !== state.cslStyle ||
+          docs !== state.docs || before !== JSON.stringify(state.wordDoc)) {
+        setToast('The document, style or library changed. Review it before building the bibliography.');
+        return;
+      }
+      const next = wordWithList(model, lines);
+      if (!next || !await saveWordDocToStorage(next)) return;
       shell.openToolMdiTab('word', undefined, 'word', 'top-right');
-      setToast(`Appended ${bibLines.length} formatted CSL references into built-in Word (.docx).`);
+      setToast(`Updated the Quick Word bibliography with ${lines.length} cited source${lines.length === 1 ? '' : 's'}.`);
     },
-    onReformatManuscript: () => {
-      // Qiqqa Manual Ch. 9 "Wave the Magic Wand": format {CiteKey} placeholders while keeping [@CiteKey] tokens intact for re-styling!
-      let replacedCount = 0;
-      const citedDocIndices = new Set<number>();
-      for (const blk of state.wordDoc.blocks) {
-        if ('text' in blk) {
-          blk.text = blk.text.replace(/\{@?([a-zA-Z0-9_:-]+)\}/g, (full, key) => {
-            const docIdx = state.docs.findIndex(
-              (d) => d.citekey.toLowerCase() === String(key).toLowerCase()
-            );
-            if (docIdx < 0) return full;
-            replacedCount += 1;
-            citedDocIndices.add(docIdx);
-            const d = state.docs[docIdx];
-            const formatted =
-              state.cslStyle === 'ieee' || state.cslStyle === 'nature'
-                ? `[${docIdx + 1}]`
-                : `(${(d.authors_display.split(/[,;]/)[0] || d.citekey).trim()}, ${d.year ?? 'n.d.'})`;
-            return `${formatted} [@${d.citekey}]`;
-          });
-          // Also re-style any previously inserted `(Author, Year) [@citekey]` or `[1] [@citekey]` clusters!
-          blk.text = blk.text.replace(
-            /(?:\([^)\n]+\)|\[[0-9,\s–-]+\])\s*\[@([a-zA-Z0-9_:-]+)\]/g,
-            (full, key) => {
-              const docIdx = state.docs.findIndex(
-                (d) => d.citekey.toLowerCase() === String(key).toLowerCase()
-              );
-              if (docIdx < 0) return full;
-              citedDocIndices.add(docIdx);
-              const d = state.docs[docIdx];
-              const formatted =
-                state.cslStyle === 'ieee' || state.cslStyle === 'nature'
-                  ? `[${docIdx + 1}]`
-                  : `(${(d.authors_display.split(/[,;]/)[0] || d.citekey).trim()}, ${d.year ?? 'n.d.'})`;
-              return `${formatted} [@${d.citekey}]`;
-            }
-          );
-        }
-      }
-      saveWordDocToStorage(state.wordDoc);
+    onReformatManuscript: async () => {
+      const copy = structuredClone(state.wordDoc);
+      copy.numeric = state.cslStyle === 'ieee' || state.cslStyle === 'nature';
+      pinWordReferences(copy, state.docs);
+      const review = wordReviewWarning(wordCitationPlan(copy, state.docs, true));
+      if (review) return setToast(review);
+      const count = reformatWordReferences(copy, state.docs, state.cslStyle);
+      if (!count) return setToast('No changes. Use {CiteKey} placeholders or insert citations with InCite to reformat them.');
+      if (!await saveWordDocToStorage(copy)) return;
       void refreshRustCslBibliography();
-      setToast(
-        `Waved the Magic Wand (${state.cslStyle.toUpperCase()} CSL 1.0.2)${replacedCount > 0 ? ` — formatted ${replacedCount} {CiteKey} placeholder(s)` : ` — updated ${citedDocIndices.size} in-text citation(s)`}!`
-      );
+      setToast(`Updated ${count} Quick Word citation${count === 1 ? '' : 's'}.`);
       shell.renderWorkspace();
     },
     onFormatExternalDocx: () => void shell.handleFormatExternalDocx(),
@@ -111,30 +91,23 @@ export function renderQiqqaInCiteTab(container: HTMLElement) {
     onOpenWordTab: () => shell.openToolMdiTab('word', undefined, 'word', 'top-right'),
     onOpenTypstPublisher: () => shell.openToolMdiTab('publish', 'Typst & DOCX Publisher', 'pdf'),
     onOpenPopupInCite: () =>
-      openPopupInCiteModal(state.docs, state.cslStyle, (formatted, keys) =>
-        shell.insertCitationIntoManuscriptAndWord(formatted, keys),
+      openPopupInCiteModal(state.docs, state.cslStyle, (formatted, keys, keep) =>
+        shell.insertCitationIntoManuscriptAndWord(formatted, keys, keep),
         shell.getDocExtra,
-        chordLabel('popupInCite')
+        chordLabel('popupInCite'), precedingCitations(state.wordDoc, state.docs)
       ),
     onOpenDocTab: (docId, page) => shell.openDocInReader(docId, page),
     onMutateDoc: (doc, addTags) => void shell.persistDocMutation(doc, addTags),
-    onOpenSniffer: (doc) => shell.openSnifferForDoc(doc),
+    onOpenSniffer: (doc) => shell.openSnifferForDoc({ doc, libraryId }),
     onAutoFindBibtex: (doc) => void shell.handleEnrichDoi(doc),
-    onOpenAnnotationReport: (doc) =>
-      openAnnotationReportOptionsModal(
-        [doc],
-        (filtered, cfg) => {
-          state.annReportDocs = filtered;
-          state.annReportCfg = cfg;
-          shell.openToolMdiTab('annreport', 'Annotation Report', 'report');
-        },
-        shell.getDocExtra
-      ),
+    onOpenAnnotationReport: (doc) => void shell.handleGenerateAnnotationReport([doc]),
     onToast: setToast,
   });
 }
 
 export function renderQiqqaExpeditionTab(container: HTMLElement) {
+  const owner = state.expeditionState;
+  const libraryId = state.activeLibraryId;
   renderQiqqaExpeditionView(container, {
     libraryTitle:
       state.libraries.find((l) => l.id === state.activeLibraryId)?.title ?? 'Research Library',
@@ -146,23 +119,22 @@ export function renderQiqqaExpeditionTab(container: HTMLElement) {
     getExtra: shell.getDocExtra,
 
     onRerender: () => shell.renderWorkspace(),
-    onRefreshExpedition: (numThemes) => void shell.refreshExpeditionFromRust(numThemes),
-    onRefreshAutoTags: () => void shell.refreshExpeditionFromRust(state.expeditionState.numThemes),
+    onRefreshExpedition: (numThemes) => void shell.refreshExpeditionFromRust(numThemes, 'update'),
     onSaveAutoTagRules: (rules) => {
+      if (owner !== state.expeditionState) return setToast('Library changed. Reopen AutoTag rules to apply changes.');
       state.autoTagRules = rules;
-      void shell.refreshExpeditionFromRust(state.expeditionState.numThemes);
+      void shell.refreshExpeditionFromRust(state.expeditionState.numThemes, 'update');
     },
     onMutateDoc: (doc, addTags) => void shell.persistDocMutation(doc, addTags),
     onOpenDocTab: (docId, page) => shell.openDocInReader(docId, page),
-    onOpenSniffer: (doc) => shell.openSnifferForDoc(doc),
+    onOpenSniffer: (doc) => shell.openSnifferForDoc({ doc, libraryId }),
     onAutoFindBibtex: (doc) => void shell.handleEnrichDoi(doc),
-    onOpenAnnotationReport: (doc) =>
-      openAnnotationReportOptionsModal([doc], (filtered, cfg) => {
-        state.annReportDocs = filtered;
-        state.annReportCfg = cfg;
-        shell.openToolMdiTab('annreport', 'Annotation Report', 'report');
-      }),
+    onOpenAnnotationReport: (doc) => void shell.handleGenerateAnnotationReport([doc]),
     onShowTopicInBrainstorm: (_idx, label, docs) => {
+      if (owner !== state.expeditionState || docs.some(doc => !state.docs.includes(doc))) {
+        setToast('The library changed. Reopen this theme to add papers to Brainstorm.');
+        return;
+      }
       const hubId = `exp-hub-${Date.now()}`;
       state.canvasNodes.push({
         id: hubId,

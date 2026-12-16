@@ -77,6 +77,7 @@ impl StudioEngine {
                 col: (c + 1) as u32,
                 input: (*h).into(),
                 display: String::new(),
+                literal: true,
             });
         }
 
@@ -105,6 +106,8 @@ impl StudioEngine {
                             col: (c + 1) as u32,
                             input: v,
                             display: String::new(),
+                            // Only year, rating and page count have numeric types.
+                            literal: !matches!(c, 3 | 6 | 7),
                         });
                     }
                 }
@@ -119,30 +122,35 @@ impl StudioEngine {
             col: 1,
             input: "SUMMARY".into(),
             display: String::new(),
+            literal: false,
         });
         cells.push(SpreadsheetCell {
             row: summary_row,
             col: 2,
             input: format!("=COUNTA(A2:A{last_data_row})"),
             display: String::new(),
+            literal: false,
         });
         cells.push(SpreadsheetCell {
             row: summary_row,
             col: 4,
             input: format!("=AVERAGE(D2:D{last_data_row})"),
             display: String::new(),
+            literal: false,
         });
         cells.push(SpreadsheetCell {
             row: summary_row,
             col: 7,
             input: format!("=AVERAGE(G2:G{last_data_row})"),
             display: String::new(),
+            literal: false,
         });
         cells.push(SpreadsheetCell {
             row: summary_row,
             col: 8,
             input: format!("=SUM(H2:H{last_data_row})"),
             display: String::new(),
+            literal: false,
         });
 
         let wb = SpreadsheetWorkbook {
@@ -159,13 +167,7 @@ impl StudioEngine {
 
     /// Imports a Microsoft Word `.docx` file from disk into an editable [`WordDocumentModel`].
     pub fn import_word_docx_file(&self, path: impl AsRef<Path>) -> Result<WordDocumentModel> {
-        let p = path.as_ref();
-        let fallback_title = p
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or("Untitled Document");
-        let bytes = fs::read(p)?;
-        Ok(import_docx_bytes(&bytes, fallback_title)?)
+        Ok(import_docx_file(path)?)
     }
 
     /// Exports an editable [`WordDocumentModel`] to a real `.docx` file on disk, optionally
@@ -178,54 +180,11 @@ impl StudioEngine {
         numeric: bool,
         path: impl AsRef<Path>,
     ) -> Result<usize> {
-        let raw_docx = export_docx_bytes(doc)?;
-        let final_bytes = if format_csl {
-            let mut keys: Vec<String> = Vec::new();
-            for block in &doc.blocks {
-                let text = match block {
-                    WordBlock::Heading { text, .. }
-                    | WordBlock::Paragraph { text, .. }
-                    | WordBlock::Bullet { text }
-                    | WordBlock::Quote { text } => text.clone(),
-                    WordBlock::Table { rows } => rows
-                        .iter()
-                        .map(|r| r.join(" "))
-                        .collect::<Vec<_>>()
-                        .join(" "),
-                };
-                for (idx, _) in text.match_indices('@') {
-                    let prev_ch = text[..idx].chars().next_back().unwrap_or(' ');
-                    if prev_ch != '['
-                        && prev_ch != '('
-                        && prev_ch != ';'
-                        && !prev_ch.is_whitespace()
-                    {
-                        continue;
-                    }
-                    let after = &text[idx + 1..];
-                    let end = after
-                        .find(|c: char| {
-                            !(c.is_ascii_alphanumeric() || c == '_' || c == ':' || c == '-')
-                        })
-                        .unwrap_or(after.len());
-                    let candidate = &after[..end];
-                    if !candidate.is_empty() && !keys.iter().any(|k| k == candidate) {
-                        keys.push(candidate.to_string());
-                    }
-                }
-            }
-            if keys.is_empty() {
-                raw_docx
-            } else {
-                match self.format_docx_with_csl(library_id, &raw_docx, &keys, numeric) {
-                    Ok((formatted, _)) => formatted,
-                    Err(_) => raw_docx,
-                }
-            }
+        let spans = if format_csl {
+            engine_word_citations::plain_word_spans(doc)
         } else {
-            raw_docx
+            Vec::new()
         };
-        fs::write(path.as_ref(), &final_bytes)?;
-        Ok(final_bytes.len())
+        self.export_word_docx_selected(library_id, doc, &spans, numeric, path)
     }
 }

@@ -24,6 +24,7 @@ import { openStudioModal, type StudioModalHandle } from './ui_modal';
 export interface IdentifierLookupCtx {
   /** The record to update; null adds the record found as a new reference. */
   doc: DocRecord | null;
+  isCurrent: () => boolean;
   initial?: string;
   getExtra: (d: DocRecord) => DocExtraUserMeta;
   onApplied: (doc: DocRecord, changed: string[]) => void;
@@ -93,10 +94,20 @@ export function openIdentifierLookupDialog(ctx: IdentifierLookupCtx) {
     kind: 'idle',
   };
 
+  const checkTarget = (handle: StudioModalHandle) => {
+    if (!handle.root.isConnected) return false;
+    if (ctx.isCurrent()) return true;
+    handle.close();
+    ctx.onToast('The selected paper or library changed. Reopen the identifier lookup.');
+    return false;
+  };
   const run = async (handle: StudioModalHandle) => {
-    status = { kind: 'busy' };
+    if (status.kind === 'busy' || !checkTarget(handle)) return;
+    const pending = { kind: 'busy' as const };
+    status = pending;
     handle.rerender();
     const res = await lookupIdentifier(input);
+    if (status !== pending || !checkTarget(handle)) return;
     if (!res.ok) status = { kind: 'error', text: res.error };
     else {
       const current = doc ? docToMergeValues(doc, ctx.getExtra(doc)) : recordToMergeValues({ title: '', authors: [], year: null, venue: '', doi: '', abstract_text: '' });
@@ -126,6 +137,7 @@ export function openIdentifierLookupDialog(ctx: IdentifierLookupCtx) {
           <div id="idl-kind" style="font-size:12px;color:var(--q-muted);margin:4px 0 10px;" aria-live="polite">
             ${input.trim() ? (kind ? `Recognised as ${IDENTIFIER_LABELS[kind.kind]} ${kind.value}` : 'Not recognised yet') : 'Paste an identifier or a doi.org / arxiv.org / pubmed URL.'}
           </div>
+          <div id="idl-result">
           ${status.kind === 'error' ? html`<div role="alert" class="q-closable-banner" style="margin:0 0 8px;">${status.text}</div>` : ''}
           ${status.kind === 'found'
             ? html`
@@ -178,17 +190,23 @@ export function openIdentifierLookupDialog(ctx: IdentifierLookupCtx) {
                     : html`<button class="aug-small-btn primary" id="idl-apply">Add to library</button>`}
                 </div>`
             : ''}
+          </div>
         `
       );
 
       const inp = body.querySelector<HTMLInputElement>('#idl-input')!;
       inp.addEventListener('input', () => {
         input = inp.value;
+        status = { kind: 'idle' };
+        body.querySelector('#idl-result')?.replaceChildren();
         const k = classifyIdentifier(input);
         const hint = body.querySelector('#idl-kind');
         if (hint) hint.textContent = input.trim() ? (k ? `Recognised as ${IDENTIFIER_LABELS[k.kind]} ${k.value}` : 'Not recognised yet') : '';
         const go = body.querySelector<HTMLButtonElement>('#idl-go');
-        if (go) go.disabled = !k;
+        if (go) {
+          go.disabled = !k;
+          go.textContent = 'Look up';
+        }
       });
       inp.addEventListener('keydown', (e) => {
         if (e.key === 'Enter' && classifyIdentifier(input)) {
@@ -218,7 +236,7 @@ export function openIdentifierLookupDialog(ctx: IdentifierLookupCtx) {
       });
       body.querySelector('[data-close-lookup]')?.addEventListener('click', () => handle.close());
       body.querySelector('#idl-apply')?.addEventListener('click', async () => {
-        if (status.kind !== 'found') return;
+        if (status.kind !== 'found' || status.rows !== rows || !checkTarget(handle)) return;
         if (!doc) {
           await ctx.onCreate(status.rec);
           handle.close();

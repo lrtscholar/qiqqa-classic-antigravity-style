@@ -138,7 +138,7 @@ function words(text: string): number {
 }
 
 /** Copies the card list, note list and word count the shell shows from the knowledge store. */
-function refreshMirrors(k: SuiteModules['knowledge']): void {
+export function refreshKnowledgeMirrors(k: SuiteModules['knowledge']): void {
   state.srsCards = [...k.studioCards()];
   state.notesList = k.vaultNoteRecords();
   state.vaultWordCount = state.notesList.reduce((sum, n) => sum + words(n.markdown_cache), 0);
@@ -152,20 +152,20 @@ export async function syncKnowledgeMirrors(desktop?: DesktopKnowledge): Promise<
     // Wait until this window holds the vault's copy; before that, a save could replace it. After a
     // failed vault load only the mirrors are read and nothing is adopted or saved.
     // Show what the store holds now, without waiting for a slow vault load.
-    await withSuite('knowledge', refreshMirrors);
+    await withSuite('knowledge', refreshKnowledgeMirrors);
     const canWrite = await vaultReadyForWrites();
     await withSuite('knowledge', (k) => k.invalidateKnowledgeSuiteCache());
     let desktopCards: Awaited<ReturnType<typeof readDesktopCards>> | null = null;
     if (canWrite && desktop && isTauriRuntime()) {
       desktopCards = await readDesktopCards((ids) => withSuite('knowledge', (k) => k.pendingLegacyCardIds(ids)));
     }
-    await withSuite('knowledge', (k) => {
+    await withSuite('knowledge', async (k) => {
       let adopted = 0;
       const hadDesktopData = Boolean(isTauriRuntime() && (desktop?.notes?.length || desktop?.canvases?.length));
       if (!canWrite) desktop = undefined;
-      if (desktopCards) adopted += k.adoptLegacyCards(desktopCards);
+      if (desktopCards) adopted += await k.adoptLegacyCards(desktopCards);
       if (desktop?.notes?.length) {
-        adopted += k.adoptLegacyNotes(
+        adopted += await k.adoptLegacyNotes(
           desktop.notes.filter(
             (n) => !n.id.startsWith('seed-') && n.markdown_cache !== INITIAL_NOTE_MARKDOWN && Boolean(n.markdown_cache.trim() || n.title.trim())
           )
@@ -177,12 +177,12 @@ export async function syncKnowledgeMirrors(desktop?: DesktopKnowledge): Promise<
           const parsed = JSON.parse(board.jsoncanvas_blob) as { nodes?: unknown; edges?: unknown };
           const nodes = Array.isArray(parsed.nodes) ? (parsed.nodes as Parameters<typeof k.adoptLegacyBrainstorm>[1]) : [];
           const edges = Array.isArray(parsed.edges) ? (parsed.edges as Parameters<typeof k.adoptLegacyBrainstorm>[2]) : [];
-          if (!isSampleBoard(nodes) && k.adoptLegacyBrainstorm(board.id, nodes, edges)) adopted++;
+          if (!isSampleBoard(nodes) && await k.adoptLegacyBrainstorm(board.id, nodes, edges)) adopted++;
         } catch {
           setToast('The Brainstorm board saved by an older version could not be read; it was left in the desktop store.');
         }
       }
-      refreshMirrors(k);
+      refreshKnowledgeMirrors(k);
       if (!canWrite && hadDesktopData) {
         setToast(
           'The desktop vault has not finished loading, so notes and cards from older versions stay in the desktop store for now. They move into the vault the next time it loads (restart Folio if this keeps showing).'

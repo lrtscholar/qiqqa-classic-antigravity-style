@@ -18,6 +18,23 @@ test('PRISMA flowchart keeps every exclusion reason whole (wrapped, never cut mi
   }
 });
 
+test('a full PRISMA exclusions box has room for each line and stays clear of the other-methods arrow', () => {
+  const svg = buildPrisma2020Svg({
+    dbCount: 100, regCount: 5, otherSourceCount: 3, dupRemoved: 10, autoRemoved: 0, otherPreRemoved: 0,
+    screenExcluded: 60, notRetrieved: 2, studiesIncluded: 20, reportsIncluded: 21,
+    exclusionReasons: Array.from({ length: 13 }, (_, i) => ({ reason: 'Exclusion ' + i, count: 1 })),
+  });
+  const lines = Array.from(svg.matchAll(/<text[^>]*y="(\d+)"[^>]*xml:space="preserve"/g), (m) => Number(m[1]));
+  assert.equal(lines.length, 12); // Eleven reasons and the overflow notice.
+  for (let i = 1; i < lines.length; i++) assert.ok(lines[i] - lines[i - 1] >= 18);
+  const box = svg.match(/<rect x="472" y="346" width="290" height="(\d+)"/);
+  assert.ok(box);
+  const bottom = 346 + Number(box[1]);
+  assert.ok(bottom > lines[lines.length - 1] + 8);
+  const height = Number(svg.match(/<svg[^>]*height="(\d+)"/)?.[1]);
+  assert.ok(height > bottom + 16);
+});
+
 test('PRISMA totals follow the 2020 flow and flag counts that do not add up', async () => {
   const { prismaTotals } = await import('../../src/academic_office_and_stats_lab');
   const base = {

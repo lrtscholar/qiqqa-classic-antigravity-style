@@ -58,7 +58,8 @@ test('hydrate timed out: nothing is saved until this window changes a suite, and
   assert.equal(h.saves[0].prune, false);
   assert.equal(h.saves[0].backUp, true);
 
-  // The vault answers late: untouched suites take the vault value, the edited one keeps its own.
+  // The vault answers late. Missing suites load, guarded local work stays
+  // even if this window was not the one that edited it.
   resolveLoad(
     bundle({
       folio_knowledge_suites_v1: '{"vault":1}',
@@ -68,12 +69,12 @@ test('hydrate timed out: nothing is saved until this window changes a suite, and
   );
   await h.sync.lateLoad;
   assert.equal(h.store.getItem('folio_knowledge_suites_v1'), '{"vault":1}');
-  assert.equal(h.store.getItem('folio_office_stats_lab_v1'), '{"newer":true}');
+  assert.equal(h.store.getItem('folio_office_stats_lab_v1'), '{"stale":true}');
   assert.equal(h.store.getItem('folio_word_doc_v8'), '{"blocks":["edited"]}');
-  assert.match(h.informs.join(' '), /updated 2 suite/);
+  assert.match(h.informs.join(' '), /updated 1 suite/);
   assert.equal(h.sync.canPrune(), true);
   // The vault's different copy of the edited suite is backed up by the first full save, then never again.
-  assert.match(h.informs.join(' '), /different copy of 1 suite/);
+  assert.match(h.informs.join(' '), /different copy of 2 suite/);
   await h.sync.flush();
   assert.equal(h.saves[1].prune, true);
   assert.equal(h.saves[1].backUp, true);
@@ -118,14 +119,24 @@ test('a vault answer without entries counts as a failed load', async () => {
   assert.equal(h.sync.canPrune(), false);
 });
 
-test('a successful load overwrites local values and allows pruning', async () => {
-  const h = harness(() => Promise.resolve(bundle({ folio_word_doc_v8: '{"blocks":["vault"]}' })));
-  h.store.setItem('folio_word_doc_v8', '{"blocks":["stale"]}');
+test('a successful load refreshes preferences and preserves unflushed documents before pruning', async () => {
+  const local = { 'folio_word_doc_v8:default': '{"blocks":[]}', 'folio_office_stats_lab_v1:second': '{"writer":{"title":"active"}}',
+    folio_word_doc_v8: '{"blocks":[{"kind":"paragraph","text":"peer"}]}',
+    folio_workbook_v8: '{"sheets":[{"name":"peer","cells":[]}]}', folio_office_stats_lab_v1: '{"writer":{"bodyMarkdown":"peer"}}' };
+  const keys = Object.keys(local);
+  const h = harness(() => Promise.resolve(bundle({
+    ...Object.fromEntries(keys.map((key) => [key, '{}'])), folio_cite_prefs_v1: '{"style":"new"}',
+  })));
+  for (const [key, value] of Object.entries(local)) h.store.setItem(key, value);
+  h.store.setItem('folio_cite_prefs_v1', '{"style":"old"}');
   const res = await h.sync.hydrate(2500);
   assert.deepEqual(res, { state: 'ok', written: 1 });
-  assert.equal(h.store.getItem('folio_word_doc_v8'), '{"blocks":["vault"]}');
+  assert.equal(h.store.getItem('folio_cite_prefs_v1'), '{"style":"new"}');
+  for (const [key, value] of Object.entries(local)) assert.equal(h.store.getItem(key), value);
+  assert.deepEqual(h.sync.keptOverVault.sort(), keys.sort());
   await h.sync.flush();
   assert.equal(h.saves[0].prune, true);
+  assert.equal(h.saves[0].backUp, true);
 });
 
 test('a full restore may prune even before the vault loaded', async () => {
@@ -209,4 +220,128 @@ test('restore saves can ask the vault to back up what they replace', async () =>
   await h.sync.flush({ forcePrune: true, backUpOverwritten: true });
   assert.equal(h.saves[0].backUp, true);
   assert.equal(h.saves[0].prune, true);
+});
+
+test('opening a second window before a desktop flush preserves its peer’s newer stack and requests a backup', async () => {
+  const key = 'folio_clip_stack_v1';
+  const local = '{"clips":[{"id":"one","text":"saved passage","note":"new note"}]}';
+  for (const late of [false, true]) {
+    let resolveLoad!: (b: StudioSuitesBundle) => void;
+    const h = harness(() => new Promise((resolve) => { resolveLoad = resolve; }));
+    const pending = h.sync.hydrate(2500);
+    if (late) { h.timeout(); await pending; }
+    h.store.setItem(key, local);
+    resolveLoad(bundle({ [key]: '{"clips":[]}', folio_word_doc_v8: '{"blocks":[]}' }));
+    await pending;
+    await h.sync.lateLoad;
+    assert.equal(h.store.getItem(key), local);
+    assert.equal(h.store.getItem('folio_word_doc_v8'), '{"blocks":[]}');
+    assert.deepEqual(h.sync.keptOverVault, [key]);
+    assert.equal(h.sync.canPrune(), true);
+    await h.sync.flush();
+    assert.equal(h.saves[0].entries[key], local);
+    assert.equal(h.saves[0].backUp, true);
+  }
+  const fresh = harness(async () => bundle({ [key]: local }));
+  assert.equal((await fresh.sync.hydrate(2500)).written, 1);
+  assert.equal(fresh.store.getItem(key), local);
+});
+
+test('a writer delay cannot let a late snapshot replace a new Word edit or resurrect a peer deletion', async () => {
+  const globals = ['window', 'indexedDB', 'navigator'] as const;
+  const previous = globals.map((key) => Object.getOwnPropertyDescriptor(globalThis, key));
+  let started!: () => void;
+  const entered = new Promise<void>((resolve) => { started = resolve; });
+  let grant!: () => void;
+  const ready = new Promise<void>((resolve) => { grant = resolve; });
+  const locks: string[] = [];
+  const request = async (name: string, _opts: LockOptions, run: (lock: object) => Promise<unknown>) => {
+    locks.push(name);
+    started();
+    await ready;
+    return run({});
+  };
+  const succeed = (result: unknown) => {
+    const event = { result, onsuccess: () => {} };
+    queueMicrotask(() => event.onsuccess());
+    return event;
+  };
+  // Model the reservation transaction: it stays active until getKey stops
+  // scheduling requests, then releases the next outer writer.
+  const transaction = () => {
+    let inFlight = 0;
+    const tx = {
+      oncomplete: () => {},
+      onabort: () => {},
+      abort: () => tx.onabort(),
+      objectStore: () => ({
+        get: () => succeed(undefined),
+        put: () => succeed('lock'),
+        getKey: () => {
+          const read = succeed('lock');
+          inFlight++;
+          queueMicrotask(() => { if (!--inFlight) tx.oncomplete(); });
+          return read;
+        },
+      }),
+    };
+    return tx;
+  };
+  const fake = { open: () => succeed({ transaction, close: () => {} }) };
+  try {
+    Object.defineProperty(globalThis, 'window', { configurable: true, value: {} });
+    Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { locks: { request } } });
+    Object.defineProperty(globalThis, 'indexedDB', { configurable: true, value: fake });
+    let resolve!: (b: StudioSuitesBundle) => void;
+    const h = harness(() => new Promise((done) => { resolve = done; }));
+    const word = 'folio_word_doc_v8', sheet = 'folio_workbook_v8';
+    h.store.setItem(sheet, 'removed by a peer during loading');
+    const pending = h.sync.hydrate(50);
+    h.timeout();
+    assert.equal((await pending).state, 'timed-out');
+    resolve(bundle({
+      folio_clip_stack_v1: '{"clips":[]}', folio_knowledge_suites_v1: '{"vault":1}',
+      [word]: 'older manuscript', [sheet]: 'older sheet',
+    }));
+    await entered;
+    h.store.setItem(word, 'new paragraph');
+    h.sync.markChanged(word);
+    h.store.removeItem(sheet);
+    grant();
+    await h.sync.lateLoad;
+    assert.equal(h.sync.hydration, 'ok');
+    assert.equal(h.store.getItem(word), 'new paragraph');
+    assert.equal(h.store.getItem(sheet), null);
+    assert.equal(h.store.getItem('folio_clip_stack_v1'), '{"clips":[]}');
+    assert.equal(h.store.getItem('folio_knowledge_suites_v1'), '{"vault":1}');
+    // The abandoned Word receipt must not survive the retry. Only the
+    // missing Knowledge and clipboard suites participate in the final pass.
+    assert.deepEqual(locks, ['folio-clip-stack', 'folio-home-knowledge-writes', 'folio-writing-folio_word_doc_v8',
+      'folio-clip-stack', 'folio-home-knowledge-writes']);
+    assert.deepEqual(h.sync.keptOverVault.sort(), [word, sheet].sort());
+    await h.sync.flush();
+    assert.equal(h.saves[0].backUp, true);
+    assert.equal(h.saves[0].entries[word], 'new paragraph');
+    assert.equal(h.saves[0].entries[sheet], undefined);
+  } finally {
+    grant();
+    globals.forEach((key, i) => {
+      const descriptor = previous[i];
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else Reflect.deleteProperty(globalThis, key);
+    });
+  }
+});
+
+test('opening a peer before autosave preserves local Knowledge even before the listener runs', async () => {
+  const key = 'folio_knowledge_suites_v1';
+  const latest = JSON.stringify({ notes: ['A new note before opening the second window'] });
+  const h = harness(async () => bundle({ [key]: '{"notes":[]}', folio_clip_stack_v1: '{"clips":[]}' }));
+  h.store.setItem(key, latest);
+  assert.deepEqual(await h.sync.hydrate(2500), { state: 'ok', written: 1 });
+  assert.equal(h.store.getItem(key), latest);
+  assert.deepEqual(h.sync.keptOverVault, [key]);
+  await h.sync.flush();
+  assert.equal(h.saves[0].backUp, true);
+  assert.equal(h.saves[0].entries[key], latest);
 });

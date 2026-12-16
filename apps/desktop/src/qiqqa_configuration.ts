@@ -4,7 +4,8 @@ import { renderBookmarkletHelp } from './web_capture';
 import { type WatchFolderItem } from './bridge';
 import { renderDeepOcrConfigHtml, wireDeepOcrConfig } from './deep_ocr_settings_ui';
 import { icon } from './icons';
-import { findTheme, oppositeSchemeTheme } from './theme_gallery';
+import { html, setHtml } from './html_util';
+import { findTheme, toggledThemeId } from './theme_gallery';
 import { bindThemeGallery, renderThemeGallery, type ThemeGalleryState } from './theme_picker';
 import { escapeHtml } from './qiqqa_widgets';
 import { describeProxyRule, plainPrefixFor, type ProxyRule } from './connector_proxies';
@@ -81,6 +82,7 @@ export interface QiqqaConfigurationCtx {
 
   onRerender: () => void;
   onApplyAppearance: () => void;
+  onChangePalette: () => void;
   onToggleTouchMode: () => void;
   onResetDismissedBanners: () => void;
 
@@ -116,6 +118,117 @@ export interface QiqqaConfigurationCtx {
   onMountIntegrationSettings?: (host: HTMLElement) => void;
 }
 
+// These headings are the same anchor targets whether the pane is a wide
+// desktop sheet or a narrow split. No duplicate tab panels or hidden form copies.
+const sectionNames: Record<string, string> = {
+  novice: 'Toolbars & touch', appearance: 'Appearance', premium: 'Classic tools',
+  metadata: 'Metadata & OCR', network: 'Capture & proxy', startup: 'Startup',
+  system: 'Storage & vault', sync: 'Sync', troubleshooting: 'Import & repair',
+  models: 'Local models', citing: 'Citing & writing', integrations: 'Search & feeds',
+  files: 'Attachments',
+};
+const restoreSection = new WeakMap<QiqqaConfigurationState, string>();
+
+function wireSettingsIndex(container: HTMLElement, ctx: QiqqaConfigurationCtx) {
+  const scroll = container.querySelector<HTMLElement>('.cfg-scroll')!;
+  const index = scroll.querySelector<HTMLElement>('.cfg-index')!;
+  const headers = Array.from(scroll.querySelectorAll<HTMLButtonElement>('[data-cfg-sec]'));
+  const sections = headers.map(h => h.dataset.cfgSec!);
+  setHtml(index, html`
+    <div class="cfg-index-pad">
+      <div class="cfg-index-title">${icon('settings', 17)} Configuration</div>
+      <div class="cfg-index-links">
+        ${sections.map(id => html`<button type="button" data-cfg-jump="${id}">${sectionNames[id] ?? id}</button>`)}
+      </div>
+    </div>
+    <label class="cfg-index-picker">
+      ${icon('settings', 16)} Go to
+      <select aria-label="Go to settings section">
+        ${sections.map(id => html`<option value="${id}">${sectionNames[id] ?? id}</option>`)}
+      </select>
+    </label>
+  `);
+
+  const links = Array.from(index.querySelectorAll<HTMLButtonElement>('[data-cfg-jump]'));
+  const picker = index.querySelector<HTMLSelectElement>('select')!;
+  let active = -1;
+  const mark = (i: number) => {
+    if (i < 0 || i === active) return;
+    links[active]?.removeAttribute('aria-current');
+    links[i].setAttribute('aria-current', 'location');
+    picker.selectedIndex = i;
+    active = i;
+    const list = links[i].parentElement!;
+    if (list.clientHeight && list.scrollHeight > list.clientHeight) {
+      const top = links[i].offsetTop;
+      const bottom = top + links[i].offsetHeight;
+      if (top < list.scrollTop) list.scrollTop = top;
+      else if (bottom > list.scrollTop + list.clientHeight) list.scrollTop = bottom - list.clientHeight;
+    }
+  };
+
+  const jump = (i: number) => {
+    const header = headers[i];
+    if (!header) return;
+    if (header.getAttribute('aria-expanded') === 'false') {
+      header.click();
+      return;
+    }
+    header.focus({ preventScroll: true });
+    header.scrollIntoView({ block: 'start', inline: 'nearest' });
+    mark(i);
+  };
+  links.forEach((b, i) => b.addEventListener('click', () => jump(i)));
+  picker.addEventListener('change', () => jump(picker.selectedIndex));
+
+  headers.forEach((btn, i) => {
+    btn.setAttribute('aria-expanded', String(!ctx.cfg.collapsedSections[sections[i]]));
+    btn.addEventListener('click', () => {
+      const id = sections[i];
+      ctx.cfg.collapsedSections[id] = !ctx.cfg.collapsedSections[id];
+      // Collapsed sections are deliberately left unmounted, so a jump to
+      // one goes through the existing render path and its usual setup.
+      restoreSection.set(ctx.cfg, id);
+      ctx.onRerender();
+    });
+  });
+
+  let updating = false;
+  const trackSection = () => {
+    if (updating) return;
+    updating = true;
+    requestAnimationFrame(() => {
+      updating = false;
+      if (!scroll.isConnected) return;
+      const top = scroll.getBoundingClientRect().top;
+      const anchor = top + Math.min(98, scroll.clientHeight / 3);
+      const focus = headers.indexOf(document.activeElement as HTMLButtonElement);
+      if (focus >= 0 && headers[focus].getBoundingClientRect().top >= top &&
+          headers[focus].getBoundingClientRect().bottom <= top + scroll.clientHeight) {
+        mark(focus);
+        return;
+      }
+      let i = 0;
+      while (i + 1 < headers.length && headers[i + 1].getBoundingClientRect().top <= anchor) i++;
+      mark(i);
+    });
+  };
+  scroll.addEventListener('scroll', trackSection, { passive: true });
+  const restore = restoreSection.get(ctx.cfg);
+  restoreSection.delete(ctx.cfg);
+  if (restore) {
+    const i = sections.indexOf(restore);
+    const btn = headers[i];
+    if (btn) {
+      btn.focus({ preventScroll: true });
+      btn.scrollIntoView({ block: 'start', inline: 'nearest' });
+      mark(i);
+    }
+  } else {
+    trackSection();
+  }
+}
+
 export function renderQiqqaConfigurationView(container: HTMLElement, ctx: QiqqaConfigurationCtx) {
   const c = ctx.cfg;
   const appSettings = loadAppearanceSettings();
@@ -123,25 +236,27 @@ export function renderQiqqaConfigurationView(container: HTMLElement, ctx: QiqqaC
   const section = (id: string, title: string, bodyHtml: string) => {
     const collapsed = Boolean(c.collapsedSections[id]);
     return `
-      <div class="infobar-item" style="margin-bottom:8px;">
-        <button class="infobar-header" data-cfg-sec="${id}">
+      <div class="infobar-item cfg-section">
+        <button class="infobar-header" data-cfg-sec="${escapeHtml(id)}">
           <span>${escapeHtml(title)}</span>
-          <span>${collapsed ? '▸' : '▾'}</span>
+          <span aria-hidden="true">${collapsed ? '▸' : '▾'}</span>
         </button>
-        ${collapsed ? '' : `<div class="infobar-body" style="padding:10px 12px;">${bodyHtml}</div>`}
+        ${collapsed ? '' : `<div class="infobar-body">${bodyHtml}</div>`}
       </div>`;
   };
 
   container.innerHTML = `
-    <div style="flex:1;height:100%;overflow-y:auto;padding:16px;background:var(--q-base);">
-      <div style="max-width:860px;margin:0 auto;background:var(--q-surface);border:1px solid var(--q-veryverydark);padding:16px 20px;box-shadow:0 2px 10px rgba(0,0,0,0.1);">
-        <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px 16px;border-bottom:2px solid var(--q-veryverydark);padding-bottom:8px;margin-bottom:12px;">
-          <div style="flex:1 1 320px;min-width:0;">
-            <div style="font-size:18px;font-weight:700;color:var(--q-link);">Qiqqa Configuration (Shift+F1)</div>
-            <div style="font-size:max(11px, calc(11.5px * var(--q-fs, 1)));color:var(--q-muted);">Preferences for toolbars, themes, sync, importers and optional on-device model packs</div>
+    <div class="cfg-scroll">
+      <div class="cfg-workspace">
+        <nav class="cfg-index" aria-label="Configuration sections"></nav>
+        <div class="cfg-sheet">
+          <div class="cfg-heading">
+            <div class="cfg-title">
+              <h1>Qiqqa Configuration <span>(Shift+F1)</span></h1>
+              <div>Set up your workspace, library and research tools.</div>
+            </div>
+            <span class="cfg-version">v2.1.0 · Sync and online lookups are optional.</span>
           </div>
-          <span class="qiqqa-logo-sub" style="flex:0 1 300px;text-align:right;">v2.1.0 · no cloud services unless you choose to sync or look something up online</span>
-        </div>
 
         ${section(
           'novice',
@@ -160,8 +275,8 @@ export function renderQiqqaConfigurationView(container: HTMLElement, ctx: QiqqaC
           `
           <div style="display:flex;flex-direction:column;gap:10px;">
             <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;">
-              <div style="font-weight:600;">Themes (Looseleaf, Classic and the Theme Gallery: paper, sketch, editorial, retro, clay, neon and more):</div>
-              <div style="display:flex;gap:6px;">
+              <div class="cfg-gallery-title">Choose a theme</div>
+              <div class="cfg-theme-actions">
                 <button class="aug-small-btn primary" id="cfg-open-theme-drawer">${icon('palette', 13)} Theme &amp; Sidebar Studio</button>
                 <button class="aug-small-btn" id="cfg-reset-sidebars" title="Reset every sidebar to its default size and position">↺ Reset sidebars</button>
               </div>
@@ -319,11 +434,6 @@ export function renderQiqqaConfigurationView(container: HTMLElement, ctx: QiqqaC
           </div>`
         )}
 
-        ${section('citing', '11. Citing and writing (citation styles, Quick Copy, auto-export)', '<div id="cfg-cite-mount"></div>')}
-        ${section('integrations', '12. Search, feeds and integrations (OpenURL, local API, MCP)', '<div id="cfg-integrations-mount"></div>')}
-
-        ${section('files', '13. Files and attachments (file names, linked files, Find full text)', '<div id="cfg-files-mount"></div>')}
-
         ${section(
           'models',
           '10. Optional on-device model packs (MIT / Apache-2.0 licensed)',
@@ -350,6 +460,12 @@ export function renderQiqqaConfigurationView(container: HTMLElement, ctx: QiqqaC
               .join('')}
           </div>`
         )}
+
+        ${section('citing', '11. Citing and writing (citation styles, Quick Copy, auto-export)', '<div id="cfg-cite-mount"></div>')}
+        ${section('integrations', '12. Search, feeds and integrations (OpenURL, local API, MCP)', '<div id="cfg-integrations-mount"></div>')}
+
+        ${section('files', '13. Files and attachments (file names, linked files, Find full text)', '<div id="cfg-files-mount"></div>')}
+        </div>
       </div>
     </div>
   `;
@@ -361,13 +477,7 @@ export function renderQiqqaConfigurationView(container: HTMLElement, ctx: QiqqaC
   const integrationsHost = container.querySelector<HTMLElement>('#cfg-integrations-mount');
   if (integrationsHost) ctx.onMountIntegrationSettings?.(integrationsHost);
 
-  container.querySelectorAll<HTMLButtonElement>('[data-cfg-sec]').forEach((btn) =>
-    btn.addEventListener('click', () => {
-      const id = btn.dataset.cfgSec!;
-      c.collapsedSections[id] = !c.collapsedSections[id];
-      ctx.onRerender();
-    })
-  );
+  wireSettingsIndex(container, ctx);
 
   container.querySelector<HTMLInputElement>('#cfg-novice')?.addEventListener('change', (e) => {
     c.isNovice = (e.target as HTMLInputElement).checked;
@@ -395,7 +505,7 @@ export function renderQiqqaConfigurationView(container: HTMLElement, ctx: QiqqaC
       cur.themeId = nextId;
       saveAppearanceSettings(cur);
       c.darkMode = findTheme(nextId)?.scheme === 'dark';
-      ctx.onApplyAppearance();
+      ctx.onChangePalette();
     },
     onPreview: (id: ThemeId) => applyAppearanceSettingsToDom({ ...loadAppearanceSettings(), themeId: id }),
     onRevert: () => applyAppearanceSettingsToDom(loadAppearanceSettings()),
@@ -404,12 +514,10 @@ export function renderQiqqaConfigurationView(container: HTMLElement, ctx: QiqqaC
     const checked = (e.target as HTMLInputElement).checked;
     c.darkMode = checked;
     const cur = loadAppearanceSettings();
-    // Gallery themes switch to a sibling of the other scheme in their family; others keep the classic pair.
-    const active = findTheme(cur.themeId);
-    const sibling = active && active.id.startsWith('g-') ? oppositeSchemeTheme(active) : undefined;
-    cur.themeId = sibling && (sibling.scheme === 'dark') === checked ? sibling.id : checked ? 'dark-slate' : 'looseleaf';
+    const current = resolveActivePalette(cur);
+    if ((current.scheme === 'dark') !== checked) cur.themeId = toggledThemeId(current);
     saveAppearanceSettings(cur);
-    ctx.onApplyAppearance();
+    ctx.onChangePalette();
   });
   container.querySelector<HTMLInputElement>('#cfg-invert')?.addEventListener('change', (e) => {
     c.smartDarkInvert = (e.target as HTMLInputElement).checked;

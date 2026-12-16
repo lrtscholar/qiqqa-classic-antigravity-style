@@ -115,7 +115,7 @@ let toolbarPassQueued = false;
 let resizeObserver: ResizeObserver | null = null;
 const observedToolbars = new WeakSet<Element>();
 
-function scheduleToolbarPass() {
+export function scheduleToolbarPass() {
   if (toolbarPassQueued) return;
   toolbarPassQueued = true;
   requestAnimationFrame(() => {
@@ -173,10 +173,20 @@ let barSeq = 0;
 function processToolbar(bar: HTMLElement, mode: ToolbarMode) {
   if (!bar.dataset.tbBarId) bar.dataset.tbBarId = `tb${++barSeq}`;
   // A pass can run while this bar's More menu is open (fonts finish loading, the pane resizes): it opens again.
-  const openBefore = bar.querySelector<HTMLElement>(':scope > .tb-more-wrap > .tb-more-panel:not([hidden])');
-  const wasOpen = !!openBefore;
-  // Moving the focused button out and back drops focus; it is put back below, so Escape still closes the menu.
-  const focused = openBefore && document.activeElement instanceof HTMLElement && openBefore.contains(document.activeElement) ? document.activeElement : null;
+  const previous = bar.querySelector<HTMLElement>(':scope > .tb-more-wrap');
+  const wasOpen = !!previous?.querySelector('.tb-more-panel:not([hidden])');
+  const focused = document.activeElement instanceof HTMLElement && bar.contains(document.activeElement)
+    ? document.activeElement : null;
+  const hadMoreFocus = !!focused && previous?.querySelector('.tb-more-btn') === focused;
+  const promoted = previous?.querySelector<HTMLElement>('.tb-more-panel button:not(:disabled)');
+  // Layout can remove More while it or an overflowed action has focus.
+  // Prefer that same action, then a newly visible action in this toolbar.
+  const restoreFocus = (more?: HTMLButtonElement) => {
+    if (!focused || document.activeElement === focused || !bar.isConnected) return;
+    const candidates = [hadMoreFocus ? more : focused, more, promoted, ...bar.querySelectorAll<HTMLElement>('button:not(:disabled)')];
+    candidates.find((el) => el?.isConnected && el.getClientRects().length && !el.closest('[hidden]'))
+      ?.focus({ preventScroll: true });
+  };
   restoreOverflow(bar);
   const items = Array.from(bar.children).filter(
     (c): c is HTMLElement => c instanceof HTMLElement && !c.classList.contains('tb-more-wrap')
@@ -184,7 +194,7 @@ function processToolbar(bar: HTMLElement, mode: ToolbarMode) {
   items.forEach((el, i) => {
     if (el.dataset.tbOrder === undefined) el.dataset.tbOrder = String(i);
   });
-  if (mode === 'expert' || bar.clientWidth === 0) return;
+  if (mode === 'expert' || bar.clientWidth === 0) return restoreFocus();
 
   const overflow: HTMLElement[] = [];
   const visibleItems = () =>
@@ -251,7 +261,7 @@ function processToolbar(bar: HTMLElement, mode: ToolbarMode) {
 
   if (panel.children.length === 0) {
     wrap.remove();
-    return;
+    return restoreFocus();
   }
   const moreBtn = wrap.querySelector<HTMLButtonElement>('.tb-more-btn')!;
   const moreLabel = `More (${panel.children.length}) ▾`;
@@ -277,11 +287,8 @@ function processToolbar(bar: HTMLElement, mode: ToolbarMode) {
     closeAllMorePanels();
     if (open) openPanel(true);
   });
-  if (wasOpen) {
-    openPanel(false);
-    if (focused && panel.contains(focused)) focused.focus();
-    else if (focused) moreBtn.focus();
-  }
+  if (wasOpen) openPanel(false);
+  restoreFocus(moreBtn);
   panel.addEventListener('click', (e) => {
     const t = e.target as HTMLElement;
     const btn = t.closest('button');

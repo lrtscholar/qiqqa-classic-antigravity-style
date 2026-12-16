@@ -1,0 +1,169 @@
+/* Menus, modal windows, welcome card and tool finder. Keep the same chrome
+   around a reading view, a form and an editor, independent of their content. */
+.folio-first-run {
+  margin: 8px 10px 0;
+  padding: 10px 12px;
+  border: 1px solid var(--q-link);
+  border-radius: 6px;
+  background: var(--q-verylight);
+  color: var(--q-text);
+  display: flex;
+  gap: 8px 12px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.folio-first-run-copy { flex: 1 1 320px; min-width: 0; }
+.folio-first-run-copy > div { color: var(--q-muted); font-size: max(11px, calc(11.5px * var(--q-fs))); }
+[data-ll-style="1"] .folio-first-run {
+  background-color: var(--ll-pad);
+  background-image: var(--ll-paper-grain);
+  box-shadow: var(--ll-shadow-slip);
+  color: var(--ll-text);
+  border: 0;
+  border-left: 3px solid var(--ll-rule-red);
+  border-radius: var(--ll-corner);
+  margin: 0 var(--ll-gutter) 6px;
+}
+[data-ll-style="1"] .folio-first-run-copy strong {
+  background: linear-gradient(179deg, transparent 57%, var(--ll-highlight) 58% 91%, transparent 92%);
+  font-size: max(13px, calc(14px * var(--q-fs)));
+}
+[data-ll-style="1"] .folio-first-run .aug-small-btn { min-height: 30px; }
+[data-ll-style="1"] .dtl-tab-title { max-width: 22ch; }
+[data-ll-style="1"] .dtl-tab.active .dtl-tab-title { max-width: none; }
+[data-ll-style="1"] :is(.aug-search-border input, .aug-search-input) {
+  background: transparent;
+  min-width: 0;
+}
+[data-ll-style="1"] .qiqqa-statusbar .aug-small-btn {
+  color: var(--ll-text);
+  background: transparent;
+  border: 1px solid transparent;
+  padding-block: 1px;
+  line-height: 1.23;
+  box-shadow: none;
+}
+[data-ll-style="1"] .qiqqa-statusbar .aug-small-btn:hover:enabled {
+  background: var(--ll-hover-wash);
+  border-color: var(--ll-control);
+}
+[data-ll-style="1"] .qiqqa-statusbar .aug-small-btn > svg { color: var(--ll-link); }
+[data-ll-style="1"] .qiqqa-statusbar #sb-version-btn { color: var(--ll-link); }
+
+[data-ll-style="1"] :is(.qiqqa-modal-backdrop, .q-drawer-backdrop) {
+  background-color: rgb(32 31 24 / 36%);
+  backdrop-filter: none;
+}
+[data-ll-style="1"] :is(.qiqqa-modal-window, .qiqqa-modal-card, .q-appearance-drawer,
+    .q-floating-sidebar-win, .q-cmd-palette-win, .tb-more-panel, .aug-popup-menu) {
+  background-color: var(--ll-slip);
+  background-image: var(--ll-paper-grain);
+  color: var(--ll-text);
+  border: 1px solid var(--ll-strong-rule);
+  border-radius: var(--ll-corner);
+  box-shadow: var(--ll-shadow-lift);
+  font-family: var(--ui-font-sans);
+}
+[data-ll-style="1"] :is(.qiqqa-modal-titlebar, .q-drawer-header, .q-cmd-input-row) {
+  background-color: var(--ll-pad);
+  background-image: var(--ll-paper-grain);
+  color: var(--ll-text);
+  border-bottom: 1px solid var(--ll-rule-red);
+}
+[data-ll-style="1"] .qiqqa-modal-titlebar {
+  gap: 8px;
+  font-size: max(13px, calc(14px * var(--q-fs)));
+}
+[data-ll-style="1"] :is(.qiqqa-modal-titlebar, .q-drawer-header) .aug-small-btn { flex-shrink: 0; }
+[data-ll-style="1"] .studio-modal-body { color: var(--ll-text); }
+[data-ll-style="1"] .tb-more-panel { background-color: var(--ll-paper); }
+[data-ll-style="1"] .aug-menu-item {
+  color: var(--ll-text);
+  border-radius: var(--ll-radius-hand);
+}
+[data-ll-style="1"] .aug-menu-item:hover { background: var(--ll-hover-wash); }
+[data-ll-style="1"] .aug-menu-item.checked {
+  color: var(--ll-highlight-ink);
+  background: var(--ll-highlight);
+  box-shadow: inset 3px 0 var(--ll-link);
+}
+[data-ll-style="1"] .aug-menu-sep { background: var(--ll-rule); }
+[data-ll-style="1"] .aug-menu-header { color: var(--ll-muted); }
+
+.q-cmd-chip { display: inline-flex; gap: 4px; align-items: center; }
+.q-cmd-keylist { display: flex; flex-wrap: wrap; gap: 4px 12px; }
+.q-cmd-keylist > span, #qcp-count { white-space: nowrap; }
+[data-ll-style="1"] .q-cmd-palette-win { width: 690px; }
+[data-ll-style="1"] .q-cmd-input-row {
+  padding: 12px 16px;
+  color: var(--ll-link);
+}
+[data-ll-style="1"] .q-cmd-input-row:focus-within { box-shadow: inset 0 -2px var(--ll-link); }
+[data-ll-style="1"] .q-cmd-input-row input {
+  color: var(--ll-text);
+  background: transparent;
+  border: 0;
+  outline: 0;
+  min-width: 0;
+  min-height: 28px;
+  font-size: max(14px, calc(16px * var(--q-fs)));
+}
+[data-ll-style="1"] :is(.q-cmd-prefix-strip, .q-cmd-footer) {
+  color: var(--ll-muted);
+  background: var(--ll-paper);
+  border-color: var(--ll-rule);
+  padding: 8px 15px;
+  flex-wrap: wrap;
+}
+[data-ll-style="1"] .q-cmd-filter-label { font-weight: 700; margin-right: 3px; }
+[data-ll-style="1"] .q-cmd-chip {
+  color: var(--ll-text);
+  background: var(--ll-slip);
+  border: 1px solid var(--ll-control);
+  border-radius: var(--ll-radius-hand);
+  min-height: 26px;
+}
+[data-ll-style="1"] :is(.q-cmd-chip, .q-cmd-row):hover { background: var(--ll-hover-wash); }
+[data-ll-style="1"] .q-cmd-chip[aria-pressed="true"] {
+  color: var(--ll-highlight-ink);
+  background: var(--ll-highlight);
+  border-color: var(--ll-text);
+  font-weight: 700;
+}
+[data-ll-style="1"] .q-cmd-results { padding: 4px 10px; }
+[data-ll-style="1"] .q-cmd-row {
+  background: transparent;
+  color: var(--ll-text);
+  border: 1px solid transparent;
+  border-bottom-color: var(--ll-rule);
+  border-radius: 0;
+}
+[data-ll-style="1"] .q-cmd-row.active {
+  background: var(--ll-hover-wash);
+  border-color: transparent;
+  color: var(--ll-text);
+  box-shadow: inset 3px 0 var(--ll-link);
+}
+[data-ll-style="1"] .q-cmd-row-icon {
+  color: var(--ll-link);
+  background: transparent;
+  border: 0;
+}
+[data-ll-style="1"] .q-cmd-row-title { font-size: max(13px, calc(14px * var(--q-fs))); }
+[data-ll-style="1"] .q-cmd-row-sub { color: var(--ll-muted); font-size: max(11px, calc(12px * var(--q-fs))); }
+[data-ll-style="1"] :is(.q-cmd-row-kbd, .q-cmd-kbd-hint, .q-cmd-footer kbd) {
+  color: var(--ll-muted);
+  background: var(--ll-slip);
+  border: 1px solid var(--ll-strong-rule);
+  border-radius: var(--ll-radius-hand);
+  box-shadow: var(--ll-shadow-ink);
+}
+[data-ll-style="1"] :is(.q-cmd-row, .q-cmd-chip):focus-visible {
+  outline: 2px solid var(--ll-link);
+  outline-offset: -2px;
+}
+
+@media (max-width: 600px) {
+  .q-cmd-keylist { gap: 4px 8px; }
+  .q-cmd-prefix-strip, .q-cmd-footer { flex-wrap: wrap; }
+}

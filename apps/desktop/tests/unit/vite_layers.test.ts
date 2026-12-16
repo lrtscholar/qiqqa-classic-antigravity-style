@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
-// vite.config.ts puts the statically imported shell into layered chunks (shell-core →
+// vite.config.ts puts the statically imported shell into layered chunks (shell-text → shell-core →
 // shell-services → shell-reader / shell-views). A chunk that imports from a higher layer, or a
 // layered module that imports a module with no layer (Rollup then places it wherever it likes),
 // can create circular chunks that crash boot with "Cannot access X before initialization".

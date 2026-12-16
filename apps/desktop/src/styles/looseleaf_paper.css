@@ -1,0 +1,89 @@
+/* Shared paper and ink for Folio. Resolved on the document so a workspace
+   can use its own accent without changing the paper under neighbouring UI. */
+:root[data-ll-style="1"] {
+  --ll-text: var(--ll-ink);
+  --ll-muted: var(--ll-ink-soft);
+  --ll-link: var(--ll-ink-you);
+  --ll-control: var(--ll-control-color, var(--ll-pencil-mark));
+  --ll-highlight: var(--ll-hi);
+  --ll-highlight-ink: var(--ll-ink);
+  --ll-action: var(--ll-action-color, var(--ll-marker));
+  --ll-action-ink: var(--ll-action-text, var(--ll-ink));
+  --ll-rule: color-mix(in srgb, var(--ll-rule-blue) 52%, transparent);
+  --ll-strong-rule: color-mix(in srgb, var(--ll-ink-soft) 42%, var(--ll-paper));
+  --ll-graph: color-mix(in srgb, var(--ll-rule-blue) 12%, var(--ll-paper));
+  --ll-corner: 1px 2px 1px 1.5px;
+  --ll-gutter: 10px;
+  --ll-row: 26px;
+
+  /* A small tiled print grain avoids a filter per card or per frame. */
+  --ll-paper-grain: url("./paper/grain.png");
+  --ll-linen:
+    var(--ll-paper-grain),
+    repeating-linear-gradient(2deg, #fffaec14 0 1px, transparent 1px 4px),
+    repeating-linear-gradient(91deg, #2a241d09 0 1px, transparent 1px 3px),
+    radial-gradient(ellipse at 42% 25%, #fffbe813, transparent 61%, #2e28210d);
+  --ll-line-ink: color-mix(in srgb, var(--ll-rule-blue) 32%, transparent);
+  --ll-ruled: repeating-linear-gradient(to bottom,
+    transparent 0 calc(var(--ll-row) - 1px), var(--ll-line-ink) calc(var(--ll-row) - 1px) var(--ll-row));
+  --ll-grid:
+    repeating-linear-gradient(90deg, transparent 0 17px, var(--ll-line-ink) 17px 18px),
+    repeating-linear-gradient(0deg, transparent 0 17px, var(--ll-line-ink) 17px 18px);
+  --ll-dots: radial-gradient(circle at 8px 8px, var(--ll-rule) 0 1px, transparent 1.15px);
+  --ll-lines: var(--ll-ruled);
+  --ll-line-size: auto;
+  --ll-binder: url("./paper/binder.svg");
+  --ll-tape: url("./paper/tape.svg");
+  --ll-swipe: linear-gradient(177deg, transparent 9%, var(--ll-highlight) 10% 85%, transparent 86%);
+
+  /* Warm contact shadows. The longest one is for a single floating sheet. */
+  --ll-shadow-ink: 0 1px 1.5px rgb(61 42 23 / 16%);
+  --ll-shadow-slip: 0 1px 1px rgb(61 42 23 / 16%), 0 4px 8px -3px rgb(61 42 23 / 20%);
+  --ll-shadow-card: 0 1px 1.5px rgb(61 42 23 / 20%), 0 6px 11px -5px rgb(61 42 23 / 24%);
+  --ll-shadow-paper: 0 1px 1.5px rgb(61 42 23 / 20%), 0 2px 5px -1px rgb(61 42 23 / 10%),
+    0 12px 22px -8px rgb(61 42 23 / 20%);
+  --ll-shadow-lift: 0 2px 2px rgb(61 42 23 / 14%), 1px 12px 23px -7px rgb(61 42 23 / 30%);
+  --ll-shadow-sticky: 0 1px 1px rgb(61 42 23 / 14%), 1px 8px 6px -6px rgb(61 42 23 / 30%);
+}
+
+:root[data-ll-style="1"][data-ll-rule="dots"] {
+  --ll-lines: var(--ll-dots);
+  --ll-line-size: 16px 16px;
+}
+:root[data-ll-style="1"][data-ll-rule="graph"] { --ll-lines: var(--ll-grid); }
+:root[data-ll-style="1"][data-ll-rule="plain"] { --ll-lines: none; }
+:root[data-ll-style="1"][data-ll-corners="crisp"] { --ll-corner: 0; }
+:root[data-ll-style="1"][data-density="spacious"] { --ll-gutter: 14px; --ll-row: 30px; }
+:root[data-ll-style="1"][data-density="compact"] {
+  --ll-gutter: 6px;
+  --ll-row: 24px;
+  --ll-binder: none;
+  --ll-tape: none;
+  --ll-shadow-paper: var(--ll-shadow-slip);
+  --ll-shadow-card: var(--ll-shadow-ink);
+}
+
+:root[data-ll-style="1"][data-color-scheme="dark"] {
+  --ll-shadow-ink: 0 1px 2px rgb(0 0 0 / 32%);
+  --ll-shadow-slip: 0 1px 2px rgb(0 0 0 / 32%), 0 3px 8px -3px rgb(0 0 0 / 40%);
+  --ll-shadow-card: 0 1px 2px rgb(0 0 0 / 32%), 0 6px 11px -5px rgb(0 0 0 / 48%);
+  --ll-shadow-paper: 0 1px 2px rgb(0 0 0 / 32%), 0 10px 22px -8px rgb(0 0 0 / 46%);
+  --ll-shadow-lift: 0 2px 3px rgb(0 0 0 / 32%), 0 12px 22px -7px rgb(0 0 0 / 50%);
+  --ll-shadow-sticky: 0 1px 2px rgb(0 0 0 / 32%), 1px 8px 6px -6px rgb(0 0 0 / 55%);
+}
+
+@media print, (forced-colors: active), (prefers-contrast: more) {
+  :root[data-ll-style="1"][data-ll-rule] {
+    --ll-linen: none;
+    --ll-paper-grain: none;
+    --ll-binder: none;
+    --ll-tape: none;
+    --ll-lines: none;
+    --ll-shadow-paper: none;
+    --ll-shadow-slip: none;
+    --ll-shadow-card: none;
+    --ll-shadow-lift: none;
+    --ll-shadow-ink: none;
+    --ll-shadow-sticky: none;
+  }
+}

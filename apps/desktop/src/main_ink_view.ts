@@ -1,7 +1,9 @@
 // Ink & digital paper view: notebooks, pages, pen/lasso tools, undo/redo and audio-synced notes.
+import { onAppearanceChange } from './theme_appearance';
 import { safeUrl } from './html_util';
 import { escapeHtml, setToast, state } from './app_state';
 import type { AppState } from './app_state';
+import { openBrowserCatalog } from './browser_library';
 import { shell } from './app_shell';
 import {
   argbToHex,
@@ -315,9 +317,7 @@ export function renderInkView(container: HTMLElement) {
         const switching = lib !== state.activeLibraryId;
         if (isTauriRuntime()) {
           if (!await shell.hydrateFromNativeDesktop(false, lib) || state.activeLibraryId !== lib) return;
-        } else {
-          state.activeLibraryId = lib;
-        }
+        } else if (switching) return openBrowserCatalog(lib);
         if (switching) setToast(`Switched to library "${state.libraries.find((l) => l.id === lib)?.title ?? lib}"`);
       }
       void loadInkNotebookPage(nb, pg);
@@ -562,7 +562,7 @@ export function renderInkView(container: HTMLElement) {
     const text = await recognizeSelection(strokes, setToast);
     const md = selectionNoteMarkdown(strokes, lassoSource(), text);
     // Notes live in the vault only, so the selection goes in once, as a fleeting note.
-    shell.appendQuickCaptureToVaultLazy(md, 'fleeting_note');
+    if (!await shell.appendQuickCaptureToVaultLazy(md, 'fleeting_note')) return;
     setToast(`Sent ${strokes.length} stroke(s) to Notes${text ? ' with recognised text' : ''}`);
   });
   document.getElementById('btn-lasso-nudge')?.addEventListener('click', () => {
@@ -610,6 +610,7 @@ export function renderInkView(container: HTMLElement) {
 function setupInkPointerHandlers() {
   const canvas = document.getElementById('ink-canvas') as HTMLCanvasElement | null;
   if (!canvas) return;
+  onAppearanceChange(canvas, drawInkCanvas);
 
   let activeStroke: InkStrokeItem | null = null;
   let draggingSelection = false;

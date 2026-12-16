@@ -91,6 +91,11 @@ export function wireLibraryExploreAndExportMenus({
   btnExplore?.addEventListener('click', () => {
     openPopupBelowButton(btnExplore, [
       {
+        label: checkedDocs.length ? 'Add checked papers to a Research Studio project' : 'Inspect papers in Research Studio',
+        iconName: 'expedition',
+        onClick: () => ctx.onOpenResearchStudio?.(checkedDocs),
+      },
+      {
         label: '📚 Classic Qiqqa 3D Paper Shelf, Stacks & Citation Galaxy',
         iconName: 'book',
         onClick: () => ctx.onOpenShelf3dTab?.(),
@@ -171,11 +176,11 @@ export function wireLibraryExploreAndExportMenus({
     ]);
   });
 
-  container.querySelector('#lc-btn-refs')?.addEventListener('click', ctx.onFindReferences);
   container.querySelector('#lc-btn-dups')?.addEventListener('click', ctx.onOpenDuplicateChecker);
 
   const btnExport = container.querySelector<HTMLElement>('#lc-btn-export');
   btnExport?.addEventListener('click', () => {
+    if (ctx.filters.scope?.kind === 'trash') return;
     openPopupBelowButton(btnExport, [
       {
         label: '🌐 Export Interactive Static HTML Research Portfolio (.html)',
@@ -228,7 +233,7 @@ export function wireLibraryExploreAndExportMenus({
       {
         label: 'Export Code Annotations (.json)',
         iconName: 'report',
-        onClick: ctx.onExportAnnotationsJson,
+        onClick: () => ctx.onExportAnnotationsJson(checkedDocs.length ? checkedDocs : filteredDocs),
       },
       { kind: 'separator' },
       {
@@ -237,7 +242,7 @@ export function wireLibraryExploreAndExportMenus({
         onClick: () =>
           ctx.onExportBundleLibrary
             ? ctx.onExportBundleLibrary()
-            : ctx.onExportAnnotationsJson(),
+            : ctx.onToast('Library bundles are unavailable in this window.'),
       },
     ]);
   });

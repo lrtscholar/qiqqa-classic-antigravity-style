@@ -1,0 +1,99 @@
+/* A theme supplies the usual mouse size. Touch mode is an explicit
+   user choice and must win even when the theme loads after studio.css. */
+@media screen {
+  :root[data-touch="true"] :is(button, select, .aug-small-btn, .btn, .inline-select, .nav-item, [role="button"], [role="tab"], summary) {
+    min-height: 44px;
+    min-width: 44px;
+  }
+
+  :root[data-touch="true"] .lm-row { min-height: 44px; }
+  :root[data-touch="true"] .lm-toggle { min-height: 44px; flex-basis: 44px; }
+  :root[data-touch="true"] .lm-toggle-spacer { flex-basis: 44px; }
+
+  :root[data-touch="true"] .dtl-tab {
+    min-height: 44px;
+    height: auto;
+    padding-inline: 5px;
+    gap: 4px;
+  }
+  :root[data-touch="true"] .dtl-tab-title { padding-block: 2px; }
+  :root[data-touch="true"] .dtl-tab-close { flex: 0 0 44px; padding: 0; }
+  :root[data-touch="true"] .q-sidebar-header-bar {
+    container: touch-header / inline-size;
+    height: auto;
+    flex-wrap: wrap;
+    gap: 3px 6px;
+    padding: 3px 5px;
+  }
+  :root[data-touch="true"] .q-sidebar-header-title { padding-inline: 3px; }
+  :root[data-touch="true"] .q-sidebar-header-actions {
+    flex: 1 1 auto;
+    max-width: 100%;
+    justify-content: space-between;
+    overflow-x: auto;
+    scrollbar-width: thin;
+  }
+  :root[data-touch="true"] .q-sidebar-header-actions .q-sb-icon-btn { flex: 0 0 44px; }
+  :root[data-touch="true"] .q-sidebar-header-actions svg { width: 16px; height: 16px; }
+  /* At narrow widths, keep the title beside the first button and
+     flow the remainder below it, preserving keyboard order. */
+  @container touch-header (width < 228px) {
+    :root[data-touch="true"] .q-sidebar-header-title { flex: 1 1 calc(100% - 50px); }
+    :root[data-touch="true"] .q-sidebar-header-actions { display: contents; }
+  }
+  :root[data-touch="true"] .side-tab-strip:not(.q-sidebar-dock-bottom *) { min-width: 45px; }
+  :root[data-touch="true"] #lc-adaptive-stage .side-tab-btn[data-lf-tab]:not(.q-sidebar-dock-bottom *) {
+    flex: none;
+    min-width: 44px;
+  }
+  :root[data-touch="true"] .q-catalog-listview .q-chk-hit { width: 44px; height: 44px; }
+  :root[data-touch="true"] :is(.q-lib-th-chk, .q-lib-td-chk) { width: 56px; }
+
+  :root[data-touch="true"] .zl-twisty-spacer { flex-basis: 44px; }
+
+  /* The catalog needs room for a table header and at least one whole row.
+     Scroll the surrounding tools and banners out of the way if necessary. */
+  :root[data-touch="true"] #lc-catalog-zone:has(> .q-smart-tools) { overflow-y: auto; }
+  :root[data-touch="true"] #lc-catalog-zone > .q-catalog-listview { min-height: 112px; }
+  :root[data-touch="true"] .side-tab-strip:not(.q-sidebar-dock-bottom *) { scrollbar-width: none; }
+  :root[data-touch="true"] .side-tab-strip:not(.q-sidebar-dock-bottom *)::-webkit-scrollbar { display: none; }
+  @container touch-header (width >= 480px) {
+    :root[data-touch="true"] .q-sidebar-header-actions { justify-content: flex-end; gap: 6px; }
+  }
+
+  /* In the short bottom dock put the two panes beside each other.
+     Allow a full target below the horizontal tabs even with both docks open. */
+  :root[data-touch="true"] .q-bottom-sidebar-body > :is(.lm-left-col, .lm-right-col) {
+    display: grid;
+    grid-template-columns: minmax(0, 32%) minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+    min-height: 152px;
+  }
+  :root[data-touch="true"] .q-bottom-sidebar-body :is(.lm-tree-host, .lm-item-pane-host) {
+    max-height: none;
+    border-inline-end: 1px solid var(--q-verydark);
+  }
+  :root[data-touch="true"] .q-bottom-sidebar-body .side-tab-strip { min-width: 0; }
+  :root[data-touch="true"] .q-bottom-sidebar-body .side-tab-btn { flex: none; }
+  :root[data-touch="true"] .q-resizable-sidebar-body:has(> :is(.lm-left-col, .lm-right-col)) { overflow-y: auto; }
+  :root[data-touch="true"] .q-resizable-sidebar-body > :is(.lm-left-col, .lm-right-col) { min-height: 240px; }
+
+  /* Keep both the explorer list and the filter reachable on short screens. */
+  :root[data-touch="true"] #lf-explorer-body { overflow-y: auto; }
+  :root[data-touch="true"] #lf-explorer-body > * { flex-shrink: 0; }
+  :root[data-touch="true"] #lf-explorer-body .explorer-list { min-height: 96px; }
+
+  /* Scroll the smart views in one row so there is room to read a paper. */
+  :root[data-touch="true"] #lc-catalog-zone .q-smart-tools {
+    flex: none;
+    flex-wrap: nowrap;
+    overflow: auto;
+    max-height: none;
+    padding-block: 4px;
+    scrollbar-width: thin;
+  }
+  :root[data-touch="true"] #lc-catalog-zone .q-smart-tools > * { flex: none; }
+  :root[data-touch="true"] #lc-catalog-zone .q-smart-tools > div { min-width: max-content; }
+  :root[data-touch="true"] .qiqqa-statusbar { min-height: 45px; padding-block: 0; }
+  :root[data-touch="true"] .qiqqa-statusbar button { padding-block: 2px; }
+}

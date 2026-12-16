@@ -1,0 +1,118 @@
+/* The Home search sheet also has to fit in a quarter of a docked workspace. */
+.cls-workspace {
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  overflow: auto;
+  container: lib-search / inline-size;
+  color: var(--q-text);
+  background: var(--q-verylight);
+  line-height: 1.5;
+  font-size: max(13px, calc(14px * var(--q-fs, 1)));
+  overflow-wrap: anywhere;
+}
+.cls-desktop {
+  display: grid;
+  grid-template-columns: minmax(0, 1.9fr) minmax(0, 1fr);
+  padding: clamp(10px, 2cqi, 28px);
+  gap: 14px;
+  width: min(100%, 1380px);
+  min-height: 100%;
+  margin: auto;
+}
+.cls-sheet, .cls-notepad {
+  min-width: 0;
+  padding: clamp(14px, 2.6cqi, 36px);
+  background: var(--q-surface);
+  border: 1px solid var(--q-verydark);
+}
+.cls-notepad { padding: clamp(14px, 2cqi, 26px); }
+.cls-query {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.cls-query label, .cls-notepad h2 {
+  font-size: 1.32em;
+  font-weight: 700;
+  margin: 0 0 .5em;
+  padding-bottom: .4em;
+  border-bottom: 1px solid var(--q-verydark);
+  width: 100%;
+}
+.cls-query input {
+  min-width: 0;
+  min-height: 36px;
+  max-width: 100%;
+  flex: 1 1 190px;
+  color: var(--q-text);
+  background: var(--q-surface);
+  padding: 6px 10px;
+  border: 1px solid var(--q-verydark);
+  font: inherit;
+}
+.cls-query #cls-go { min-height: 36px; padding: 6px 18px; }
+.cls-status { margin: 1em 0 .7em; }
+.cls-paper, .cls-passage {
+  display: grid;
+  width: 100%;
+  min-height: 30px;
+  background: transparent;
+  border: 0;
+  border-top: 1px solid var(--q-verydark);
+  padding: 1em .25em;
+  gap: 6px 12px;
+  text-align: left;
+  color: inherit;
+  font: inherit;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.cls-passage:first-of-type { border-top: 0; }
+.cls-paper { grid-template-columns: auto minmax(0, 1fr); }
+.cls-paper span, .cls-paper strong { display: block; }
+.cls-paper:not(:disabled):hover, .cls-passage:not(:disabled):hover { background: var(--q-verylight); }
+.cls-workspace :is(input, button):focus-visible { outline: 2px solid var(--q-link); outline-offset: 2px; }
+.cls-workspace button:disabled { cursor: default; }
+.cls-byline { margin: .25em 0; font-size: .93em; }
+.cls-paper strong, .cls-passage strong { color: var(--q-link); }
+.cls-rank { font-variant-numeric: tabular-nums; font-weight: bold; min-width: 1.7em; text-align: center; }
+[data-ll-style="1"] .cls-workspace {
+  background-color: var(--ll-desk);
+  background-image: var(--ll-linen);
+  color: var(--ll-text);
+}
+[data-ll-style="1"] .cls-desktop { gap: var(--ll-gutter); }
+[data-ll-style="1"] :is(.cls-sheet, .cls-notepad) {
+  border: 0;
+  border-radius: var(--ll-corner);
+  box-shadow: var(--ll-shadow-paper);
+  background-color: var(--ll-paper);
+  background-image: var(--ll-paper-grain);
+}
+[data-ll-style="1"] .cls-notepad {
+  background-color: var(--ll-pad);
+  background-image: var(--ll-lines), var(--ll-paper-grain);
+  background-size: var(--ll-line-size), auto;
+  box-shadow: var(--ll-shadow-slip);
+}
+[data-ll-style="1"] :is(.cls-query label, .cls-notepad h2) { border-color: var(--ll-rule-red); }
+[data-ll-style="1"] .cls-query input {
+  color: var(--ll-text);
+  background: var(--ll-slip);
+  border: var(--ll-pen-w) solid var(--ll-text);
+  border-radius: var(--ll-radius-hand);
+}
+[data-ll-style="1"] :is(.cls-paper, .cls-passage) { border-color: var(--ll-rule); }
+[data-ll-style="1"] :is(.cls-paper, .cls-passage) strong { color: var(--ll-link); }
+[data-ll-style="1"] .cls-rank {
+  align-self: start;
+  color: var(--ll-highlight-ink);
+  background: var(--ll-swipe);
+}
+[data-ll-style="1"] :is(.cls-paper, .cls-passage):not(:disabled):hover { background: var(--ll-hover-wash); }
+@container lib-search (max-width: 740px) {
+  .cls-desktop { grid-template-columns: minmax(0, 1fr); align-content: start; }
+}

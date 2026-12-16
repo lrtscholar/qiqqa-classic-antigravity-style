@@ -70,9 +70,27 @@ pub(crate) fn render_library_csl_preview(
     state: State<'_, AppState>,
     library_id: String,
     citekeys: Vec<String>,
+    doc_ids: Option<Vec<String>>,
     numeric: bool,
 ) -> Result<(Vec<String>, Vec<String>), String> {
     let engine = state.engine.lock().map_err(|e| e.to_string())?;
+    if let Some(ids) = doc_ids {
+        if ids.len() != citekeys.len() {
+            return Err("Review the selected sources in Quick Word.".into());
+        }
+        let spans = citekeys
+            .into_iter()
+            .zip(ids)
+            .map(|(key, id)| folio_app::WordCitationSpan {
+                keys: vec![key],
+                doc_ids: vec![id],
+                ..Default::default()
+            })
+            .collect::<Vec<_>>();
+        return engine
+            .render_word_clusters(&library_id, &spans, numeric)
+            .map_err(|e| e.to_string());
+    }
     engine
         .render_library_csl_preview(&library_id, &citekeys, numeric)
         .map_err(|e| e.to_string())
@@ -147,12 +165,13 @@ pub(crate) fn format_docx_file(
     input_path: String,
     output_path: String,
     citekeys: Vec<String>,
+    doc_ids: Option<Vec<String>>,
     numeric: bool,
 ) -> Result<usize, String> {
     let raw = fs::read(&input_path).map_err(|e| e.to_string())?;
     let engine = state.engine.lock().map_err(|e| e.to_string())?;
     let (out_bytes, count) = engine
-        .format_docx_with_csl(&library_id, &raw, &citekeys, numeric)
+        .format_docx_with_csl_ids(&library_id, &raw, &citekeys, doc_ids.as_deref(), numeric)
         .map_err(|e| e.to_string())?;
     fs::write(&output_path, &out_bytes).map_err(|e| e.to_string())?;
     Ok(count)

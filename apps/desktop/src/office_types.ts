@@ -1,12 +1,15 @@
 // Data types for the Academic Office & Stats Lab (stored under folio_office_stats_lab_v1).
-import type { DocRecord } from './bridge';
+import type { DocRecord, WordBlockDto } from './bridge';
 
 export type OfficeStatsSubSuite = 'writer' | 'calc' | 'slides' | 'prisma_stats';
 
 export interface AcademicOfficeStatsCtx {
+  libraryId: string;
+  libraryTitle: string;
+  isCurrent: () => boolean;
   docs: DocRecord[];
   onOpenDoc: (docId: string, page?: number) => void;
-  onExportToMainWord?: (blocks: { heading?: string; body: string }[]) => void;
+  onExportToMainWord?: (blocks: WordBlockDto[]) => void;
   onToast: (msg: string) => void;
   /** The Synthesis Matrix as saved (meta-analysis imports effect sizes typed into it). */
   /** Effect-size fields from Review → Extraction, one entry per included study (same shape as matrix papers). */
@@ -76,8 +79,15 @@ export interface TrackedChangeItem {
    */
   live?: boolean;
   afterContext?: string;
-  /** Live changes only: where the change sits in the current text. */
+  /** Exact range start in the current manuscript, including manually marked selections. */
   offset?: number;
+  /** Another edit crossed this range. Review it instead of guessing a new location. */
+  unplaced?: boolean;
+  /** A deliberate headings-only insert is independent of the comparison snapshot. */
+  sectionHeadings?: boolean;
+  /** Offsets refer to the stored deletion, before it was removed. */
+  removedBindings?: import('./writing_ranges').CitationBinding[];
+  removedCaptures?: import('./writing_ranges').TextRange[];
 }
 
 export interface MarginCommentReply {
@@ -90,6 +100,9 @@ export interface MarginCommentReply {
 export interface MarginCommentThread {
   id: string;
   anchorQuote: string;
+  /** Absolute UTF-16 position in the manuscript. Legacy threads lack one. */
+  offset?: number;
+  unplaced?: boolean;
   author: string;
   comment: string;
   createdAt: string;
@@ -120,9 +133,15 @@ export interface WriterState {
   authors: string;
   affiliation: string;
   abstractText: string;
+  bindings?: import('./writing_ranges').CitationBinding[];
+  abstractBindings?: import('./writing_ranges').CitationBinding[];
+  baselineBindings?: import('./writing_ranges').CitationBinding[];
+  abstractCaptured?: import('./writing_ranges').TextRange[];
   keywords: string;
   targetWords: number;
   bodyMarkdown: string;
+  captured?: import('./writing_ranges').TextRange[];
+  baselineCaptured?: import('./writing_ranges').TextRange[];
   baselineSnapshot: string;
   trackChangesEnabled: boolean;
   currentAuthor: string;
@@ -350,6 +369,8 @@ export interface PrismaStatsState {
 }
 
 export interface OfficeStatsPersistedState {
+  /** Absent only on legacy data and unsaved templates. */
+  libraryId?: string;
   version: number;
   activeSubSuite: OfficeStatsSubSuite;
   writer: WriterState;

@@ -1,4 +1,5 @@
 
+import { pdfSourceAvailable, UNAVAILABLE_PDF } from './pdf_file_details';
 import {
   attachPdfOrEpubToVanilla,
   dropDocsIntoBrainstorm,
@@ -46,7 +47,9 @@ import {
 import { hydrateFromNativeDesktop, ingestBrowserFileObjects, setupGlobalDragAndDrop, setupNativeDaemonListeners } from './main_native';
 import { registerBrowserAppShell } from './pwa_register';
 import { installWebCaptureHandler } from './main_web_capture';
-import { startBrowserLibrary } from './browser_library';
+import { researchCatalogStatus } from './main_research';
+import { catalogWriteBlocked, startBrowserLibrary } from './browser_library';
+import { isTauriRuntime } from './bridge';
 import { syncLibraryModel } from './main_library_model';
 import { configure as configureAttachmentScreens } from './main_attachments';
 import {
@@ -57,7 +60,6 @@ import {
   computeOcrStatusSummary,
   getDocExtra,
   importCrossrefJournalWork,
-  mountPendingUnifiedBackupLibrary,
   openDocInReader,
   openFeatureAtlasNow,
   openQuickAppearanceDrawerNow,
@@ -68,7 +70,7 @@ import {
   unsplitAllPanesNow,
 } from './main_shell_actions';
 import { bindAppShell } from './app_shell';
-import { setToast, state } from './app_state';
+import { docExtraStore, setSyncNotice, setToast, state } from './app_state';
 import { isPortalWindowMode, mountTearOffPortalWindow } from './portal_window';
 import { prefetchSuitesWhenIdle } from './suite_loader';
 import { syncKnowledgeMirrors } from './main_knowledge_sync';
@@ -80,8 +82,8 @@ import {
   refreshChordLabels,
 } from './ui_customization';
 import { installSvgTextScaler } from './svg_text_scale';
-import { flashProvenanceRect, installResearchBus, rebaselineResearchGraph } from './research_bus';
-import { renderApp } from './main_app_render';
+import { flashProvenanceRect, installResearchBus, observeResearchGraph, rebaselineResearchGraph } from './research_bus';
+import { refreshShellAppearance, renderApp } from './main_app_render';
 import { handleGlobalKeydown, rewriteCitekeyInMemory } from './main_shortcuts';
 import { installClipStackCapture } from './main_clip_stack';
 import { installCiteWiring } from './main_cite';
@@ -169,6 +171,7 @@ bindAppShell({
   popOutDocFloating,
   popOutPortalWindow,
   refreshExpeditionFromRust,
+  refreshShellAppearance,
   renderApp,
   renderWordTabView,
   renderWorkspace,
@@ -187,9 +190,12 @@ bindAppShell({
 // ============================================================================
 
 if (isPortalWindowMode()) {
-  void mountTearOffPortalWindow();
+  void mountTearOffPortalWindow((id, file) => docExtraStore.savedPdfPassword(id, file));
 } else {
   window.addEventListener('keydown', handleGlobalKeydown);
+  window.addEventListener('folio:draft-discarded', () => {
+    if (document.querySelector('.rs-root')) renderWorkspace();
+  });
   installClipStackCapture();
   installCiteWiring();
   installLocalApiWiring();
@@ -198,7 +204,6 @@ if (isPortalWindowMode()) {
 
   setupGlobalDragAndDrop();
   installSvgTextScaler();
-  mountPendingUnifiedBackupLibrary();
   applyUiCustomizationToDom();
   installToolbarDisclosureEngine();
   onUiCustomizationChange(() => {
@@ -210,9 +215,11 @@ if (isPortalWindowMode()) {
     if (el) el.textContent = describeVaultSyncStatus(st);
   });
   installResearchBus({
+    catalogWriteBlocked,
+    getLibraryId: () => researchCatalogStatus() === 'ready' ? state.activeLibraryId : undefined,
     getDocs: () => state.docs,
-    getExtra: (d) => getDocExtra(d),
-    rewriteInMemoryCitekey: (from, to) => rewriteCitekeyInMemory(from, to),
+    getExtra: (d) => docExtraStore.savedAnnotations(d.id),
+    rewriteInMemoryCitekey: rewriteCitekeyInMemory,
     onNewSrsCards: (cards) => {
       state.srsCards = [...cards, ...state.srsCards];
     },
@@ -220,29 +227,56 @@ if (isPortalWindowMode()) {
       const visible = Object.values(state.dockLayout.activeTabByGroup)
         .map((id) => state.dockLayout.tabs.find((t) => t.id === id)?.kind)
         .filter(Boolean);
-      if (visible.some((k) => k === 'knowledge_suite' || k === 'shelf3d' || k === 'office_stats' || k === 'matrix' || k === 'srs')) {
+      if (visible.some((k) => k === 'knowledge_suite' || k === 'shelf3d' || k === 'office_stats' || k === 'matrix' || k === 'srs'
+        || k === 'word' || k === 'workspace' || k === 'publish' || k === 'notes')) {
         renderWorkspace();
       }
     },
     onOpenProvenance: (prov) => {
-      const doc = state.docs.find((d) => d.id === prov.docId || (prov.citekey && d.citekey === prov.citekey));
-      if (!doc) {
-        setToast(`Source paper @${prov.citekey ?? prov.docId} is not in this library`);
+      if (prov.libraryId && (prov.libraryId !== state.activeLibraryId || researchCatalogStatus() !== 'ready')) {
+        const owner = state.libraries.find((library) => library.id === prov.libraryId)?.title;
+        setToast(owner ? `Open “${owner}” to follow this source link.` : 'This source belongs to another library. Open the original library to follow it.');
         return;
       }
-      openDocInReader(doc.id, prov.page);
-      flashProvenanceRect(prov);
+      const matches = state.docs.filter((d) => prov.docId ? d.id === prov.docId : prov.citekey && d.citekey.toLowerCase() === prov.citekey.toLowerCase());
+      const doc = matches.length === 1 ? matches[0] : undefined;
+      if (!doc) {
+        setToast(`Source paper ${prov.citekey ? '@' + prov.citekey : prov.docId} is not in this library`);
+        return;
+      }
+      if (!prov.documentOnly && !pdfSourceAvailable(doc, prov)) return setToast(UNAVAILABLE_PDF);
+      openDocInReader(doc.id, prov.documentOnly ? undefined : prov.page);
+      if (!prov.documentOnly) flashProvenanceRect({ ...prov, docId: doc.id }, state.activeLibraryId);
     },
     onToast: setToast,
+    onSynced: setSyncNotice,
   });
   configureAttachmentScreens();
   renderApp();
   rebaselineResearchGraph();
   void setupNativeDaemonListeners();
-  void hydrateFromNativeDesktop();
+  if (isTauriRuntime()) void hydrateFromNativeDesktop().then((ok) => {
+    if (!ok && !state.citationLibraryLoad && state.nativeCatalogLoad === null) {
+      state.nativeCatalogLoad = 'error';
+      if (document.querySelector('[data-rs-loading]')) renderWorkspace();
+    }
+  });
   // Fill the card and note mirrors from the vault (the desktop hydrate also adopts older data).
   void syncKnowledgeMirrors();
-  void startBrowserLibrary().then(installWebCaptureHandler).then(() => syncLibraryModel());
+  void startBrowserLibrary(observeResearchGraph).then(() => {
+    if (!isTauriRuntime()) {
+      rebaselineResearchGraph();
+      if (document.querySelector('[data-rs-loading]')) renderWorkspace();
+    }
+    return installWebCaptureHandler();
+  }).then(() => syncLibraryModel()).then(() => {
+    if (isTauriRuntime()) return;
+    const location = new URL(window.location.href);
+    if (location.searchParams.get('openCatalog') !== '1') return;
+    location.searchParams.delete('openCatalog');
+    window.history.replaceState(null, '', location);
+    openToolMdiTab('library');
+  });
   registerBrowserAppShell((files) => void ingestBrowserFileObjects(files));
   prefetchSuitesWhenIdle();
   // Index the saved journal pool in idle time, so its first filter is as fast as the rest.

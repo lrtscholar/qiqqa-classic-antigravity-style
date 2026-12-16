@@ -293,6 +293,7 @@ impl StudioEngine {
     }
 
     /// Pins a synchronized Sioyek Portal linking `source_page` -> `target_page` on `doc_id`.
+    #[allow(clippy::too_many_arguments)]
     pub fn pin_document_portal(
         &mut self,
         library_id: &str,
@@ -300,13 +301,31 @@ impl StudioEngine {
         source_page: u32,
         target_page: u32,
         label: String,
+        expected_blake3: &str,
+        caption: String,
     ) -> Result<Portal> {
+        let doc = self
+            .store
+            .get_document(doc_id)?
+            .filter(|d| d.library_id == library_id && d.deleted_hlc.is_none())
+            .ok_or_else(|| AppError::NotFound(format!("document {doc_id}")))?;
+        if doc.doc_kind != DocKind::Pdf || doc.content_blake3.as_deref() != Some(expected_blake3) {
+            return Err(AppError::InvalidInput(
+                "The file changed. Reopen it before pinning a portal.".into(),
+            ));
+        }
+        if source_page == 0 || target_page == 0 || label.trim().is_empty() {
+            return Err(AppError::InvalidInput(
+                "Invalid portal location or label.".into(),
+            ));
+        }
         let ts = now_ms();
         let src_anchor = Anchor {
             id: new_id(),
             library_id: library_id.to_string(),
             target_id: doc_id.to_string(),
             locator: AnchorLocator::PdfRegion {
+                content_blake3: doc.content_blake3.clone(),
                 page: source_page,
                 quads: vec![NormRect::new(0.05, 0.05, 0.9, 0.9)],
                 rotation: 0,
@@ -320,20 +339,36 @@ impl StudioEngine {
             library_id: library_id.to_string(),
             target_id: doc_id.to_string(),
             locator: AnchorLocator::PdfRegion {
+                content_blake3: doc.content_blake3.clone(),
                 page: target_page,
                 quads: vec![NormRect::new(0.05, 0.05, 0.9, 0.9)],
                 rotation: 0,
             },
-            quote: None,
+            quote: (!caption.trim().is_empty()).then_some(TextQuoteSelector {
+                exact: caption,
+                prefix: String::new(),
+                suffix: String::new(),
+            }),
             created_at_ms: ts,
             deleted_hlc: None,
         };
         self.store.upsert_anchor(&src_anchor)?;
         self.store.upsert_anchor(&dst_anchor)?;
-        let portal = self.create_portal(library_id, src_anchor.id, dst_anchor.id, label, false)?;
-        self.append_op(
+        let portal = self.create_portal(
             library_id,
-            OpPayload::UpsertPortal(Box::new(portal.clone())),
+            src_anchor.id.clone(),
+            dst_anchor.id.clone(),
+            label,
+            false,
+        )?;
+        // A peer needs both file-bound anchors before its portal foreign keys resolve.
+        self.append_ops(
+            library_id,
+            vec![
+                OpPayload::UpsertAnchor(Box::new(src_anchor)),
+                OpPayload::UpsertAnchor(Box::new(dst_anchor)),
+                OpPayload::UpsertPortal(Box::new(portal.clone())),
+            ],
         )?;
         Ok(portal)
     }
@@ -729,17 +764,11 @@ impl StudioEngine {
         citekeys: &[String],
         numeric: bool,
     ) -> Result<(Vec<String>, Vec<String>)> {
-        let bib = self.export_library_bibtex(library_id)?;
-        let csl_xml = if numeric {
-            CLEAN_SHEET_NUMERIC_CSL
-        } else {
-            CLEAN_SHEET_AUTHOR_YEAR_CSL
-        };
-        let keys: Vec<&str> = citekeys.iter().map(|s| s.as_str()).collect();
-        if keys.is_empty() || bib.trim().is_empty() {
-            return Ok((Vec::new(), Vec::new()));
-        }
-        Ok(render_csl_bibliography(&bib, &keys, csl_xml, &[])?)
+        let groups: Vec<WordCitationSpan> = citekeys
+            .iter()
+            .map(|key| WordCitationSpan::single(key))
+            .collect();
+        self.render_word_clusters(library_id, &groups, numeric)
     }
 
     /// Detects the 1-based page/chapter number where a PDF or EPUB's "References" / "Bibliography"

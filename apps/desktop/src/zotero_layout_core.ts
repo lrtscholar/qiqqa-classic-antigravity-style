@@ -4,9 +4,11 @@
 // the notes linked to a paper. Saved per install in folio_library_layout_v1.
 
 import type { DocRecord } from './bridge';
+import type { IconName } from './icons';
 import { creatorsOf, formatItemDate, itemDateSortKey, itemOf, naturalCompare } from './csl_item';
 import { asRecord, loadLocalJson, readLocal, saveLocalJson } from './local_store';
 import type { DocExtraUserMeta } from './qiqqa_doc_extra';
+import { inNoteLibrary } from './note_sources';
 
 export type LibraryLayoutId = 'folio' | 'zotero';
 
@@ -29,14 +31,14 @@ export const ZOTERO_SORT_FIELDS: { id: ZoteroSortField; label: string }[] = [
 
 export type ItemPaneSectionId = 'info' | 'abstract' | 'attachments' | 'notes' | 'libraries' | 'tags' | 'related';
 
-export const ITEM_PANE_SECTIONS: { id: ItemPaneSectionId; label: string; icon: string }[] = [
-  { id: 'info', label: 'Info', icon: 'ⓘ' },
-  { id: 'abstract', label: 'Abstract', icon: '¶' },
-  { id: 'attachments', label: 'Attachments', icon: '📎' },
-  { id: 'notes', label: 'Notes', icon: '🗒' },
-  { id: 'libraries', label: 'Libraries and Collections', icon: '🗀' },
-  { id: 'tags', label: 'Tags', icon: '🏷' },
-  { id: 'related', label: 'Related', icon: '🔗' },
+export const ITEM_PANE_SECTIONS: { id: ItemPaneSectionId; label: string; icon: IconName }[] = [
+  { id: 'info', label: 'Info', icon: 'info' },
+  { id: 'abstract', label: 'Abstract', icon: 'report' },
+  { id: 'attachments', label: 'Attachments', icon: 'paperclip' },
+  { id: 'notes', label: 'Notes', icon: 'notes' },
+  { id: 'libraries', label: 'Libraries and Collections', icon: 'folder' },
+  { id: 'tags', label: 'Tags', icon: 'tag' },
+  { id: 'related', label: 'Related', icon: 'related' },
 ];
 
 export interface ZoteroLayoutPrefs {
@@ -101,12 +103,64 @@ export function toggleSection(p: ZoteroLayoutPrefs, id: ItemPaneSectionId, open?
   return { ...p, collapsedSections: wantOpen ? p.collapsedSections.filter((s) => s !== id) : [...p.collapsedSections, id] };
 }
 
+/** The treegrid has one selection, unlike Classic's separate checkboxes. */
+export interface TreeSelection {
+  libraryId: string;
+  scope: string;
+  ids: string[];
+  current: string | null;
+  anchor: string | null;
+}
+
+export type TreeGesture = 'only' | 'toggle' | 'range' | 'addRange' | 'all';
+
+export function reconcileTreeSelection(
+  visible: string[], preferred: string, libraryId: string, scope: string, previous?: TreeSelection,
+): TreeSelection {
+  if (!previous || previous.libraryId !== libraryId || previous.scope !== scope) {
+    const current = visible.includes(preferred) ? preferred : visible[0] ?? null;
+    return { libraryId, scope, ids: current ? [current] : [], current, anchor: current };
+  }
+  const keep = new Set(previous.ids);
+  const ids = visible.filter((id) => keep.has(id));
+  const current = previous.current && ids.includes(previous.current) ? previous.current : ids[0] ?? null;
+  const anchor = previous.anchor && ids.includes(previous.anchor) ? previous.anchor : current;
+  return { libraryId, scope, ids, current, anchor };
+}
+
+/** Keep the range origin fixed while Shift moves its other end. New
+ * selections replace the previous range unless Ctrl/Cmd is also held. */
+export function selectTreeRows(visible: string[], before: TreeSelection, id: string, gesture: TreeGesture): TreeSelection {
+  if (!visible.includes(id)) return before;
+  if (gesture === 'only') return { ...before, ids: [id], current: id, anchor: id };
+  if (gesture === 'all') return { ...before, ids: [...visible], current: id, anchor: before.anchor ?? id };
+  const picked = new Set(gesture === 'range' ? [] : before.ids);
+  if (gesture === 'toggle') {
+    if (picked.has(id)) picked.delete(id);
+    else picked.add(id);
+    const ids = visible.filter((key) => picked.has(key));
+    const current = picked.has(id) ? id : before.current && picked.has(before.current) ? before.current : ids[0] ?? null;
+    return { ...before, ids, current, anchor: current };
+  }
+  const anchor = before.anchor && visible.includes(before.anchor) ? before.anchor : id;
+  const a = visible.indexOf(anchor);
+  const b = visible.indexOf(id);
+  for (let i = Math.min(a, b); i <= Math.max(a, b); i++) picked.add(visible[i]);
+  return { ...before, ids: visible.filter((key) => picked.has(key)), current: id, anchor };
+}
+
 // ---------------------------------------------------------------------------------------------
 // Sorting
 // ---------------------------------------------------------------------------------------------
 
-export function zoteroSortKey(field: ZoteroSortField, d: DocRecord, ex: DocExtraUserMeta): string | number {
+export type ZoteroPrimarySort = ZoteroSortField | 'year' | 'attachment';
+
+export function zoteroSortKey(field: ZoteroPrimarySort, d: DocRecord, ex: DocExtraUserMeta): string | number {
   switch (field) {
+    case 'year':
+      return d.year ?? 0;
+    case 'attachment':
+      return d.doc_kind === 'vanilla' ? 0 : 1;
     case 'title':
       return d.title.toLowerCase();
     case 'author':
@@ -134,7 +188,7 @@ function cmpKeys(a: string | number, b: string | number): number {
  */
 export function withSecondarySort<T extends { doc: DocRecord }>(
   rows: T[],
-  primary: ZoteroSortField | null,
+  primary: ZoteroPrimarySort | null,
   secondary: ZoteroSortField | '',
   getExtra: (d: DocRecord) => DocExtraUserMeta
 ): T[] {
@@ -246,15 +300,36 @@ export function hasChildRows(d: DocRecord, notes: LinkedNote[]): boolean {
   return d.doc_kind !== 'vanilla' || notes.length > 0;
 }
 
-/** Notes in the notes vault linked to each paper (by the note's docId), from the saved vault. */
-export function linkedNotesIndex(vaultJson: string | null): Map<string, LinkedNote[]> {
+/** A free-form child belongs to its paper. Keep it separate from the
+ * generated Literature Note that receives synced highlights and clips. */
+export function buildLibraryNote(doc: Pick<DocRecord, 'id' | 'title' | 'citekey'> | null, libraryId: string, id: string, now: string) {
+  const title = doc ? `Note on ${doc.title.slice(0, 60)}` : 'New note';
+  return {
+    id,
+    title,
+    folder: '00 Inbox / Fleeting',
+    pinned: false,
+    ...(doc ? { citationLibraryId: libraryId, citationSource: 'draft' as const } : {}),
+    frontmatter: { tags: [] as string[], aliases: [] as string[], status: 'seedling' as const, citekey: doc?.citekey ?? '', ...(doc ? { docId: doc.id } : {}) },
+    body: `# ${title}\n\n`,
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+
+/** Only the owning library may resolve a child. Older unscoped notes use
+ * the shared Notes policy, which also excludes unowned clipboard excerpts. */
+export function linkedNotesIndex(vaultJson: string | null, libraryId?: string): Map<string, LinkedNote[]> {
   const out = new Map<string, LinkedNote[]>();
   if (!vaultJson) return out;
   try {
-    const v = JSON.parse(vaultJson) as { obsidian?: { notes?: { id?: unknown; title?: unknown; frontmatter?: { docId?: unknown } }[] } };
+    type StoredNote = NonNullable<Parameters<typeof inNoteLibrary>[0]> & { title?: unknown };
+    const v = JSON.parse(vaultJson) as { obsidian?: { notes?: StoredNote[] } };
     for (const n of v.obsidian?.notes ?? []) {
-      const docId = n.frontmatter?.docId;
-      if (typeof docId !== 'string' || !docId || typeof n.id !== 'string') continue;
+      const docId = n?.frontmatter?.docId;
+      if (typeof docId !== 'string' || !docId || typeof n.id !== 'string' || !n.id) continue;
+      if (!inNoteLibrary(n, libraryId)) continue;
+      if (n.capturedPapers && !n.capturedPapers.some((p) => p.docId === docId)) continue;
       const list = out.get(docId) ?? [];
       list.push({ id: n.id, title: typeof n.title === 'string' ? n.title : '' });
       out.set(docId, list);
@@ -266,8 +341,8 @@ export function linkedNotesIndex(vaultJson: string | null): Map<string, LinkedNo
 }
 
 /** The current vault's linked notes (read from local storage). */
-export function loadLinkedNotesIndex(): Map<string, LinkedNote[]> {
-  return linkedNotesIndex(readLocal('folio_knowledge_suites_v1'));
+export function loadLinkedNotesIndex(libraryId: string): Map<string, LinkedNote[]> {
+  return linkedNotesIndex(readLocal('folio_knowledge_suites_v1'), libraryId);
 }
 
 /** The Creator column: "Family", "Family and Family" or "Family et al." (authors, else editors). */

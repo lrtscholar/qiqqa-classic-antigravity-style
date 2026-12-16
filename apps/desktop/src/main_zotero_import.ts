@@ -59,7 +59,7 @@ function saveImportedNotes(
   choices?: Record<string, boolean>,
 ) {
   const vault = vaultNotesFromImport(rows, (id) => byId.get(id)?.title, (id) => byId.get(id)?.citekey ?? '');
-  return withSuite('knowledge', (k) => {
+  return withSuite('knowledge', async (k) => {
     const existing = new Map(k.vaultNoteRecords().map((note) => [note.id, note.doc_id]));
     const sourceIds = new Map<string, string>();
     for (const note of vault) {
@@ -72,7 +72,7 @@ function saveImportedNotes(
       sourceIds.set(note.id, sourceId);
     }
     const mappedChoices = choices && Object.fromEntries(vault.map((note) => [note.id, choices[sourceIds.get(note.id)!]]));
-    const result = k.upsertVaultNotes(vault, undefined, mappedChoices);
+    const result = await k.upsertVaultNotes(vault, undefined, mappedChoices);
     const conflicts = result.conflicts.map((c) => ({ ...c, id: sourceIds.get(c.id) ?? c.id }));
     return { ...result, conflicts };
   });

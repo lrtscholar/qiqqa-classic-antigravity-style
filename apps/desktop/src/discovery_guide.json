@@ -1,0 +1,1030 @@
+{
+  "cards": [
+    {
+      "id": "lens-disconformity",
+      "fieldId": 19,
+      "tradition": "Sedimentary stratigraphy",
+      "term": "Disconformity",
+      "kind": "concept",
+      "meaning": "A disconformity is a gap in the time represented by a rock sequence. The sedimentary beds above and below the break lie parallel, so a tidy stack can conceal a long interruption.",
+      "example": "Picture a flat bed exposed to erosion. Water strips away several layers. Sediment later settles on the exposed surface at the same angle. A pause in deposition can leave a similar gap.",
+      "distinction": "Across an angular unconformity, a change in the tilt of the beds gives the observer a visible clue. A disconformity lacks that clue.",
+      "assumption": "The order of surviving layers can be clear even when the duration of missing time is unknown.",
+      "transfer": "Two successive strategy files can use the same template. What work disappeared between the recorded versions, and what work never entered the archive?",
+      "limit": "Editors can backdate or replace files, so even their apparent order needs independent support.",
+      "keywords": [
+        "continuity",
+        "missing evidence",
+        "time",
+        "order",
+        "records"
+      ],
+      "sources": [
+        {
+          "title": "Tufts University, What is an unconformity and what does it tell you?",
+          "url": "https://sites.tufts.edu/fellsgeology/files/2024/02/WhatisUnconformity.pdf#page=1",
+          "locator": "Page 1, diagrams A and B and accompanying text"
+        }
+      ]
+    },
+    {
+      "id": "lens-polytypism",
+      "fieldId": 25,
+      "tradition": "Structural crystallography",
+      "term": "Polytypism",
+      "kind": "concept",
+      "meaning": "Some crystals have several forms that differ only in how they stack layers of nearly identical composition and internal structure. Crystallographers call these forms polytypes. The term singles out where the variation lies.",
+      "example": "In silicon carbide, A, B and C mark possible sideways positions of a layer. One form repeats ABCB every four layers. Another repeats ABCACB every six.",
+      "distinction": "Polymorphism covers a broader range of crystal structures. Polytypes keep the repeating pattern within each layer while changing the sequence across layers.",
+      "assumption": "A layer can retain its identity across different arrangements of its neighbors.",
+      "transfer": "Two editorial teams might each run two critiques and two revisions per issue. Compare alternating critique and revision with holding both critiques before either revision.",
+      "limit": "A critique delivered after revision may become a different activity because participants have already learned from the first round.",
+      "keywords": [
+        "order",
+        "repetition",
+        "structure",
+        "variation",
+        "sequence"
+      ],
+      "sources": [
+        {
+          "title": "IUCr, Nomenclature of polytype structures",
+          "url": "https://www.iucr.org/who-we-are/commissions/commission-on-crystallographic-nomenclature/published-reports/polytypes",
+          "locator": "Section I, Definition"
+        },
+        {
+          "title": "IUCr, Close-packed structures",
+          "url": "https://www.iucr.org/what-we-do/education/pamphlets/close-packed-structures",
+          "locator": "Examples of some close-packed structures, (ii)(a), figure 11 and the 4H and 6H sequences"
+        }
+      ]
+    },
+    {
+      "id": "lens-sediment-hysteresis",
+      "fieldId": 23,
+      "tradition": "River sediment transport",
+      "term": "Sediment hysteresis",
+      "kind": "concept",
+      "meaning": "A river can carry different concentrations of suspended sediment at the same flow rate as a storm builds and recedes. Tracing these pairs through time helps reveal when sediment reaches the channel.",
+      "example": "Plot flow rate horizontally and concentration vertically. Follow the points in time order. If concentration is higher on the rising side, the path forms a clockwise loop. An early flush of stored sediment can produce it.",
+      "distinction": "A single average curve hides the direction of travel. A loop preserves timing, although several processes can produce the same direction.",
+      "assumption": "The supply of loose sediment can change during the very event that moves it.",
+      "transfer": "When a service queue passes through 100 open requests twice, compare the mix of unfinished work as it grows and as it shrinks.",
+      "limit": "Staff may reclassify requests or split them into new tickets, changing what counts as one unit.",
+      "keywords": [
+        "timing",
+        "direction",
+        "history",
+        "change",
+        "supply"
+      ],
+      "sources": [
+        {
+          "title": "Gellis, Factors influencing storm-generated suspended-sediment concentrations and loads in four basins of contrasting land use, humid-tropical Puerto Rico",
+          "url": "https://data.fs.usda.gov/research/pubs/iitf/ja_iitf_2013_Gellis001.pdf#page=1",
+          "locator": "Introduction, figure 1 and discussion of types 1 and 3"
+        }
+      ]
+    },
+    {
+      "id": "lens-malmquist",
+      "fieldId": 31,
+      "tradition": "Observational astronomy",
+      "term": "Malmquist bias",
+      "kind": "concept",
+      "meaning": "A survey that admits objects above an apparent brightness threshold tends to overrepresent intrinsically luminous objects. Astronomers need to account for the different volumes of space in which they can detect each kind of object.",
+      "example": "Imagine equal numbers of faint and luminous stars per unit volume. Nearby, both enter the catalogue. Farther away, only the luminous stars clear the threshold, adding a large outer shell to their sampling volume.",
+      "distinction": "Noise can push faint objects over the threshold. Malmquist bias survives even when brightness measurements are exact.",
+      "assumption": "Visibility depends jointly on a property of the object and its distance from the observer.",
+      "transfer": "What reach does a project need to appear in a central innovation digest? Local and companywide projects may draw nominations from very different populations.",
+      "limit": "People can actively seek nominations. Organizational distance has no fixed relationship to visibility.",
+      "keywords": [
+        "visibility",
+        "selection",
+        "distance",
+        "threshold",
+        "bias"
+      ],
+      "sources": [
+        {
+          "title": "Hogg and Turner, A maximum-likelihood method to improve faint source flux and color estimates",
+          "url": "https://arxiv.org/pdf/astro-ph/9711154",
+          "locator": "Page 2, terminology note distinguishing Malmquist bias from measurement error"
+        }
+      ]
+    },
+    {
+      "id": "lens-hall",
+      "fieldId": 26,
+      "tradition": "Combinatorial matching theory",
+      "term": "Hall’s marriage theorem",
+      "kind": "concept",
+      "meaning": "Hall’s theorem gives an exact test for pairing everyone in one finite group with distinct partners in another. For every subset of the first group, count the different partners its members can reach. If each count covers the size of its subset, a full pairing exists.",
+      "example": "Three simultaneous talks need three rooms. Two talks require the piano room. The third can use any room. Together they can reach all three rooms, yet the first pair can reach only one.",
+      "distinction": "Checking individuals and totals misses shortages shared by a subset. One such subset proves that every proposed assignment must fail.",
+      "assumption": "Each available partner can serve just one member, and the possible pairings are fixed during assignment.",
+      "transfer": "A succession plan might name a backup for every role. Which roles draw on the same small pool when several seats open together?",
+      "limit": "People can share duties or stagger transitions, changing the one-to-one constraint.",
+      "keywords": [
+        "overlap",
+        "capacity",
+        "matching",
+        "dependence",
+        "shortage"
+      ],
+      "sources": [
+        {
+          "title": "MIT, Lecture notes on bipartite matching",
+          "url": "https://math.mit.edu/~goemans/18453S17/matching-notes.pdf#page=6",
+          "locator": "Theorem 1.5, Hall’s condition for a matching covering one side"
+        }
+      ]
+    },
+    {
+      "id": "lens-happened-before",
+      "fieldId": 17,
+      "tradition": "Distributed computing",
+      "term": "Happened-before and concurrency",
+      "kind": "concept",
+      "meaning": "Lamport’s happened-before relation traces possible influence between events. It follows the sequence inside each process and connects each message send to its receipt. These links can be chained. Two events are concurrent when neither can reach the other.",
+      "example": "One computer sends an update, another receives it and then saves a file. The send precedes the save. A disconnected third computer can save earlier by the wall clock and still be concurrent with both.",
+      "distinction": "A logical clock can give concurrent events different numbers. Sorting those numbers imposes an order without proving that information passed between the events.",
+      "assumption": "The model includes the routes along which one process can affect another.",
+      "transfer": "When two offices publish similar policies, trace which drafts could have reached each office before its decision. Publication dates alone leave that question open.",
+      "limit": "A conversation in a hallway can connect decisions whose formal records look independent.",
+      "keywords": [
+        "order",
+        "timing",
+        "influence",
+        "communication",
+        "sequence"
+      ],
+      "sources": [
+        {
+          "title": "Lamport, Time, Clocks, and the Ordering of Events in a Distributed System",
+          "url": "https://www.microsoft.com/en-us/research/wp-content/uploads/2016/12/Time-Clocks-and-the-Ordering-of-Events-in-a-Distributed-System.pdf#page=1",
+          "locator": "The Partial Ordering and Logical Clocks, definition and Clock Condition"
+        }
+      ]
+    },
+    {
+      "id": "lens-repeatability",
+      "fieldId": 22,
+      "tradition": "Engineering metrology",
+      "term": "Repeatability and reproducibility",
+      "kind": "procedure",
+      "meaning": "In metrology, repeatability describes how closely successive measurements agree under the same conditions. Reproducibility asks how well the agreement holds when specified conditions change. Naming those changes tells a reader where to expect similar results.",
+      "example": "Measure the width of one gauge block several times in quick succession with the same operator, instrument, procedure and location. Record the spread. Repeat with other operators, hold the remaining conditions fixed and compare results across operators.",
+      "distinction": "A single operator can give very consistent readings while operators disagree with each other. Agreement alone also leaves open whether the instrument reads too high.",
+      "assumption": "The quantity being measured stays stable enough to compare across observations.",
+      "transfer": "When teams classify customer requests, separate how often one reviewer gives the same answer twice from how often different reviewers agree on the same request.",
+      "limit": "A reviewer can remember a previous answer, inflating consistency even when the classification rule is ambiguous.",
+      "keywords": [
+        "agreement",
+        "variation",
+        "measurement",
+        "repetition",
+        "change"
+      ],
+      "sources": [
+        {
+          "title": "NIST Technical Note 1297, Appendix D1, Terminology",
+          "url": "https://www.nist.gov/pml/nist-technical-note-1297/nist-tn-1297-appendix-d1-terminology",
+          "locator": "Sections D.1.1.1 through D.1.1.3, accuracy, repeatability and reproducibility"
+        }
+      ]
+    },
+    {
+      "id": "lens-swing-weighting",
+      "fieldId": 18,
+      "tradition": "Multicriteria decision analysis",
+      "term": "Swing weighting",
+      "kind": "procedure",
+      "meaning": "Decision analysts ask how much it matters to move from the worst available performance to the best on each criterion. A group can compare the value of these changes to decide how to weight scores on different scales.",
+      "example": "Compare shortening delivery from ten days to two with extending support from twelve months to fifteen. Give the more valuable improvement 100 points. If the other is worth half as much, give it 50. Record disagreements and revisit the ranking with alternative weights.",
+      "distinction": "A highly valued criterion may barely distinguish the options if they offer almost identical performance.",
+      "assumption": "Participants can value each improvement separately enough to compare it with another.",
+      "transfer": "When a committee changes its priorities between selection rounds, check how the range of offers changed before inferring a shift in values.",
+      "limit": "If support loses its value when delivery misses a deadline, a single fixed weight for support hides that dependency.",
+      "keywords": [
+        "value",
+        "range",
+        "comparison",
+        "choice",
+        "priorities"
+      ],
+      "sources": [
+        {
+          "title": "HM Treasury, Use of Multi-Criteria Decision Analysis in options appraisal of economic cases",
+          "url": "https://www.gov.uk/government/publications/green-book-supplementary-guidance-use-of-multi-criteria-decision-analysis/use-of-multi-criteria-decision-analysis-in-options-appraisal-of-economic-cases",
+          "locator": "Step 4, deriving relative weights by comparing swings in performance"
+        }
+      ]
+    },
+    {
+      "id": "lens-homoplasy",
+      "fieldId": 11,
+      "tradition": "Evolutionary botany",
+      "term": "Homoplasy",
+      "kind": "concept",
+      "meaning": "A trait can recur in separate branches of a family tree. Evolutionary biologists call a pattern homoplastic when explaining it on the proposed tree requires extra changes, such as independent origins or a return to an earlier form.",
+      "example": "Among flowering plants called asterids, the arrangement of two upper petals and three lower petals has evolved repeatedly. A few arrangements recur while other imaginable divisions of five petals are rare or absent.",
+      "distinction": "A resemblance can trace back to one ancestor. Homoplasy also draws attention to limits on the range of forms that can arise.",
+      "assumption": "The history of the branches can be inferred from evidence beyond the trait being explained.",
+      "transfer": "When unrelated firms adopt the same committee structure, how many workable arrangements did their meeting schedules and staffing actually allow?",
+      "limit": "A consultant can carry a design across firms that appear unrelated on an ownership chart.",
+      "keywords": [
+        "similarity",
+        "origin",
+        "history",
+        "repetition",
+        "constraints"
+      ],
+      "sources": [
+        {
+          "title": "Donoghue and Ree, Homoplasy and Developmental Constraint",
+          "url": "https://donoghuelab.yale.edu/sites/default/files/103_mjd_amzool00.pdf#page=2",
+          "locator": "Homoplasy and its measurement, and the discussion of flower symmetry around figure 2"
+        }
+      ]
+    },
+    {
+      "id": "lens-lead-time",
+      "fieldId": 27,
+      "tradition": "Screening epidemiology",
+      "term": "Lead-time bias",
+      "kind": "concept",
+      "meaning": "Earlier detection can lengthen measured survival after diagnosis even when the date of death stays fixed. Screening researchers use this distinction to examine what a reported gain in survival actually measures.",
+      "example": "In an illustration from the National Cancer Institute, detection at age 60 instead of 67 changes survival after diagnosis from three years to ten. Both timelines end at age 70. Only one crosses the five-year survival mark.",
+      "distinction": "The time someone lives with a recorded diagnosis and the time added to their life answer different questions.",
+      "assumption": "To isolate the effect of moving the starting point, imagine the same underlying course on both timelines.",
+      "transfer": "A sales team starts logging leads at first contact instead of first quotation. What portion of a longer sales cycle comes from earlier entry?",
+      "limit": "Logging a lead can trigger follow-up that changes when the sale closes.",
+      "keywords": [
+        "timing",
+        "measurement",
+        "bias",
+        "visibility",
+        "duration"
+      ],
+      "sources": [
+        {
+          "title": "National Cancer Institute, What Cancer Screening Statistics Really Tell Us",
+          "url": "https://www.cancer.gov/about-cancer/screening/research/what-screening-statistics-mean",
+          "locator": "Lead-Time Bias in Cancer Screening, diagram comparing diagnosis at ages 67 and 60"
+        }
+      ]
+    },
+    {
+      "id": "lens-isomerism",
+      "fieldId": 16,
+      "tradition": "Structural chemistry",
+      "term": "Constitutional isomerism",
+      "kind": "concept",
+      "meaning": "Two molecules can have the same number of atoms of each element but differ in which atoms are bonded to one another. Chemists use constitutional isomerism to distinguish such structures when a molecular formula alone leaves their identities open.",
+      "example": "Ethanol and dimethyl ether each contain two carbon atoms, six hydrogen atoms and one oxygen atom. In ethanol the two carbons share a bond. In dimethyl ether the oxygen connects them.",
+      "distinction": "A change in spatial arrangement alone leaves the constitution intact. A change in bonding can alter it.",
+      "assumption": "It is possible to identify the parts separately from the pattern of connections among them.",
+      "transfer": "Two teams may each include a designer, an editor and a client liaison. Who speaks directly to whom when a client changes the brief?",
+      "limit": "A conversation may create a new role for a participant, changing the very parts being compared.",
+      "keywords": [
+        "structure",
+        "connections",
+        "composition",
+        "similarity",
+        "identity"
+      ],
+      "sources": [
+        {
+          "title": "IUPAC, Basic Terminology of Stereochemistry",
+          "url": "https://publications.iupac.org/pac/1996/pdf/6812x2193.pdf#page=13",
+          "locator": "Pages 2204–2205, Constitution and Constitutional Isomerism, including the two structural formulas"
+        },
+        {
+          "title": "University of Texas at Austin, Stereochemistry",
+          "url": "https://research.cm.utexas.edu/nbauld/teach/stereo.html",
+          "locator": "Constitutional Isomers, example 2, and the following entry on stereoisomers"
+        }
+      ]
+    },
+    {
+      "id": "lens-metamerism",
+      "fieldId": 35,
+      "tradition": "Dental color science",
+      "term": "Illuminant metamerism",
+      "kind": "concept",
+      "meaning": "Two surfaces that reflect different mixtures of wavelengths can match in color under one light and look different under another. Dental researchers use this phenomenon to examine how far a shade match carries across settings.",
+      "example": "Researchers compared teeth with samples from a shade guide. Under simulated incandescent and office lighting, the calculated hues of both shifted toward red relative to daylight. The teeth shifted farther on average.",
+      "distinction": "One surface can look warmer under a different lamp while still matching its partner. Metamerism concerns what happens to the match between the pair.",
+      "assumption": "The objects and observer can be held fixed while the illumination changes.",
+      "transfer": "Two suppliers might appear interchangeable in a monthly average. Does the match survive when the same orders are grouped by promised delivery window?",
+      "limit": "Suppliers may adjust their behavior once they learn which comparisons buyers use.",
+      "keywords": [
+        "comparison",
+        "similarity",
+        "measurement",
+        "context",
+        "agreement"
+      ],
+      "sources": [
+        {
+          "title": "Corcodel et al., Metameric effect between natural teeth and the shade tabs of a shade guide",
+          "url": "https://addent.com/wp-content/uploads/2024/01/Metameric_effect_between_natural_teeth_a.pdf#page=1",
+          "locator": "Page 311, opening explanation of metamerism, and discussion of hue changes in table 3"
+        },
+        {
+          "title": "CIE International Lighting Vocabulary, Metamerism index",
+          "url": "https://www.cie.co.at/eilvterm/17-23-007",
+          "locator": "Entry 17-23-007, change of illuminant or observer"
+        }
+      ]
+    },
+    {
+      "id": "lens-exergy",
+      "fieldId": 21,
+      "tradition": "Engineering thermodynamics",
+      "term": "Exergy",
+      "kind": "concept",
+      "meaning": "Exergy is the maximum amount of useful work a system could deliver as it comes into equilibrium with specified surroundings. Engineers use this upper bound to see where a process loses the ability to do work even as energy is conserved.",
+      "example": "Consider equal amounts of heat supplied at two fixed temperatures. With surroundings at 300 kelvin, an ideal engine could turn half the heat supplied at 600 kelvin into work. At 330 kelvin the ceiling falls to about nine percent.",
+      "distinction": "An energy account tracks quantity. Exergy also depends on the difference between the source and its surroundings.",
+      "assumption": "A stable reference environment makes the upper bound meaningful.",
+      "transfer": "A specialist’s skills may be unchanged across assignments. What can those skills add beyond what each receiving team can already do?",
+      "limit": "Teaching a colleague changes the reference team, and both people can retain the knowledge.",
+      "keywords": [
+        "potential",
+        "capacity",
+        "comparison",
+        "context",
+        "value"
+      ],
+      "sources": [
+        {
+          "title": "Lior, Second Law of Thermodynamics and Entropy",
+          "url": "https://www.seas.upenn.edu/~lior/documents/Second_Law_of_ThermodynamicsHdbk.pdf#page=13",
+          "locator": "Section 46.4, Exergy Analysis, equations 46.21–46.25 and discussion of heat sources"
+        }
+      ]
+    },
+    {
+      "id": "arts-spolia",
+      "fieldId": 12,
+      "tradition": "Architectural history",
+      "term": "Spolia",
+      "kind": "concept",
+      "meaning": "Spolia are materials taken from an earlier structure and built into a later one. A reused fragment can meet a practical need while carrying memories of another place into its new setting.",
+      "example": "Imagine a new courtyard supported by columns from a dismantled civic hall. Longtime residents might recognize the fluting and remember public gatherings. Newcomers might see only a row of mismatched columns.",
+      "distinction": "A newly carved replica can recall the same hall. Only the reused column belonged to both buildings.",
+      "assumption": "Some viewers can recognize the fragment or learn its history from others.",
+      "transfer": "A merged firm might carry part of an old division’s identity into its new headquarters by moving the original reception desk.",
+      "limit": "Keeping the desk says little about whether former staff still feel welcome or retain their place in decisions.",
+      "keywords": [
+        "reuse",
+        "memory",
+        "continuity",
+        "identity",
+        "recognition"
+      ],
+      "sources": [
+        {
+          "title": "Ufuk Serin, Constructing Memory in Byzantine Architecture",
+          "url": "https://italianacademy.columbia.edu/sites/italianacademy.columbia.edu/files/content/Working%20Paper%20-%20Ufuk%20serin%20-%20Constructing%20Memory%20in%20Byzantine%20Architecture.pdf#page=1",
+          "locator": "Opening discussion of spolia, collective memory and practical motives, p. 1"
+        }
+      ]
+    },
+    {
+      "id": "arts-pentimento",
+      "fieldId": 12,
+      "tradition": "Technical art history",
+      "term": "Pentimento",
+      "kind": "concept",
+      "meaning": "A pentimento is a change the artist made while painting. Earlier choices can remain hidden beneath later paint until the covering layer becomes more transparent or imaging reveals what lies below.",
+      "example": "Behind the green background of Raphael’s portrait of Julius II, investigators found an elaborate pattern of heraldic emblems. The finished portrait conceals how differently Raphael once pictured the space around the sitter.",
+      "distinction": "A later restorer’s overpainting also covers an earlier state. A pentimento belongs to the artist’s own developing design.",
+      "assumption": "Enough of the earlier work survives to distinguish a revision from deterioration or a later intervention.",
+      "transfer": "A forgotten field on a form might preserve a trace of an abandoned way of allocating work.",
+      "limit": "An unused field could come from a supplier’s template and represent a choice the organization never considered.",
+      "keywords": [
+        "revision",
+        "layering",
+        "abandoned choices",
+        "traces",
+        "intent"
+      ],
+      "sources": [
+        {
+          "title": "National Gallery, London, Painting glossary",
+          "url": "https://www.nationalgallery.org.uk/paintings/glossary/pentimento",
+          "locator": "Pentimento, definition and detection"
+        },
+        {
+          "title": "National Gallery, London, Studying Raphael",
+          "url": "https://www.nationalgallery.org.uk/research/publications/studying-raphael/studying-raphael-x-ray-examination",
+          "locator": "X-ray examination, Pentimenti in Raphael’s work, Portrait of Pope Julius II"
+        }
+      ]
+    },
+    {
+      "id": "arts-anacrusis",
+      "fieldId": 12,
+      "tradition": "Music theory",
+      "term": "Anacrusis",
+      "kind": "concept",
+      "meaning": "An anacrusis, often called a pickup, is one or more notes that lead into the first strong beat of a phrase. The melody is already underway when that beat arrives.",
+      "example": "In Happy Birthday, the two syllables of the first word come before the first full measure. The strong beat lands on the opening syllable of birthday. Beginning on that beat alone would cut off part of the tune.",
+      "distinction": "A count-in helps performers enter together. A pickup belongs to the musical phrase itself.",
+      "assumption": "Listeners can hear a recurring pattern of stronger and weaker beats, even if they recognize it only after the opening.",
+      "transfer": "A brief exchange before a meeting starts might already be the opening move of a negotiation.",
+      "limit": "Participants may disagree about when bargaining began, with no shared pulse to settle the question.",
+      "keywords": [
+        "timing",
+        "beginnings",
+        "anticipation",
+        "coordination",
+        "rhythm"
+      ],
+      "sources": [
+        {
+          "title": "How to Blitz Grade 1 Theory",
+          "url": "https://serenatasingers.org.au/wp-content/uploads/2022/03/how-to-blitz-grade-1-theory.pdf#page=51",
+          "locator": "The Anacrusis, opening definition and first musical example"
+        }
+      ]
+    },
+    {
+      "id": "arts-diegetic-sound",
+      "fieldId": 12,
+      "tradition": "Film sound studies",
+      "term": "Diegetic sound",
+      "kind": "concept",
+      "meaning": "A sound is diegetic when a film presents its source as belonging to the story world. Filmmakers can make that world feel larger than the frame by letting us hear events just beyond its edges.",
+      "example": "Imagine a close-up of someone waiting in a kitchen. A neighbour’s piano comes through the wall. The pianist stays invisible, yet the music gives us a second room and another person.",
+      "distinction": "Offscreen describes where the source is relative to the camera. A score meant only for the audience sits outside the story altogether.",
+      "assumption": "Viewers can infer where a sound belongs from cues such as a character’s reaction.",
+      "transfer": "A retrospective chart might shape a manager’s reading of a delayed order even though the team never saw that information.",
+      "limit": "Managers can circulate the chart midway through the work, changing who can act on it.",
+      "keywords": [
+        "perspective",
+        "visibility",
+        "access",
+        "interpretation",
+        "boundaries"
+      ],
+      "sources": [
+        {
+          "title": "Sound in Cinema, Film Art",
+          "url": "https://facultystaff.richmond.edu/~jriehl/local/Sound%20in%20Cinema-Bordwell.pdf#page=17",
+          "locator": "Dimensions of Film Sound, pp. 330–331, diegetic and offscreen sound"
+        }
+      ]
+    },
+    {
+      "id": "practice-parallel-segmentation",
+      "fieldId": 12,
+      "tradition": "Textual criticism",
+      "term": "Parallel segmentation",
+      "kind": "procedure",
+      "meaning": "An editor aligns copies of a text, called witnesses, in matching segments. At each point of variation the editor records the alternative readings and which witnesses carry each one.",
+      "example": "Imagine three copies of a poem. Two differ by a verb and the third omits the line. Record the omission at line level and nest the verb choices inside the surviving line. Check that each copy can be reconstructed.",
+      "distinction": "Nested changes fit neatly. Changes whose boundaries cross must be split, which can obscure how much wording changed together.",
+      "assumption": "The copies share enough structure for the same boundaries to make sense across them.",
+      "transfer": "Aligning regional versions of a policy might reveal which exceptions travel with a change in wording.",
+      "limit": "A negotiated concession may span distant clauses that an editor would treat separately.",
+      "keywords": [
+        "versions",
+        "comparison",
+        "omission",
+        "alignment",
+        "exceptions"
+      ],
+      "sources": [
+        {
+          "title": "TEI P5 Guidelines, Critical Apparatus",
+          "url": "https://tei-c.org/release/doc/tei-p5-doc/en/html/TC.html",
+          "locator": "13.2.3, The Parallel Segmentation Method"
+        }
+      ]
+    },
+    {
+      "id": "practice-original-order",
+      "fieldId": 33,
+      "tradition": "Archival arrangement",
+      "term": "Preserving original order",
+      "kind": "procedure",
+      "meaning": "Archivists preserve the groupings and sequence that a person or office used to keep records. Those relationships can show how the creator worked with the material.",
+      "example": "A department filed letters beside invoices for each commission. If that filing system survives, keep the packets together and build a name index so readers can also find every letter from one supplier.",
+      "distinction": "Provenance identifies who created the records. Original order also preserves how that creator related one record to another.",
+      "assumption": "The surviving arrangement reflects meaningful choices made during the work.",
+      "transfer": "The documents a team keeps beside a customer complaint might reveal whom it routinely consults before responding.",
+      "limit": "A migration that alphabetized every folder could leave a convincing arrangement that nobody used.",
+      "keywords": [
+        "context",
+        "sequence",
+        "grouping",
+        "memory",
+        "coordination"
+      ],
+      "sources": [
+        {
+          "title": "Society of American Archivists, Dictionary of Archives Terminology",
+          "url": "https://dictionary.archivists.org/entry/original-order.html",
+          "locator": "Original order, definition and citations to Posner (1940a) and Cappon (1956)"
+        }
+      ]
+    },
+    {
+      "id": "practice-condition-reports",
+      "fieldId": 12,
+      "tradition": "Paintings conservation",
+      "term": "Cumulative condition reporting",
+      "kind": "procedure",
+      "meaning": "For a travelling exhibition, a lender documents the painting and frame before dispatch. Each venue adds observations as the work arrives and leaves, narrowing the interval in which a change could have occurred.",
+      "example": "Photograph an existing crack before the loan. Compare its length on arrival and departure. If it has spread, the borrower and lender can decide together whether to stabilize the painting locally or send it back.",
+      "distinction": "A single inspection can locate a crack. Dated comparisons can distinguish a new change from an old defect.",
+      "assumption": "Successive observers can recognize the same feature under comparable viewing conditions.",
+      "transfer": "Comparing a service request at both ends of each handoff might show where a customer requirement disappeared.",
+      "limit": "Staff may rewrite the request after a dispute, erasing the earlier state unless revisions survive.",
+      "keywords": [
+        "handoffs",
+        "change",
+        "comparison",
+        "responsibility",
+        "continuity"
+      ],
+      "sources": [
+        {
+          "title": "Canadian Conservation Institute, Condition Reporting – Paintings, Part I",
+          "url": "https://www.canada.ca/en/conservation-institute/services/conservation-preservation-publications/canadian-conservation-institute-notes/condition-reporting-paintings-introduction.html",
+          "locator": "CCI Notes 10/6, Purpose-based condition report, Cumulative condition reports and Documentation with images"
+        }
+      ]
+    },
+    {
+      "id": "practice-harris-matrix",
+      "fieldId": 12,
+      "tradition": "Archaeological stratigraphy",
+      "term": "Harris matrix",
+      "kind": "procedure",
+      "meaning": "Excavators diagram deposits, cuts and other traces of site formation. Earlier features sit below later ones. Connecting only direct stratigraphic relationships makes a complex sequence easier to read.",
+      "example": "In Historic England’s example, a post hole cuts through four deposits. The latest of those deposits is fill 9. Connect the hole to fill 9 and omit the three links already implied by the sequence below it.",
+      "distinction": "Physical contact alone would produce redundant links. The matrix records relative order and leaves elapsed time open.",
+      "assumption": "The excavator can distinguish the boundaries of separate events in the surviving material.",
+      "transfer": "A map of project revisions might become clearer if it showed only immediate predecessors and left unrelated work unordered.",
+      "limit": "An earlier decision can directly constrain several later decisions even when a chronology makes the extra links look redundant.",
+      "keywords": [
+        "sequence",
+        "dependencies",
+        "overlap",
+        "traces",
+        "ordering"
+      ],
+      "sources": [
+        {
+          "title": "Historic England, Archaeology Recording Manual (2018)",
+          "url": "https://historicengland.org.uk/content/docs/research/historic-england-archaeological-recording-manual-2018/#page=29",
+          "locator": "Module 2, section 2.3, Compiling a Matrix, example 2 and figures 2.2–2.4"
+        }
+      ]
+    },
+    {
+      "id": "practice-crossdating",
+      "fieldId": 11,
+      "tradition": "Tree-ring dating",
+      "term": "Crossdating by skeleton plotting",
+      "kind": "procedure",
+      "meaning": "Dendrochronologists plot changes in ring width on comparable strips and align patterns across trees. Matching a sample against a dated sequence helps assign calendar years even when trees grow at different rates.",
+      "example": "Align a run of unusually narrow rings. If the patterns agree on one side but slip a year on the other, inspect the wood for a missing or false ring before accepting the dates.",
+      "distinction": "Counting visible rings treats each as one year. Comparing sequences can expose a gap or an extra boundary.",
+      "assumption": "Several trees experienced a shared constraint on growth strongly enough to leave a recognizable pattern.",
+      "transfer": "Distinctive pauses across teams might help align undated work logs with a known sequence of shutdowns.",
+      "limit": "Teams copying one reporting calendar can produce matching gaps even when their actual work never stopped.",
+      "keywords": [
+        "synchrony",
+        "alignment",
+        "shared constraints",
+        "gaps",
+        "timing"
+      ],
+      "sources": [
+        {
+          "title": "University of Arizona, Dendrochronological Crossdating by Skeleton Plotting",
+          "url": "https://sheppard.ltrr.arizona.edu/SkeletonPlot/crossdatetext.htm",
+          "locator": "Opening explanation of crossdating, growth variation and graph strips"
+        },
+        {
+          "title": "University of Arizona, Skeleton Plotting Absent and False Rings",
+          "url": "https://www.ltrr.arizona.edu/skeletonplot/absentfalse.htm",
+          "locator": "Missing Ring and False Ring examples"
+        }
+      ]
+    },
+    {
+      "id": "practice-triangle-test",
+      "fieldId": 11,
+      "tradition": "Wine sensory analysis",
+      "term": "Triangle test",
+      "kind": "procedure",
+      "meaning": "A sensory panel tries to distinguish two wines without being told which feature might differ. This can reveal whether a change in production is perceptible at all.",
+      "example": "Give each taster three differently coded glasses, two containing the same wine. Vary serving order across tasters. Each chooses the odd glass. Compare the number correct with the threshold for the panel size, allowing for a one-in-three chance of guessing correctly.",
+      "distinction": "Even a convincing result leaves open what changed, how much it changed and which wine people prefer.",
+      "assumption": "The codes and presentation give away no clues about which glasses match.",
+      "transfer": "A team revising customer messages might separate whether readers notice the new voice from whether they welcome it.",
+      "limit": "Readers might recognize a signature phrase and identify the sender instead of responding to the message’s tone.",
+      "keywords": [
+        "perception",
+        "difference",
+        "preference",
+        "comparison",
+        "expectations"
+      ],
+      "sources": [
+        {
+          "title": "Bruce W. Zoecklein, Virginia Tech, Sensory Analysis",
+          "url": "https://enology.fst.vt.edu/downloads/wm_issues/Sensory%20Analysis/Sensory%20Analysis%20-%20Section%204.pdf#page=5",
+          "locator": "Section 4, difference testing table and Triangle Test discussion"
+        }
+      ]
+    },
+    {
+      "id": "practice-sound-correspondences",
+      "fieldId": 33,
+      "tradition": "Historical linguistics",
+      "term": "Tracing regular sound correspondences",
+      "kind": "procedure",
+      "meaning": "Linguists compare words with related meanings across languages and look for sounds that correspond repeatedly in comparable positions. A systematic pattern can support a case for shared ancestry.",
+      "example": "Compare Latin pater with English father, then Latin piscis with English fish. Look for the same initial p and f correspondence in further word pairs. Keep an isolated resemblance tentative until a wider pattern emerges.",
+      "distinction": "Related words can sound strikingly different. Shared ancestry does not mean that English descended from Latin.",
+      "assumption": "A historical sound change affects multiple inherited words under similar conditions.",
+      "transfer": "Two organizations with different job titles might retain traces of a shared history in recurring substitutions across several routines.",
+      "limit": "A consultant can introduce a whole family of matching routines into otherwise unrelated firms.",
+      "keywords": [
+        "inheritance",
+        "similarity",
+        "origins",
+        "borrowing",
+        "transformation"
+      ],
+      "sources": [
+        {
+          "title": "MIT OpenCourseWare, 24.900 Historical Linguistics Summary",
+          "url": "https://ocw.mit.edu/courses/24-900-introduction-to-linguistics-fall-2012/763f545266e2fd8dd3d424c368785ba8_MIT24_900F12_HisLingsumary.pdf#page=2",
+          "locator": "Section 3, Indo-European, table 2 on Grimm’s law"
+        }
+      ]
+    },
+    {
+      "id": "practice-playback-speed",
+      "fieldId": 12,
+      "tradition": "Audio preservation",
+      "term": "Determining tape playback speed",
+      "kind": "procedure",
+      "meaning": "When digitizing an analog tape, an engineer checks which playback speed restores the recorded pitch and pacing. A box label can be misleading, especially when a reel has changed boxes.",
+      "example": "Listen to speech or a familiar instrument. If the pitch is uncertain, measure any recorded electrical hum and compare it with the expected local mains frequency. Check again later in a field recording before assuming one speed fits the whole tape.",
+      "distinction": "Hum that might be discarded as noise during listening can serve as a reference during transfer.",
+      "assumption": "The reference sound was captured with the original performance and its frequency is reasonably well known.",
+      "transfer": "A routine background event such as a shift bell might help reconstruct the pace of work in an undated recording.",
+      "limit": "A bell added during editing could imply a shift boundary where the workers experienced none.",
+      "keywords": [
+        "timing",
+        "calibration",
+        "background noise",
+        "pace",
+        "drift"
+      ],
+      "sources": [
+        {
+          "title": "Capturing Analog Sound for Digital Preservation, roundtable report",
+          "url": "https://www.loc.gov/static/programs/national-recording-preservation-plan/publications-and-reports/documents/pub137.pdf#page=34",
+          "locator": "Analog tape discussion, Choosing the playback speed, and section 1.2.1"
+        }
+      ]
+    }
+  ],
+  "words": [
+    {
+      "word": "Attention",
+      "senses": [
+        {
+          "fieldId": 14,
+          "tradition": "Strategic management",
+          "meaning": "A firm channels which issues and possible responses occupy its decision makers.",
+          "unit": "An issue and its possible answers during a decision episode.",
+          "evidence": "Trace which questions, responses and participants actually meet in a decision forum.",
+          "assumption": "Rules, resources and relationships shape what gets considered and, in turn, what the firm does.",
+          "source": {
+            "title": "Ocasio (1997) · Towards an Attention-Based View of the Firm",
+            "url": "https://ideas.repec.org/a/bla/stratm/v18y1997is1p187-206.html",
+            "locator": "Abstract"
+          }
+        },
+        {
+          "fieldId": 32,
+          "tradition": "Visual cognition",
+          "meaning": "Directing attention toward a location can make a signal there easier to detect, even without moving the eyes.",
+          "unit": "One observer during a single cue and detection trial.",
+          "evidence": "Compare detection times at expected and unexpected locations while checking accuracy.",
+          "assumption": "An observer can shift limited processing capacity toward the expected position.",
+          "source": {
+            "title": "Posner, Snyder & Davidson (1980) · Attention and the Detection of Signals",
+            "url": "https://psych.hanover.edu/classes/Cognition/Papers/posner%201980.pdf#page=1",
+            "locator": "Summary, p. 160"
+          }
+        },
+        {
+          "fieldId": 17,
+          "tradition": "Machine learning",
+          "meaning": "A query determines how much weight each value receives in a weighted sum.",
+          "unit": "One query in one attention head during a model pass.",
+          "evidence": "Compare the weights obtained by matching the query to each key and examine the resulting sum.",
+          "assumption": "The same inputs can contribute differently as the query changes.",
+          "source": {
+            "title": "Vaswani et al. (2017) · Attention Is All You Need",
+            "url": "https://arxiv.org/html/1706.03762v7",
+            "locator": "§§3.2–3.2.1, Attention and scaled dot-product attention"
+          }
+        }
+      ],
+      "example": "A red flag makes a late order easier to spot. It never reaches the agenda. A model summarizing the report gives the order different weights when asked about delays and about costs.",
+      "transfer": "Separate three questions. Who noticed the signal? Who could put it up for discussion? How much did it count toward a particular judgment?",
+      "limit": "A numerical weight alone cannot establish that a person noticed an issue or that a committee considered it important.",
+      "keywords": [
+        "selection",
+        "agenda setting",
+        "orientation",
+        "weighting",
+        "visibility"
+      ]
+    },
+    {
+      "word": "Slack",
+      "senses": [
+        {
+          "fieldId": 14,
+          "tradition": "Innovation management",
+          "meaning": "A firm may have resources available now, tied up in expenses it could trim, or potentially accessible through borrowing.",
+          "unit": "One firm over a financial reporting year.",
+          "evidence": "The study combines liquidity, administrative expense and debt ratios as proxies for these different reserves.",
+          "assumption": "Spare resources can support experimentation, while excess can sustain inefficiency.",
+          "source": {
+            "title": "Heubeck & Meckl · Does board composition matter for innovation?",
+            "url": "https://link.springer.com/article/10.1007/s10997-023-09687-4",
+            "locator": "Abstract and §§3.1, 3.2.2, Sample and independent variable"
+          }
+        },
+        {
+          "fieldId": 26,
+          "tradition": "Linear optimization",
+          "meaning": "Slack measures the unused part of one upper bound in a feasible plan.",
+          "unit": "One constraint evaluated at one proposed allocation.",
+          "evidence": "Subtract planned use from the limit. A 40-hour allowance with 33 hours allocated leaves seven hours of slack.",
+          "assumption": "The model fixes the bound and specifies exactly what counts against it.",
+          "source": {
+            "title": "R. Clark Robinson (2013) · Introduction to Mathematical Optimization",
+            "url": "https://sites.math.northwestern.edu/~clark/publications/opti.pdf#page=11",
+            "locator": "§1.3.1, Slack variables, p. 5"
+          }
+        },
+        {
+          "fieldId": 19,
+          "tradition": "Tidal oceanography",
+          "meaning": "Slack water describes a tidal current moving very slowly, often around a reversal.",
+          "unit": "Water movement at a particular location during a tidal cycle.",
+          "evidence": "Observe current speed approaching zero and check whether its direction changes.",
+          "assumption": "The timing of slow flow relative to high or low water depends on the local tidal pattern.",
+          "source": {
+            "title": "NOAA · Tide and Current Glossary",
+            "url": "https://tidesandcurrents.noaa.gov/glossary.html",
+            "locator": "Entry “slack water (slack)”"
+          }
+        }
+      ],
+      "example": "A factory has cash reserves, no machine hours left and a quiet loading dock between inbound and outbound shifts. Each observer can report a different kind of slack.",
+      "transfer": "Ask whether an apparent pause reflects a reserve someone can draw on, room under a particular constraint, or a brief change in the direction of work.",
+      "limit": "The tidal comparison is a warning about shared vocabulary. A lull alone tells us nothing about the resources available to a firm.",
+      "keywords": [
+        "unused capacity",
+        "buffer",
+        "resource allocation",
+        "flow reversal",
+        "timing"
+      ]
+    },
+    {
+      "word": "Memory",
+      "senses": [
+        {
+          "fieldId": 14,
+          "tradition": "Organization theory",
+          "meaning": "Events leave information that an organization can draw on when a later decision arises.",
+          "unit": "A past decision and its later use across people and organizational arrangements.",
+          "evidence": "Trace where an account of the original problem and response survives and how someone retrieves it.",
+          "assumption": "Different parts of an organization may retain different pieces of the same decision.",
+          "source": {
+            "title": "Walsh & Ungson (1991) · Organizational Memory",
+            "url": "https://skat.ihmc.us/rid%3D1255442505000_1811726224_21686/OrganizationalMemory-Walsh.pdf#page=5",
+            "locator": "pp. 61–63, Definition and retention structure"
+          }
+        },
+        {
+          "fieldId": 12,
+          "tradition": "Cultural history",
+          "meaning": "Groups keep selected events meaningful through shared texts, images and recurring ceremonies.",
+          "unit": "A group and its commemorative practices across generations.",
+          "evidence": "Look for events that return in calendars, rituals or public retellings as witnesses pass away.",
+          "assumption": "Repeated commemoration can sustain a sense of who belongs and what the group stands for.",
+          "source": {
+            "title": "J. Assmann (1995) · Collective Memory and Cultural Identity",
+            "url": "https://pconfl.biu.ac.il/sites/pconfl/files/shared/assmann_1995-_collective_memory.pdf#page=4",
+            "locator": "pp. 127–129, Everyday communication and cultural memory"
+          }
+        },
+        {
+          "fieldId": 25,
+          "tradition": "Materials science",
+          "meaning": "A shape memory alloy can recover an earlier form after deformation when a change in temperature triggers a phase change.",
+          "unit": "A metal specimen over a deformation and heating cycle.",
+          "evidence": "Observe whether bent nickel–titanium wire returns to its original geometry.",
+          "assumption": "Rearrangement of atoms in the solid enables the shape to return.",
+          "source": {
+            "title": "University of Wisconsin–Madison MRSEC · Memory Metal Activity",
+            "url": "https://education.mrsec.wisc.edu/memory-metal-activity/",
+            "locator": "Opening explanation of the nickel–titanium demonstration"
+          }
+        }
+      ],
+      "example": "A cooperative marks the anniversary of a past shortage and reinstates an old ordering pattern whenever queues grow. Nobody can reconstruct why the founders picked that pattern.",
+      "transfer": "Ask separately whether people can retrieve a rationale, sustain a shared identity or resume an old pattern when a familiar cue returns.",
+      "limit": "A repeated routine could reflect present incentives or a deliberate reenactment. The alloy gives no account of how people reinterpret the past.",
+      "keywords": [
+        "retention",
+        "retrieval",
+        "commemoration",
+        "identity",
+        "recovery"
+      ]
+    },
+    {
+      "word": "Fit",
+      "senses": [
+        {
+          "fieldId": 14,
+          "tradition": "Strategy as alignment",
+          "meaning": "In one approach, a business fits its environment when its resource allocations resemble a reference profile for that setting.",
+          "unit": "One business in a specified environment and observation period.",
+          "evidence": "Compare its pattern of resource deployment with the proposed ideal for that environment.",
+          "assumption": "The approach treats smaller departures from that profile as potentially beneficial for performance.",
+          "source": {
+            "title": "Venkatraman & Prescott (1990) · Environment–strategy coalignment",
+            "url": "https://ideas.repec.org/a/bla/stratm/v11y1990i1p1-23.html",
+            "locator": "Abstract"
+          }
+        },
+        {
+          "fieldId": 26,
+          "tradition": "Regression diagnostics",
+          "meaning": "Fit concerns how adequately a model describes the observed relationship between inputs and responses.",
+          "unit": "A fitted model and observations within the range and period studied.",
+          "evidence": "Plot observed values minus predicted values. Look for systematic patterns in these residuals.",
+          "assumption": "A model can explain much of the overall variation and still miss a regular pattern.",
+          "source": {
+            "title": "NIST/SEMATECH · e-Handbook of Statistical Methods",
+            "url": "https://itl.nist.gov/div898/handbook/pmd/section4/pmd44.htm",
+            "locator": "§4.4.4, How can I tell if a model fits my data?"
+          }
+        },
+        {
+          "fieldId": 22,
+          "tradition": "Engineering tolerances",
+          "meaning": "Fit describes whether mating parts leave a gap, press against each other, or could do either within their permitted dimensions.",
+          "unit": "One pair of parts at assembly, across allowable manufacturing variation.",
+          "evidence": "Compare the limits on the hole and shaft sizes to identify which combinations are possible.",
+          "assumption": "The specified limits define a range of possible outcomes, even for parts of the same nominal size.",
+          "source": {
+            "title": "The College of New Jersey · Dimensioning and Tolerancing",
+            "url": "https://engineering.tcnj.edu/wp-content/uploads/sites/194/2012/02/dimensioning_and_tolerancing.pdf#page=63",
+            "locator": "Tolerancing, Fit types and allowance diagrams"
+          }
+        }
+      ],
+      "example": "A retailer matches its sector’s staffing profile. Its demand model still misses the Friday rush. Two shifts can each meet their scheduling rules and leave a gap at handover.",
+      "transfer": "A firm can resemble a successful peer while its model misses a pattern and two of its teams fail to coordinate. Which kind of fit would another average conceal?",
+      "limit": "Staff can renegotiate schedules or improvise a handoff. Dimensional limits cannot tell us whether people will repair a mismatch.",
+      "keywords": [
+        "alignment",
+        "deviation",
+        "mismatch",
+        "tolerance",
+        "coordination"
+      ]
+    },
+    {
+      "word": "Control",
+      "senses": [
+        {
+          "fieldId": 14,
+          "tradition": "Strategic renewal",
+          "meaning": "Managers use formal systems to set limits on conduct, track performance and direct discussion toward uncertain parts of a strategy.",
+          "unit": "A leadership transition over the first 18 months in the study.",
+          "evidence": "Trace changes in targets, timetables and the questions leaders bring up for debate.",
+          "assumption": "Choosing what to track and discuss can help sustain a change in direction.",
+          "source": {
+            "title": "Simons (1994) · How New Top Managers Use Control Systems as Levers of Strategic Renewal",
+            "url": "https://sms.onlinelibrary.wiley.com/doi/10.1002/smj.4250150301",
+            "locator": "Abstract"
+          }
+        },
+        {
+          "fieldId": 22,
+          "tradition": "Feedback engineering",
+          "meaning": "A proportional controller adjusts its output in response to the gap between a target and a sensor reading.",
+          "unit": "One feedback loop across successive measurements.",
+          "evidence": "Compare the gap with the change in output from its value at zero error.",
+          "assumption": "In this model a fixed multiplier links the signed gap to the size and direction of the adjustment.",
+          "source": {
+            "title": "Southern Illinois University · Proportional Control Action",
+            "url": "https://www.engr.siu.edu/staff/spezia/Web438A/Lecture%20Notes/lesson9et438a.pdf#page=2",
+            "locator": "Lesson 9, slides 3–6"
+          }
+        },
+        {
+          "fieldId": 32,
+          "tradition": "Experimental psychology",
+          "meaning": "A control condition gives researchers a comparison for judging the effect of an intervention.",
+          "unit": "A participant assigned to one condition for the duration of an experiment.",
+          "evidence": "Compare outcomes for participants randomly assigned to receive the intervention with outcomes for those assigned to go without it.",
+          "assumption": "Random assignment helps balance other influences, although chance differences can remain.",
+          "source": {
+            "title": "Research Methods in Psychology, 2nd Canadian ed. · Experimental Design",
+            "url": "https://opentextbc.ca/researchmethods/chapter/experimental-design/",
+            "locator": "Chapter 6, Random Assignment and Treatment and Control Conditions"
+          }
+        }
+      ],
+      "example": "A director makes waiting time a weekly priority. Half the branches, chosen at random, try a tool that increases staffing in proportion to excess wait. Waits fall just as much at branches that kept their old schedules.",
+      "transfer": "Ask who chose the target, how the system responded to a miss and how much improvement the new policy added beyond the comparison group.",
+      "limit": "A controller can reach its target while other forces drive the improvement. Similar results in two small groups can still leave considerable uncertainty about the policy’s effect.",
+      "keywords": [
+        "performance targets",
+        "feedback",
+        "adjustment",
+        "comparison group",
+        "causal inference"
+      ]
+    },
+    {
+      "word": "Scale",
+      "senses": [
+        {
+          "fieldId": 14,
+          "tradition": "Cost leadership",
+          "meaning": "Scale refers to the volume a business produces. Economies of scale arise when higher output brings down average cost.",
+          "unit": "A production operation across comparable periods at different volumes.",
+          "evidence": "Divide total cost by units produced at each volume.",
+          "assumption": "Spreading the same fixed expense over more units can lower the cost per unit.",
+          "source": {
+            "title": "Mastering Strategic Management, 1st Canadian ed. · Cost Leadership",
+            "url": "https://opentextbc.ca/strategicmanagement/chapter/cost-leadership/",
+            "locator": "The Nature of the Cost-Leadership Strategy, economies of scale"
+          }
+        },
+        {
+          "fieldId": 19,
+          "tradition": "Cartography",
+          "meaning": "Map scale relates distance on the page to distance on the ground. A larger scale gives the same feature more space.",
+          "unit": "One mapped area in a particular edition.",
+          "evidence": "Compare which landmarks appear on maps drawn at 1:24,000 and 1:250,000.",
+          "assumption": "At smaller scales, mapmakers often simplify or omit features to fit the available space.",
+          "source": {
+            "title": "U.S. Geological Survey · Topographic Mapping",
+            "url": "https://www.usgs.gov/educational-resources/topographic-mapping",
+            "locator": "Topographic Mapping and the USGS, quadrangle map series"
+          }
+        },
+        {
+          "fieldId": 32,
+          "tradition": "Psychological measurement",
+          "meaning": "An ordinal scale ranks responses while leaving the distance between adjacent categories unspecified.",
+          "unit": "One person’s judgment on a particular survey occasion.",
+          "evidence": "Check whether a satisfaction question offers ordered categories and what each label means.",
+          "assumption": "Equal steps in the numbers assigned to the categories need not represent equal changes in satisfaction.",
+          "source": {
+            "title": "Research Methods in Psychology · Understanding Psychological Measurement",
+            "url": "https://pressbooks.bccampus.ca/rmip3amed/chapter/4-1-understanding-psychological-measurement/",
+            "locator": "§4.1, Levels of Measurement"
+          }
+        }
+      ],
+      "example": "A delivery firm spreads sorting costs over more parcels. On a regional map, a small island disappears. Its customers rate delivery one category lower than mainland customers on a five-point satisfaction scale.",
+      "transfer": "When volume grows, check which local experiences disappear from the overview. Inspect the distribution of responses in those places before interpreting a one-step gap.",
+      "limit": "Map detail, survey categories and costs follow different rules. A missing island on a map cannot explain why its residents gave lower ratings.",
+      "keywords": [
+        "volume",
+        "unit cost",
+        "resolution",
+        "ranking",
+        "measurement"
+      ]
+    }
+  ]
+}

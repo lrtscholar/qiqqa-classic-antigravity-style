@@ -472,8 +472,8 @@ export function renderSlidesSubSuite(
           ${s.slides
             .map(
               (sl, idx) => html`
-            <button class="aos-btn" data-sidx="${idx}" style="justify-content:space-between;text-align:left;${idx === s.activeSlideIndex ? 'border-color:var(--q-link);background:color-mix(in srgb, var(--q-link) 16%, var(--q-surface));font-weight:700;' : ''}">
-              <span class="is-fb7680b">${idx + 1}. ${sl.title.slice(0, 22)}</span>
+            <button class="aos-btn" data-sidx="${idx}" aria-pressed="${String(idx === s.activeSlideIndex)}" title="${idx + 1}. ${sl.title}">
+              <span class="is-fb7680b">${idx + 1}. ${sl.title}</span>
               <span class="aos-muted">${sl.targetSec}s</span>
             </button>`
             )

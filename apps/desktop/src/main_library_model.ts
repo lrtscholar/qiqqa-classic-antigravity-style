@@ -1,9 +1,9 @@
-import { buildCitationKeyLookup } from './citation_keys';
+import { linkedNotePapers, notePaperIndex } from './note_sources';
 // Library organisation glue: picks where collections live (desktop vault or this browser), runs
 // the trash (move, restore, delete permanently, empty, auto-empty), the retraction check, item
 // data saves and tag toggles, and hands the library screen its LibraryModelActions.
 
-import { DOC_EXTRAS_STORAGE_KEY, setToast, setToastAction, state } from './app_state';
+import { setToast, setToastAction, state } from './app_state';
 import { shell } from './app_shell';
 import { desktopStep, isTauriRuntime, type DocRecord } from './bridge';
 import { applyItemToDoc, type CslItem } from './csl_item';
@@ -15,11 +15,10 @@ import { loadLibraryModelPrefs, updateLibraryModelPrefs } from './library_model_
 import { addToBrowserTrash, autoEmptyCutoff, browserTrashDocs, loadNativeTrash, takeFromBrowserTrash, trashEntries } from './library_trash';
 import { askConfirm, type LibraryModelActions } from './library_tree_ui';
 import { checkRetractions, weeklyCheckDue } from './retraction_check';
-import { browserLibraryStatus, purgeBrowserLibraryTrash, setBrowserLibraryTrash } from './browser_library';
+import { browserLibraryStatus, purgeBrowserLibraryTrash, saveBrowserExtras, setBrowserLibraryTrash } from './browser_library';
 import { completeBrowserPurges, pendingBrowserPurges } from './browser_library_store';
 import { purgeBrowserAttachmentsOf } from './attachments_core';
 import { syncAttachmentIndex } from './main_attachments';
-import { editSavedLocalRecord } from './local_store';
 import { observeResearchGraph } from './research_bus';
 
 const native = () => isTauriRuntime() && state.usingNativeVaultDocs;
@@ -48,28 +47,23 @@ export async function syncLibraryModel(render = () => shell.renderWorkspace()): 
 
 // ------------------------------------------------------------------------------------- notes
 
-let notesCache: { list: unknown; docs: DocRecord[]; counts: Map<string, number> } | null = null;
+let notesCache: { list: unknown; docs: DocRecord[]; libraryId: string; counts: Map<string, number> } | null = null;
 
 /** Vault notes that link the paper by citekey ([[@key]] or @key). */
 export function libraryNotesCounts(docs: DocRecord[]): Map<string, number> {
   const counts = new Map<string, number>();
-  const lookup = buildCitationKeyLookup(docs, true);
+  const index = notePaperIndex(docs, state.activeLibraryId);
   for (const n of state.notesList) {
-    const seen = new Set<string>();
-    for (const m of n.markdown_cache.matchAll(/@([A-Za-z0-9_:.-]+[A-Za-z0-9_])/g)) {
-      const id = lookup(m[1]).doc?.id;
-      if (id && !seen.has(id)) {
-        seen.add(id);
-        counts.set(id, (counts.get(id) ?? 0) + 1);
-      }
+    for (const id of linkedNotePapers(n, index, state.activeLibraryId)) {
+      counts.set(id, (counts.get(id) ?? 0) + 1);
     }
   }
   return counts;
 }
 
 function notesCountFor(docId: string): number {
-  if (!notesCache || notesCache.list !== state.notesList || notesCache.docs !== state.docs) {
-    notesCache = { list: state.notesList, docs: state.docs, counts: libraryNotesCounts(state.docs) };
+  if (!notesCache || notesCache.libraryId !== state.activeLibraryId || notesCache.list !== state.notesList || notesCache.docs !== state.docs) {
+    notesCache = { list: state.notesList, docs: state.docs, libraryId: state.activeLibraryId, counts: libraryNotesCounts(state.docs) };
   }
   return notesCache.counts.get(docId) ?? 0;
 }
@@ -145,13 +139,8 @@ async function cleanPurgedPapers(ids?: readonly string[]): Promise<boolean> {
     if (!work.length) return true;
     const purged = work.map((item) => item.id);
     if (!(await forgetDocsLocally(purged))) failures.push('collection links');
-    const savedExtras = editSavedLocalRecord(DOC_EXTRAS_STORAGE_KEY, 'the extra document details', (extras) => {
-      const found = purged.filter((id) => Object.hasOwn(extras, id));
-      for (const id of found) delete extras[id];
-      return found.length > 0;
-    });
+    const savedExtras = await saveBrowserExtras(new Set(purged));
     if (savedExtras) {
-      for (const id of purged) delete state.docExtras[id];
       observeResearchGraph();
     } else {
       failures.push('annotations and extra details');

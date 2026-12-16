@@ -51,7 +51,8 @@ export function mountAdaptiveSidebarStage(
 
   const activeDockGroups = document.querySelectorAll('.dtl-group').length;
   const measuredW = stageRoot.getBoundingClientRect().width;
-  const isNarrowOrSplitPane = activeDockGroups > 1 || (measuredW > 0 && measuredW < 880);
+  const resizeHome: Array<() => void> = [];
+  let isNarrowOrSplitPane = activeDockGroups > 1 || (measuredW > 0 && measuredW < 880);
   if (!isNarrowOrSplitPane && !opts.sidebars.some((s) => s.autoCollapsedOverride)) {
     splitExpandedOverrides.clear();
   }
@@ -146,7 +147,7 @@ export function mountAdaptiveSidebarStage(
 
   const buildSidePanel = (spec: AdaptiveSidebarSlotSpec, side: 'left' | 'right') => {
     const cfg = layouts[spec.id];
-    const collapsedNow = isEffectivelyCollapsed(spec, cfg);
+    let collapsedNow = isEffectivelyCollapsed(spec, cfg);
     const region = document.createElement('div');
     region.className = `collapsible-region q-sidebar-dock-${side}`;
     region.dataset.sidebarId = spec.id;
@@ -154,9 +155,11 @@ export function mountAdaptiveSidebarStage(
     const edgeStrip = document.createElement('div');
     edgeStrip.className = 'collapsible-edge';
     if (spec.toggleBtnId) edgeStrip.id = spec.toggleBtnId;
-    edgeStrip.title = `${collapsedNow ? 'Expand' : 'Collapse'} ${cfg.title} (Right-click for Sidebar Move/Dock options)`;
-    edgeStrip.textContent =
-      side === 'left' ? (collapsedNow ? '›' : '‹') : collapsedNow ? '‹' : '›';
+    const paintEdge = () => {
+      edgeStrip.title = `${collapsedNow ? 'Expand' : 'Collapse'} ${cfg.title} (Right-click for Sidebar Move/Dock options)`;
+      edgeStrip.textContent = side === 'left' ? (collapsedNow ? '›' : '‹') : collapsedNow ? '‹' : '›';
+    };
+    paintEdge();
     edgeStrip.addEventListener('click', () => {
       toggleCollapsedState(spec, cfg, collapsedNow);
     });
@@ -165,7 +168,7 @@ export function mountAdaptiveSidebarStage(
       openSidebarSectionsModal(spec.id, spec.availableSections, opts.onLayoutMutated);
     });
 
-    if (collapsedNow) {
+    const rail = () => {
       const collapsedRail = document.createElement('button');
       collapsedRail.className = 'q-collapsed-sidebar-rail';
       collapsedRail.title = `Click to expand ${cfg.title}`;
@@ -173,6 +176,11 @@ export function mountAdaptiveSidebarStage(
       collapsedRail.addEventListener('click', () => {
         toggleCollapsedState(spec, cfg, true);
       });
+      return collapsedRail;
+    };
+    const autoHome = opts.viewKind === 'start' && !cfg.collapsed && !spec.autoCollapsedOverride;
+    if (collapsedNow && !autoHome) {
+      const collapsedRail = rail();
       if (side === 'left') {
         region.appendChild(collapsedRail);
         region.appendChild(edgeStrip);
@@ -248,6 +256,25 @@ export function mountAdaptiveSidebarStage(
       topRow.appendChild(region);
     }
 
+    // A large Quick Start panel can consume the whole Home view after
+    // resizing. Keep both panes mounted so text, selection and scroll survive.
+    if (autoHome) {
+      const button = rail();
+      if (side === 'left') region.prepend(button);
+      else region.append(button);
+      const fold = () => {
+        collapsedNow = isEffectivelyCollapsed(spec, cfg);
+        const focusInPanel = panelBox.contains(document.activeElement);
+        const focusOnRail = button === document.activeElement;
+        panelBox.hidden = splitter.hidden = collapsedNow;
+        button.hidden = !collapsedNow;
+        paintEdge();
+        if (collapsedNow && focusInPanel) button.focus({ preventScroll: true });
+        if (!collapsedNow && focusOnRail) panelBox.querySelector<HTMLElement>('[data-sb-collapse]')?.focus({ preventScroll: true });
+      };
+      resizeHome.push(fold);
+      fold();
+    }
     spec.mountContent(bodyHost, cfg);
     wireHeaderButtons(panelBox, spec);
   };
@@ -445,7 +472,15 @@ export function mountAdaptiveSidebarStage(
         return;
       }
       const w = entries[0]?.contentRect.width ?? stageRoot.clientWidth;
-      stageRoot.classList.toggle('q-compact-pane', w > 0 && w < 880);
+      if (opts.viewKind === 'start' && w > 0) {
+        const compact = activeDockGroups > 1 || w < 880;
+        if (isNarrowOrSplitPane !== compact) {
+          isNarrowOrSplitPane = compact;
+          if (!compact) for (const spec of visibleSpecs) splitExpandedOverrides.delete(spec.id);
+          for (const fold of resizeHome) fold();
+        }
+      }
+      stageRoot.classList.toggle('q-compact-pane', opts.viewKind === 'start' ? isNarrowOrSplitPane : w > 0 && w < 880);
       for (const item of floatingEls) {
         clampFloatToStage(item.el, item.cfg);
       }

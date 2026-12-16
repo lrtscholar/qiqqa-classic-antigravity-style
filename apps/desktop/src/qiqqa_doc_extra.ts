@@ -14,10 +14,26 @@ export interface NormalizedPageRect {
   height: number;
 }
 
+/** Stable native identity and version. Text and page are not unique keys. */
+export interface ReaderHighlightRef {
+  id: string;
+  anchor_id: string;
+  modified_at_ms: number;
+}
+
 export interface PdfHighlightItem {
   id: string;
   page: number;
   cfi?: string;
+  epubSpineIndex?: number;
+  nativeAnnotation?: ReaderHighlightRef;
+  /** Unconfirmed desktop writes remain visible drafts, never new evidence. */
+  nativeDraft?: {
+    libraryId: string;
+    docId: string;
+    contentBlake3: string;
+    status: 'pending' | 'failed' | 'unknown';
+  };
   rects: NormalizedPageRect[];
   color: string;
   semanticLabel: string;
@@ -122,7 +138,14 @@ export interface DocExtraUserMeta {
   importedPdfAnnots?: string[];
   /** Name of the primary file (used when it is opened in another app or exported); see rename_template.ts. */
   primaryFileName?: string;
+  /** File-specific fields above belong to this file. A previous primary keeps its own marks. */
+  browserPdfId?: string;
+  otherPdfFiles?: Record<string, PdfFileExtra>;
 }
+
+export type PdfFileExtra = Partial<Pick<DocExtraUserMeta,
+  'primaryFileName' | 'pdfPassword' | 'highlights' | 'boxAnnotations' | 'inkStrokes' |
+  'ocrPages' | 'deepOcrPages' | 'userOutline' | 'importedPdfAnnots'>>;
 
 export function ensureDocExtraNormalized(ex: DocExtraUserMeta): DocExtraUserMeta {
   if (!Array.isArray(ex.boxAnnotations)) ex.boxAnnotations = [];

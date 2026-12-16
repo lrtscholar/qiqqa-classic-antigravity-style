@@ -1,17 +1,17 @@
 // EPUB reader card, safe EPUB highlights and the camera action chooser.
 import { safeUrl } from './html_util';
 import type { DocRecord } from './bridge';
-import { renderEpubChapterHtml } from './epub_reader';
+import { epubHighlightRuns, renderEpubChapterHtml, type EpubTextRun } from './epub_reader';
 import type { EpubChapterPayload } from './epub_reader';
 import type { PdfReaderTabState, QiqqaReaderCtx } from './qiqqa_reader_types';
 import { openHighlightInspectorPopover } from './qiqqa_reader_highlights';
 import { emitReaderClip } from './reader_clip_events';
-import { makeReaderClip } from './reader_copy';
+import { checkCrop, copyReaderText, makeReaderClip } from './reader_copy';
 import { openEquationCropDialog } from './reader_equation';
 import { escapeHtml } from './qiqqa_widgets';
 import type { DocExtraUserMeta, PdfHighlightItem } from './qiqqa_widgets';
 import { setSynthesisCellValue } from './research_power_tools';
-import { copyTextReporting } from './copy_text';
+import { clipTableText } from './clip_stack_capture';
 
 export function renderEpubReaderCardHtml(
   _doc: DocRecord,
@@ -27,7 +27,24 @@ export function renderEpubReaderCardHtml(
   `;
 }
 
-// Safely highlights text inside EPUB DOM Text nodes via TreeWalker without ever corrupting HTML attributes!
+/** A previous highlight may already have split the paragraph into several
+ * text nodes. Snapshot all intersections before wrapping any of them. */
+function textIntersections(paragraph: HTMLElement, run: EpubTextRun) {
+  const walker = document.createTreeWalker(paragraph, NodeFilter.SHOW_TEXT);
+  const parts: { node: Text; start: number; end: number }[] = [];
+  let offset = 0;
+  while (offset < run.end && walker.nextNode()) {
+    const node = walker.currentNode as Text;
+    const start = Math.max(0, run.start - offset), end = Math.min(node.length, run.end - offset);
+    // The space between two rendered blocks counts towards a saved CFI,
+    // yet is not a visible passage or an independent annotation target.
+    const separator = node.parentElement === paragraph && paragraph.tagName === 'DIV' && node.data === ' ';
+    if (end > start && !separator) parts.push({ node, start, end });
+    offset += node.length;
+  }
+  return parts;
+}
+
 export function applySafeEpubHighlights(
   epubHost: HTMLElement,
   highlights: PdfHighlightItem[],
@@ -36,64 +53,63 @@ export function applySafeEpubHighlights(
   extra?: DocExtraUserMeta,
   refreshRightMetadataInPlace?: () => void
 ) {
-  const chHighlights = highlights.filter((h) => h.page === chapterNum && h.text.trim().length >= 3);
-  if (chHighlights.length === 0) return;
+  const chHighlights = highlights.filter((h) => h.page === chapterNum);
+  const flow = epubHost.querySelector<HTMLElement>('.epub-flow-content');
+  if (!flow || !chHighlights.length) return;
+  const paragraphs = [...flow.querySelectorAll<HTMLElement>('[data-para-idx]')];
+  const contents = paragraphs.map((p) => p.textContent ?? '');
 
   for (const hl of chHighlights) {
-    const needle = hl.text.trim();
-    const walker = document.createTreeWalker(epubHost, NodeFilter.SHOW_TEXT);
-    const textNodes: Text[] = [];
-    let cur = walker.nextNode();
-    while (cur) {
-      if (cur instanceof Text && cur.nodeValue && cur.nodeValue.includes(needle)) {
-        textNodes.push(cur);
-      }
-      cur = walker.nextNode();
-    }
-    for (const tn of textNodes) {
-      const val = tn.nodeValue || '';
-      const idx = val.indexOf(needle);
-      if (idx < 0) continue;
-      const before = document.createTextNode(val.slice(0, idx));
+    const runs = epubHighlightRuns(contents, Number(flow.dataset.spineIndex), flow.dataset.cfiPrefix, hl);
+    const fragments: HTMLElement[] = [];
+    const paintMark = (mark: HTMLElement) => {
+      const st = hl.style || 'highlight';
+      mark.dataset.markStyle = st;
+      mark.style.background = st === 'highlight' ? hl.color : 'transparent';
+      mark.style.textDecoration = st === 'underline' ? `underline 2px ${hl.color}`
+        : st === 'strike' ? `line-through 2px ${hl.color}` : st === 'squiggly' ? `underline wavy 1.5px ${hl.color}` : '';
+      mark.style.color = st === 'highlight' ? '#0f172a' : 'inherit';
+      mark.title = `${hl.semanticLabel || 'Highlight'} (click to edit or erase)`;
+    };
+    for (const { node, start, end } of runs.flatMap((run) => textIntersections(paragraphs[run.paragraph], run))) {
+      if (end < node.length) node.splitText(end);
+      const selected = start ? node.splitText(start) : node;
       const mark = document.createElement('mark');
       mark.dataset.hlId = hl.id;
-      const paintMark = () => {
-        const st = hl.style || 'highlight';
-        mark.dataset.markStyle = st;
-        mark.style.background = st === 'highlight' ? hl.color : 'transparent';
-        mark.style.textDecoration =
-          st === 'underline' ? `underline 2px ${hl.color}` : st === 'strike' ? `line-through 2px ${hl.color}` : st === 'squiggly' ? `underline wavy 1.5px ${hl.color}` : '';
-        mark.style.color = st === 'highlight' ? '#0f172a' : 'inherit';
-      };
-      paintMark();
-      mark.style.padding = '1px 2px';
+      paintMark(mark);
       mark.style.borderRadius = '2px';
       mark.style.cursor = 'pointer';
-      mark.title = `${hl.semanticLabel || 'Highlight'} (click to edit or erase)`;
-      mark.textContent = needle;
+      selected.replaceWith(mark);
+      mark.append(selected);
+      fragments.push(mark);
       if (ctx && extra) {
         mark.addEventListener('click', (ev) => {
           ev.stopPropagation();
+          const remove = async (message: string) => {
+            if (!await ctx.onChangeAnnotations(['hl:' + hl.id])) return false;
+            if (mark.isConnected) {
+              for (const part of fragments) part.replaceWith(...part.childNodes);
+              refreshRightMetadataInPlace?.();
+            }
+            ctx.onToast(message);
+            return true;
+          };
           if (ctx.rState.highlightEraseMode) {
-            extra.highlights = (extra.highlights ?? []).filter((x) => x.id !== hl.id);
-            ctx.onMutateDoc(ctx.doc);
-            mark.replaceWith(document.createTextNode(mark.textContent || ''));
-            refreshRightMetadataInPlace?.();
-            ctx.onToast('Erased EPUB highlight');
+            void remove('Erased EPUB highlight');
             return;
           }
           openHighlightInspectorPopover(ev.clientX, ev.clientY, hl, {
             onRecolor: (hex, label) => {
               hl.color = hex;
               hl.semanticLabel = label;
-              paintMark();
+              fragments.forEach(paintMark);
               ctx.onMutateDoc(ctx.doc);
               refreshRightMetadataInPlace?.();
             },
             onRestyle: (style) => {
               if (style === 'highlight') delete hl.style;
               else hl.style = style;
-              paintMark();
+              fragments.forEach(paintMark);
               ctx.onMutateDoc(ctx.doc);
               refreshRightMetadataInPlace?.();
             },
@@ -104,8 +120,9 @@ export function applySafeEpubHighlights(
               refreshRightMetadataInPlace?.();
               ctx.onToast('Saved EPUB highlight note & tags');
             },
-            onSendMatrixSlot: (colId, colName) => {
-              setSynthesisCellValue(ctx.doc.id, colId, `[ch.${hl.page}] ${hl.text}`, true);
+            onSendMatrixSlot: async (colId, colName) => {
+              const passage = { page: hl.page, quote: hl.text };
+              if (await setSynthesisCellValue(ctx.doc.id, colId, `[ch.${hl.page}] ${hl.text}`, true, ctx.libraryId, passage) !== 'saved') return;
               ctx.onToast(`Saved passage to Synthesis Matrix → "${colName}" (✓ Verified)`);
             },
             onMakeCard: () =>
@@ -115,21 +132,10 @@ export function applySafeEpubHighlights(
                 hl.text
               ),
             onClipNote: () => ctx.onClipToNote(ctx.doc, hl.text, `ch.${hl.page}`),
-            onDelete: () => {
-              extra.highlights = (extra.highlights ?? []).filter((x) => x.id !== hl.id);
-              ctx.onMutateDoc(ctx.doc);
-              mark.replaceWith(document.createTextNode(mark.textContent || ''));
-              refreshRightMetadataInPlace?.();
-              ctx.onToast('Deleted EPUB highlight');
-            },
+            onDelete: () => remove('Deleted EPUB highlight'),
           });
         });
       }
-      const after = document.createTextNode(val.slice(idx + needle.length));
-      tn.parentNode?.replaceChild(after, tn);
-      after.parentNode?.insertBefore(mark, after);
-      after.parentNode?.insertBefore(before, mark);
-      break;
     }
   }
 }
@@ -140,14 +146,8 @@ export function openCameraActionChooserDialog(
   snap: { imageDataUrl: string; extractedText: string; tableRows: string[][] },
   ctx: QiqqaReaderCtx
 ) {
-  const realRows =
-    snap.tableRows.length > 0
-      ? snap.tableRows
-      : [
-          ['Metric / Factor', 'Paper', 'Page', 'Observation'],
-          ['Snapshot Extract', `@${doc.citekey}`, `p.${page}`, snap.extractedText || doc.title.slice(0, 48)],
-        ];
-  const tsvText = realRows.map((r) => r.join('\t')).join('\n');
+  const realRows = snap.tableRows.length ? snap.tableRows : snap.extractedText.trim() ? [[snap.extractedText]] : [];
+  const tsvText = clipTableText(realRows) ?? '';
   const rawText = snap.extractedText || `[Snapshot @${doc.citekey} p.${page}] ${doc.title}`;
 
   document.getElementById('qiqqa-camera-modal')?.remove();
@@ -199,6 +199,12 @@ export function openCameraActionChooserDialog(
     </div>
   `;
   document.body.appendChild(modal);
+  const cropReady = checkCrop(modal, '#cam-stack', snap.imageDataUrl);
+  if (!tsvText) {
+    modal.querySelector('pre')!.textContent = 'No selectable rows in this crop.';
+    for (const button of modal.querySelectorAll<HTMLButtonElement>('#cam-copy-tsv, #cam-send-ironcalc')) button.disabled = true;
+  }
+  modal.querySelector<HTMLButtonElement>('#cam-copy-raw')!.disabled = !snap.extractedText.trim();
 
   const closeCam = () => {
     window.removeEventListener('keydown', onEscCam, true);
@@ -218,14 +224,19 @@ export function openCameraActionChooserDialog(
     openEquationCropDialog(doc, page, snap, ctx);
   });
   modal.querySelector('#cam-stack')?.addEventListener('click', () => {
+    if (!cropReady()) {
+      ctx.onToast('Snapshot not saved. The image could not be read. Copy the text or try another crop.');
+      return;
+    }
     const isTable = snap.tableRows.length > 1 && snap.tableRows.some((r) => r.length > 1);
-    emitReaderClip(
+    const accepted = emitReaderClip(
       makeReaderClip(doc, false, isTable ? tsvText : rawText, page, isTable ? 'table' : 'image', {
+        sourceLibraryId: ctx.libraryId,
         imageDataUrl: snap.imageDataUrl || undefined,
         tableRows: isTable ? snap.tableRows : undefined,
       })
     );
-    ctx.onToast(`Added the page ${page} snapshot to the Clipboard Stack`);
+    ctx.onToast(accepted ? `Added the page ${page} snapshot to the Clipboard Stack` : 'Snapshot not saved to the stack. Save the image or retry.');
   });
   modal.addEventListener('click', (e) => {
     if (e.target === modal) closeCam();
@@ -249,7 +260,8 @@ export function openCameraActionChooserDialog(
     closeCam();
   });
   modal.querySelector('#cam-copy-tsv')?.addEventListener('click', () => {
-    void copyTextReporting(tsvText, 'Copied tabulated region text (ready to paste into Excel)', ctx.onToast);
+    copyReaderText(makeReaderClip(doc, false, tsvText, page, 'table', { sourceLibraryId: ctx.libraryId, tableRows: realRows }),
+      tsvText, 'Copied tabulated region text (ready to paste into Excel)', ctx.onToast);
     closeCam();
   });
   modal.querySelector('#cam-send-ironcalc')?.addEventListener('click', () => {
@@ -257,7 +269,8 @@ export function openCameraActionChooserDialog(
     closeCam();
   });
   modal.querySelector('#cam-copy-raw')?.addEventListener('click', () => {
-    void copyTextReporting(rawText, 'Copied extracted region text to clipboard', ctx.onToast);
+    copyReaderText(makeReaderClip(doc, false, rawText, page, 'quote', { sourceLibraryId: ctx.libraryId }),
+      rawText, 'Copied extracted region text to clipboard', ctx.onToast);
     closeCam();
   });
 }

@@ -2,7 +2,7 @@
 
 import type { DocRecord } from './bridge';
 import { loadFocusProductivityState } from './focus_productivity';
-import { escapeHtml } from './html_util';
+import { html, type SafeHtml } from './html_util';
 import { lastSevenDaysActivity } from './weekly_activity';
 
 /** Reader-facing name for a document kind (never the raw storage value). */
@@ -12,7 +12,29 @@ export function docKindLabel(kind: string): string {
   return 'Reference only';
 }
 
-export function renderLibraryStageChartHtml(docs: DocRecord[]): string {
+/** Refresh just the activity half of an open chart when a sprint finishes. */
+export function renderWeeklyActivityHtml(activity: Record<string, number>): SafeHtml {
+  const week = lastSevenDaysActivity(activity);
+  const weekMax = Math.max(1, ...week.map((w) => w.value));
+  const total = week.reduce((sum, day) => sum + day.value, 0);
+  return html`
+    <div class="is-57ce185">Your weekly activity</div>
+    ${total > 0
+      ? html`<div class="is-4f8bda6" role="img" aria-label="${total} activity point${total === 1 ? '' : 's'} in the last 7 days">
+          ${week.map((w) => html`
+            <div class="is-74c0141" title="${w.day} ${w.ymd} · ${w.value} activity point${w.value === 1 ? '' : 's'}">
+              <span class="ff-bar-value">${w.value}</span>
+              <div class="ff-bar">
+                <progress aria-label="${w.day} activity points" max="${weekMax}" value="${w.value}"></progress>
+              </div>
+              <span class="is-c33627c">${w.day}</span>
+            </div>`)}
+        </div>`
+      : html`<div data-weekly-activity-empty class="is-97506c9">No activity recorded in the last 7 days. Reading, notes and focus sprints show up here.</div>`}
+  `;
+}
+
+export function renderLibraryStageChartHtml(docs: DocRecord[]): SafeHtml {
   const counts = new Map<string, number>();
   for (const d of docs) {
     const k = d.reading_stage || 'Unread';
@@ -20,47 +42,20 @@ export function renderLibraryStageChartHtml(docs: DocRecord[]): string {
   }
   const rows = Array.from(counts.entries()).sort((a, b) => b[1] - a[1]);
   const max = Math.max(1, ...rows.map((r) => r[1]));
-  // Real recorded activity (reading, notes, sprints) for the last seven days, never a guess from the
-  // library size.
-  const week = lastSevenDaysActivity(loadFocusProductivityState().dailyActivityByYmd);
-  const weekMax = Math.max(1, ...week.map((w) => w.value));
-  const weekHasActivity = week.some((w) => w.value > 0);
 
-  return `
-    <div class="is-c1e8bf3 weblib-rec-area">
-      <div>
-        <div class="is-57ce185">Your weekly activity</div>
-        ${
-          weekHasActivity
-            ? `<div class="is-4f8bda6">
-          ${week
-            .map(
-              (w) => `
-            <div class="is-74c0141">
-              <div style="width:22px;height:${w.value > 0 ? Math.max(8, Math.round((w.value / weekMax) * 68)) : 2}px;background:linear-gradient(180deg,var(--q-link),var(--q-veryverydark));border:1px solid rgba(0,0,0,0.25);border-radius:2px 2px 0 0;" title="${w.day} ${w.ymd}: ${w.value} activity point${w.value === 1 ? '' : 's'}"></div>
-              <span class="is-c33627c">${w.day}</span>
-            </div>`
-            )
-            .join('')}
-        </div>`
-            : `<div data-weekly-activity-empty class="is-97506c9">No activity recorded in the last 7 days. Reading, notes and focus sprints show up here.</div>`
-        }
-      </div>
+  return html`
+    <div class="is-c1e8bf3 weblib-rec-area ff-library-chart">
+      <div data-library-weekly-activity>${renderWeeklyActivityHtml(loadFocusProductivityState().dailyActivityByYmd)}</div>
       <div>
         <div class="is-0d294f5">Reading Stage Breakdown</div>
         <div class="is-3b58b3a">
-          ${rows
-            .map(
-              ([st, cnt]) => `
+          ${rows.length === 0 && html`<div>No documents in this library yet.</div>`}
+          ${rows.map(([st, cnt]) => html`
             <div class="is-628fa36">
-              <span class="is-fb7680b">${escapeHtml(st)}</span>
-              <div class="is-03628a7">
-                <div style="height:100%;width:${Math.round((cnt / max) * 100)}%;background:var(--q-link);"></div>
-              </div>
+              <span class="is-fb7680b">${st}</span>
+              <progress class="ff-stage-meter" aria-label="${st} documents" max="${max}" value="${cnt}"></progress>
               <span class="is-4c8630f">${cnt}</span>
-            </div>`
-            )
-            .join('')}
+            </div>`)}
         </div>
       </div>
     </div>

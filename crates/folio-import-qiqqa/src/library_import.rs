@@ -259,6 +259,7 @@ pub fn import_qiqqa_library(
                     library_id: library_id.to_string(),
                     target_id: doc.id.clone(),
                     locator: AnchorLocator::PdfRect {
+                        content_blake3: doc.content_blake3.clone(),
                         page: la.page,
                         rect: la.rect,
                         region_type: "legacy_annotation".into(),
@@ -298,6 +299,7 @@ pub fn import_qiqqa_library(
                     library_id: library_id.to_string(),
                     target_id: doc.id.clone(),
                     locator: AnchorLocator::PdfRegion {
+                        content_blake3: doc.content_blake3.clone(),
                         page: hl.page,
                         quads: vec![hl.rect],
                         rotation: 0,

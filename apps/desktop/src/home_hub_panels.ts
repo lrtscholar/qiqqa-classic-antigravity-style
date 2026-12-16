@@ -56,6 +56,7 @@ export function renderParkingLotBody(
       <input id="sp-park-in" maxlength="500" aria-label="Park a distracting thought" placeholder="Something nagging you? Park it (Enter)…" />
       <button class="aug-small-btn primary" id="sp-park-add">Park</button>
     </div>
+    <div id="sp-park-recovery" aria-live="polite"></div>
     ${undo && html`<div class="q-park-undo" role="status">Cleared “${undo.text}”. <button class="aug-small-btn" id="sp-park-undo">Undo</button></div>`}
     ${
       items.length === 0
@@ -87,7 +88,7 @@ export function renderTodoSyncBar(st: TodoSyncState, linked: number): SafeHtml {
     return html`
       <div class="q-todo-sync">
         ${st.pausedReason && html`<span class="q-todo-sync-warn" role="status">${st.pausedReason}</span>`}
-        <button class="aug-small-btn" id="sp-todo-sync-on" title="Keep these to-dos and a Kanban board in the Notion suite in step, both ways">↔ Sync with Notion board</button>
+        <button class="aug-small-btn" id="sp-todo-sync-on" title="Keep these to-dos and a Kanban board in the Notion suite in step, both ways">${st.restoreReview ? 'Review and resume sync' : '↔ Sync with Notion board'}</button>
         ${renderConflicts(st)} ${renderRemoved(st)}
       </div>`;
   }
@@ -129,12 +130,20 @@ function renderConflicts(st: TodoSyncState): SafeHtml | null {
 
 function renderRemoved(st: TodoSyncState): SafeHtml | null {
   if (st.tombstones.length === 0) return null;
+  const pending = st.tombstones.filter((copy) => copy.pendingRestore);
+  const removed = st.tombstones.filter((copy) => !copy.pendingRestore);
   return html`
-    <details class="q-todo-removed">
-      <summary>Removed by sync (${st.tombstones.length})</summary>
+    ${pending.length > 0 && html`<div class="q-todo-removed" role="status">
+      <p>Restored on Home. Sync to put the saved details back on the board.</p>
+      ${pending.map((copy) => html`<p>${copy.title}
+        ${copy.restoreConflict && html`<button class="aug-small-btn" data-restore-separate="${copy.id}">Restore as separate task</button>`}
+      </p>`)}
+    </div>`}
+    ${removed.length > 0 && html`<details class="q-todo-removed">
+      <summary>Removed by sync (${removed.length})</summary>
       <p class="q-park-hint">Copies of the ${MAX_KEPT_COPIES} most recent removals are kept here.</p>
       <ul>
-        ${st.tombstones.map(
+        ${removed.map(
           (t) => html`<li>
             <span class="q-park-text">${t.title || '(untitled)'}</span>
             <span class="q-park-date">${t.deletedOn === 'home' ? 'deleted on Home, removed from board' : 'deleted on board, removed from Home'}</span>
@@ -143,5 +152,5 @@ function renderRemoved(st: TodoSyncState): SafeHtml | null {
           </li>`
         )}
       </ul>
-    </details>`;
+    </details>`}`;
 }

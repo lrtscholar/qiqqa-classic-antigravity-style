@@ -7,6 +7,7 @@ import { invokeDesktopReporting, isTauriRuntime, describeReferencesJump, findRef
 import { mountSpreadsheetPane, mountWordEditorPane } from './office_panes';
 import { mountCitationMapSplitPane } from './split_pane_citnet';
 import { mountDocSplitPane } from './split_pane_doc';
+import { activePdfId } from './pdf_file_details';
 import { mountInkSplitPane } from './split_pane_ink';
 import { mountNoteSplitPane } from './split_pane_note';
 import {
@@ -130,10 +131,12 @@ export function mountSplitWorkspace(host: HTMLElement, ctx: SplitWorkspaceHostCt
 
     // Wire preset & quick-workflow buttons
     host.querySelectorAll<HTMLButtonElement>('[data-preset]').forEach((btn) => {
+      btn.setAttribute('aria-pressed', String(btn.dataset.preset === ws.preset));
       btn.addEventListener('click', () => {
         ws.preset = btn.dataset.preset as SplitLayoutPreset;
         ctx.onPersistState();
         render();
+        host.querySelector<HTMLButtonElement>('[data-preset][aria-pressed="true"]')?.focus({ preventScroll: true });
       });
     });
 
@@ -333,7 +336,7 @@ export function mountSingleWorkspacePane(
     <div class="split-pane-card">
       <div class="split-pane-header">
         <span class="split-pane-num">P${slotIdx + 1}</span>
-        <select class="inline-select split-kind-select" data-pkind>
+        <select class="inline-select split-kind-select" data-pkind aria-label="Content in pane ${slotIdx + 1}">
           ${(Object.keys(kindLabels) as PaneContentKind[])
             .map(
               (k) =>
@@ -361,6 +364,8 @@ export function mountSingleWorkspacePane(
 
   slotEl.querySelector('[data-popout]')?.addEventListener('click', async () => {
     const title = `${kindLabels[pane.kind]} (Pane ${slotIdx + 1})`;
+    const doc = pane.kind === 'doc' && ctx.docs.find((d) => d.id === pane.docId);
+    const fileId = doc ? activePdfId(doc) : undefined;
     if (isTauriRuntime()) {
       const opened = await invokeDesktopReporting('open_workspace_pane_window', {
         paneId: `${pane.id}_${pane.kind}_${Date.now() % 10000}`,
@@ -368,6 +373,7 @@ export function mountSingleWorkspacePane(
         title,
         libraryId: ctx.libraryId,
         docId: pane.docId || null,
+        fileId: fileId ?? null,
         page: pane.page,
         noteId: pane.noteId || null,
         notebookId: pane.notebookId || null,
@@ -378,11 +384,13 @@ export function mountSingleWorkspacePane(
         view: 'pane',
         kind: pane.kind,
         lib: ctx.libraryId,
+        folioLibrary: ctx.libraryId,
         doc: pane.docId,
         page: String(pane.page),
         note: pane.noteId,
         notebook: pane.notebookId,
       });
+      if (fileId) q.set('file', fileId);
       const win = window.open(`${window.location.pathname}?${q.toString()}`, '_blank', 'width=920,height=820');
       ctx.onToast(win ? `Opened ${title} in a new browser window.` : 'The browser blocked the new window. Allow pop-ups for this page and try again.');
     }
@@ -393,13 +401,18 @@ export function mountSingleWorkspacePane(
   if (!controlsEl || !bodyEl) return;
 
   if (pane.kind === 'doc') {
-    mountDocSplitPane(controlsEl, bodyEl, pane, slotIdx, ctx, rerenderWorkspace);
+    mountDocSplitPane(controlsEl, bodyEl, pane, slotIdx, ctx, rerenderWorkspace, isPopOutWindow);
   } else if (pane.kind === 'word') {
     mountWordEditorPane(bodyEl, {
       libraryId: ctx.libraryId,
       docs: ctx.docs,
       docModel: ctx.wordDoc,
       onChange: ctx.onWordChange,
+      onMount: ctx.onWordMount,
+      numeric: ctx.numeric,
+      isCurrent: ctx.isWordCurrent,
+      onOpenDoc: ctx.onWordOpenSource,
+      onReplace: ctx.onWordReplace,
       onToast: ctx.onToast,
     });
   } else if (pane.kind === 'sheet') {

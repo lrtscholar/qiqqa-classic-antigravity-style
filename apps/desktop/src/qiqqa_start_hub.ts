@@ -1,20 +1,16 @@
 // Modular 12-column Home Hub grid: card rendering, Focus Sprint timer and card wiring.
 
+import { bindHomeDraft } from './home_quick_drafts';
+import { bindTaskTransfers, openRestoredSync } from './home_task_transfer';
 import { openExternal } from './open_external';
 import { localYmd } from './date_local';
 import { newId } from './new_id';
-import {
-  getFocusSoundscapeState,
-  loadFocusProductivityState,
-  recordResearchActivityPulse,
-  saveFocusProductivityState,
-  setFocusSoundscape,
-  setFocusSoundscapeVolume,
-  type FocusSoundscapeId,
-} from './home_library_reader_pro';
+import { loadFocusProductivityState } from './home_library_reader_pro';
 import {
   loadJournalAlertsState,
-  saveJournalAlertsState,
+  editJournal,
+  homeJournalFilters,
+  journalSaveFailure,
   describePoolSyncFailure,
   describePoolSyncSuccess,
   syncAbdcAndNaturePoolInBackground,
@@ -23,6 +19,7 @@ import {
 } from './journal_alerts';
 import { escapeHtml } from './qiqqa_widgets';
 import { computeSmartReadingQueue } from './research_power_tools';
+import { isTauriRuntime } from './bridge';
 import { copyTextReporting } from './copy_text';
 import type { StartPageCtx, StartPageState } from './qiqqa_start';
 import {
@@ -30,10 +27,16 @@ import {
   type HomeHubPersistedState,
   loadHomeHubState,
   RESEARCH_WISDOM_QUOTES,
-  saveHomeHubState,
+  visibleQuotes,
+  persistHomeAction,
+  setHomeTaskDone,
+  addHomeTask,
+  TASK_ACTIVITY_RETRY,
 } from './qiqqa_start_hub_state';
 import { renderHomeHubCardHtml, type HubCardRenderCtx } from './qiqqa_start_hub_cards';
-import { formatPomoClock } from './qiqqa_start_format';
+import { captureParkedTask } from './focus_tasks';
+import { mountHomeFocus } from './focus_panel';
+import { loadFocusRun } from './focus_clock';
 import { HOME_CARD_NAMES } from './home_hub_panels';
 import { HOME_CARD_SPANS, moveCard, nextSpan, spanName } from './home_card_layout';
 import { wireCardDragAndResize } from './home_card_drag';
@@ -48,6 +51,7 @@ import {
   forgetRemovedTodo,
   resolveTodoConflict,
   restoreRemovedTodo,
+  restoreSeparateTask,
   runTodoSync,
   scheduleTodoSync,
   showTodoBoard,
@@ -57,10 +61,6 @@ import { defaultCardSpans, DEFAULT_CARD_ORDER } from './qiqqa_start_hub_state';
 import type { TodoSyncFields } from './home_todo_sync';
 import { doiUrl } from './doi_url';
 
-// Module-level Focus Sprint / Pomodoro Timer (ticks #sp-pomo-clock in-place with zero DOM flicker!)
-let pomoSecondsRemaining = 25 * 60;
-let pomoRunning = false;
-let pomoIntervalId: number | null = null;
 // The parked thought cleared last, offered for undo until the next park or clear.
 let parkUndo: { item: ParkedDistraction; index: number } | null = null;
 
@@ -78,7 +78,7 @@ export function renderHomeHubGrid(
 ) {
   const visibleCards = hub.cardOrder.filter((id) => !hub.hiddenCards.includes(id));
   const focusProd = loadFocusProductivityState();
-  const soundState = getFocusSoundscapeState();
+  const timer = loadFocusRun();
 
   const hc: HubCardRenderCtx = {
     ctx,
@@ -88,9 +88,7 @@ export function renderHomeHubGrid(
     smartQueue,
     visibleCards,
     focusProd,
-    soundState,
-    pomoSecondsRemaining,
-    pomoRunning,
+    pomoRunning: timer.phase === 'focus' && timer.session?.endsAt != null,
     parkUndo: parkUndo?.item ?? null,
   };
 
@@ -101,6 +99,9 @@ export function renderHomeHubGrid(
       </div>
     </div>
   `;
+
+  const focusCard = host.querySelector<HTMLElement>('[data-hub-card="quotes"]');
+  if (focusCard) mountHomeFocus(focusCard, ctx.onToast);
 
   // Mount live 3D Paper Cover-Flow Shelf inside Home Hub if visible
   const home3dHost = host.querySelector<HTMLElement>('#sp-home-3d-coverflow-host');
@@ -130,26 +131,26 @@ export function renderHomeHubGrid(
     el.addEventListener('click', (e) => e.stopPropagation())
   );
   host.querySelectorAll<HTMLButtonElement>('[data-hub-span]').forEach((b) =>
-    b.addEventListener('click', () => {
+    b.addEventListener('click', async () => {
       const id = b.dataset.hubSpan as HomeHubCardId;
       hub.cardSpans[id] = nextSpan(hub.cardSpans[id] ?? 12);
-      saveHomeHubState(hub);
+      if (!await persistHomeAction(hub)) return;
       ctx.onToast(`${HOME_CARD_NAMES[id] ?? id}: ${spanName(hub.cardSpans[id]).toLowerCase()}`);
       ctx.onRerender();
     })
   );
   wireCardDragAndResize(host, {
-    onMove: (dragId, targetId, after) => {
+    onMove: async (dragId, targetId, after) => {
       hub.cardOrder = moveCard(hub.cardOrder, dragId as HomeHubCardId, targetId as HomeHubCardId, after);
-      saveHomeHubState(hub);
+      if (!await persistHomeAction(hub)) return;
       ctx.onRerender();
     },
-    onStep: (id, delta) => {
+    onStep: async (id, delta) => {
       const i = visibleCards.indexOf(id as HomeHubCardId);
       const target = visibleCards[i + delta];
       if (i < 0 || !target) return;
       hub.cardOrder = moveCard(hub.cardOrder, id as HomeHubCardId, target, delta > 0);
-      saveHomeHubState(hub);
+      if (!await persistHomeAction(hub)) return;
       ctx.onRerender();
       // The status bar is a live region, so screen readers hear where the card went.
       ctx.onToast(`${HOME_CARD_NAMES[id] ?? id} card moved to position ${i + delta + 1} of ${visibleCards.length}`);
@@ -157,15 +158,15 @@ export function renderHomeHubGrid(
         document.querySelector<HTMLButtonElement>(`[data-hub-drag="${id}"]`)?.focus()
       );
     },
-    onResize: (id, span) => {
+    onResize: async (id, span) => {
       if (hub.cardSpans[id as HomeHubCardId] === span) return;
       hub.cardSpans[id as HomeHubCardId] = span;
-      saveHomeHubState(hub);
+      if (!await persistHomeAction(hub)) return;
       ctx.onRerender();
     },
   });
   host.querySelectorAll<HTMLButtonElement>('[data-hub-up]').forEach((b) =>
-    b.addEventListener('click', () => {
+    b.addEventListener('click', async () => {
       const i = Number(b.dataset.hubUp);
       if (i > 0) {
         const idA = visibleCards[i - 1];
@@ -174,13 +175,13 @@ export function renderHomeHubGrid(
         const idxB = hub.cardOrder.indexOf(idB);
         hub.cardOrder[idxA] = idB;
         hub.cardOrder[idxB] = idA;
-        saveHomeHubState(hub);
+        if (!await persistHomeAction(hub)) return;
         ctx.onRerender();
       }
     })
   );
   host.querySelectorAll<HTMLButtonElement>('[data-hub-dn]').forEach((b) =>
-    b.addEventListener('click', () => {
+    b.addEventListener('click', async () => {
       const i = Number(b.dataset.hubDn);
       if (i < visibleCards.length - 1) {
         const idA = visibleCards[i + 1];
@@ -189,74 +190,58 @@ export function renderHomeHubGrid(
         const idxB = hub.cardOrder.indexOf(idB);
         hub.cardOrder[idxA] = idB;
         hub.cardOrder[idxB] = idA;
-        saveHomeHubState(hub);
+        if (!await persistHomeAction(hub)) return;
         ctx.onRerender();
       }
     })
   );
   host.querySelectorAll<HTMLButtonElement>('[data-hub-hide]').forEach((b) =>
-    b.addEventListener('click', () => {
+    b.addEventListener('click', async () => {
       const id = b.dataset.hubHide as HomeHubCardId;
       if (!hub.hiddenCards.includes(id)) hub.hiddenCards.push(id);
-      saveHomeHubState(hub);
+      if (!await persistHomeAction(hub)) return;
       ctx.onRerender();
     })
   );
 
-  // Quotes, Sprint Intention & WebAudio Focus Soundscapes bindings
-  host.querySelector('#sp-q-shuffle')?.addEventListener('click', () => {
-    hub.quoteIdx = (hub.quoteIdx + 1) % RESEARCH_WISDOM_QUOTES.length;
-    saveHomeHubState(hub);
+  // Research quotes
+  host.querySelector('#sp-q-shuffle')?.addEventListener('click', async () => {
+    hub.quoteIdx = (hub.quoteIdx + 1) % visibleQuotes(hub).length;
+    if (!await persistHomeAction(hub)) return;
     ctx.onRerender();
   });
-  host.querySelector('#sp-q-save')?.addEventListener('click', () => {
-    const pool = hub.showSavedQuotesOnly
-      ? RESEARCH_WISDOM_QUOTES.filter((q) => hub.bookmarkedQuoteIds.includes(q.id))
-      : RESEARCH_WISDOM_QUOTES;
-    const safePool = pool.length > 0 ? pool : RESEARCH_WISDOM_QUOTES;
-    const q = safePool[Math.abs(hub.quoteIdx) % safePool.length];
+  const bookmark = host.querySelector<HTMLButtonElement>('#sp-q-save');
+  bookmark?.addEventListener('click', async () => {
+    const q = RESEARCH_WISDOM_QUOTES.find((entry) => entry.id === bookmark.dataset.quote);
+    if (!q) return;
     if (hub.bookmarkedQuoteIds.includes(q.id)) {
       hub.bookmarkedQuoteIds = hub.bookmarkedQuoteIds.filter((x) => x !== q.id);
     } else {
       hub.bookmarkedQuoteIds.push(q.id);
     }
-    saveHomeHubState(hub);
+    if (!await persistHomeAction(hub)) return;
     ctx.onRerender();
   });
-  host.querySelector('#sp-q-filter-saved')?.addEventListener('click', () => {
+  host.querySelector('#sp-q-filter-saved')?.addEventListener('click', async () => {
     hub.showSavedQuotesOnly = !hub.showSavedQuotesOnly;
     hub.quoteIdx = 0;
-    saveHomeHubState(hub);
+    if (!await persistHomeAction(hub)) return;
     ctx.onRerender();
   });
-  host.querySelector('#sp-q-clip')?.addEventListener('click', () => {
-    const q = RESEARCH_WISDOM_QUOTES[Math.abs(hub.quoteIdx) % RESEARCH_WISDOM_QUOTES.length];
+  const clip = host.querySelector<HTMLButtonElement>('#sp-q-clip');
+  clip?.addEventListener('click', () => {
+    const q = RESEARCH_WISDOM_QUOTES.find((entry) => entry.id === clip.dataset.quote);
+    if (!q) return;
     if (ctx.onAppendQuoteToNotes) {
       ctx.onAppendQuoteToNotes(q.text, q.author);
     } else {
       void copyTextReporting(`"${q.text}" — ${q.author}`, 'Copied quote to clipboard', ctx.onToast);
     }
   });
-  host.querySelector<HTMLInputElement>('#sp-sprint-intention')?.addEventListener('change', (e) => {
-    const st = loadFocusProductivityState();
-    st.sprintIntention = (e.target as HTMLInputElement).value;
-    saveFocusProductivityState(st);
-  });
-  host.querySelectorAll<HTMLButtonElement>('[data-sp-sound]').forEach((b) =>
-    b.addEventListener('click', () => {
-      const mode = b.dataset.spSound as FocusSoundscapeId;
-      setFocusSoundscape(mode);
-      ctx.onRerender();
-    })
-  );
-  host.querySelector<HTMLInputElement>('#sp-sound-vol')?.addEventListener('input', (e) => {
-    setFocusSoundscapeVolume((Number((e.target as HTMLInputElement).value) || 28) / 100);
-  });
-
   // Workbenches & 3D Shelf Card bindings
-  host.querySelector('#sp-toggle-home-3d')?.addEventListener('click', () => {
+  host.querySelector('#sp-toggle-home-3d')?.addEventListener('click', async () => {
     hub.showHome3dShelf = !hub.showHome3dShelf;
-    saveHomeHubState(hub);
+    if (!await persistHomeAction(hub)) return;
     ctx.onRerender();
   });
   host.querySelector('#sp-open-full-3d')?.addEventListener('click', () => {
@@ -293,55 +278,6 @@ export function renderHomeHubGrid(
     })
   );
 
-  host.querySelector('#sp-pomo-toggle')?.addEventListener('click', () => {
-    pomoRunning = !pomoRunning;
-    if (pomoIntervalId !== null) {
-      window.clearInterval(pomoIntervalId);
-      pomoIntervalId = null;
-    }
-    if (pomoRunning) {
-      pomoIntervalId = window.setInterval(() => {
-        if (pomoSecondsRemaining > 0) {
-          pomoSecondsRemaining -= 1;
-          const clk = document.getElementById('sp-pomo-clock');
-          if (clk) clk.textContent = formatPomoClock(pomoSecondsRemaining);
-        } else {
-          pomoRunning = false;
-          if (pomoIntervalId !== null) window.clearInterval(pomoIntervalId);
-          pomoIntervalId = null;
-          const curHub = loadHomeHubState();
-          curHub.focusMinutesLoggedToday += curHub.focusPresetMinutes;
-          curHub.focusSessionsCompleted += 1;
-          saveHomeHubState(curHub);
-          recordResearchActivityPulse(3);
-          pomoSecondsRemaining = curHub.focusPresetMinutes * 60;
-          ctx.onToast(`Completed ${curHub.focusPresetMinutes}m Research Focus Sprint.`);
-          ctx.onRerender();
-        }
-      }, 1000);
-    }
-    ctx.onRerender();
-  });
-  host.querySelector('#sp-pomo-reset')?.addEventListener('click', () => {
-    pomoRunning = false;
-    if (pomoIntervalId !== null) window.clearInterval(pomoIntervalId);
-    pomoIntervalId = null;
-    pomoSecondsRemaining = hub.focusPresetMinutes * 60;
-    ctx.onRerender();
-  });
-  host.querySelectorAll<HTMLButtonElement>('[data-pomo-min]').forEach((b) =>
-    b.addEventListener('click', () => {
-      const m = Number(b.dataset.pomoMin) as 25 | 50 | 10;
-      hub.focusPresetMinutes = m;
-      pomoRunning = false;
-      if (pomoIntervalId !== null) window.clearInterval(pomoIntervalId);
-      pomoIntervalId = null;
-      pomoSecondsRemaining = m * 60;
-      saveHomeHubState(hub);
-      ctx.onRerender();
-    })
-  );
-
   // Classic Library Banner bindings
   host.querySelectorAll<HTMLElement>('[data-open-lib]').forEach((el) =>
     el.addEventListener('click', () => ctx.onOpenLibraryTab(el.dataset.openLib!))
@@ -366,7 +302,7 @@ export function renderHomeHubGrid(
   );
   host.querySelectorAll<HTMLButtonElement>('[data-lib-ro]').forEach((b) =>
     b.addEventListener('click', () =>
-      ctx.onToast('This library is read-write enabled (SQLite WAL + BLAKE3 CAS).')
+      ctx.onToast(isTauriRuntime() ? 'Desktop library on this device.' : 'Local browser library. Keep a backup before clearing site data.')
     )
   );
   host.querySelectorAll<HTMLButtonElement>('[data-lib-charts]').forEach((b) =>
@@ -400,47 +336,39 @@ export function renderHomeHubGrid(
   );
 
   // Distraction Parking Lot bindings
-  const parkNow = () => {
-    const inp = host.querySelector<HTMLInputElement>('#sp-park-in');
-    if (!inp || !parkDistraction(inp.value)) return;
+  bindHomeDraft(host, 'park', async ({ text }) => {
+    if (!await parkDistraction(text)) return false;
     parkUndo = null;
-    ctx.onRerender();
-    window.requestAnimationFrame(() => document.querySelector<HTMLInputElement>('#sp-park-in')?.focus());
-  };
-  host.querySelector('#sp-park-add')?.addEventListener('click', parkNow);
-  host.querySelector<HTMLInputElement>('#sp-park-in')?.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') parkNow();
-  });
+    return true;
+  }, ctx.onRerender);
   host.querySelectorAll<HTMLButtonElement>('[data-park-clear]').forEach((b) =>
-    b.addEventListener('click', () => {
+    b.addEventListener('click', async () => {
       const index = focusProd.distractionPark.findIndex((x) => x.id === b.dataset.parkClear);
-      const item = unparkDistraction(b.dataset.parkClear!);
+      const item = await unparkDistraction(b.dataset.parkClear!);
       if (item) parkUndo = { item, index };
       ctx.onRerender();
     })
   );
-  host.querySelector('#sp-park-undo')?.addEventListener('click', () => {
-    if (parkUndo) restoreParkedDistraction(parkUndo.item, parkUndo.index);
+  host.querySelector('#sp-park-undo')?.addEventListener('click', async () => {
+    if (parkUndo && !await restoreParkedDistraction(parkUndo.item, parkUndo.index)) return;
     parkUndo = null;
     ctx.onRerender();
   });
   host.querySelectorAll<HTMLButtonElement>('[data-park-todo]').forEach((b) =>
-    b.addEventListener('click', () => {
+    b.addEventListener('click', async () => {
       const item = focusProd.distractionPark.find((x) => x.id === b.dataset.parkTodo);
-      if (!item) return;
-      hub.todos.unshift({
-        id: newId('td'),
-        text: item.text,
-        done: false,
-        priority: 'medium',
-        milestone: 'Literature Review',
-        dueDate: '',
-        linkedCitekeys: Array.from(item.text.matchAll(/@([a-zA-Z0-9_-]+)/g)).map((m) => m[1]),
-        createdAt: localYmd(),
-      });
-      // Save the to-do first, so a failed save never loses the parked thought.
-      if (!saveHomeHubState(hub)) return;
-      unparkDistraction(item.id);
+      if (!item || b.disabled) return;
+      b.disabled = true;
+      const result = await captureParkedTask(item);
+      b.disabled = false;
+      if (result !== 'saved') {
+        if (result === 'failed') return;
+        ctx.onToast(result === 'parked'
+          ? 'Task saved. Retry the move to remove the parked thought without adding it twice.'
+          : 'This parked thought changed in another window or could not be checked. Review Home before retrying.');
+        ctx.onRerender();
+        return;
+      }
       parkUndo = null;
       ctx.onToast(`Moved to your to-dos: ${item.text}`);
       ctx.onRerender();
@@ -448,25 +376,40 @@ export function renderHomeHubGrid(
   );
 
   // Notion board sync bindings
-  host.querySelector('#sp-todo-sync-on')?.addEventListener('click', () => void runTodoSync({ enable: true }));
+  host.querySelector('#sp-todo-sync-on')?.addEventListener('click', () => {
+    if (loadHomeHubState().todoSync.restoreReview) void openRestoredSync(ctx);
+    else void runTodoSync({ enable: true });
+  });
   host.querySelector('#sp-todo-sync-now')?.addEventListener('click', () => void runTodoSync());
-  host.querySelector('#sp-todo-sync-off')?.addEventListener('click', () => {
-    stopTodoSync();
+  host.querySelector('#sp-todo-sync-off')?.addEventListener('click', async () => {
+    if (!await stopTodoSync()) return;
     ctx.onToast('To-do sync stopped. The board and your to-dos stay as they are.');
     ctx.onRerender();
   });
   host.querySelector('#sp-todo-board')?.addEventListener('click', () => {
     void showTodoBoard(() => ctx.onOpenKnowledgeSuiteTab?.('notion'));
   });
+  host.querySelectorAll<HTMLButtonElement>('[data-restore-separate]').forEach((button) =>
+    button.addEventListener('click', async () => {
+      if (await restoreSeparateTask(button.dataset.restoreSeparate!)) {
+        if (loadHomeHubState().todoSync.restoreReview) await openRestoredSync(ctx);
+        else await runTodoSync({ enable: true });
+      } else ctx.onToast('Could not restore this task separately. Check the latest copy before trying again.');
+      ctx.onRerender();
+    })
+  );
   host.querySelectorAll<HTMLButtonElement>('[data-todo-restore]').forEach((b) =>
     b.addEventListener('click', async () => {
       try {
         const r = await restoreRemovedTodo(b.dataset.todoRestore!);
         ctx.onToast(
           r === 'ok'
-            ? 'Restored.'
+            ? loadHomeHubState().todoSync.tombstones.some((copy) => copy.id === b.dataset.todoRestore && copy.pendingRestore)
+              ? 'Restored on Home. The full board row is saved until sync resumes.' : 'Restored.'
             : r === 'missing'
               ? 'That removed copy is no longer in the list (it was restored or forgotten already).'
+              : r === 'limited'
+                ? 'The board column is full. Free space there or stop sync to restore on Home now.'
               : r === 'diverged'
                 ? 'Restore stopped half-way: the board has the item back but Home could not be saved. Press Sync now to finish.'
                 : 'Could not restore that item: a save failed, so nothing was changed.'
@@ -478,10 +421,10 @@ export function renderHomeHubGrid(
     })
   );
   host.querySelectorAll<HTMLButtonElement>('[data-todo-conflict-board], [data-todo-conflict-home]').forEach((b) =>
-    b.addEventListener('click', () => {
+    b.addEventListener('click', async () => {
       const useBoard = b.dataset.todoConflictBoard !== undefined;
       const id = (b.dataset.todoConflictBoard ?? b.dataset.todoConflictHome)!;
-      const ok = resolveTodoConflict(id, b.dataset.todoConflictField as keyof TodoSyncFields, useBoard);
+      const ok = await resolveTodoConflict(id, b.dataset.todoConflictField as keyof TodoSyncFields, useBoard);
       ctx.onToast(
         !ok
           ? 'Could not save that choice.'
@@ -495,61 +438,50 @@ export function renderHomeHubGrid(
     })
   );
   host.querySelectorAll<HTMLButtonElement>('[data-todo-forget]').forEach((b) =>
-    b.addEventListener('click', () => {
-      forgetRemovedTodo(b.dataset.todoForget!);
+    b.addEventListener('click', async () => {
+      if (!await forgetRemovedTodo(b.dataset.todoForget!)) return;
       ctx.onRerender();
     })
   );
 
   // To-Do List & Milestone bindings
-  const addTodoNow = () => {
-    const inp = host.querySelector<HTMLInputElement>('#sp-todo-in');
-    const txt = inp?.value.trim() || '';
-    if (!txt) return;
-    const prio = (host.querySelector<HTMLSelectElement>('#sp-todo-prio')?.value ?? 'medium') as
-      | 'high'
-      | 'medium'
-      | 'low';
-    const ms = host.querySelector<HTMLSelectElement>('#sp-todo-ms')?.value ?? 'Literature Review';
+  bindHomeDraft(host, 'todo', async ({ text, priority, milestone }) => {
+    const txt = text.trim();
     const linked = Array.from(txt.matchAll(/@([a-zA-Z0-9_-]+)/g)).map((m) => m[1]);
-    hub.todos.unshift({
-      id: newId('td'),
-      text: txt,
-      done: false,
-      priority: prio,
-      milestone: ms,
-      dueDate: '',
-      linkedCitekeys: linked,
-      createdAt: localYmd(),
+    const result = await addHomeTask({
+      id: newId('td'), text: txt, done: false, priority, milestone,
+      dueDate: '', linkedCitekeys: linked, createdAt: localYmd(),
     });
-    saveHomeHubState(hub);
-    recordResearchActivityPulse(1);
-    ctx.onRerender();
-  };
-  host.querySelector('#sp-todo-add')?.addEventListener('click', addTodoNow);
-  host.querySelector<HTMLInputElement>('#sp-todo-in')?.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') addTodoNow();
-  });
+    if (result === 'failed') return false;
+    if (loadHomeHubState().todoSync.enabled) scheduleTodoSync();
+    if (result === 'activity-failed') ctx.onToast(TASK_ACTIVITY_RETRY);
+    return true;
+  }, ctx.onRerender);
+  bindTaskTransfers(host, hub.todos, ctx);
   host.querySelectorAll<HTMLButtonElement>('[data-todo-flt]').forEach((b) =>
-    b.addEventListener('click', () => {
+    b.addEventListener('click', async () => {
       hub.todoFilter = b.dataset.todoFlt as HomeHubPersistedState['todoFilter'];
-      saveHomeHubState(hub);
+      if (!await persistHomeAction(hub)) return;
       ctx.onRerender();
     })
   );
   host.querySelectorAll<HTMLInputElement>('[data-todo-chk]').forEach((chk) =>
-    chk.addEventListener('change', () => {
+    chk.addEventListener('change', async () => {
       const td = hub.todos.find((x) => x.id === chk.dataset.todoChk);
-      if (td) td.done = chk.checked;
-      saveHomeHubState(hub);
-      if (chk.checked) recordResearchActivityPulse(2);
+      if (!td || chk.disabled) return;
+      chk.disabled = true;
+      const done = chk.checked;
+      const result = await setHomeTaskDone(td, done);
+      if (result === 'activity-failed') ctx.onToast(TASK_ACTIVITY_RETRY);
+      if (result === 'conflict') ctx.onToast('The task changed in another window. Check the latest version.');
+      chk.disabled = false;
       ctx.onRerender();
     })
   );
   host.querySelectorAll<HTMLButtonElement>('[data-todo-del]').forEach((b) =>
-    b.addEventListener('click', () => {
+    b.addEventListener('click', async () => {
       hub.todos = hub.todos.filter((x) => x.id !== b.dataset.todoDel);
-      saveHomeHubState(hub);
+      if (!await persistHomeAction(hub)) return;
       ctx.onRerender();
     })
   );
@@ -567,42 +499,59 @@ export function renderHomeHubGrid(
   host.querySelector('#sp-vel-linter')?.addEventListener('click', () => ctx.onOpenBibLinter?.());
   host.querySelector('#sp-vel-themes')?.addEventListener('click', () => ctx.onOpenAppearanceDrawer?.());
 
-  // Instant 0ms Local ABDC A*/A + Nature/Science Home Pool Filter bindings!
+  // Home filters the downloaded pool locally.
   host.querySelectorAll<HTMLButtonElement>('[data-sp-jw-rank]').forEach((b) =>
-    b.addEventListener('click', () => {
+    b.addEventListener('click', async () => {
       hub.homeJournalRank = b.dataset.spJwRank as PoolRankFilter;
-      saveHomeHubState(hub);
+      if (!await persistHomeAction(hub)) return;
       ctx.onRerender();
     })
   );
   host.querySelectorAll<HTMLButtonElement>('[data-sp-jw-field]').forEach((b) =>
-    b.addEventListener('click', () => {
+    b.addEventListener('click', async () => {
       hub.homeJournalField = b.dataset.spJwField as ResearchFieldId | 'ALL_FIELDS';
-      saveHomeHubState(hub);
+      if (!await persistHomeAction(hub)) return;
       ctx.onRerender();
     })
   );
   const homeJwSearch = host.querySelector<HTMLInputElement>('#sp-jw-instant-q');
-  homeJwSearch?.addEventListener('input', () => {
-    const pos = homeJwSearch.selectionStart ?? homeJwSearch.value.length;
-    hub.homeJournalQuery = homeJwSearch.value;
-    saveHomeHubState(hub);
+  let savingQuery = false;
+  homeJwSearch?.addEventListener('input', async () => {
+    if (savingQuery || homeJwSearch.matches(':disabled')) return;
+    savingQuery = true;
+    try {
+      // Coalesce typing while another window holds the Home writer.
+      do {
+        const term = homeJwSearch.value;
+        hub.homeJournalQuery = term;
+        if (!await persistHomeAction(hub) || !homeJwSearch.isConnected) return;
+        if (homeJwSearch.value === term) break;
+      } while (homeJwSearch.isConnected);
+    } finally {
+      savingQuery = false;
+    }
+    // A queued write may finish after the user moved to the command palette.
+    const keepFocus = document.activeElement === homeJwSearch;
+    const start = homeJwSearch.selectionStart ?? homeJwSearch.value.length;
+    const end = homeJwSearch.selectionEnd ?? start;
     ctx.onRerender();
+    if (!keepFocus) return;
     const nextIn = document.getElementById('sp-jw-instant-q') as HTMLInputElement | null;
     if (nextIn) {
       nextIn.focus();
-      nextIn.setSelectionRange(pos, pos);
+      nextIn.setSelectionRange(start, end);
     }
   });
   host.querySelectorAll<HTMLButtonElement>('[data-sp-jw-grab]').forEach((b) =>
-    b.addEventListener('click', () => {
+    b.addEventListener('click', async () => {
       const item = journalState.localPool.find((x) => x.doi === b.dataset.spJwGrab);
       if (!item) return;
-      if (!journalState.readDois.includes(item.doi.toLowerCase())) {
-        journalState.readDois.push(item.doi.toLowerCase());
-        saveJournalAlertsState(journalState);
-      }
       ctx.onAddJournalWorkToLibrary?.(item);
+      const doi = item.doi.toLowerCase();
+      const ok = await editJournal('the read status', (fresh) => {
+        if (!fresh.readDois.includes(doi)) fresh.readDois.push(doi);
+      });
+      if (!ok) ctx.onToast(`${journalSaveFailure()} Open Journal Radar to retry.`);
       ctx.onRerender();
     })
   );
@@ -615,19 +564,17 @@ export function renderHomeHubGrid(
     })
   );
   host.querySelector('#sp-jw-refresh')?.addEventListener('click', async () => {
-    ctx.onToast('Syncing latest ABDC A*/A & Nature/Science Crossref batch into local pool…');
-    const res = await syncAbdcAndNaturePoolInBackground(journalState, { force: true });
+    ctx.onToast('Syncing articles from Crossref and OpenAlex…');
+    const res = await syncAbdcAndNaturePoolInBackground({ ...journalState, ...homeJournalFilters(hub) }, { force: true });
     ctx.onToast(
       res.failed ? describePoolSyncFailure(res) : describePoolSyncSuccess(res)
     );
     ctx.onRerender();
   });
-  host.querySelector('#sp-jw-open-tab')?.addEventListener('click', () => {
-    journalState.rankFilter = hub.homeJournalRank;
-    journalState.activeFieldId = hub.homeJournalField;
-    journalState.searchQuery = hub.homeJournalQuery;
-    journalState.selectedJournalIssn = '';
-    saveJournalAlertsState(journalState);
+  host.querySelector('#sp-jw-open-tab')?.addEventListener('click', async () => {
+    const filters = homeJournalFilters(hub);
+    const ok = await editJournal('the Home filters', (fresh) => Object.assign(fresh, filters), true);
+    if (!ok) ctx.onToast(journalSaveFailure() ?? 'Could not save the Home filters. Retry from Journal Radar.');
     ctx.onOpenJournalsTab?.();
   });
 }
@@ -688,28 +635,31 @@ export function openCustomizeHomeHubModal(hub: HomeHubPersistedState, onRerender
     `;
 
     wrap.querySelectorAll<HTMLInputElement>('[data-chm-vis]').forEach((chk) =>
-      chk.addEventListener('change', () => {
+      chk.addEventListener('change', async () => {
         const id = chk.dataset.chmVis as HomeHubCardId;
         if (chk.checked) hub.hiddenCards = hub.hiddenCards.filter((x) => x !== id);
         else if (!hub.hiddenCards.includes(id)) hub.hiddenCards.push(id);
-        saveHomeHubState(hub);
+        if (!await persistHomeAction(hub)) {
+          chk.checked = !chk.checked;
+          return;
+        }
         onRerender();
       })
     );
     wrap.querySelectorAll<HTMLButtonElement>('[data-chm-span]').forEach((b) =>
-      b.addEventListener('click', () => {
+      b.addEventListener('click', async () => {
         const id = b.dataset.chmSpan as HomeHubCardId;
         hub.cardSpans[id] = Number(b.dataset.chmCols) as (typeof HOME_CARD_SPANS)[number];
-        saveHomeHubState(hub);
+        if (!await persistHomeAction(hub)) return;
         onRerender();
         render();
       })
     );
-    wrap.querySelector('#chm-reset')?.addEventListener('click', () => {
+    wrap.querySelector('#chm-reset')?.addEventListener('click', async () => {
       hub.cardOrder = [...DEFAULT_CARD_ORDER];
       hub.hiddenCards = [];
       hub.cardSpans = defaultCardSpans();
-      saveHomeHubState(hub);
+      if (!await persistHomeAction(hub)) return;
       onRerender();
       render();
     });

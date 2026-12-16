@@ -1,6 +1,7 @@
 // Calc ↔ Excel: writes a real .xlsx workbook (formulas with cached values) and reads the first
 // worksheet of an .xlsx file back into Calc cells.
 import type { CalcState } from './office_types';
+import type { DocRecord } from './bridge';
 import { html, type SafeHtml } from './html_util';
 import { buildZip, readZip, xmlText, xmlUnescape } from './ooxml_zip';
 import { colIdxToLabel } from './office_calc_engine';
@@ -25,7 +26,26 @@ function fromExcelFormula(f: string): string {
   return `=${f.replace(/^_xlfn\./i, '').replace(/_xlfn\./gi, '')}`;
 }
 
-export function buildCalcXlsx(c: CalcState, evaluated: Record<string, string>): { bytes: Uint8Array; valueOnly: number } {
+/** Library fields are literal text, even if a captured title begins with "=". */
+export function buildEvidenceXlsx(docs: DocRecord[], sample: boolean): Uint8Array {
+  const fields = ['Citekey', 'Title', 'Authors', 'Year', 'Venue', 'DOI', 'Rating', 'Pages', 'Stage'];
+  const cells: Record<string, string> = {};
+  const add = (row: number, values: unknown[]) => {
+    values.forEach((value, col) => { cells[`${row}:${col + 1}`] = String(value ?? ''); });
+  };
+  add(1, fields);
+  docs.forEach((d, index) => add(index + 2, [
+    d.citekey, d.title, d.authors_display, d.year, d.venue, d.doi, d.rating, d.page_or_spine_cnt, d.reading_stage,
+  ]));
+  return buildCalcXlsx({
+    rowCount: docs.length + 1, colCount: fields.length, cells, sheetName: sample ? 'Sample library' : 'Evidence matrix',
+  }, {}, true).bytes;
+}
+
+export function buildCalcXlsx(
+  c: Pick<CalcState, 'sheetName' | 'rowCount' | 'colCount' | 'cells'>,
+  evaluated: Record<string, string>, literal = false,
+): { bytes: Uint8Array; valueOnly: number } {
   const shared: string[] = [];
   const sharedIdx = new Map<string, number>();
   const sst = (s: string) => {
@@ -43,14 +63,15 @@ export function buildCalcXlsx(c: CalcState, evaluated: Record<string, string>): 
   for (let r = 1; r <= c.rowCount; r++) {
     const cells: SafeHtml[] = [];
     for (let col = 1; col <= c.colCount; col++) {
-      const raw = (c.cells[`${r}:${col}`] ?? '').trim();
+      const input = c.cells[`${r}:${col}`] ?? '';
+      const raw = literal ? input : input.trim();
       if (!raw) continue;
       const ref = `${colIdxToLabel(col)}${r}`;
       const s = r === 1 ? 1 : 0;
       const disp = evaluated[`${r}:${col}`] ?? '';
       const num = Number(disp);
       const isNum = disp !== '' && Number.isFinite(num);
-      if (raw.startsWith('=')) {
+      if (!literal && raw.startsWith('=')) {
         const f = toExcelFormula(raw);
         if (f === null) valueOnly++;
         const fXml = f === null ? html`` : html`<f>${xmlText(f)}</f>`;

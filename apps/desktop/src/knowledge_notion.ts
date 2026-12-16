@@ -1,7 +1,8 @@
 // Notion-style research databases: table, kanban, calendar, gantt, gallery and list views.
 import { html } from './html_util';
 import { applyDbFiltersAndSorts, evaluateDbFormula } from './knowledge_db_engine';
-import { saveSuiteState } from './knowledge_state';
+import { hasPendingBoardEdit, loadSuiteState, persistSuiteView, saveSuiteState, withKnowledgeWrite } from './knowledge_state';
+import { stableHash } from './import_merge_core';
 import { setRelationUniverse, unlinkDeletedRow } from './knowledge_db_relations';
 import { addDatabaseFromTemplate, renderNotionNoDatabases } from './knowledge_notion_empty';
 import { renderRelationCellHtml, renderRollupCellHtml, wireNotionRelationsAndProps } from './knowledge_notion_props';
@@ -111,12 +112,15 @@ export function renderNotionSubSuite(
     }
     if (prop.type === 'rating') {
       const stars = Math.max(0, Math.min(5, Number(val) || 0));
-      return `<div class="is-86abdab">${[1, 2, 3, 4, 5]
-        .map(
-          (n) =>
-            `<span data-db-star="${rid}::${pid}::${n}" style="cursor:pointer;font-size:14px;color:${n <= stars ? 'var(--q-star)' : 'var(--q-muted)'};">★</span>`
-        )
-        .join('')}</div>`;
+      // Peek and the table can show the same row at once. Keep their native
+      // radio groups independent so arrow keys never jump between the two.
+      const name = uid('rating');
+      return html`<div class="fks-rating" role="radiogroup" data-rating-row="${row.id}" data-rating-prop="${prop.id}"
+        aria-label="${prop.name} for ${String(row.cells.title || 'Untitled row')}">
+        ${[1, 2, 3, 4, 5].map((n) => html`<input type="radio" name="${name}" value="${n}"
+          aria-label="${n} ${n === 1 ? 'star' : 'stars'}" data-db-star="${row.id}::${prop.id}::${n}"
+          ${n === stars && html`checked`} />`)}
+      </div>`.toString();
     }
     if (prop.type === 'paper_relation') {
       const docId = String(val ?? '');
@@ -158,31 +162,47 @@ export function renderNotionSubSuite(
   wireNotionDbAndQueryControls({ ctx, db, host, notState, rerender, state });
 
   // Add Row & Delete Row
-  const addNewRowAndPeek = (preset?: Record<string, DbCellValue>) => {
+  const addNewRowAndPeek = async (preset?: Record<string, DbCellValue>) => {
     const row = createBlankRow(preset);
     db.rows.unshift(row);
     notState.peekRowId = row.id;
-    saveSuiteState(state);
+    if (!await persistSuiteView(state)) return;
     rerender();
   };
 
   host.querySelector('#not-quick-new-row')?.addEventListener('click', () => addNewRowAndPeek());
   host.querySelector('#not-table-add-row')?.addEventListener('click', () => addNewRowAndPeek());
 
-  host.querySelectorAll<HTMLElement>('[data-db-del-row]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const rid = btn.dataset.dbDelRow;
-      db.rows = db.rows.filter((r) => r.id !== rid);
-      if (rid) unlinkDeletedRow(db.id, rid, notState.databases);
-      if (notState.peekRowId === rid) notState.peekRowId = null;
-      saveSuiteState(state);
-      rerender();
+  const displayedRows = new Map(visibleRows.map((row) => [row.id, row]));
+  host.querySelectorAll<HTMLButtonElement>('[data-db-del-row]').forEach((btn) => {
+    const rid = btn.dataset.dbDelRow;
+    if (!rid) return;
+    const displayed = displayedRows.get(rid);
+    if (!displayed) return;
+    const expected = stableHash(displayed);
+    btn.addEventListener('click', async () => {
+      if (btn.disabled) return;
+      btn.disabled = true;
+      const saved = await withKnowledgeWrite(() => {
+        const latest = loadSuiteState();
+        const board = latest.notion;
+        const database = board.databases.find((item) => item.id === db.id);
+        const row = database?.rows.find((item) => item.id === rid);
+        if (!database || !row || hasPendingBoardEdit(db.id, rid) || stableHash(row) !== expected) return false;
+        database.rows = database.rows.filter((r) => r.id !== rid);
+        unlinkDeletedRow(db.id, rid, board.databases);
+        if (board.peekRowId === rid) board.peekRowId = null;
+        return saveSuiteState(latest);
+      }, false);
+      btn.disabled = false;
+      if (!saved) ctx.onToast('Row not deleted. Check storage and review the latest edits before retrying.');
+      if (host.isConnected) rerender();
     });
   });
   wireNotionCellEditors({ db, host, onToast: ctx.onToast, rerender, state });
   wireNotionRelationsAndProps({ ctx, db, host, rerender, state });
-  host.querySelector<HTMLSelectElement>('#not-new-from-template')?.addEventListener('change', (ev) => {
-    if (addDatabaseFromTemplate(state, (ev.target as HTMLSelectElement).value)) {
+  host.querySelector<HTMLSelectElement>('#not-new-from-template')?.addEventListener('change', async (ev) => {
+    if (await addDatabaseFromTemplate(state, (ev.target as HTMLSelectElement).value)) {
       ctx.onToast('Created an empty database from the template.');
       rerender();
     }

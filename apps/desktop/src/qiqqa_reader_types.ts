@@ -4,9 +4,9 @@ import type * as pdfjsLib from 'pdfjs-dist';
 import type { CitationNetworkDto, DocRecord, ExpeditionThemeDto } from './bridge';
 import type { EpubChapterPayload, EpubTypographyState } from './epub_reader';
 import type { DocExtraUserMeta, DocumentMetadataPanelState } from './qiqqa_widgets';
-import type { PdfMarkupStyle } from './qiqqa_doc_extra';
+import type { PdfHighlightItem, PdfMarkupStyle } from './qiqqa_doc_extra';
 import type { MarginCrop } from './reader_view_core';
-import type { AnnotFilter } from './reader_annot_core';
+import type { AnnotFilter, AnnotationDeletion } from './reader_annot_core';
 import type { AppearanceSettings } from './theme_and_layout';
 
 export type PdfToolMode = 'hand' | 'annotation' | 'highlight' | 'ink' | 'select' | 'camera';
@@ -31,10 +31,14 @@ export interface ReaderSidePanelState {
   /** User outline entry being edited, if any. */
   editingOutlineId: string | null;
   /** The last delete from the sidebar, for Undo (kept until the next delete or reader change). */
-  lastDeletion?: import('./reader_annot_core').AnnotationDeletion | null;
+  lastDeletion?: AnnotationDeletion | null;
 }
 
 export interface PdfReaderTabState {
+  browserPdfRevision?: string;
+  /** The PDF parser's actual page count for this revision, independent of catalog estimates. */
+  browserPdfPages?: number;
+  requestedPdfId?: string;
   page: number;
   visitedHistory: number[];
   visitedCursor: number;
@@ -152,6 +156,7 @@ export function createDefaultPdfReaderTabState(isNovice: boolean): PdfReaderTabS
 }
 
 export interface QiqqaReaderCtx {
+  libraryId: string;
   doc: DocRecord;
   allDocs: DocRecord[];
   rState: PdfReaderTabState;
@@ -163,9 +168,13 @@ export interface QiqqaReaderCtx {
 
   onRerender: () => void;
   onMutateDoc: (doc: DocRecord, addTags?: string[]) => void;
-  onSaveHighlight: (doc: DocRecord, quote: string, colorHex: string, pageOrCfi: string) => void;
+  onPinPortal: (sourcePage: number, targetPage: number, label: string, caption: string) => Promise<boolean>;
+  onSaveHighlight: (doc: DocRecord, marks: PdfHighlightItem[]) => void;
+  onChangeAnnotations: (change: string[] | AnnotationDeletion) => Promise<AnnotationDeletion | undefined>;
   onCreateFlashcard: (doc: DocRecord, front: string, back: string) => void;
-  onClipToNote: (doc: DocRecord, passage: string, loc: string) => void;
+  /** True only after the destination note was saved. A failed transfer must leave the draft editable. */
+  onClipToNote: (doc: DocRecord, passage: string, loc: string) => Promise<boolean>;
+  onResearchStudio?: (doc: DocRecord, selection?: { text: string; page: number }) => void;
   onOpenSpeedRead: (text: string, title: string) => void;
   onToggleReadAloud: (doc: DocRecord, fullTextOverride?: string) => void;
   onOpenSniffer: (doc: DocRecord, initialQuery?: string) => void;
@@ -217,6 +226,8 @@ export interface ReaderViewportCtrl {
 
 /** State shared by the reader modules for one render of renderQiqqaReaderView. */
 export interface ReaderSession {
+  /** Immutable file and library that supplied the displayed pages. */
+  readonly source: import('./reader_evidence').EvidenceTarget;
   container: HTMLElement;
   ctx: QiqqaReaderCtx;
   doc: DocRecord;

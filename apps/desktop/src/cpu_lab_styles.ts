@@ -170,7 +170,7 @@ export function ensureCpuAiLabStyles(): void {
       font-size: 12px;
       font-weight: 600;
       cursor: pointer;
-      transition: all 0.12s ease;
+      transition: border-color 0.12s ease, box-shadow 0.12s ease;
     }
     .cai-tab-btn:hover {
       color: var(--q-text);
